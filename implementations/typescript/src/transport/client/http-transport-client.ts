@@ -23,6 +23,7 @@ import {
   PLATFORM_CLOCK,
   type TimeoutId,
 } from '../shared/clock';
+import { connectTargetOf, type IConnectTarget } from '../shared/connect-target';
 import { createPromise } from '../shared/create-promise';
 import {
   byteCountOf,
@@ -43,9 +44,10 @@ import {
   loopbackFailureOf,
   resolvesUndici,
 } from '../shared/loopback';
-import { isLoopbackUrl, isSecureUrl, urlHostOf } from '../shared/secure';
+import { isLoopbackUrl } from '../shared/secure';
 import { BARE_ITEM_TYPES, parseItem } from '../shared/structured-fields';
 import { assertTls, isNode, NO_TLS_IN_A_PAGE, nodeTlsOf, tlsOf } from '../shared/tls';
+import { pathnameOf, pathnameRefusalOf } from '../shared/url-path';
 import {
   getReadyState,
   ReadyState,
@@ -55,6 +57,7 @@ import {
   setReadyStateOpen,
 } from '../shared/ready-state';
 import type { ITlsOptions, ITransportMessage } from '../shared/types';
+import { assertCount } from '../server/server-bounds';
 import { dispose } from './symbols';
 import {
   createTransportClient,
@@ -349,6 +352,14 @@ const retryDelayOf = (losses: number): number => {
   return Math.floor(delay / 2 + (Math.random() * delay) / 2);
 };
 
+/** The URL a connect reaches at `path`, its target's host as it was read. */
+const urlOf = (
+  { host, port }: IConnectTarget,
+  { path, secured }: { path: string; secured: boolean }
+): string => {
+  return `${secured ? 'https' : 'http'}://${host}:${String(port)}${path}`;
+};
+
 // definition
 
 /**
@@ -429,6 +440,7 @@ export const createHTTPTransportClient = (
   const clock = options?.clock ?? platform;
   const inactivityTimeout = assertHeld('inactivityTimeout', givenInactivityTimeout);
   const exchangeTimeout = assertHeld('exchangeTimeout', givenExchangeTimeout);
+  assertCount('maximumBodyBytes', { value: maximumBodyBytes });
   // 0 is at once: a listen again at once, and a listen the server answers at once, which polls
   const pause = assertHeldDelay('pause', givenPause);
   const wait = assertHeldDelay('wait', givenWait);
@@ -467,8 +479,18 @@ export const createHTTPTransportClient = (
   };
 
   return createTransportClient<IHTTPClientConnection, IHTTPTransportClientConnectOptions>(
-    (client, { report, tell }) => {
+    (client, { dropped, report, tell }) => {
       let drawn: IDrawn | undefined;
+      // the disconnect waiting on its server's answer to its DELETE, taken by whichever end comes
+      // first: that answer, a failure or its bound, or a drop
+      let disconnecting:
+        | {
+            connection: IDrawn;
+            deleting: Promise<GenericError | undefined>;
+            isClean: boolean;
+            settle: () => void;
+          }
+        | undefined;
       // settles the connect in flight, so a dispose under it cannot leave it pending
       let rejectConnect: ((reason: Error) => void) | undefined;
       // whether the URL of the last connect is secure
@@ -831,10 +853,20 @@ export const createHTTPTransportClient = (
       };
 
       return {
-        assertConnect: ({ host, port }) => {
+        assertConnect: (connectOptions) => {
+          const { host, pathname = CONNECT_DEFAULTS.pathname, port } = connectOptions;
+
           // what its type requires, and a caller in JavaScript may still leave out
           if (typeof host !== 'string' || typeof port !== 'number') {
             throw new ProgrammerError('a connect names the host and the port it reaches');
+          }
+
+          // * in spec 15.15's order, before anything moves: its port, its host (13.4), then its
+          // path (15.40)
+          connectTargetOf(host, port);
+
+          if (pathnameOf(pathname) === undefined) {
+            throw new ConnectError(pathnameRefusalOf(pathname));
           }
         },
         // * any field value, in each `POST`'s `Authorization`
@@ -854,11 +886,13 @@ export const createHTTPTransportClient = (
             timeout = CONNECT_DEFAULTS.timeout,
           } = { ...CONNECT_DEFAULTS, ...connectOptions };
 
-          // an IPv6 literal is bracketed, or its colons would read as the port's
-          const authority = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-          const url = `${secured ? 'https' : 'http'}://${authority}:${String(port)}${pathname.replace(/^\/?(.*)/u, '/$1')}`;
+          // * its target as `assertConnect` read it, which refused any other: everything below is
+          // judged, dialed and handed on from it
+          const target = connectTargetOf(host, port);
+          // none only for a pathname its connect refuses
+          const url = urlOf(target, { path: pathnameOf(pathname) ?? '/', secured });
 
-          isSecure = isSecureUrl(url);
+          isSecure = secured || target.isLoopback;
           const attempt = { controller: new AbortController(), isDisposed: false };
           let connection: IDrawn | undefined;
           let opened: IDrawn;
@@ -874,13 +908,6 @@ export const createHTTPTransportClient = (
                   attempt.isDisposed = true;
                   reject(reason);
                 };
-
-                // * read once as the URL Standard reads it: a host it fails on opens no socket
-                if (urlHostOf(url) === undefined) {
-                  reject(new ConnectError(`${host} is no host a URL can name`));
-
-                  return undefined;
-                }
 
                 fetchImpl(url, {
                   headers: {
@@ -994,29 +1021,38 @@ export const createHTTPTransportClient = (
           setReadyStateClosing(client);
           drawn = undefined;
           hold.drop();
-          let failure: GenericError | undefined;
 
           if (isQuick) {
             connection.controller.abort();
             void release(connection);
-          } else {
-            // the server ends it first, so what waits there learns it; then what waits here goes. Its
-            // bound runs on its platform's clock, as a close handshake's: it bounds the platform's
-            // own exchange with a server that does not answer (decision 0011)
-            const bound = new AbortController();
-            const timer = platform.setTimeout(() => {
-              // the reason `AbortSignal.timeout` aborts with
-              bound.abort(
-                new DOMException('The operation was aborted due to timeout', 'TimeoutError')
-              );
-            }, DISCONNECT_TIMEOUT);
-            const { signal } = bound;
+            client.socket = null;
+            setReadyStateClosed(client);
+            tell(CLOSE_EVENT, [isClean, true]);
 
-            // keeping no process alive, where its timer can: a browser's has no `unref`
-            (timer as { unref?: () => unknown }).unref?.();
+            return;
+          }
+
+          // the server ends it first, so what waits there learns it; then what waits here goes. Its
+          // bound runs on its platform's clock, as a close handshake's: it bounds the platform's
+          // own exchange with a server that does not answer (decision 0011)
+          const bound = new AbortController();
+          const timer = platform.setTimeout(() => {
+            // the reason `AbortSignal.timeout` aborts with
+            bound.abort(
+              new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+            );
+          }, DISCONNECT_TIMEOUT);
+          const { signal } = bound;
+
+          // keeping no process alive, where its timer can: a browser's has no `unref`
+          (timer as { unref?: () => unknown }).unref?.();
+
+          // ! it never rejects, and it outlives a wait that a drop ends: the server is told
+          // all the same, under its own bound
+          const deleting = (async (): Promise<GenericError | undefined> => {
             try {
               drain(
-                await fetchImpl(connection.url, {
+                await execute(connection.url, {
                   headers: { [CONNECTION_TOKEN_HEADER]: connection.connectionToken },
                   keepalive: true,
                   method: 'DELETE',
@@ -1024,15 +1060,38 @@ export const createHTTPTransportClient = (
                   signal,
                 })
               );
+
+              return undefined;
             } catch (reason) {
-              failure = executorFailureOf(reason, signal);
+              return executorFailureOf(reason, signal);
             } finally {
               platform.clearTimeout(timer);
             }
+          })();
+          const { promise: dropping, resolve: settle } = Promise.withResolvers<undefined>();
+          const own = {
+            connection,
+            deleting,
+            isClean,
+            settle: () => {
+              settle(undefined);
+            },
+          };
 
-            connection.controller.abort();
+          disconnecting = own;
+
+          const failure = await Promise.race([deleting, dropping]);
+
+          // * a drop took its record first: its close is the dispose's to tell, and nothing that
+          // comes of the DELETE is told
+          if (disconnecting !== own) {
+            setReadyStateClosed(client);
+
+            return;
           }
 
+          disconnecting = undefined;
+          connection.controller.abort();
           client.socket = null;
           setReadyStateClosed(client);
 
@@ -1040,7 +1099,7 @@ export const createHTTPTransportClient = (
             report(failure);
           }
 
-          tell(CLOSE_EVENT, [isClean, isQuick]);
+          tell(CLOSE_EVENT, [isClean, false]);
         },
 
         send: ({ credential, data }) => {
@@ -1193,11 +1252,25 @@ export const createHTTPTransportClient = (
 
         [dispose]: () => {
           const connection = drawn;
+          // taken with the rest it drops, so the disconnect's own end finds it gone
+          const waiting = disconnecting;
 
           rejectConnect?.(new ConnectError('the transport client was disposed as it connected'));
+          disconnecting = undefined;
           drawn = undefined;
           client.socket = null;
           hold.drop();
+
+          // a disconnect still waiting on its server: its close handed back, its DELETE left to its
+          // own end, the agent closed after it
+          if (waiting !== undefined) {
+            waiting.connection.controller.abort();
+            dropped(waiting.isClean, false);
+            waiting.settle();
+            closeAgent(waiting.deleting.then(noop));
+
+            return;
+          }
 
           if (connection === undefined) {
             closeAgent(Promise.resolve());

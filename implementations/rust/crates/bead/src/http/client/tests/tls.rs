@@ -3,12 +3,68 @@
 //! clear, under Bead's test PKI.
 
 use rustls::ProtocolVersion;
+use tokio::io::AsyncBufReadExt;
 
 use super::*;
 use crate::http::peer::Started;
 use crate::http::server::HttpTransportServer;
 use crate::router::types::ConnectionHandle;
 use crate::testing::tls::{PkiLeaf, PkiServerOptions, TlsFront, pki, pki_client};
+
+#[tokio::test]
+async fn uses_http_1_1_against_a_tls_server_that_offers_http_2_too() {
+    let listener = TcpListener::bind((HOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut config = (*crate::testing::tls::pki_server_config(&PkiServerOptions {
+        requires_certificate: Some(false),
+        ..PkiServerOptions::default()
+    })
+    .unwrap())
+    .clone();
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let serving = spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let secure = acceptor.accept(socket).await.unwrap();
+        let negotiated = secure.get_ref().1.alpn_protocol().unwrap().to_vec();
+        let mut reader = tokio::io::BufReader::new(secure);
+        let mut requests = Vec::new();
+        for index in 0..2 {
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            requests.push(line.trim_end().to_owned());
+            loop {
+                line.clear();
+                reader.read_line(&mut line).await.unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let answer = if index == 0 {
+                format!(
+                    "HTTP/1.1 201 Created\r\nBead-Connection-Token: {TOKEN}\r\nContent-Length: 0\r\n\r\n"
+                )
+            } else {
+                "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".to_owned()
+            };
+            reader.get_mut().write_all(answer.as_bytes()).await.unwrap();
+        }
+        (negotiated, requests)
+    });
+    let client = tls_client(&TlsOptions {
+        authorities: Some(pki("root.pem").unwrap()),
+        ..TlsOptions::default()
+    });
+    settled(client.connect(&secured_to(port))).await.unwrap();
+    client
+        .disconnect(&TransportClientDisconnectOptions::default())
+        .expect("an open client")
+        .await;
+    let (negotiated, requests) = serving.await.unwrap();
+    assert_eq!(negotiated, b"http/1.1");
+    assert_eq!(requests, ["POST /bead HTTP/1.1", "DELETE /bead HTTP/1.1"]);
+    client.dispose().await.unwrap();
+}
 
 fn handle_of(server: &HttpTransportServer) -> ConnectionHandle {
     Arc::clone(
@@ -273,4 +329,99 @@ async fn refuses_tls_beside_what_it_is_given_that_keeps_a_tls_of_its_own() {
         "a TLS client certificate is given with its key, and a key with its certificate",
         "unpaired"
     );
+}
+
+// a client of `options` whose resolver answers 127.0.0.1 and records each name it is asked
+fn loopback_resolving(
+    asked: &Arc<Mutex<Vec<String>>>,
+    options: &HttpTransportClientOptions,
+) -> HttpTransportClient {
+    let runtime = platform::socket_runtime_of(None, "a test's client").unwrap();
+    let platform: SharedClock = Arc::new(crate::testing::platform_clock().unwrap());
+
+    HttpTransportClient::resolving(
+        (runtime, platform),
+        Some(crate::net::racing::recording_loopback(asked)),
+        options,
+    )
+    .unwrap()
+}
+
+// a front under the leaf that names `localhost` alone, asking no client certificate
+async fn named_front_to(port: u16) -> TlsFront {
+    TlsFront::to(
+        port,
+        &PkiServerOptions {
+            leaf: Some(PkiLeaf::Named),
+            requires_certificate: Some(false),
+            ..PkiServerOptions::default()
+        },
+    )
+    .await
+    .unwrap()
+}
+
+// spec 13.4, 15.39; RFC 6066 §3
+#[tokio::test]
+async fn connects_over_tls_naming_its_host_without_its_final_dot() {
+    let fake = fake().await;
+    let trusting = HttpTransportClientOptions {
+        tls: Some(tls_of((Some("root.pem"), None), None)),
+        ..not_listening()
+    };
+    let dotted = |host: &str, port| HttpTransportClientConnectOptions {
+        secured: Some(true),
+        ..HttpTransportClientConnectOptions::new(host, port)
+    };
+
+    // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback; the
+    // leaf names `localhost` alone, which the handshake checked
+    {
+        let front = named_front_to(fake.port).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let client = loopback_resolving(&asked, &trusting);
+        let connecting = client.connect(&dotted("localhost.", front.port()));
+        let call = fake.call_of(0).await;
+
+        call.answer(&drawn(false));
+        settled(connecting).await.unwrap();
+        assert_eq!(
+            (
+                client.is_secure(),
+                locked(&asked).clone(),
+                front.server_names(),
+                front.piped(),
+                call.field("host").map(str::to_owned),
+            ),
+            (
+                true,
+                vec!["localhost.".to_owned()],
+                vec!["localhost".to_owned()],
+                1,
+                Some(format!("localhost.:{}", front.port())),
+            ),
+            "named localhost, its Host as read"
+        );
+        client.inner.drop_all();
+    }
+
+    // * a name the leaf does not hold refused on it, the front reading no request
+    {
+        let front = named_front_to(fake.port).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let client = loopback_resolving(&asked, &trusting);
+        let refused = settled(client.connect(&dotted("other.localhost.", front.port()))).await;
+
+        within(front.ended(1)).await;
+        assert!(
+            matches!(&refused, Err(error) if crate::testing::tls::is_refused_for_its_name(error)),
+            "refused for its name: {refused:?}"
+        );
+        assert_eq!(
+            (front.server_names(), front.piped(), fake.count()),
+            (vec!["other.localhost".to_owned()], 0, 1),
+            "no request read"
+        );
+        client.inner.drop_all();
+    }
 }

@@ -18,6 +18,21 @@ namespace Bead.Transport.Http.Tests;
 /// </summary>
 public sealed class HttpServerTests
 {
+    [Fact]
+    public void Refuses_an_HTTP_transport_with_a_router_envelope_limit_of_2_30_by_its_range()
+    {
+        var refusal = Assert.Throws<ArgumentException>(() =>
+        {
+            return new HttpServer<string>(new HttpServerOptions
+            {
+                Server = new ServerOptions { Limits = new RouterLimits { MaximumEnvelopeBytes = 1 << 30 } },
+            });
+        });
+
+        // before its chunk and window are set from it (spec 15.11)
+        Assert.Equal("MaximumEnvelopeBytes is a whole number from 64 to 1073741823, not 1073741824", refusal.Message);
+    }
+
     // constants
 
     [Fact]

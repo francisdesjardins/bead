@@ -100,7 +100,10 @@ pub(crate) fn refused_unless_open(ready: ReadyState) -> RouterError {
             RouterError::ReadyState(ReadyStateError::new(ready, ReadyState::Open))
         }
         // ! open reaches it only with no connection held, which no client keeps: a disconnection
-        ReadyState::Open | ReadyState::Closing | ReadyState::Closed | ReadyState::Reconnecting => {
+        ReadyState::Open => RouterError::Disconnected(
+            "the transport client lost its connection, not open".to_owned(),
+        ),
+        ReadyState::Closing | ReadyState::Closed | ReadyState::Reconnecting => {
             RouterError::Disconnected(format!(
                 "the transport client is {}, not open",
                 ready.said()
@@ -335,7 +338,8 @@ pub trait ClientListener: Send + Sync {
     /// A message from its server.
     fn on_message(&self, _message: TransportMessage) {}
 
-    /// Its connection closed: `was_clean` when by its own word, `is_quick` when without a wait.
+    /// Its connection closed: `was_clean` when by its own word, `is_quick` when its close was told
+    /// so, without a wait.
     fn on_close(&self, _was_clean: bool, _is_quick: bool) {}
 
     /// A reconnection began.
@@ -445,7 +449,10 @@ pub trait ClientTransport: RouterClientTransport {
     /// Ends it for good: cancels a reconnection under way, closes an open connection cleanly,
     /// telling its close, then lets go of what it holds, a connect under way failing as disposed.
     /// It starts as it is called, the future only waiting for its end; a later dispose, during it
-    /// or after it, settles with it.
+    /// or after it, settles with it. Its client is closed once it settles, whatever its state
+    /// before it, one never connected among them. A disconnect it finds still waiting on its server
+    /// it cuts short, telling that close once, as the disconnect asked, before it settles. A
+    /// WebSocket or HTTP dispose whose runtime lets its close go settles with the state as it was.
     ///
     /// # Errors
     ///

@@ -82,6 +82,7 @@ struct Metrics {
     _debugging_version: String,
     media_type: String,
     wall_clock: String,
+    maximum_procedures: Vec<Value>,
     expositions: Vec<Exposition>,
     exits: Vec<Value>,
 }
@@ -313,6 +314,31 @@ fn trials() -> Result<Vec<Trial>, String> {
         ));
     }
 
+    for entry in file.maximum_procedures {
+        if entry
+            .get("differs")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| rows.iter().any(|row| row["language"] == "Rust"))
+        {
+            continue;
+        }
+        let name = entry
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        trials.push(Trial::test(name, move || {
+            let maximum = entry.get("value").and_then(Value::as_u64).and_then(|value| usize::try_from(value).ok()).ok_or("playable count")?;
+            let mut options = MetricsRegistryOptions::default();
+            options.maximum_procedures = Some(maximum);
+            let result = MetricsRegistry::new(&options);
+            if entry.get("outcome").and_then(Value::as_str) == Some("taken") { result?; } else {
+                let reason = result.err().ok_or("count refused")?.to_string();
+                if reason != format!("maximumProcedures is a whole number from 1 to 2147483647, not {maximum}") { return Err(reason.into()); }
+            }
+            Ok(())
+        }).with_kind("maximumProcedures"));
+    }
     for entry in file.expositions {
         let name = entry.name.clone();
 

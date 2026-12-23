@@ -1,3 +1,5 @@
+using System.Globalization;
+using Bead.Transport.WebSockets;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Bead.Tests;
@@ -135,6 +137,31 @@ public sealed class ServerBoundsTests
             });
 
             Assert.Equal(("n", refusal), (refused.ParamName, refused.Message[..refusal.Length]));
+        }
+    }
+
+    [Fact]
+    public void Writes_a_refused_count_alike_in_every_culture()
+    {
+        var culture = CultureInfo.CurrentCulture;
+
+        try
+        {
+            // * sv-SE writes a number under zero with its own minus sign, U+2212
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
+
+            Assert.Equal("MaximumConnections is a whole number above 0, not -1 (Parameter 'MaximumConnections')", Assert.Throws<ArgumentOutOfRangeException>(() =>
+            {
+                return new WebSocketTransportServer(new WebSocketTransportServerOptions { MaximumConnections = -1 });
+            }).Message);
+            Assert.Equal("MinimumSendBytesPerSecond is a whole number, not -1 (Parameter 'MinimumSendBytesPerSecond')", Assert.Throws<ArgumentOutOfRangeException>(() =>
+            {
+                return new WebSocketTransportServer(new WebSocketTransportServerOptions { MinimumSendBytesPerSecond = -1 });
+            }).Message);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
         }
     }
 

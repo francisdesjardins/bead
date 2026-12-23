@@ -27,6 +27,12 @@ internal sealed record MqttPacketGuardOptions
     /// </summary>
     public Action? ReadsEnded { get; init; }
 
+    /// <summary>Awaited before a DISCONNECT is written; none awaits nothing.</summary>
+    public Func<CancellationToken, Task>? Disconnecting { get; init; }
+
+    /// <summary>Told once a DISCONNECT is written; none tells nothing.</summary>
+    public Action? Disconnected { get; init; }
+
     /// <summary>
     /// Settled once its client's connect returned a CONNACK that put its link up: a read after its
     /// CONNACK waits for it, and one that fails its start leaves it unsettled, its reads ended by its
@@ -38,13 +44,16 @@ internal sealed record MqttPacketGuardOptions
 /// <summary>
 /// The adapters of a client of MQTTnet, each over its channel under a <see cref="MqttPacketGuard"/>:
 /// what MQTTnet's own factory builds, the guard between its channel and its reader, a WebSocket's
-/// upgrade sent through <paramref name="upgrading"/>.
+/// channel made with <paramref name="webSocket"/>.
 /// </summary>
-internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, HttpMessageInvoker upgrading) : IMqttClientAdapterFactory
+internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, WebSocketChannelOptions webSocket) : IMqttClientAdapterFactory
 {
+    /// <summary>The channel over a WebSocket it made last, which its link's stop marks; none over TCP.</summary>
+    public RacingWebSocketChannel? WebSocket { get; private set; }
+
     /// <summary>
     /// A channel over TCP or a WebSocket, as its options say, guarded, under MQTTnet's own reader: a
-    /// WebSocket's a channel of Bead's, which connects through the adapter's handler.
+    /// WebSocket's a channel of Bead's, which connects through a handler of its own.
     /// </summary>
     public IMqttChannelAdapter CreateClientAdapter(MqttClientOptions options, MqttPacketInspector packetInspector, IMqttNetLogger logger)
     {
@@ -54,7 +63,7 @@ internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, Http
         IMqttChannel channel = options.ChannelOptions switch
         {
             MqttClientTcpOptions => new MqttTcpChannel(options),
-            MqttClientWebSocketOptions webSocket => new RacingWebSocketChannel(webSocket, upgrading),
+            MqttClientWebSocketOptions upgraded => WebSocket = new RacingWebSocketChannel(upgraded, webSocket),
             _ => throw new NotSupportedException(string.Create(CultureInfo.InvariantCulture, $"MQTTnet carries no channel of {options.ChannelOptions?.GetType().Name}")),
         };
         var formatter = new MqttPacketFormatterAdapter(options.ProtocolVersion, new MqttBufferWriter(options.WriterBufferSize, options.WriterBufferSizeMax));
@@ -65,7 +74,7 @@ internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, Http
             PacketInspector = packetInspector,
         };
 
-        return guarded.ReadsEnded is null && guarded.Connected is null ? adapter : new ReceivingAdapter(adapter, guarded);
+        return guarded is { ReadsEnded: null, Connected: null, Disconnecting: null, Disconnected: null } ? adapter : new ReceivingAdapter(adapter, guarded);
     }
 }
 
@@ -73,7 +82,8 @@ internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, Http
 /// MQTTnet's adapter of a channel, which holds its receive loop until its connect returned, and
 /// tells its reads' end before MQTTnet hears it: MQTTnet fails what awaits its link on that end, and
 /// says that link disconnected only after (spec 15.29), so what reads its end then knows its link
-/// lost, its client still saying it connected.
+/// lost, its client still saying it connected. It holds each DISCONNECT until what goes before it
+/// went, and tells it written.
 /// </summary>
 internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuardOptions guarded) : IMqttChannelAdapter
 {
@@ -204,13 +214,26 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
     /// <inheritdoc/>
     public Task SendPacketAsync(MqttPacket packet, CancellationToken cancellationToken)
     {
-        return inner.SendPacketAsync(packet, cancellationToken);
+        return packet is MqttDisconnectPacket ? Disconnect(packet, cancellationToken) : inner.SendPacketAsync(packet, cancellationToken);
     }
 
     /// <inheritdoc/>
     public void Dispose()
     {
         inner.Dispose();
+    }
+
+    // ! what goes before a DISCONNECT is awaited here, ahead of MQTTnet's send lock, which an
+    // acknowledgement under way still takes; and MQTTnet, its disconnect asked, pings no more
+    private async Task Disconnect(MqttPacket packet, CancellationToken cancellationToken)
+    {
+        if (guarded.Disconnecting is { } disconnecting)
+        {
+            await disconnecting(cancellationToken).ConfigureAwait(false);
+        }
+
+        await inner.SendPacketAsync(packet, cancellationToken).ConfigureAwait(false);
+        guarded.Disconnected?.Invoke();
     }
 }
 

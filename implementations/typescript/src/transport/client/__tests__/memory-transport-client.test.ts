@@ -581,6 +581,47 @@ test.describe('createMemoryTransportClient', () => {
     );
     refusals.push(await sendRefusalOf(failed));
 
+    // closed by a dispose: before any connect, as a connect is under way, during a reconnection,
+    // each read as the dispose settles, then once what it interrupted ended, with no close told
+    for (const phase of ['never connected', 'connecting', 'reconnecting'] as const) {
+      const heldDispose = createHeldServer();
+      const disposed = createMemoryTransportClient();
+      let interrupted: Promise<unknown> | undefined;
+
+      if (phase === 'reconnecting') {
+        const opened = disposed.connect({ server: heldDispose.server });
+        await turn();
+        heldDispose.accepts.at(-1)?.resolve(heldDispose.end);
+        await opened;
+        interrupted = disposed.reconnect().catch((reason: unknown) => {
+          return reason;
+        });
+        await turn();
+      } else if (phase === 'connecting') {
+        interrupted = disposed.connect({ server: heldDispose.server }).catch((reason: unknown) => {
+          return reason;
+        });
+        await turn();
+      }
+
+      const closes: unknown[] = [];
+
+      disposed.on('close', (...given) => {
+        closes.push(given);
+      });
+      await disposed[Symbol.asyncDispose]();
+      expect.soft(disposed.isClosed(), phase).toBe(true);
+      refusals.push(await sendRefusalOf(disposed));
+
+      if (interrupted !== undefined) {
+        expect(await interrupted, phase).toBeInstanceOf(
+          phase === 'connecting' ? ConnectError : CancelError
+        );
+      }
+      await turn();
+      expect.soft([disposed.isClosed(), closes], phase).toEqual([true, []]);
+    }
+
     expect(refusals).toEqual([
       [
         'ReadyStateError',
@@ -591,6 +632,9 @@ test.describe('createMemoryTransportClient', () => {
       'sent',
       ['DisconnectError', undefined, 'the transport client is closed, not open'],
       ['DisconnectError', undefined, 'the transport client is reconnecting, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
       ['DisconnectError', undefined, 'the transport client is closed, not open'],
     ]);
   });
@@ -614,9 +658,12 @@ test.describe('createMemoryTransportClient', () => {
     expect(client.isUninitialized()).toBe(true);
 
     // its token, a signal on this side, aborted already, and a server not started: refused, the
-    // first leaving its state as it was
+    // first leaving its state and its target as they were
     await expect(client.connect({ server, signal: aborted })).rejects.toBeInstanceOf(CancelError);
     expect(client.isUninitialized()).toBe(true);
+    await expect(client.reconnect()).rejects.toThrow(
+      new ProgrammerError('the transport client was never connected')
+    );
     await expect(client.connect({ server })).rejects.toThrow(
       new ConnectError('the in-memory transport server is uninitialized, not open')
     );
@@ -1074,6 +1121,69 @@ test.describe('createMemoryTransportClient', () => {
   });
 });
 
+// spec 15.15
+test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+  const server = createMemoryTransportServer();
+  const other = createMemoryTransportServer();
+  const signal = AbortSignal.abort();
+  const none = undefined as unknown as IMemoryTransportServerLike;
+
+  await Promise.all([server.start(), other.start()]);
+
+  for (const [given, refusal] of [
+    // its dispose before its timeout
+    [
+      { address: 'a b', port: 65_536, server: none, signal, timeout: 0 },
+      'the transport client is disposed',
+    ],
+    // its timeout before its server
+    [
+      { address: 'a b', port: 65_536, server: none, signal, timeout: 0 },
+      "a connect's timeout is a number of milliseconds from 1 to 2147483647, or Infinity for never, not 0",
+    ],
+    // its server before its address
+    [
+      { address: 'a b', port: 65_536, server: none, signal },
+      "an in-memory connect's server is an in-memory transport server",
+    ],
+    // its address before its port
+    [
+      { address: 'a b', port: 65_536, server: other, signal },
+      "an in-memory connect's address is visible ASCII but ';', at least one character",
+    ],
+    // its port before its state
+    [
+      { port: 65_536, server: other, signal },
+      "an in-memory connect's port is a whole number from 0 to 65535",
+    ],
+    // its state before its signal
+    [{ server: other, signal }, 'the transport client is already open'],
+  ] as const) {
+    const client = createMemoryTransportClient();
+
+    await client.connect({ server });
+
+    if (refusal === 'the transport client is disposed') {
+      await client[Symbol.asyncDispose]();
+    }
+
+    await expect(client.connect(given), refusal).rejects.toThrow(new ProgrammerError(refusal));
+    await client[Symbol.asyncDispose]();
+  }
+
+  // * its signal, on a client that connected before: its state and its kept target as they were
+  await using client = createMemoryTransportClient();
+
+  await client.connect({ server });
+  await client.disconnect();
+  await turn();
+  await expect(client.connect({ server: other, signal })).rejects.toBeInstanceOf(CancelError);
+  expect(client.isClosed()).toBe(true);
+  await client.reconnect({ delay: 1 });
+  expect([server.clients.length, other.clients.length]).toEqual([1, 0]);
+  await Promise.all([server.stop(), other.stop()]);
+});
+
 test('refuses a second reconnection leaving the first alone', async () => {
   const clock = createTestClock();
   await using server = createMemoryTransportServer();
@@ -1094,4 +1204,33 @@ test('refuses a second reconnection leaving the first alone', async () => {
   await failed;
   expect(client.isClosed()).toBe(true);
   expect(clock.countTimers()).toBe(0);
+});
+
+// spec 15.15
+test('a dispose made by a listener of reconnect leaves its client closed, the reconnection cancelled', async () => {
+  for (const wasOpen of [true, false]) {
+    await using opened = await connected();
+    const { client } = opened;
+    if (!wasOpen) {
+      await client.disconnect();
+    }
+    const closes: unknown[] = [];
+    client.on('close', (...given) => {
+      closes.push(given);
+    });
+    let disposing: Promise<void> | undefined;
+    client.once('reconnect', () => {
+      disposing = client[Symbol.asyncDispose]();
+    });
+    const reconnecting = client.reconnect().catch((reason: unknown) => {
+      return reason;
+    });
+    expect(disposing).toBeDefined();
+    await disposing;
+    expect(client.isClosed()).toBe(true);
+    expect(await reconnecting).toBeInstanceOf(CancelError);
+    await turn();
+    expect(client.isClosed()).toBe(true);
+    expect(closes).toEqual(wasOpen ? [[true, false]] : []);
+  }
 });

@@ -71,11 +71,14 @@ public sealed record BrokerTransportServerOptions
 /// <summary>
 /// A server's transport over a broker's participant (spec 15.18): it serves its names, judges each
 /// OPEN that comes to them in order — a layout to come refused 426, a receive bound under 1,024
-/// refused 400, a copy of one it holds dropped, once its stop or its participant's began 503; past
-/// <c>maximumConnectionsPerAddress</c> an OPEN takes the place of its id's oldest half-open
-/// connection, and past <c>maximumConnections</c> of the oldest it holds, refused 503 where there is
-/// none — and answers any other with an ACCEPT, its connection then half-open, holding its place
-/// and telling nothing. It tells its router the connection, drawing its handle
+/// refused 400, a copy of a connection or an OPEN it holds dropped, once its stop or its
+/// participant's began 503; past <c>maximumConnectionsPerAddress</c> an OPEN takes the place of
+/// its id's oldest half-open connection, and past <c>maximumConnections</c> of the oldest it holds,
+/// refused 503 where there is none — and answers any other with an ACCEPT, its connection then
+/// half-open, holding its place and telling nothing. While its participant's link is not up, it
+/// holds such an OPEN unanswered, in the place of a half-open connection, one whose place an OPEN
+/// takes refused 503, and answers each in the order it came once that link is up (spec 15.21). It
+/// tells its router the connection, drawing its handle
 /// <c>type=…;participant=…;ordinal=…</c>, once the client's first parcel naming both halves proves
 /// it reads its inbox, and forgets one whose third leg did not come within its accept timeout, or
 /// whose place an OPEN takes, telling nothing, the second with a RESET to its peer before that
@@ -107,12 +110,15 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     private readonly HashSet<BrokerConnection> _held = [];
     // the accept timeout of each half-open connection
     private readonly Dictionary<BrokerConnection, ITimer> _accepting = [];
-    // the names its broker holds a subscription to, from its SUBACK to its UNSUBACK
-    private readonly HashSet<string> _subscribed = new(StringComparer.Ordinal);
-    // the names asked of its broker, from its SUBSCRIBE to its SUBACK or its refusal
-    private readonly HashSet<string> _joining = new(StringComparer.Ordinal);
+    // * each OPEN it holds unanswered while its participant's link is not up, and the name it
+    // reached, the first that came first (spec 15.18, 15.21): written in its participant's turn,
+    // under its gate, as its gauges read them from any thread
+    private readonly List<(BrokerParcel Open, string Name)> _opens = [];
     // whether it left its names while it holds its bound, served in a group
     private bool _isFull;
+    // ! whether its last start failed: it wants no name from the turn that let them go, before its
+    // ready state says closed, so that a link anew between the two asks none (spec 15.21)
+    private volatile bool _hasGivenUp;
     private long _arrivals;
 
     internal BrokerTransportServer(BrokerParticipant participant, BrokerTransportServerOptions options)
@@ -259,13 +265,17 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
     /// <summary>
     /// What it holds: <c>connections</c>, those its router was told of; <c>halfOpen</c>, those
-    /// whose third leg has not come; <c>partsBytes</c>, what its participant holds in parts;
+    /// whose third leg has not come, and each OPEN it holds until its participant's link is up;
+    /// <c>partsBytes</c>, what its participant holds in parts;
     /// <c>unsentBytes</c>, what waits for its broker on its connections; the largest of each one
     /// connection holds; <c>names</c>, the names its broker holds a subscription to, from its SUBACK
     /// to its UNSUBACK; <c>departures</c>, the peers' departures its participant subscribes.
     /// </summary>
     public Gauges Gauges()
     {
+        // * its participant's word on its names, read before its own gate
+        var names = _participant.HeldOf(_options.Names);
+
         lock (_gate)
         {
             var held = _held.ToList();
@@ -280,7 +290,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
                     ["halfOpen"] = held.Count((connection) =>
                     {
                         return connection.State == BrokerConnectionState.HalfOpen;
-                    }),
+                    }) + _opens.Count,
                     ["largestPartsBytes"] = held.Select((connection) =>
                     {
                         return connection.PartsBytes;
@@ -289,7 +299,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
                     {
                         return connection.UnsentBytes;
                     }).DefaultIfEmpty().Max(),
-                    ["names"] = _subscribed.Count,
+                    ["names"] = names,
                     ["partsBytes"] = _participant.PartsBytes,
                     ["unsentBytes"] = held.Sum((connection) =>
                     {
@@ -328,8 +338,24 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
         return _life.Start(async () =>
         {
+            _hasGivenUp = false;
             await _participant.Start();
-            await _participant.Scheduler.Run(Relink);
+            await _participant.Scheduler.Run(async () =>
+            {
+                try
+                {
+                    await Relink();
+                }
+                catch
+                {
+                    // * a start that fails serves nothing: each name its broker granted it, or grants
+                    // it late, let go as its stop lets it go, handed before it fails (spec 15.21)
+                    _hasGivenUp = true;
+                    _ = Leaving(NameLetGoCause.Stop);
+
+                    throw;
+                }
+            });
 
             return new TransportServerAddress(_participant.Id, 0);
         });
@@ -368,9 +394,14 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     {
         return _participant.Scheduler.Run(async () =>
         {
-            // * all let go at once, each unsubscription before its CLOSEs in this turn, a name
-            // counted until its UNSUBACK came: its broker's word, not the request's (spec 15.21)
-            var leaving = Leaving();
+            // * all let go at once, each unsubscription before its CLOSEs in this turn, never behind a
+            // subscription's answer, a name counted until its UNSUBACK came: its broker's word, not
+            // the request's (spec 15.21)
+            var leaving = Leaving(NameLetGoCause.Stop);
+
+            // * each OPEN it holds until its participant's link is up: refused 503 while its
+            // participant's adapter is up, forgotten otherwise (spec 15.21)
+            EndHeld(_participant.IsAdapterUp);
 
             foreach (var connection in _held.ToList())
             {
@@ -637,20 +668,41 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
             return;
         }
 
-        // ! an OPEN whose id and half name a connection held is a copy, dropped in silence
+        // ! an OPEN whose id and half name a connection held, or an OPEN it holds, is a copy,
+        // dropped in silence
         if (_held.Any((connection) =>
         {
             return connection.PeerId == open.Id && connection.Pair.Opener == open.Opener;
+        }) || _opens.Any((held) =>
+        {
+            return held.Open.Id == open.Id && held.Open.Opener == open.Opener;
         }))
         {
             return;
         }
 
-        // * its participant's stop under way: what its broker hands it as it lets its names go is
-        // refused, its adapter still up (spec 15.18, 15.21)
+        // * its participant's stop under way, what its broker hands it as it lets its names go, or
+        // itself not open, a name granted while its start awaits another among them: refused, its
+        // adapter still up (spec 15.18, 15.21)
         if (_participant.IsStopping || _life.ReadyState != ReadyState.Open || !IsPlaceFor(open.Id!))
         {
             Refuse((open, 503, "busy"));
+
+            // * a name its broker hands it still, though it wants it no more, a let-go of it having
+            // failed: that let-go asked again (spec 15.18, 15.21)
+            _participant.AskLetGoAgain(name);
+
+            return;
+        }
+
+        // * its participant's link not up: held unanswered, its place taken, until that link is up
+        // (spec 15.18, 15.21)
+        if (!_participant.IsLinked)
+        {
+            lock (_gate)
+            {
+                _opens.Add((open, name));
+            }
 
             return;
         }
@@ -659,13 +711,75 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     }
 
     /// <summary>
+    /// In its participant's turn, as its link tells up: each OPEN it held answered, in the order it
+    /// came, before any that comes later, its accept timeout running from its ACCEPT; none while its
+    /// own stop is under way, which ends them (spec 15.18, 15.21).
+    /// </summary>
+    internal void AnswerHeld()
+    {
+        if (_life.ReadyState != ReadyState.Open)
+        {
+            return;
+        }
+
+        while (_opens.Count > 0)
+        {
+            var (open, name) = _opens[0];
+
+            lock (_gate)
+            {
+                _opens.RemoveAt(0);
+            }
+
+            Accept(open, name);
+        }
+    }
+
+    /// <summary>
+    /// In its participant's turn: each OPEN it holds until its participant's link is up, refused 503
+    /// <c>busy</c> where <paramref name="isRefused"/> says so, its participant's adapter up, and
+    /// forgotten otherwise, telling nothing; no let-go asked for any (spec 15.18, 15.21).
+    /// </summary>
+    internal void EndHeld(bool isRefused)
+    {
+        List<(BrokerParcel Open, string Name)> held;
+
+        lock (_gate)
+        {
+            held = [.. _opens];
+            _opens.Clear();
+        }
+
+        if (!isRefused)
+        {
+            return;
+        }
+
+        foreach (var (open, _) in held)
+        {
+            Refuse((open, 503, "busy"));
+        }
+    }
+
+    /// <summary>Whether it is started: its names a link anew asks together (spec 15.21).</summary>
+    internal bool IsStarted
+    {
+        get
+        {
+            return _life.ReadyState == ReadyState.Open;
+        }
+    }
+
+    /// <summary>
     /// In its participant's turn: its names subscribed, as it starts, a name refused failing its
-    /// start, and as its participant's link connects again, a name refused then reported and left
-    /// unheld until its participant's next link.
+    /// start, and as its participant's link connects again or a rejoin, a name refused by its broker
+    /// or by its adapter, or failed past its adapter's bound, then reported in its adapter's words and
+    /// left unheld until its next start, its group's next rejoin, or its participant's next link
+    /// (spec 15.21).
     /// </summary>
     internal async Task Relink()
     {
-        if (_life.ReadyState is not (ReadyState.Open or ReadyState.Connecting) || _isFull)
+        if (_life.ReadyState is not (ReadyState.Open or ReadyState.Connecting) || _isFull || _hasGivenUp)
         {
             return;
         }
@@ -673,24 +787,15 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         await Join();
     }
 
-    /// <summary>In its participant's turn: its link lost, its names held no more.</summary>
-    internal void Unlinked()
-    {
-        lock (_gate)
-        {
-            _subscribed.Clear();
-            _joining.Clear();
-        }
-    }
-
     /// <summary>
     /// In its participant's turn, as it stops: each name its broker holds or was asked to hold let
-    /// go, its unsubscription made as it is called, its served state kept so that its participant's
-    /// next link serves it again; settles once its broker let each go (spec 15.21).
+    /// go, its unsubscription made as it is called, a let-go under way joined, its served state kept
+    /// so that its participant's next link serves it again; settles once its broker's word on each
+    /// came (spec 15.21).
     /// </summary>
     internal Task LettingGo()
     {
-        return Task.WhenAll(Leaving());
+        return Task.WhenAll(Leaving(NameLetGoCause.ParticipantStop));
     }
 
     /// <summary>What its participant ends no connection for, reported with none.</summary>
@@ -789,12 +894,16 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     }
 
     // * in its participant's turn: past a bound, the oldest half-open connection's place taken, of
-    // the OPEN's id first, then of every id; whether a place is left to the OPEN (spec 15.18)
+    // the OPEN's id first, then of every id, each OPEN it holds until its participant's link is up
+    // counted as one; whether a place is left to the OPEN (spec 15.18)
     private bool IsPlaceFor(string id)
     {
         var ofId = _held.Count((connection) =>
         {
             return connection.PeerId == id;
+        }) + _opens.Count((held) =>
+        {
+            return held.Open.Id == id;
         });
 
         // ! each bound read as it is reached: a place its id's bound took leaves the second
@@ -803,7 +912,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
             return false;
         }
 
-        return _held.Count < _options.MaximumConnections || TakePlaceOf(null);
+        return _held.Count + _opens.Count < _options.MaximumConnections || TakePlaceOf(null);
     }
 
     // * in its participant's turn: the place of the oldest half-open connection it holds, of `id`
@@ -813,6 +922,28 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     // 4987 §3.4); whether there was one
     private bool TakePlaceOf(string? id)
     {
+        // * an OPEN it holds until its participant's link is up first, the first that came: it holds
+        // none once that link is up, and no connection before, so the two never meet. Refused 503, so
+        // that its client learns at once, no let-go asked (spec 15.18, 15.21)
+        var index = _opens.FindIndex((held) =>
+        {
+            return id is null || held.Open.Id == id;
+        });
+
+        if (index >= 0)
+        {
+            var (open, _) = _opens[index];
+
+            lock (_gate)
+            {
+                _opens.RemoveAt(index);
+            }
+
+            Refuse((open, 503, "busy"));
+
+            return true;
+        }
+
         var oldest = _held
             .Where((connection) =>
             {
@@ -862,22 +993,13 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     }
 
     // in its participant's turn: its names subscribed, alone or in its group, all asked at once, each
-    // counted once its broker holds it; refused as it starts, its start fails, and at a link anew or
-    // a rejoin, it is reported and left unheld, the gauge saying so
+    // counted once its broker holds it; refused or failed past its adapter's bound as it starts, its
+    // start fails, and at a link anew or a rejoin, it is reported and left unheld, the gauge saying so
     private async Task Join()
     {
-        List<string> asked;
-
-        // * one its broker holds already, its participant's link having joined it, is asked once
-        lock (_gate)
-        {
-            asked = [.. _options.Names.Where((name) =>
-            {
-                return !_subscribed.Contains(name);
-            })];
-        }
-
-        var joining = asked.Select(JoinOne).ToList();
+        // * a name its broker holds already is asked nothing, one a let-go of it failed to let go
+        // asked again, and one under way waited for (spec 15.21)
+        var joining = _options.Names.Select(JoinOne).ToList();
 
         // ! a start fails at its first name refused, as soon as its broker refused it, the others
         // left to settle on their own, their failure observed
@@ -902,112 +1024,38 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         }
     }
 
-    // in its participant's turn: one name subscribed, counted once its broker holds it, and asked
-    // until then, so that a stop lets it go; a SUBACK that comes once its participant's stop began,
-    // or its own, holds nothing, that stop letting it go
+    // in its participant's turn: one name subscribed; a subscription a let-go met, or one of a link
+    // lost, settles unheld, never a failure, so that a start its participant's stop met settles
+    // started, its name kept wanted for its participant's next link (spec 15.21)
     private async Task JoinOne(string name)
     {
-        bool isHeld;
-
-        lock (_gate)
-        {
-            _joining.Add(name);
-        }
-
         try
         {
-            isHeld = await _participant.Subscribe((name, _options.IsInGroup));
+            await _participant.Subscribe((name, _options.IsInGroup));
         }
-        catch (Exception reason) when (_life.ReadyState == ReadyState.Open && !_participant.IsDownAsItLinks)
+        catch (Exception reason) when (_life.ReadyState == ReadyState.Open)
         {
-            Report(new IOException($"the name {name} is not served: its broker refused its subscription, {reason.Message}", reason));
-
-            return;
-        }
-        finally
-        {
-            lock (_gate)
-            {
-                _joining.Remove(name);
-            }
-        }
-
-        if (!isHeld || _life.ReadyState is ReadyState.Closing or ReadyState.Closed)
-        {
-            return;
-        }
-
-        lock (_gate)
-        {
-            _subscribed.Add(name);
+            Report(new IOException($"the name {name} is not served: {reason.Message}", reason));
         }
     }
 
     // in its participant's turn: each name its broker holds, or was asked to hold and has not
-    // answered yet, let go, each unsubscription made as it is called
-    private List<Task> Leaving()
+    // answered yet, let go for `cause`, each unsubscription made as it is called; one its broker
+    // refuses to let go reported once, unless its link was lost meanwhile, and held still
+    private List<Task> Leaving(NameLetGoCause cause)
     {
-        List<string> names;
-
-        lock (_gate)
-        {
-            names = [.. _subscribed.Union(_joining, StringComparer.Ordinal)];
-        }
-
         // ! a list made here: each unsubscription asked of its adapter in this turn, before what
         // follows it
-        return [.. names.Select(LeaveOne)];
-    }
-
-    // in its participant's turn: one name let go as it stops, or as its participant does, its
-    // unsubscription made as it is called, counted until its UNSUBACK came; one its broker refused
-    // to let go is reported unless its link was lost meanwhile, and held still, its stop settling
-    // all the same, and one its link lost as its participant stopped told nothing (spec 15.21)
-    private async Task LeaveOne(string name)
-    {
-        try
+        return [.. _options.Names.Select((name) =>
         {
-            await _participant.Unsubscribe(name);
-        }
-        catch (Exception reason)
-        {
-            if (IsLetGoReported(reason))
-            {
-                _participant.Report(reason);
-            }
-
-            return;
-        }
-
-        // * its link lost as its participant stopped let it go of its own: held until that stop
-        // settles
-        if (_participant.IsLostAsItStops)
-        {
-            return;
-        }
-
-        lock (_gate)
-        {
-            _subscribed.Remove(name);
-        }
-    }
-
-    // whether a let-go that failed is reported (spec 15.21): a refusal of its broker's, unless its
-    // link was lost meanwhile — read as its participant stops by the down it noted, since its link
-    // reads down from its stop's call, and otherwise by its link — and never an adapter's refusal
-    // of a misuse
-    private bool IsLetGoReported(Exception reason)
-    {
-        if (reason is InvalidOperationException || _participant.IsDownAsItLinks)
-        {
-            return false;
-        }
-
-        return _participant.IsStopping ? !_participant.IsDownAsItStops : _participant.IsLinked;
+            return _participant.Unsubscribe((name, cause));
+        })];
     }
 
     // * served in a group: its names left while it holds its bound of open connections, so its
-    // capacity is its broker's placement, and a flood of OPENs never lets them go (spec 15.18)
+    // capacity is its broker's placement, and a flood of OPENs never lets them go; a rejoin waiting
+    // behind a let-go is cancelled by it, and a name a let-go of it failed to let go is asked again
+    // at the next fill (spec 15.18)
     private void Leave()
     {
         if (!_options.IsInGroup || _isFull || OpenCount < _options.MaximumConnections)
@@ -1017,47 +1065,8 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
         _isFull = true;
 
-        foreach (var name in _options.Names)
-        {
-            // * counted until its UNSUBACK came
-            _ = _participant.Unsubscribe(name).ContinueWith(
-                (left) =>
-                {
-                    _participant.Scheduler.Post(() =>
-                    {
-                        Left((name, left));
-                    });
-                },
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
-        }
-    }
-
-    // in its participant's turn: a name it left, held no more once its UNSUBACK came; one its broker
-    // refused to let go reported, and held still; and one served again meanwhile, which its rejoin
-    // found still held and asked nothing of, asked anew
-    private void Left((string Name, Task Unsubscribed) left)
-    {
-        if (left.Unsubscribed.Exception?.InnerException is { } reason)
-        {
-            if (IsLetGoReported(reason))
-            {
-                _participant.Report(reason);
-            }
-
-            return;
-        }
-
-        lock (_gate)
-        {
-            _subscribed.Remove(left.Name);
-        }
-
-        if (!_isFull && _life.ReadyState == ReadyState.Open && _participant.IsLinked)
-        {
-            _participant.Scheduler.Cover(JoinOne(left.Name));
-        }
+        // * counted until its UNSUBACK came
+        _ = Leaving(NameLetGoCause.Full);
     }
 
     // served in a group: its names served again once it holds fewer open connections than its bound

@@ -14,8 +14,10 @@ use tungstenite::handshake::server::{
 use tungstenite::protocol::Message;
 
 use super::*;
-use crate::testing::closed_port::{closed_port, started_alone_on};
-use crate::testing::{Instant, SteppingClock, patience, platform_clock, spawn, yield_now};
+use crate::testing::closed_port::{blocked_port_listener, closed_port, started_alone_on};
+use crate::testing::{
+    Instant, SteppingClock, is_excused, patience, platform_clock, spawn, vectors, yield_now,
+};
 use crate::transport::TransportServerStartOptions;
 use crate::websocket::server::{WebSocketTransportServer, WebSocketTransportServerOptions};
 use crate::{ServerTransport, TransportServerAddress};
@@ -28,6 +30,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 // a bearer credential, as RFC 6750 §2.1 writes one
 const BEARER: &str = "Bearer mF_9.B5f-4.1JqM";
+// the words of every host's refusal, which name nothing of it (spec 13.4)
+const NO_HOST: &str = "the host given is no host name a client dials";
 
 // the refusals a server answers an upgrade with: one of the transport's own, marked, and one
 // unmarked
@@ -496,7 +500,351 @@ fn ending_target(port: u16, signal: &CancellationToken) -> WebSocketTransportCli
 
 // ── Its connect ──────────────────────────────────────────────────────────────────────────────
 
+// a provider that counts each time it is asked, and hands a bearer credential
+fn counting(asked: &Arc<AtomicUsize>) -> CredentialProvider {
+    let asked = Arc::clone(asked);
+
+    Arc::new(move |_signal| {
+        asked.fetch_add(1, Ordering::SeqCst);
+
+        Box::pin(async { Ok(BEARER.to_owned()) })
+    })
+}
+
+// spec 15.40: the request line of each upgrade, as it came, with no server judging its path
+#[tokio::test]
+async fn sends_the_path_its_pathname_writes_octet_for_octet_in_its_upgrade() {
+    let written = [
+        ("bead path ", "/bead%20path%20"),
+        ("bead%41path", "/bead%41path"),
+        ("bead|path", "/bead%7Cpath"),
+        ("bead%zzpath", "/bead%zzpath"),
+        ("//bead", "//bead"),
+        ("beadé\"path", "/bead%C3%A9%22path"),
+        ("a/../bead\\x", "/bead/x"),
+        ("bead?x#y", "/bead%3Fx%23y"),
+    ];
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    for (pathname, target) in written {
+        let client = client();
+        let connecting = client.connect(&WebSocketTransportClientConnectOptions {
+            pathname: Some(pathname.to_owned()),
+            ..to(port)
+        });
+        let (mut socket, _) = patience(PATIENCE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let head = head_of(&mut socket).await;
+        let line = String::from_utf8_lossy(&head)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+
+        drop(socket);
+        drop(settled(connecting).await);
+        assert_eq!(line, format!("GET {target} HTTP/1.1"), "{pathname:?}");
+        client.inner.drop_all();
+    }
+}
+
+// spec 15.40 and 13.4: its credential provider, which its attempt asks first, never asked
+#[tokio::test]
+async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_and_before_anything_moves()
+ {
+    let server = hearing(None).await;
+    let asked = Arc::new(AtomicUsize::new(0));
+
+    for (pathname, words) in [
+        (
+            "bead\u{0}path",
+            "the pathname \"bead\\u0000path\" writes a path that holds %00, which no Bead server takes",
+        ),
+        (
+            "bead%00path",
+            "the pathname \"bead%00path\" writes a path that holds %00, which no Bead server takes",
+        ),
+    ] {
+        let client = client();
+        let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
+            pathname: Some(pathname.to_owned()),
+            credential_provider: Some(counting(&asked)),
+            ..to(server.port)
+        }))
+        .await;
+
+        assert!(
+            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == words),
+            "{pathname:?}: {refused:?}"
+        );
+        assert!(
+            is_state(&client, ReadyState::Uninitialized),
+            "{pathname:?}: as it was"
+        );
+        assert!(!client.is_secure(), "{pathname:?}: not secure");
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "{pathname:?}: none asked");
+        client.inner.drop_all();
+    }
+
+    // * its host refused first, before its credential's own checks, and before its provider is
+    // asked
+    let client = client();
+    let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
+        pathname: Some("bead%00path".to_owned()),
+        credential_provider: Some(counting(&asked)),
+        ..WebSocketTransportClientConnectOptions::new("foo.123", server.port)
+    }))
+    .await;
+
+    assert!(
+        matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST),
+        "{refused:?}"
+    );
+    assert!(is_state(&client, ReadyState::Uninitialized), "as it was");
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "none asked");
+    client.inner.drop_all();
+}
+
+// spec 13.4, 15.15: the host is judged before the path, in the host's words and with no cause
+#[tokio::test]
+async fn refuses_a_host_outside_a_host_name_before_judging_its_path() {
+    for (host, pathname) in [
+        ("a{b.localhost", None),
+        (r#"a"b.localhost"#, Some("bead%00path")),
+    ] {
+        let client = client();
+        let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
+            pathname: pathname.map(str::to_owned),
+            ..WebSocketTransportClientConnectOptions::new(host, 8_080)
+        }))
+        .await;
+
+        assert!(
+            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST && Error::source(error).is_none()),
+            "{host:?}: {refused:?}"
+        );
+        assert!(is_state(&client, ReadyState::Uninitialized), "{host:?}");
+        client.inner.drop_all();
+    }
+}
+
+// spec 13.4, 15.15: its credential provider, which its attempt asks first, never asked; read once
+// each refusal returns, with no wait, since the refusal is the bound
+#[tokio::test]
+async fn refuses_each_connect_target_refusal_of_the_vectors_before_anything_moves_its_state_its_security_and_its_target_as_they_were()
+ {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let entries: Vec<vectors::ConnectTargetRefusalVector> =
+        vectors::of("connectTargetRefusals").expect("the connect target refusals");
+
+    assert!(!entries.is_empty(), "a group of entries");
+
+    for vector in entries
+        .into_iter()
+        .filter(|vector| !is_excused(vector.differs.as_deref().unwrap_or_default()))
+    {
+        let name = vector.name.as_str();
+        let port = vector
+            .port
+            .as_u64()
+            .and_then(|port| u16::try_from(port).ok())
+            .expect("a port a u16 holds: a row excuses every other");
+        let client = client();
+        let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
+            credential_provider: Some(counting(&asked)),
+            ..WebSocketTransportClientConnectOptions::new(vector.host.as_str(), port)
+        }))
+        .await;
+
+        assert!(
+            matches!(&refused, Err(TransportError::Connect(error)) if error.message() == NO_HOST && Error::source(error).is_none()),
+            "{name}: {refused:?}"
+        );
+        assert!(
+            is_state(&client, ReadyState::Uninitialized),
+            "{name}: as it was"
+        );
+        assert!(!client.is_secure(), "{name}: not secure");
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "{name}: none asked");
+        assert!(
+            matches!(&client.reconnect(&TransportClientReconnectOptions::default()), Err(TransportError::Refused(error)) if error.to_string() == "the transport client was never connected"),
+            "{name}: no target a reconnection replays"
+        );
+        client.inner.drop_all();
+    }
+}
+
 // spec 15.15
+#[tokio::test]
+async fn refuses_a_connect_whose_signal_has_already_ended_before_anything_moves_its_state_its_security_and_its_target_as_they_were()
+ {
+    let client = client();
+    let signal = CancellationToken::new();
+    signal.cancel();
+
+    assert!(!client.is_secure());
+    let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
+        signal: Some(signal.clone()),
+        ..WebSocketTransportClientConnectOptions::new("127.0.0.1", 8_080)
+    }))
+    .await;
+
+    assert!(
+        matches!(&refused, Err(TransportError::Cancelled { .. })),
+        "{refused:?}"
+    );
+    assert!(
+        matches!(&client.reconnect(&TransportClientReconnectOptions {
+            signal: Some(signal),
+            ..TransportClientReconnectOptions::default()
+        }), Err(TransportError::Refused(error)) if error.to_string() == "the transport client was never connected"),
+        "no target a reconnection replays"
+    );
+    assert_eq!(
+        (client.ready_state(), client.is_secure()),
+        (ReadyState::Uninitialized, false)
+    );
+    client.dispose().await.expect("disposed");
+}
+
+// spec 15.15: a port, a u16, is none to refuse
+#[tokio::test]
+async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() {
+    const IN_THE_CLEAR: &str = "a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback";
+    const HOLDING_00: &str =
+        "the pathname \"bead%00path\" writes a path that holds %00, which no Bead server takes";
+    let asked = Arc::new(AtomicUsize::new(0));
+    let out_of_bounds = hold("a connect's timeout", Duration::ZERO)
+        .expect_err("a timeout out of bounds")
+        .to_string();
+    let to = WebSocketTransportClientConnectOptions::new;
+
+    for (given, words) in [
+        // its timeout before its host
+        (
+            WebSocketTransportClientConnectOptions {
+                timeout: Some(Duration::ZERO),
+                ..to("x y", 8_080)
+            },
+            out_of_bounds.as_str(),
+        ),
+        // its host before its path
+        (
+            WebSocketTransportClientConnectOptions {
+                pathname: Some("bead%00path".to_owned()),
+                ..to("x y", 8_080)
+            },
+            NO_HOST,
+        ),
+        // its path before a credential in the clear
+        (
+            WebSocketTransportClientConnectOptions {
+                pathname: Some("bead%00path".to_owned()),
+                credential: Some(BEARER.to_owned()),
+                ..to("evil.example", 8_080)
+            },
+            HOLDING_00,
+        ),
+        // its host before its credential, which a host refused leaves unjudged
+        (
+            WebSocketTransportClientConnectOptions {
+                credential: Some(BEARER.to_owned()),
+                ..to("x y", 8_080)
+            },
+            NO_HOST,
+        ),
+        // a credential and a provider both before a credential in the clear
+        (
+            WebSocketTransportClientConnectOptions {
+                credential: Some(BEARER.to_owned()),
+                credential_provider: Some(counting(&asked)),
+                ..to("evil.example", 8_080)
+            },
+            "a connect takes a credential or a credential provider, not both",
+        ),
+        // a credential that is no field value before a credential in the clear
+        (
+            WebSocketTransportClientConnectOptions {
+                credential: Some(format!(" {BEARER}")),
+                ..to("evil.example", 8_080)
+            },
+            NO_FIELD_VALUE,
+        ),
+        // a credential in the clear, judged on the host it read
+        (
+            WebSocketTransportClientConnectOptions {
+                credential_provider: Some(counting(&asked)),
+                ..to("evil.example", 8_080)
+            },
+            IN_THE_CLEAR,
+        ),
+    ] {
+        let client = client();
+        let refused = settled(client.connect(&given)).await;
+
+        assert_eq!(
+            (
+                refused.map_err(|error| error.to_string()),
+                is_state(&client, ReadyState::Uninitialized)
+            ),
+            (Err(words.to_owned()), true),
+            "{words}"
+        );
+        client.inner.drop_all();
+    }
+
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "none asked");
+}
+
+// http::Uri's length bound, 65,534 octets: its credential provider never asked
+#[tokio::test]
+async fn refuses_a_path_past_its_uri_bound_at_its_connect_naming_its_length() {
+    let server = hearing(None).await;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let client = client();
+    let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
+        pathname: Some(core::iter::repeat_n('a', 65_600).collect()),
+        credential_provider: Some(counting(&asked)),
+        ..to(server.port)
+    }))
+    .await;
+
+    assert!(
+        matches!(&refused, Err(TransportError::Connect(error)) if error.message() == "127.0.0.1 and a path of 65601 octets make no URL"),
+        "{refused:?}"
+    );
+    assert!(is_state(&client, ReadyState::Uninitialized), "as it was");
+    assert!(!client.is_secure(), "not secure");
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "none asked");
+    client.inner.drop_all();
+}
+
+// spec 15.15
+// docs/support.md
+#[tokio::test]
+async fn dials_a_port_that_fetch_blocks_as_its_platform_does() {
+    let listener = blocked_port_listener().await.unwrap();
+    let client = client();
+    let connecting = client.connect(&to(listener.local_addr().unwrap().port()));
+
+    // reached: its peer closes the socket at once
+    drop(
+        patience(PATIENCE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    drop(listener);
+    assert!(
+        matches!(settled(connecting).await, Err(TransportError::Connect(_))),
+        "no answer came"
+    );
+    client.inner.drop_all();
+}
+
 #[tokio::test]
 async fn resolves_when_connecting_to_a_valid_endpoint() {
     let server = hearing(None).await;
@@ -2142,6 +2490,75 @@ async fn says_that_a_localhost_name_it_could_not_connect_went_to_the_loopback_no
     assert_eq!(*asked.lock().unwrap(), Vec::<String>::new(), "none asked");
 }
 
+// spec 13.4; UTS #46, whose first step maps an ASCII letter to its lower case
+#[tokio::test]
+async fn judges_dials_names_and_hands_on_the_host_it_read_xn_ls8h_localhost_as_xn_ls8h_localhost_on_the_loopback()
+ {
+    const WRITTEN: &str = "XN--LS8H.LOCALHOST";
+    const READ: &str = "xn--ls8h.localhost";
+    let server = hearing(None).await;
+    let closed = closed_port().unwrap();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+
+    // * judged on the loopback, so its credential goes, and dialed there by its localhost name,
+    // asking no resolver; its URL handed on as it was read
+    let client = resolving_client(&asked);
+
+    settled(client.connect(&WebSocketTransportClientConnectOptions {
+        credential: Some(BEARER.to_owned()),
+        ..WebSocketTransportClientConnectOptions::new(WRITTEN, server.port)
+    }))
+    .await
+    .unwrap();
+
+    let opened = (client.is_secure(), client.carries(BEARER));
+
+    client.inner.drop_all();
+
+    // * named as it was read where every attempt failed
+    let failing = resolving_client(&asked);
+    let failed = settled(
+        failing.connect(&WebSocketTransportClientConnectOptions::new(
+            WRITTEN,
+            closed.port(),
+        )),
+    )
+    .await;
+    let sentence =
+        format!("{READ} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked");
+    let upgrade = server
+        .heard
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| {
+            ["host", "authorization"].map(|field| {
+                request
+                    .headers()
+                    .get(field)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned)
+            })
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(opened, (true, true), "secure, its credential carried");
+    assert_eq!(
+        upgrade,
+        [[
+            Some(format!("{READ}:{}", server.port)),
+            Some(BEARER.to_owned())
+        ]],
+        "its upgrade's Host as read"
+    );
+    assert!(
+        matches!(&failed, Err(TransportError::Connect(error)) if error.message().contains(&sentence)),
+        "{failed:?}"
+    );
+    assert_eq!(*asked.lock().unwrap(), Vec::<String>::new(), "none asked");
+    failing.inner.drop_all();
+}
+
 // spec 13.4.2
 #[tokio::test]
 async fn connects_a_host_written_127_0_0_1_or_127_1_to_the_loopback_asking_no_resolver_and_names_it_127_0_0_1()
@@ -2174,40 +2591,6 @@ async fn connects_a_host_written_127_0_0_1_or_127_1_to_the_loopback_asking_no_re
         );
         client.inner.drop_all();
     }
-}
-
-// spec 13.4
-#[tokio::test]
-async fn refuses_a_host_the_url_standard_fails_on_foo_123_or_x_20_localhost_before_any_socket_opens()
- {
-    let server = hearing(None).await;
-
-    for host in ["foo.123", "x%20.localhost"] {
-        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
-        let client = resolving_client(&asked);
-        let failed = settled(client.connect(&WebSocketTransportClientConnectOptions::new(
-            host,
-            server.port,
-        )))
-        .await;
-
-        assert!(
-            matches!(&failed, Err(TransportError::Connect(error)) if error.message() == format!("{host} is no host a URL can name")),
-            "{host}: {failed:?}"
-        );
-        assert_eq!(
-            *asked.lock().unwrap(),
-            Vec::<String>::new(),
-            "{host}: none asked"
-        );
-    }
-
-    crate::testing::rest(Duration::from_millis(50)).await;
-    assert_eq!(
-        server.accepted.load(Ordering::SeqCst),
-        0,
-        "no socket opened to its server"
-    );
 }
 
 // ── A raw server ─────────────────────────────────────────────────────────────────────────────
@@ -2812,6 +3195,16 @@ async fn compares_a_quick_close() {
     let recorder = recorded(&client);
 
     settled(client.connect(&to(server.port))).await.unwrap();
+    let reconnecting = Arc::new(Mutex::new(None));
+    let waiting = Arc::clone(&reconnecting);
+    let owned = client.clone();
+    let port = server.port;
+    let first = AtomicBool::new(true);
+    client.listen(Arc::new(UponClientClose(move || {
+        if first.swap(false, Ordering::SeqCst) {
+            *locked(&waiting) = Some(owned.connect(&to(port)));
+        }
+    })));
     patience(
         PATIENCE,
         client
@@ -2824,8 +3217,27 @@ async fn compares_a_quick_close() {
     .await
     .unwrap();
 
+    assert!(matches!(
+        client.ready_state(),
+        ReadyState::Connecting | ReadyState::Open
+    ));
     assert_eq!(recorder.closes(), [(true, true)], "clean and quick");
-    assert!(is_state(&client, ReadyState::Closed), "closed");
+    let refused = settled(client.connect(&to(server.port)))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        [
+            "the transport client is already connecting",
+            "the transport client is already open"
+        ]
+        .contains(&refused.as_str()),
+        "{refused}"
+    );
+    let connecting = locked(&reconnecting).take().expect("listener connects");
+    settled(connecting).await.unwrap();
+    assert_eq!(server.heard.lock().unwrap().len(), 2);
+    client.inner.drop_all();
 
     // This peer reads nothing until the quick close has settled: it cannot answer it.
     let mut held = raw().await;
@@ -2925,8 +3337,15 @@ async fn compares_disposal_during_a_close(ending: ClientTeardown) {
     // * past its close timeout, and a second beside, so a close its timer would tell is told
     crate::testing::rest(CLOSE_WAIT.saturating_add(Duration::from_secs(1))).await;
 
-    // dropped, not closed by a handshake
-    assert!(recorder.closes().is_empty(), "no close");
+    // cut short by the dispose, which tells its close once; a drop tells none
+    assert_eq!(
+        recorder.closes(),
+        if matches!(ending, ClientTeardown::Dispose) {
+            vec![(true, false)]
+        } else {
+            Vec::new()
+        }
+    );
     assert!(is_state(&client, ReadyState::Closed), "closed");
     ending.connects_again(&client, server.port).await;
 }
@@ -2958,10 +3377,25 @@ async fn compares_disposal_before_connecting(ending: ClientTeardown) {
 
     ending.finish(&client).await;
 
-    assert!(
-        is_state(&client, ReadyState::Uninitialized),
-        "uninitialized"
-    );
+    let expected = if matches!(ending, ClientTeardown::Dispose) {
+        ReadyState::Closed
+    } else {
+        ReadyState::Uninitialized
+    };
+    assert_eq!(client.ready_state(), expected);
+    if matches!(ending, ClientTeardown::Dispose) {
+        assert_eq!(
+            sent_in(client.send(binary(&[1]))),
+            "disconnected: the transport client is closed, not open"
+        );
+        assert_eq!(
+            settled(client.connect(&to(1)))
+                .await
+                .unwrap_err()
+                .to_string(),
+            "the transport client is disposed"
+        );
+    }
 }
 
 async fn compares_disposal_while_open(ending: ClientTeardown) {
@@ -2983,7 +3417,7 @@ async fn compares_disposal_while_open(ending: ClientTeardown) {
 }
 
 #[tokio::test]
-async fn a_second_disconnect_rejected_leaves_the_first_for_dispose_to_settle_with_no_close() {
+async fn a_second_disconnect_rejected_leaves_the_first_for_a_drop_to_settle_with_no_close() {
     let mut server = raw().await;
     let client = client_of(&WebSocketTransportClientOptions {
         close_timeout: Some(CLOSE_WAIT),
@@ -3013,7 +3447,7 @@ async fn a_second_disconnect_rejected_leaves_the_first_for_dispose_to_settle_wit
     crate::testing::rest(CLOSE_WAIT.saturating_add(Duration::from_secs(1))).await;
 
     assert!(is_state(&client, ReadyState::Closed), "closed");
-    // dropped without a handshake, as a dispose does: no close says otherwise
+    // dropped without a handshake: a drop tells no close, and a dispose tells it
     assert!(recorder.closes().is_empty(), "no close");
 
     settled(client.connect(&to(server.port))).await.unwrap();
@@ -4600,6 +5034,8 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
     patience(PATIENCE, closing).await.unwrap();
     told.push(("CLOSED", sent_in(client.send(binary(b"x")))));
 
+    told.extend(dispose_state_cases().await);
+
     assert_eq!(
         told,
         [
@@ -4622,6 +5058,26 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
                 "CLOSED",
                 "disconnected: the transport client is closed, not open".to_owned()
             ),
+            (
+                "fresh",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "connecting",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "reconnecting",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "closing",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "quick",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
         ],
         "each state's"
     );
@@ -4634,7 +5090,7 @@ async fn a_drop_on_a_client_never_connected_does_nothing() {
 }
 
 #[tokio::test]
-async fn a_dispose_on_a_client_never_connected_does_nothing() {
+async fn a_dispose_on_a_client_never_connected_leaves_it_closed_refusing_a_send_and_a_connect() {
     compares_disposal_before_connecting(ClientTeardown::Dispose).await;
 }
 
@@ -5041,7 +5497,7 @@ async fn a_drop_during_a_close_settles_it_without_a_close_a_second_close_refused
 
 // spec 15.15
 #[tokio::test]
-async fn a_dispose_during_a_close_settles_it_without_a_close_a_second_close_refused_meanwhile_and_a_connect_after_it_refused()
+async fn a_dispose_during_a_close_settles_it_its_close_told_once_a_second_close_refused_meanwhile_and_a_connect_after_it_refused()
  {
     compares_disposal_during_a_close(ClientTeardown::Dispose).await;
 }
@@ -5399,7 +5855,7 @@ fn is_refused_as_disposed(outcome: &Result<(), TransportError>) -> bool {
 }
 
 #[tokio::test]
-async fn a_dispose_disconnects_an_open_client_and_drops_one_never_opened() {
+async fn a_dispose_disconnects_an_open_client_and_leaves_one_never_opened_closed() {
     let mut observed = transport_peers().await;
     let client = client();
     let recorder = recorded(&client);
@@ -5436,7 +5892,7 @@ async fn a_dispose_disconnects_an_open_client_and_drops_one_never_opened() {
         .expect("disposed");
 
     assert!(at_fresh.closes().is_empty(), "nothing told");
-    assert!(is_state(&fresh, ReadyState::Uninitialized), "dropped");
+    assert!(is_state(&fresh, ReadyState::Closed), "closed");
     patience(PATIENCE, observed.server.stop())
         .await
         .unwrap()
@@ -5511,7 +5967,7 @@ async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconn
     );
     assert!(is_state(&client, ReadyState::Closed), "closed still");
 
-    // never connected: refused as disposed, not as never connected, uninitialized still
+    // never connected: refused as disposed, not as never connected, closed still
     let never = self::client();
 
     patience(PATIENCE, never.dispose())
@@ -5530,7 +5986,7 @@ async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconn
         is_refused_as_disposed(&settled(never.connect(&timed)).await),
         "a connect, never connected"
     );
-    assert!(is_state(&never, ReadyState::Uninitialized), "uninitialized");
+    assert!(is_state(&never, ReadyState::Closed), "closed");
 }
 
 // ! its server refuses each upgrade until the dispose, then takes them: a port held and never
@@ -5637,4 +6093,133 @@ async fn a_later_dispose_settles_with_the_first_telling_no_second_close() {
         .unwrap()
         .expect("disposed");
     assert_eq!(recorder.closes().len(), 1, "no other close");
+}
+
+async fn dispose_state_cases() -> Vec<(&'static str, String)> {
+    let mut refusals = Vec::new();
+    let mut states = Vec::new();
+    for phase in ["fresh", "connecting", "reconnecting"] {
+        let mut held = holding().await;
+        let client = client();
+        let heard = recorded(&client);
+        let mut peers = Vec::new();
+        if phase == "reconnecting" {
+            let opened = client.connect(&to(held.port));
+            peers.push(
+                tokio_tungstenite::accept_async(held.next().await)
+                    .await
+                    .unwrap(),
+            );
+            settled(opened).await.expect("opened");
+        }
+        let interrupted: Option<BoxFuture<Result<(), TransportError>>> = match phase {
+            "connecting" => Some(Box::pin(client.connect(&to(held.port)))),
+            "reconnecting" => Some(
+                client
+                    .reconnect(&TransportClientReconnectOptions::default())
+                    .expect("reconnecting"),
+            ),
+            _ => None,
+        };
+        let waiting = if interrupted.is_some() {
+            Some(held.next().await)
+        } else {
+            None
+        };
+        patience(PATIENCE, client.dispose())
+            .await
+            .unwrap()
+            .expect("disposed");
+        states.push((phase, client.ready_state()));
+        refusals.push((phase, sent_in(client.send(binary(b"x")))));
+        if let Some(interrupted) = interrupted {
+            let reason = patience(PATIENCE, interrupted)
+                .await
+                .expect("within patience")
+                .expect_err("interrupted")
+                .to_string();
+            assert!(
+                reason.contains(if phase == "connecting" {
+                    "disposed"
+                } else {
+                    "cancelled"
+                }),
+                "{phase}: {reason}"
+            );
+        }
+        yield_now().await;
+        states.push((phase, client.ready_state()));
+        assert!(heard.closes().is_empty(), "no close after dispose");
+        drop(waiting);
+        drop(peers);
+    }
+    assert!(
+        states.iter().all(|(_, state)| *state == ReadyState::Closed),
+        "{states:?}"
+    );
+    refusals.extend(dispose_disconnect_cases().await);
+    refusals
+}
+
+async fn dispose_disconnect_cases() -> Vec<(&'static str, String)> {
+    let mut refusals = Vec::new();
+    for quick in [false, true] {
+        let mut server = raw().await;
+        let client = client_of(&WebSocketTransportClientOptions {
+            close_timeout: Some(CLOSE_WAIT),
+            ..WebSocketTransportClientOptions::default()
+        });
+        let heard = recorded(&client);
+        settled(client.connect(&to(server.port)))
+            .await
+            .expect("opened");
+        let mut peer = server.next().await;
+        if quick {
+            // a send is no exchange here: nothing waits on its answer
+            assert_eq!(sent_in(client.send(binary(b"x"))), "sent");
+        }
+        let disconnecting = client
+            .disconnect(&TransportClientDisconnectOptions {
+                is_quick: Some(quick),
+                ..TransportClientDisconnectOptions::default()
+            })
+            .unwrap();
+        patience(PATIENCE, client.dispose())
+            .await
+            .unwrap()
+            .expect("disposed");
+        let state_at_settle = client.ready_state();
+        let closes_at_settle = heard.closes();
+        let errors_at_settle = heard.errors();
+        patience(PATIENCE, disconnecting).await.unwrap();
+        refusals.push((
+            if quick { "quick" } else { "closing" },
+            sent_in(client.send(binary(b"x"))),
+        ));
+        peer.write_all(&[0x88, 0x02, 0x03, 0xe8]).await.ok();
+        crate::testing::rest(CLOSE_WAIT.saturating_add(Duration::from_secs(1))).await;
+        assert_eq!(state_at_settle, ReadyState::Closed);
+        assert_eq!(closes_at_settle, [(true, quick)]);
+        assert_eq!(errors_at_settle, Vec::<String>::new());
+        assert_eq!(client.ready_state(), ReadyState::Closed);
+        assert_eq!(heard.closes(), closes_at_settle);
+        assert_eq!(heard.errors(), Vec::<String>::new());
+    }
+    refusals
+}
+
+#[tokio::test]
+async fn refuses_a_message_bound_outside_64_to_1073741823_as_its_transport_is_built() {
+    for value in [63, 0, 1_073_741_824] {
+        let options = WebSocketTransportClientOptions {
+            maximum_message_bytes: Some(value),
+            ..WebSocketTransportClientOptions::default()
+        };
+        assert_eq!(
+            WebSocketTransportClient::new(&options)
+                .expect_err("message range")
+                .to_string(),
+            format!("maximumMessageBytes is a whole number from 64 to 1073741823, not {value}")
+        );
+    }
 }

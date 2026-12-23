@@ -18,7 +18,10 @@ armed, and in the transports' cases ends on its due at the latest; an exchange r
 the requests written on it, and a behind writes on one a send opened, 65,536 octets at most, none of
 that exchange's expects orLost or told null, its end read once each was answered; a debug filter keeps fixtures the
 file has; an exit counts after a step its server takes; a PROCEDURE_FAILED of the protocol's that a
-conversation, a transports' case or an exit expects gives the empty detail (9.0);
+conversation, a transports' case or an exit expects gives the empty detail (9.0); a limits' case is
+refused by the first step its builder judges in 12.2's order, 15.11's, the floor's, 15.3's message bound
+and an option beside, or taken with the ceilings 15.12 gives, every pair of a builder's steps pinned by
+a case each side plays, and the conversations' schema holds each limit to its range;
 each exposition the metrics pin reads as 0.0.4, its families in the order of their names under the
 companion's help and type, its buckets rising under the companion's bounds, each le OpenMetrics'
 canonical number for its bound, each _count the sum of its handled counts, none started below
@@ -198,8 +201,9 @@ WHOLE = {
     'conversations': ('conversations',),
     'transports': ('transports',),
     'clocks': ('clocks',),
+    'limits': ('limits',),
     'debug-filters': ('filters', 'sources'),
-    'metrics': ('expositions', 'exits'),
+    'metrics': ('expositions', 'exits', 'maximumProcedures'),
     'codecs': ('payloads', 'values'),
     'identities': ('names', 'ids', 'folds', 'procedureKinds'),
     'validations': ('verdicts', 'details'),
@@ -209,7 +213,7 @@ WHOLE = {
 # the companion's files, which repeat its version and cite its units, each named by a line of it, and
 # the groups that cite them (0013)
 COMPANION = {'debug-filters': 'Debug filters', 'metrics': 'Metrics'}
-COMPANION_GROUPS = ('filters', 'sources', 'expositions', 'exits')
+COMPANION_GROUPS = ('filters', 'sources', 'expositions', 'exits', 'maximumProcedures')
 
 # the transcoding's file, which repeats its version and cites its units, named by a line of it (0037)
 TRANSCODING = {'transcoding': 'Transcoding'}
@@ -261,6 +265,16 @@ DURATIONS_HARNESSES = {
            'implementations/dotnet/tests/Shared/Durations.cs'),
     'Rust': ('implementations/rust/crates/bead/tests/durations.rs',
              'implementations/rust/crates/bead/src/testing/durations.rs'),
+}
+
+# the harnesses each side plays spec/limits.json in: its router's cases, then its facades' and its
+# gateway's, in one file where the side keeps one
+LIMITS_HARNESSES = {
+    'TypeScript': ('implementations/typescript/src/router/shared/__tests__/router-limits.test.ts',
+                   'implementations/typescript/src/server/__tests__/limits.test.ts'),
+    'C#': ('implementations/dotnet/tests/Bead.Core.Tests/RouterLimitsTests.cs',
+           'implementations/dotnet/tests/Bead.Transport.Http.Tests/LimitsTests.cs'),
+    'Rust': ('implementations/rust/crates/bead/tests/limits.rs',),
 }
 
 # the matrix whose rows a case that crosses a platform's difference names
@@ -652,10 +666,12 @@ named = {group: vectors[group] for group in groups}
 named['conversations'] = documents['conversations']['conversations']
 named['transports'] = documents['transports']['cases']
 named['clocks'] = documents['clocks']['cases']
+named['limits'] = documents['limits']['cases']
 named['filters'] = documents['debug-filters']['filters']
 named['sources'] = documents['debug-filters']['sources']
 named['expositions'] = documents['metrics']['expositions']
 named['exits'] = documents['metrics']['exits']
+named['maximumProcedures'] = documents['metrics']['maximumProcedures']
 # the codecs' payloads and values, reads being a group of vectors.json already; the identities' groups
 named['payloads'] = documents['codecs']['payloads']
 named['values'] = documents['codecs']['values']
@@ -739,6 +755,11 @@ def check_crossing(entry, crossings, *names):
 for case in named['transports']:
     check_crossing(f'transports: {case["name"]!r}', case.get('differs', []), case['name'])
 
+# a connect's targets, read and refused, name each row they cross, as the transports' cases do
+for group in ('connectTargets', 'connectTargetRefusals'):
+    for entry in named[group]:
+        check_crossing(f'vectors: {group}, {entry["name"]!r},', entry.get('differs', []), entry['name'])
+
 # the codecs' and the identities' entries name their file beside themselves, as the durations' inputs do
 for whole in ('codecs', 'identities'):
     for group in WHOLE[whole]:
@@ -749,6 +770,45 @@ for whole in ('codecs', 'identities'):
 # the transcoding's exchanges name their file beside themselves, as the codecs' entries do
 for entry in named['transcoding/exchanges']:
     check_crossing(f'transcoding: exchanges, {entry["name"]!r},', entry.get('differs', []), 'spec/transcoding.json',
+                   entry['name'])
+
+# the limits name every platform crossing, just as the durations do
+limits = documents['limits']
+limit_names = [entry['limit'] for entry in limits['ranges']]
+expected_limits = ['bufferedBytesBudget', 'chunkBytes', 'maximumAnsweringCalls', 'maximumChunkRuns',
+                   'maximumDetailBytes', 'maximumEnvelopeBytes', 'maximumPayloadBytes',
+                   'maximumTransfers', 'windowBytes']
+if limit_names != expected_limits:
+    problems.append('limits: the ranges are not the nine limits in their validation order')
+if limits['rules'] != ['chunkWithinEnvelope', 'windowOfTwoChunks', 'payloadWithinBudget']:
+    problems.append('limits: the rules are not the three relations in their order')
+# the builders that take a message bound, and the option each builder may be given beside its
+# limits and the gauge whose ceiling each reads back
+MESSAGE_BUILDERS = ('webSocketServer', 'webSocketClient')
+BESIDE_OPTIONS = {'httpServer': 'maximumWaitingExchanges', 'httpClient': 'exchangeTimeout',
+                  'webSocketServer': 'maximumConnections', 'webSocketClient': 'heartbeat',
+                  'httpGateway': 'maximumExchanges'}
+CEILING_GAUGES = {'httpServer': 'largestOutboxBytes', 'webSocketServer': 'largestUnsentBytes'}
+for case in named['limits']:
+    builder = case['builder']
+    if 'names' in case and case['names'] not in (*limit_names, 'transferInactivityTimeout',
+                                                 *(('maximumMessageBytes',) if builder in MESSAGE_BUILDERS else ())):
+        problems.append(f'limits: {case["name"]!r} names no limit its builder judges')
+    if 'rule' in case and case['rule'] not in (*limits['rules'], *(('jwtFloor',) if case.get('takesJwt') else ())):
+        problems.append(f'limits: {case["name"]!r} names no rule its builder judges')
+    if 'messageBytes' in case and builder not in MESSAGE_BUILDERS:
+        problems.append(f'limits: {case["name"]!r} gives a message bound to {builder}, which takes none')
+    for option in case.get('beside', {}):
+        if BESIDE_OPTIONS.get(builder) != option:
+            problems.append(f'limits: {case["name"]!r} gives {option} beside {builder}, which takes it not')
+    for gauge in case.get('ceilings', {}):
+        if CEILING_GAUGES.get(builder) != gauge or case['outcome'] != 'taken':
+            problems.append(f'limits: {case["name"]!r} reads {gauge} back, which {builder} does not show taken')
+    check_crossing(f'limits: {case["name"]!r}', case.get('differs', []), 'spec/limits.json', case['name'])
+
+# the registry's ceilings name every platform crossing, as the limits do
+for entry in named['maximumProcedures']:
+    check_crossing(f'metrics: maximumProcedures, {entry["name"]!r},', entry.get('differs', []), 'spec/metrics.json',
                    entry['name'])
 
 # ── The durations ───────────────────────────────────────────────────────────────────────────────
@@ -825,6 +885,14 @@ for group in ('conversations', 'transports', 'exits'):
                 armed = step['until']['timer']
             elif {'send', 'behind', 'expect', 'advance', 'publish', 'connect', 'transportSend'} & set(step):
                 armed = None
+
+# a wait runs on the real clock, so only an entry marked realTime holds one
+for group, entries in (('transports', named['transports']), ('transcoding: exchanges', named['transcoding/exchanges'])):
+    for entry in entries:
+        for number, step in enumerate(entry['steps'], 1):
+            if 'wait' in step and not entry.get('realTime'):
+                problems.append(f'{group}: {entry["name"]!r}, step {number}, waits on the real clock, in an entry '
+                                'not marked realTime')
 
 # each expect of a status reads the next response on its exchange's socket, so none reads past the
 # requests written on it; a behind writes on the socket of an exchange a send opened before it,
@@ -1028,8 +1096,8 @@ for line in re.findall(r'^_Vectors:.*$', text, re.MULTILINE):
         elif part != 'every refusal':
             problems.append(f'spec.md: "{line}" names {part!r}, no group')
 
-for line in re.findall(r'^_(?:Conversations|Transports|Durations|Identities|Codecs|Validations):.*$', text, re.MULTILINE):
-    found = re.fullmatch(r'_(?:Conversations|Transports|Durations|Identities|Codecs|Validations): `spec/(\S+)\.json`\._', line)
+for line in re.findall(r'^_(?:Conversations|Transports|Durations|Limits|Identities|Codecs|Validations):.*$', text, re.MULTILINE):
+    found = re.fullmatch(r'_(?:Conversations|Transports|Durations|Limits|Identities|Codecs|Validations): `spec/(\S+)\.json`\._', line)
 
     if found is None or found.group(1) not in documents:
         problems.append(f'spec.md: {line!r} names no file of spec/')
@@ -1633,6 +1701,169 @@ def table_of(document, clause):
     return rows
 
 
+# each range is the Range column of its row of spec 12.2
+limit_rows = table_of(text, '12.2')
+for entry in limits['ranges']:
+    index = int(entry['row'].rsplit('.', 1)[1]) - 1
+    row = limit_rows[index] if index < len(limit_rows) else []
+    expected = f"{entry['minimum']} to {entry['maximum']}"
+    if len(row) != 4 or row[0].strip('`') != entry['limit'] or row[2].replace(',', '') != expected:
+        problems.append(f"limits: {entry['limit']} differs from {entry['row']}'s range")
+
+# ── The limits' first refusals, and the order each builder judges them in ──────────────────────
+
+# each limit's default, read from 12.2's "By default" column; a duration's in milliseconds
+LIMIT_DEFAULTS = {}
+for row in limit_rows:
+    if len(row) == 4:
+        written = row[1].replace(',', '')
+        LIMIT_DEFAULTS[row[0].strip('`')] = (int(written[:-2]) * 1000 if written.endswith(' s')
+                                             else int(written) if written.isdigit() else None)
+LIMIT_RANGES = {entry['limit']: (entry['minimum'], entry['maximum']) for entry in limits['ranges']}
+# the builders that take 15.11's whole envelope, the HTTP facades among them
+WHOLE_ENVELOPE_BUILDERS = ('wholeEnvelope', 'httpServer', 'httpClient')
+# the builders whose own steps the order gate pins, each its own code
+FACADE_BUILDERS = ('httpServer', 'httpClient', 'webSocketServer', 'webSocketClient', 'httpGateway')
+# 1.4's longest duration, in milliseconds
+LONGEST_DURATION = 2147483647
+# the floor a side that takes or presents a JWT holds chunkBytes and maximumEnvelopeBytes to (12.2)
+JWT_FLOOR = 1024
+# section 1.2's largest count, which a gauge's ceiling stops at
+LARGEST_COUNT = 2 ** 53 - 1
+
+
+def is_whole(value):
+    """Whether a value a case gives is a whole number: never a float, a bool, or a form JSON numbers
+    cannot carry."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def steps_of(case):
+    """Every step a case's builder judges, in its order, each its kind, the name a refusal gives it and
+    whether it fails: 15.11's for a whole envelope, the nine ranges, the three rules, the timeout by
+    1.4, the floor with takesJwt, the message bound on a WebSocket builder, then the option beside."""
+    given = case['given']
+    held = {limit: given.get(limit, LIMIT_DEFAULTS.get(limit)) for limit in LIMIT_RANGES}
+    steps = []
+
+    if case['builder'] in WHOLE_ENVELOPE_BUILDERS:
+        steps.append(('range', 'maximumTransfers', 'maximumTransfers' in given and given['maximumTransfers'] != 0))
+        envelope = held['maximumEnvelopeBytes']
+        minimum, maximum = LIMIT_RANGES['maximumEnvelopeBytes']
+        steps.append(('range', 'maximumEnvelopeBytes', not is_whole(envelope) or not minimum <= envelope <= maximum))
+        held.update(chunkBytes=envelope, windowBytes=2 * envelope if is_whole(envelope) else envelope,
+                    maximumTransfers=0)
+
+    for limit, (minimum, maximum) in LIMIT_RANGES.items():
+        steps.append(('range', limit, not is_whole(held[limit]) or not minimum <= held[limit] <= maximum))
+
+    whole = all(is_whole(value) for value in held.values())
+    chunk, envelope, window = held['chunkBytes'], held['maximumEnvelopeBytes'], held['windowBytes']
+    steps.append(('rule', 'chunkWithinEnvelope', whole and chunk > envelope))
+    steps.append(('rule', 'windowOfTwoChunks', whole and window < 2 * chunk))
+    steps.append(('rule', 'payloadWithinBudget', whole and held['maximumPayloadBytes'] > held['bufferedBytesBudget']))
+
+    timeout = given.get('transferInactivityTimeout')
+    steps.append(('timeout', 'transferInactivityTimeout',
+                  timeout is not None and (not is_whole(timeout) or not 1 <= timeout <= LONGEST_DURATION)))
+
+    if case.get('takesJwt'):
+        steps.append(('floor', 'jwtFloor', whole and min(chunk, envelope) < JWT_FLOOR))
+
+    if case['builder'] in MESSAGE_BUILDERS:
+        bound = case.get('messageBytes')
+        steps.append(('message', 'maximumMessageBytes',
+                      bound is not None and (not is_whole(bound) or not is_whole(envelope)
+                                             or not envelope <= bound <= limits['messageBytes']['maximum'])))
+
+    for option, value in case.get('beside', {}).items():
+        steps.append(('beside', option, value < 1))
+
+    return steps, held
+
+
+# each case's first refusal is the first step that fails; a taken case's ceilings are the formulas of
+# 15.12's rows, the outbox twice the envelope, the unsent bytes the sum, up to 2⁵³ − 1
+failed_steps = {}
+for case in named['limits']:
+    steps, held = steps_of(case)
+    failed_steps[case['name']] = [(kind, name) for kind, name, fails in steps if fails]
+    first = failed_steps[case['name']][0] if failed_steps[case['name']] else None
+    answered = {'outcome': 'refused' if first else 'taken'}
+
+    if first and first[0] == 'beside':
+        problems.append(f'limits: {case["name"]!r} is refused by {first[1]}, given beside its limits, which never '
+                        'refuses a case')
+    elif first:
+        answered['rule' if first[0] in ('rule', 'floor') else 'names'] = first[1]
+
+    if {key: case[key] for key in ('outcome', 'names', 'rule') if key in case} != answered:
+        problems.append(f'limits: {case["name"]!r} is {case["outcome"]} by {case.get("names") or case.get("rule")}, '
+                        f'where 12.2\'s order gives {answered}')
+
+    for gauge, value in case.get('ceilings', {}).items():
+        unsent = (2 * held['maximumAnsweringCalls'] * held['chunkBytes'] + held['maximumTransfers'] * held['windowBytes']
+                  + 2 * held['maximumEnvelopeBytes'])
+        expected = min(2 * held['maximumEnvelopeBytes'] if gauge == 'largestOutboxBytes' else unsent, LARGEST_COUNT)
+        if value != expected:
+            problems.append(f'limits: {case["name"]!r} reads {gauge} back as {value}, where 15.12 gives {expected}')
+
+
+def pins(cases, first, then):
+    """Whether a case fails a step of the kind or name first and one of then, and is refused by the
+    first: the pair it pins. A step matches by its kind or by its name."""
+    return any(first in failed_steps[case['name']][0] and any(then in step for step in failed_steps[case['name']][1:])
+               for case in cases if failed_steps[case['name']])
+
+
+# the router's fourteen steps, and each facade's and the gateway's own: a range and the timeout before
+# the first step of its tail, then each adjacent pair of it, with takesJwt and without it
+ROUTER_STEPS = [*LIMIT_RANGES, *limits['rules'], 'transferInactivityTimeout', 'jwtFloor']
+for side in SIDES:
+    # what the side plays: every case its differs does not excuse
+    played = [case for case in named['limits']
+              if not any(crossed['language'] == side for crossed in case.get('differs', []))]
+    routers = [case for case in played if case['builder'] == 'router']
+
+    for first, then in zip(ROUTER_STEPS, ROUTER_STEPS[1:]):
+        if not pins(routers, first, then):
+            problems.append(f'limits: no router case {side} plays pins {first} before {then}')
+
+    for builder in FACADE_BUILDERS:
+        for takes_jwt in (False, True):
+            tail = [*(('floor',) if takes_jwt else ()), *(('message',) if builder in MESSAGE_BUILDERS else ()),
+                    'beside']
+            cases = [case for case in played if case['builder'] == builder and bool(case.get('takesJwt')) == takes_jwt]
+            pairs = [('range', tail[0]), ('timeout', tail[0]), *zip(tail, tail[1:])]
+
+            for first, then in pairs:
+                if not pins(cases, first, then):
+                    problems.append(f'limits: no {builder} case{" with takesJwt" if takes_jwt else ""} {side} '
+                                    f'plays pins {first} before {then}')
+
+# every rule refuses a case, the floor among them
+for rule in (*limits['rules'], 'jwtFloor'):
+    if not any(case.get('rule') == rule for case in named['limits']):
+        problems.append(f'limits: no case is refused by {rule}')
+
+# the message bound's ceiling is 15.3's, and 12.2's largest envelope
+message_maximum = limits['messageBytes']['maximum']
+if f'up to {message_maximum:,}' not in units['spec'].get(limits['messageBytes']['clause'], {}).get('text', ''):
+    problems.append(f"limits: the message bound's maximum, {message_maximum}, is not 15.3's")
+if message_maximum != LIMIT_RANGES['maximumEnvelopeBytes'][1]:
+    problems.append(f"limits: the message bound's maximum, {message_maximum}, is not 12.2's largest envelope")
+
+# a conversation's limits hold each to its range
+with open(os.path.join(SCHEMAS, 'conversations.schema.json'), encoding='utf-8') as file:
+    conversation_limits = json.load(file)['$defs']['limits']['properties']
+for limit, (minimum, maximum) in LIMIT_RANGES.items():
+    held_range = conversation_limits.get(limit, {})
+    if (held_range.get('minimum'), held_range.get('maximum')) != (minimum, maximum):
+        problems.append(f"conversations.schema.json: its limits hold {limit} to "
+                        f"{held_range.get('minimum')} to {held_range.get('maximum')}, where 12.2 gives {minimum} to "
+                        f'{maximum}')
+
+
 def canonical(microseconds):
     """OpenMetrics' canonical number for a bound in microseconds, as seconds: Go's %g of the float's
     shortest digits, with an exponent below 1e-4 or from 1e6, then .0 where it holds no point and no
@@ -2128,6 +2359,15 @@ for side, (folder, language, tests, group_pattern, file_pattern) in SIDES.items(
     for group in sorted(unread):
         problems.append(f'{side}: its tests read no {group}')
 
+    for limit_harness in LIMITS_HARNESSES[side]:
+        limit_path = os.path.join(ROOT, limit_harness)
+        if not os.path.isfile(limit_path):
+            problems.append(f'{side}: its limits harness, {limit_harness}, is missing')
+        else:
+            with open(limit_path, encoding='utf-8') as file:
+                if not re.search(file_pattern.format('limits'), file.read()):
+                    problems.append(f'{side}: {limit_harness} does not read limits.json')
+
     # the durations, read by one helper alone and played by one harness, which names every place
     harness, helper = DURATIONS_HARNESSES[side]
     pattern = file_pattern.format('durations')
@@ -2416,6 +2656,14 @@ def played_but(file):
                                 f'entries the {side} side does not play, each by its row')])]
 
 
+def played_or_excused(file):
+    """The cells of each side that plays every entry of a file, by its count, or, where a side is
+    excused from an entry or part of the file is ahead for it, what it plays of how many."""
+    return [hold for column, side in enumerate(SIDES, 2)
+            for hold in (partly(file, column, side) if entries_played(side, file)[0] < entries_played(side, file)[1]
+                         else [(column, r'^all {n}\b', entries_played(side, file)[1], f'entries the {side} side plays')])]
+
+
 def played_where_ahead(file):
     """The cells of each side where part of a file is ahead for it, what it plays of how many; the
     others' cells state no count."""
@@ -2462,6 +2710,12 @@ COUNTS = {
             (1, r'^{n} clock cases', len(named['clocks']), 'clock cases'),
             *played_by_each(len(named['clocks']), 'spec/clocks.json'),
         ],
+        'spec/limits.json': [
+            (1, r'^{n} limits', len(limits['ranges']), 'limit ranges'),
+            (1, r'\b{n} cases', len(named['limits']), 'limit cases'),
+            *[(column, r'^{n} of [\d,]+ cases', sum(not is_excused(side, entry) for entry in named['limits']), f'limit cases played by {side}') for column, side in enumerate(SIDES, 2)],
+            *[(column, r'^[\d,]+ of {n} cases', len(named['limits']), f'limit cases available to {side}') for column, side in enumerate(SIDES, 2)],
+        ],
         'spec/durations.json': [
             (1, r'^{n} places', len(places), 'places of durations'),
             (1, r'\bby {n} ways', ways_total, "the places' ways"),
@@ -2490,7 +2744,8 @@ COUNTS = {
         'spec/metrics.json': [
             (1, r'^{n} expositions', len(named['expositions']), 'expositions'),
             (1, r'\b{n} exits', len(named['exits']), 'exits'),
-            *played_by_each(len(named['expositions']) + len(named['exits']), 'spec/metrics.json'),
+            (1, r'\b{n} ceilings', len(named['maximumProcedures']), "the registry's ceilings"),
+            *played_or_excused('spec/metrics.json'),
         ],
         'spec/validations.json': [
             (1, r'^{n} verdicts', len(named['verdicts']), 'verdicts'),
@@ -2509,6 +2764,10 @@ COUNTS = {
         ],
         'spec/transports.json': [(1, r'^{n} cases', len(named['transports']), "transports' cases")],
         'spec/clocks.json': [(1, r'^{n} clock cases', len(named['clocks']), 'clock cases')],
+        'spec/limits.json': [
+            (1, r'^{n} limits', len(limits['ranges']), 'limit ranges'),
+            (1, r'\b{n} cases', len(named['limits']), 'limit cases'),
+        ],
         'spec/durations.json': [
             (1, r'^{n} places', len(places), 'places of durations'),
             (1, r'\bby {n} ways', ways_total, "the places' ways"),
@@ -2528,6 +2787,7 @@ COUNTS = {
         'spec/metrics.json': [
             (1, r'^{n} expositions', len(named['expositions']), 'expositions'),
             (1, r'\b{n} exits', len(named['exits']), 'exits'),
+            (1, r'\b{n} ceilings', len(named['maximumProcedures']), "the registry's ceilings"),
         ],
         'spec/validations.json': [
             (1, r'^{n} verdicts', len(named['verdicts']), 'verdicts'),

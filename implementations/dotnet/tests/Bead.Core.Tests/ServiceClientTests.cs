@@ -1,4 +1,5 @@
 using Bead.Codecs.V1;
+using Bead.Protobuf;
 using Google.Protobuf;
 
 namespace Bead.Tests;
@@ -11,6 +12,64 @@ namespace Bead.Tests;
 /// </summary>
 public sealed class ServiceClientTests
 {
+    [Fact]
+    public async Task A_command_registration_refused_by_the_router_leaves_the_service_registration_free()
+    {
+        await using var link = await ServiceLink.Open();
+        var client = new ServiceClient<GreeterProcedures>([GreeterProcedures.Clock], link.Client);
+        var other = new ServiceClient<GreeterProcedures>([GreeterProcedures.Clock], link.Client);
+        other.On(GreeterProcedures.Clock, (_, response) =>
+        {
+            return response.Answer("noon");
+        });
+
+        Exception? Register()
+        {
+            return Record.Exception(() =>
+            {
+                client.On(GreeterProcedures.Clock, (_, response) =>
+                {
+                    return response.Answer("midnight");
+                });
+            });
+        }
+
+        var first = Assert.IsType<ArgumentException>(Register());
+        var second = Assert.IsType<ArgumentException>(Register());
+        Assert.Equal(first.Message, second.Message);
+
+        var greeter = GreeterOf();
+        greeter.Offer(link.Server);
+        Assert.Equal("noon", await greeter.CommandOf(GreeterProcedures.Clock)("now")(Call).WaitAsync(Patience, Cancelled));
+    }
+
+    [Fact]
+    public async Task Reads_a_typed_proto_message_nested_100_deep_over_a_Bead_transport()
+    {
+        await using var link = await ServiceLink.Open();
+        var codec = ProtoCodecs.Of<Probe>();
+        var procedure = new RequestProcedure<GreeterProcedures, Probe, Probe, NoFailure>(
+            new Procedure { ServiceId = 8, ServiceRevision = 1, ProcedureId = 41, ProcedureName = "deep" },
+            new ProcedureBindings<Probe, Probe> { Admission = AdmissionRule.None, Request = codec, Result = codec });
+        var server = new ServiceServer<GreeterProcedures, string>([procedure]);
+        server.On(procedure, (request, response) => { return response.Answer(request.Payload); });
+        server.Offer(link.Server);
+        var client = new ServiceClient<GreeterProcedures>([procedure], link.Client);
+        var payload = new Probe { Text = "leaf" };
+        for (var depth = 0; depth < 100; depth += 1)
+        {
+            payload = new Probe { Child = payload };
+        }
+
+        var leaf = await client.RequesterOf(procedure)(payload)().WaitAsync(Patience, Cancelled);
+        for (var depth = 0; depth < 100; depth += 1)
+        {
+            Assert.NotNull(leaf.Child);
+            leaf = leaf.Child;
+        }
+        Assert.Equal("leaf", leaf.Text);
+    }
+
     // constants
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
@@ -179,6 +238,65 @@ public sealed class ServiceClientTests
                 GreeterProcedures.All,
                 link.Client,
                 new ServiceClientOptions<GreeterProcedures> { Windows = new GreeterWindows { News = 0 } });
+        });
+    }
+
+    [Fact]
+    public async Task Refuses_two_procedures_at_one_address_under_two_names_or_one_before_its_windows()
+    {
+        await using var link = await ServiceLink.Open();
+        var news = MeetingProcedures.Notifying(new ProcedureAddress(9, 2), "news");
+        var other = MeetingProcedures.Notifying(new ProcedureAddress(9, 2), "other");
+
+        foreach (var (procedures, refusal) in MeetingProcedures.SharedAddresses)
+        {
+            // * a window for no procedure that notifies, which a service of distinct addresses is refused for
+            foreach (var windows in new[] { null, new MeetingProcedures { Gone = 1 } })
+            {
+                Assert.StartsWith(refusal, RefusalOf(procedures, windows), StringComparison.Ordinal);
+            }
+        }
+
+        // * a client side refused makes nothing: its client takes the notification at another window
+        Assert.StartsWith(
+            "other is at 9/2, where the service holds news already",
+            RefusalOf([news, other], new MeetingProcedures { News = 1 }),
+            StringComparison.Ordinal);
+        Assert.Equal(
+            2,
+            new ServiceClient<MeetingProcedures>([news], link.Client, new ServiceClientOptions<MeetingProcedures> { Windows = new MeetingProcedures { News = 2 } })
+                .NotificationOf(news).Window);
+
+        string RefusalOf(IReadOnlyList<IServiceProcedure<MeetingProcedures>> procedures, MeetingProcedures? windows)
+        {
+            return Assert.Throws<ArgumentException>(nameof(procedures), () =>
+            {
+                return new ServiceClient<MeetingProcedures>(procedures, link.Client, new ServiceClientOptions<MeetingProcedures> { Windows = windows });
+            }).Message;
+        }
+    }
+
+    [Fact]
+    public async Task Makes_the_requester_and_the_notification_of_each_of_two_procedures_of_one_name()
+    {
+        await using var link = await ServiceLink.Open();
+        RequestProcedure<MeetingProcedures, string, string, string, NoFailure>[] news =
+        [
+            MeetingProcedures.Notifying(new ProcedureAddress(9, 1), "news"),
+            MeetingProcedures.Notifying(new ProcedureAddress(9, 2), "news"),
+        ];
+        var client = new ServiceClient<MeetingProcedures>(
+            news,
+            link.Client,
+            new ServiceClientOptions<MeetingProcedures> { Windows = new MeetingProcedures { News = 3 } });
+
+        Assert.NotSame(client.RequesterOf(news[0]), client.RequesterOf(news[1]));
+        Assert.NotSame(client.NotificationOf(news[0]), client.NotificationOf(news[1]));
+
+        // * a window is given by name, so it paces both
+        Assert.All(news, (described) =>
+        {
+            Assert.Equal(3, client.NotificationOf(described).Window);
         });
     }
 

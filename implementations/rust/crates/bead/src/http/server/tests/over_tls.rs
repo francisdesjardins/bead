@@ -12,7 +12,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
 use crate::platform::JoinHandle;
-use crate::testing::Instant;
+use crate::testing::{Instant, no_host_forms};
 
 // the options of a server under the fixture's TLS
 fn under_tls(options: &HttpTransportServerOptions) -> HttpTransportServerOptions {
@@ -299,6 +299,17 @@ async fn names_its_host_over_http_2_by_its_authority_a_host_beside_it_ignored_fo
             .await,
             http2_of(port, &[("host", own), bead, ("origin", own_origin)]).await,
             http2_of(port, &[("host", "rebind.example:8080"), bead]).await,
+            http2_of(port, &[(":authority", own), ("host", ""), bead]).await,
+            http2_of(
+                port,
+                &[
+                    (":authority", own),
+                    ("host", own),
+                    ("host", "rebind.example:8080"),
+                    bead
+                ]
+            )
+            .await,
         ],
         [
             created.clone(),
@@ -309,8 +320,11 @@ async fn names_its_host_over_http_2_by_its_authority_a_host_beside_it_ignored_fo
             created.clone(),
             created.clone(),
             host_refused.clone(),
+            created.clone(),
+            created.clone(),
         ],
-        "each request's host and origin, judged by its :authority"
+        "each request's host and origin, judged by its :authority, an empty host or one in two lines \
+         beside it ignored"
     );
 
     // without either, the request is malformed over HTTP/2: its stream reset (RFC 9113 §8.1.1,
@@ -380,6 +394,41 @@ async fn names_its_host_over_http_2_by_its_authority_a_host_beside_it_ignored_fo
         "a host it names, by :authority"
     );
     named.stop().await;
+}
+
+// spec 15.12: a host beside :authority names no authority, but its value is judged as any field's;
+// the Rust cell of docs/support.md's row "A `host` beside HTTP/2's `:authority` that a platform
+// resets, drops or hides"
+#[tokio::test]
+async fn resets_over_http_2_the_stream_of_a_request_whose_host_beside_its_authority_starts_or_ends_with_a_space_or_holds_a_character_past_ascii_protocol_error_nothing_written()
+ {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
+    let own_text = format!("{HOST}:{}", started.port);
+    let own = (":authority", own_text.as_str());
+    let bead = ("content-type", BEAD_MEDIA_TYPE);
+    let mut session = TlsWire::open(started.port).await;
+
+    // é in UTF-8, each of its two octets one character
+    for host in [" localhost", "localhost ", "b\u{C3}\u{A9}.test"] {
+        assert_eq!(
+            session.ask(&[own, ("host", host), bead]).await,
+            TlsAnswer::reset(PROTOCOL_ERROR),
+            "{host:?}"
+        );
+    }
+
+    assert!(
+        started.recorder.told().connections.is_empty(),
+        "nothing drawn"
+    );
+    assert!(started.recorder.told().refusals.is_empty(), "nothing told");
+    // then one it takes, on the same session
+    assert_eq!(
+        session.ask(&[own, bead]).await,
+        TlsAnswer::of(201, None),
+        "its own authority"
+    );
+    started.stop().await;
 }
 
 // spec 15.12: each field read as over HTTP/1.1, its lines joined, a type in one line alone
@@ -482,56 +531,168 @@ async fn takes_over_http_2_a_head_of_300_fields_its_size_its_one_bound() {
 #[tokio::test]
 async fn resets_over_http_2_the_stream_of_a_request_whose_authority_is_no_host_protocol_error_nothing_written()
  {
-    let started = started_secure(&HttpTransportServerOptions {
-        hosts: Some(vec!["*".to_owned()]),
-        ..HttpTransportServerOptions::default()
-    })
-    .await;
+    let forms: Vec<Vec<(&str, &str)>> = no_host_forms()
+        .into_iter()
+        .map(|form| {
+            form.into_iter()
+                .map(|field| (field.name, field.value))
+                .collect()
+        })
+        .collect();
+
+    assert_eq!(forms.len(), 23, "the twins' 23 forms");
+
+    // whatever its hosts, * among them
+    for hosts in ["*", "localhost"] {
+        let started = started_secure(&HttpTransportServerOptions {
+            hosts: Some(vec![hosts.to_owned()]),
+            ..HttpTransportServerOptions::default()
+        })
+        .await;
+        let bead = ("content-type", BEAD_MEDIA_TYPE);
+        let mut session = TlsWire::open(started.port).await;
+
+        // on one session, each reset before anything is drawn, told or written
+        for form in &forms {
+            let mut fields = form.clone();
+
+            fields.push(bead);
+            assert_eq!(
+                session.ask(&fields).await,
+                TlsAnswer::reset(PROTOCOL_ERROR),
+                "{form:?} under {hosts}"
+            );
+        }
+
+        assert!(
+            started.recorder.told().connections.is_empty(),
+            "nothing drawn under {hosts}"
+        );
+        // then one it takes, on the same session
+        assert_eq!(
+            session.ask(&[(":authority", "localhost"), bead]).await,
+            TlsAnswer::of(201, None),
+            "an authority it takes under {hosts}"
+        );
+        assert_eq!(
+            started.recorder.told().connections.len(),
+            1,
+            "one drawn under {hosts}"
+        );
+        assert!(
+            started.recorder.told().refusals.is_empty(),
+            "nothing told under {hosts}"
+        );
+        started.stop().await;
+    }
+}
+
+// docs/support.md
+#[tokio::test]
+async fn answers_over_http_2_what_its_platform_s_parser_reads_its_own_way_as_that_platform_does() {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
     let bead = ("content-type", BEAD_MEDIA_TYPE);
+    let own = (":authority", "localhost");
     let mut session = TlsWire::open(started.port).await;
 
-    // a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture literal, a colon with
-    // no port, after a name and after a literal, a space; on one session
-    for authority in [
-        "a%41.test",
-        "a*b.test",
-        "a;b=c",
-        "a+b.test",
-        "[v1.bead]",
-        "localhost:",
-        "[::1]:",
-        "bad host",
+    for (fields, answer) in [
+        (vec![(":authority", "[::]"), bead], TlsAnswer::of(201, None)),
+        (
+            vec![(":scheme", "http"), own, bead],
+            TlsAnswer::of(201, None),
+        ),
+        (
+            vec![(":scheme", "ftp"), own, bead],
+            TlsAnswer::of(201, None),
+        ),
+        (vec![(":scheme", "ws"), own, bead], TlsAnswer::of(201, None)),
+        (
+            vec![(":path", "*"), own, bead],
+            TlsAnswer::of(404, Some(HTTP_REFUSALS.path)),
+        ),
+        // a CONNECT, which names no path
+        (
+            vec![(":method", "CONNECT"), own],
+            TlsAnswer::of(404, Some(HTTP_REFUSALS.path)),
+        ),
+        // ! h2 hands on no :scheme where no :authority comes, an empty one lost with it
+        (
+            vec![(":scheme", ""), ("host", "localhost"), bead],
+            TlsAnswer::of(201, None),
+        ),
     ] {
-        assert_eq!(
-            session.ask(&[(":authority", authority), bead]).await,
-            TlsAnswer::reset(PROTOCOL_ERROR),
-            "{authority}"
-        );
+        assert_eq!(session.ask(&fields).await, answer, "{fields:?}");
     }
 
-    // a host alone, where :authority is absent, judged as it would be; then neither
+    started.stop().await;
+}
+
+// RFC 9113 §8.3.1, §8.1.1
+#[tokio::test]
+async fn resets_over_http_2_the_stream_of_a_request_whose_scheme_is_empty_protocol_error_nothing_written()
+ {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
+    let own = format!("{HOST}:{}", started.port);
+    let own = [
+        (":authority", own.as_str()),
+        ("content-type", BEAD_MEDIA_TYPE),
+    ];
+    let mut session = TlsWire::open(started.port).await;
+
     assert_eq!(
-        session.ask(&[("host", "a*b.test"), bead]).await,
+        session.ask(&[&[(":scheme", "")], &own[..]].concat()).await,
         TlsAnswer::reset(PROTOCOL_ERROR),
-        "a host alone"
-    );
-    assert_eq!(
-        session.ask(&[bead]).await,
-        TlsAnswer::reset(PROTOCOL_ERROR),
-        "no authority or host"
+        "an empty one"
     );
     assert!(
         started.recorder.told().connections.is_empty(),
         "nothing drawn"
     );
-    // then one it takes, on the same session
+    assert!(started.recorder.told().refusals.is_empty(), "nothing told");
     assert_eq!(
-        session.ask(&[(":authority", "localhost"), bead]).await,
+        session.ask(&own).await,
         TlsAnswer::of(201, None),
-        "an authority it takes"
+        "https, on the same session"
     );
-    assert_eq!(started.recorder.told().connections.len(), 1, "one drawn");
     started.stop().await;
+}
+
+// the Rust cell of docs/support.md's row "An empty `:authority` beside a `host`, over HTTP/2": h2
+// resets it before the transport reads the request, as Node does
+#[tokio::test]
+async fn resets_over_http_2_the_stream_of_a_request_whose_empty_authority_comes_beside_a_host_protocol_error_nothing_written()
+ {
+    for hosts in ["*", "localhost"] {
+        let started = started_secure(&HttpTransportServerOptions {
+            hosts: Some(vec![hosts.to_owned()]),
+            ..HttpTransportServerOptions::default()
+        })
+        .await;
+        let bead = ("content-type", BEAD_MEDIA_TYPE);
+        let mut session = TlsWire::open(started.port).await;
+
+        assert_eq!(
+            session
+                .ask(&[(":authority", ""), ("host", "localhost"), bead])
+                .await,
+            TlsAnswer::reset(PROTOCOL_ERROR),
+            "under {hosts}"
+        );
+        assert!(
+            started.recorder.told().connections.is_empty(),
+            "nothing drawn under {hosts}"
+        );
+        assert_eq!(
+            session.ask(&[(":authority", "localhost"), bead]).await,
+            TlsAnswer::of(201, None),
+            "an authority it takes under {hosts}"
+        );
+        assert!(
+            started.recorder.told().refusals.is_empty(),
+            "nothing told under {hosts}"
+        );
+        started.stop().await;
+    }
 }
 
 #[tokio::test]
@@ -972,6 +1133,38 @@ async fn resets_over_http_2_the_stream_of_a_request_with_a_field_whose_value_sta
         TlsAnswer::of(201, None),
         "a space within"
     );
+    started.stop().await;
+}
+
+// spec 15.12; RFC 9113 §8.2.2
+#[tokio::test]
+async fn ends_an_http_2_exchange_that_closes_with_no_connection_field_its_socket_left_to_its_stream()
+ {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
+    let port = started.port;
+    let session = session_of(port).await;
+    // * a body the server never reads, whose refusal closes the socket over HTTP/1.1
+    let (refused, fields, _) = exchanged(
+        &session,
+        (
+            request_of(("POST", port), &[("content-type", "text/plain")]),
+            Some(vec![0; 64]),
+        ),
+    )
+    .await;
+
+    assert_eq!((refused, fields.get("connection")), (415, None));
+
+    let (drew, _, _) = exchanged(
+        &session,
+        (
+            request_of(("POST", port), &[("content-type", BEAD_MEDIA_TYPE)]),
+            None,
+        ),
+    )
+    .await;
+
+    assert_eq!(drew, 201, "the session serves its next stream");
     started.stop().await;
 }
 
@@ -1448,6 +1641,182 @@ async fn sends_no_100_over_http_2_hyper_s_server_having_no_interim_response_and_
         assert_eq!(answer.status().as_u16(), 204, "{expect}: its answer");
     }
 
+    started.stop().await;
+}
+
+// a stream's reset by its server before its client ends it, within LINGER of its answer: its
+// reason, or none
+async fn reset_of(sending: &mut h2::SendStream<Bytes>) -> Option<h2::Reason> {
+    patience(
+        crate::net::bounds::LINGER,
+        poll_fn(|context| sending.poll_reset(context)),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+}
+
+// a session's connection drawn: its token
+async fn drawn_over_http_2(session: &h2::client::SendRequest<Bytes>, port: u16) -> String {
+    let (drew, fields, _) = exchanged(
+        session,
+        (
+            request_of(("POST", port), &[("content-type", BEAD_MEDIA_TYPE)]),
+            None,
+        ),
+    )
+    .await;
+
+    assert_eq!(drew, 201, "drawn");
+
+    fields[CONNECTION_TOKEN_HEADER].clone()
+}
+
+// a cancel on `token` over `session`: its status
+async fn cancelled_over_http_2(
+    session: &h2::client::SendRequest<Bytes>,
+    (port, token): (u16, &str),
+) -> u16 {
+    let cancel = envelope_of(CANCEL, (9, 0));
+    let length = cancel.len().to_string();
+    let (status, _, _) = exchanged(
+        session,
+        (
+            request_of(
+                ("POST", port),
+                &[
+                    ("content-type", BEAD_MEDIA_TYPE),
+                    (CONNECTION_TOKEN_HEADER, token),
+                    ("content-length", length.as_str()),
+                ],
+            ),
+            Some(cancel),
+        ),
+    )
+    .await;
+
+    status
+}
+
+/// The half over HTTP/2 of the test of HTTP's own 417 in `tests.rs`: `foo` with a length of 8 and
+/// its stream left open is answered 417 whole, its stream then reset `NO_ERROR` before its client
+/// ends it, and its session serves on (spec 15.12; RFC 9113 §8.1).
+pub(super) async fn answers_417_over_http_2_then_resets_its_stream_no_error() {
+    let started = started_secure(&waiting_for_bodies()).await;
+    let port = started.port;
+    let session = session_of(port).await;
+    let token = drawn_over_http_2(&session, port).await;
+    let (response, mut sending) = sent(
+        &session,
+        (
+            request_of(
+                ("POST", port),
+                &[
+                    ("content-type", BEAD_MEDIA_TYPE),
+                    (CONNECTION_TOKEN_HEADER, token.as_str()),
+                    ("content-length", "8"),
+                    ("expect", "foo"),
+                ],
+            ),
+            false,
+        ),
+    )
+    .await;
+    let response = patience(PATIENCE, response)
+        .await
+        .expect("its answer within patience")
+        .unwrap();
+    let fields = fields_of(&response);
+
+    assert_eq!(response.status().as_u16(), 417, "HTTP/2: its 417");
+
+    for name in [
+        "cache-control",
+        "x-content-type-options",
+        "vary",
+        REFUSAL_HEADER,
+    ] {
+        assert!(!fields.contains_key(name), "HTTP/2: no {name}, {fields:?}");
+    }
+
+    // * its body read to its END_STREAM: a reset before it would fail the read
+    assert!(
+        body_of(response.into_body()).await.is_empty(),
+        "HTTP/2: its body empty, its stream ended"
+    );
+    assert_eq!(
+        reset_of(&mut sending).await,
+        Some(h2::Reason::NO_ERROR),
+        "HTTP/2: its stream reset NO_ERROR before its client ended it"
+    );
+    assert_eq!(
+        cancelled_over_http_2(&session, (port, &token)).await,
+        204,
+        "HTTP/2: its session kept"
+    );
+    started.stop().await;
+}
+
+// spec 15.12; RFC 9113 §8.1
+#[tokio::test]
+async fn resets_over_http_2_no_error_the_stream_of_a_body_refused_408_as_it_stops_after_its_answer_its_session_kept()
+ {
+    let started = started_secure(&HttpTransportServerOptions {
+        body_grace_period: Some(Duration::from_millis(100)),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let port = started.port;
+    let session = session_of(port).await;
+    let token = drawn_over_http_2(&session, port).await;
+    let (response, mut sending) = sent(
+        &session,
+        (
+            request_of(
+                ("POST", port),
+                &[
+                    ("content-type", BEAD_MEDIA_TYPE),
+                    (CONNECTION_TOKEN_HEADER, token.as_str()),
+                    ("content-length", "8"),
+                ],
+            ),
+            false,
+        ),
+    )
+    .await;
+
+    // half its body, then nothing
+    sending
+        .send_data(
+            Bytes::copy_from_slice(&envelope_of(CANCEL, (1, 0))[..4]),
+            false,
+        )
+        .unwrap();
+
+    let response = patience(PATIENCE, response)
+        .await
+        .expect("its answer within patience")
+        .unwrap();
+
+    assert_eq!(
+        (
+            response.status().as_u16(),
+            fields_of(&response).get(REFUSAL_HEADER).cloned()
+        ),
+        (408, Some(HTTP_REFUSALS.too_slow.to_owned())),
+        "too slow"
+    );
+    body_of(response.into_body()).await;
+    assert_eq!(
+        reset_of(&mut sending).await,
+        Some(h2::Reason::NO_ERROR),
+        "its stream reset NO_ERROR before its client ended it"
+    );
+    assert_eq!(
+        cancelled_over_http_2(&session, (port, &token)).await,
+        204,
+        "its session kept"
+    );
     started.stop().await;
 }
 

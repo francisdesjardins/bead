@@ -4,7 +4,8 @@ namespace Bead;
 /// A client transport's send while it is not open, refused by its state as the send reaches it
 /// (debugging 9.7): before its open, uninitialized or connecting, by its ready state; once its
 /// state is a close's, closing, closed or reconnecting, however it came to be so, as a
-/// disconnection, the type a call pending when the close came fails with.
+/// disconnection, the type a call pending when the close came fails with; open, its connection
+/// lost under it, as a disconnection too.
 /// </summary>
 internal static class NotOpen
 {
@@ -14,6 +15,12 @@ internal static class NotOpen
         if (readyState is ReadyState.Uninitialized or ReadyState.Connecting)
         {
             return new ReadyStateException(readyState, ReadyState.Open);
+        }
+
+        // open, yet refused: its connection went before its state moved
+        if (readyState == ReadyState.Open)
+        {
+            return new DisconnectException("the transport client lost its connection, not open");
         }
 
         return new DisconnectException($"the transport client is {NameOf(readyState)}, not open");

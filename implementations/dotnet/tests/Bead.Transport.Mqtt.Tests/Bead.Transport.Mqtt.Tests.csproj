@@ -51,6 +51,7 @@
     <!-- what stands in for the platform's resolver and its proxy, and the listener that reads what
          reaches the loopback (spec 13.4) -->
     <Compile Include="../Shared/StandIns.cs" Link="StandIns.cs" />
+    <Compile Include="../Shared/Addresses.cs" Link="Addresses.cs" />
     <Compile Include="../Shared/TlsFront.cs" Link="TlsFront.cs" />
   </ItemGroup>
 </Project>

@@ -1732,6 +1732,55 @@ public sealed class HttpGatewayTests
         }
     }
 
+    // transcoding 7.6.26
+    [Fact]
+    public async Task Refuses_500_over_HTTP_2_a_body_read_before_it_reported_with_no_connection_field_its_session_serving_the_next()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var told = new ConcurrentQueue<string>();
+
+        gateway.Error += (reason) => { told.Enqueue(reason.Message); };
+
+        var (application, port) = await MountedBehindReader(gateway, HttpProtocols.Http2);
+
+        try
+        {
+            using var client = new HttpClient
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+                DefaultRequestVersion = HttpVersion.Version20,
+                DefaultVersionPolicy = HttpVersionPolicy.RequestVersionExact,
+            };
+            using var read = Json("/api/Transcoding/echo", "{\"anInt32\":1}");
+
+            read.Version = HttpVersion.Version20;
+            read.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+            read.Headers.Add("x-reader", "taken");
+
+            using var refused = await client.SendAsync(read, Cancelled);
+
+            Assert.Equal(HttpStatusCode.InternalServerError, refused.StatusCode);
+            Assert.Empty(refused.Headers.Connection);
+            Assert.Equal("{\"status\":500,\"title\":\"Internal Server Error\",\"type\":\"about:blank\"}", await refused.Content.ReadAsStringAsync(Cancelled));
+            Assert.Equal(["a body read before the gateway took its request"], told);
+
+            using var untouched = Json("/api/Transcoding/echo", "{\"anInt32\":1}");
+
+            untouched.Version = HttpVersion.Version20;
+            untouched.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+
+            using var next = await client.SendAsync(untouched, Cancelled);
+
+            Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+        }
+        finally
+        {
+            await application.StopAsync(Cancelled);
+            await application.DisposeAsync();
+        }
+    }
+
     // transcoding 10.1.10
     [Fact]
     public async Task Reads_a_body_that_came_empty_as_empty_whatever_read_it_before()
@@ -2061,14 +2110,39 @@ public sealed class HttpGatewayTests
         {
             _ = new HttpGateway(options with { Authorization = (GatewayAuthorization)7 });
         }).Message, StringComparison.Ordinal);
-        Assert.StartsWith("MaximumBodyBytes is a whole number above 0, not 0", Assert.ThrowsAny<ArgumentException>(() =>
+
+        foreach (var (name, refused) in new Dictionary<string, HttpGatewayOptions>
         {
-            _ = new HttpGateway(options with { MaximumBodyBytes = 0 });
-        }).Message, StringComparison.Ordinal);
-        Assert.StartsWith("Window is a whole number above 0, not 0", Assert.ThrowsAny<ArgumentException>(() =>
+            ["BodyBytesBudget"] = options with { BodyBytesBudget = 0 },
+            ["MaximumBodyBytes"] = options with { MaximumBodyBytes = 0 },
+            ["MaximumConnections"] = options with { MaximumConnections = 0 },
+            ["MaximumConnectionsPerAddress"] = options with { MaximumConnectionsPerAddress = 0 },
+            ["MaximumExchanges"] = options with { MaximumExchanges = 0 },
+            ["MaximumExchangesPerAddress"] = options with { MaximumExchangesPerAddress = 0 },
+            ["MaximumUnsentBytes"] = options with { MaximumUnsentBytes = 0 },
+            ["Window"] = options with { Window = 0 },
+        })
         {
-            _ = new HttpGateway(options with { Window = 0 });
-        }).Message, StringComparison.Ordinal);
+            Assert.StartsWith($"{name} is a whole number above 0, not 0", Assert.ThrowsAny<ArgumentException>(() =>
+            {
+                _ = new HttpGateway(refused);
+            }).Message, StringComparison.Ordinal);
+        }
+
+        // a rate of 0 holds none
+        foreach (var (name, refused) in new Dictionary<string, HttpGatewayOptions>
+        {
+            ["MinimumBodyBytesPerSecond"] = options with { MinimumBodyBytesPerSecond = -1 },
+            ["MinimumSendBytesPerSecond"] = options with { MinimumSendBytesPerSecond = -1 },
+        })
+        {
+            Assert.StartsWith($"{name} is a whole number, not -1", Assert.ThrowsAny<ArgumentException>(() =>
+            {
+                _ = new HttpGateway(refused);
+            }).Message, StringComparison.Ordinal);
+        }
+
+        await using var unpaced = new HttpGateway(options with { MinimumBodyBytesPerSecond = 0, MinimumSendBytesPerSecond = 0 });
     }
 
     [Fact]
@@ -2483,6 +2557,117 @@ public sealed class HttpGatewayTests
 
         // what its target percent-encodes is no octet of it
         Assert.Equal((StatusCodes.Status200OK, (int?)null, "{\"name\":\"a\\u0001b\",\"title\":\"A tale\"}"), await Http2Of(gateway, ("/v1/books/a%01b", [])));
+    }
+
+    // spec 15.12; transcoding 10.1
+    [Fact]
+    public async Task Resets_over_HTTP_2_at_a_gateway_the_stream_of_a_request_whose_authority_is_no_host_PROTOCOL_ERROR_nothing_written()
+    {
+        (string, string)[] route = [(":method", "GET"), (":path", "/v1/books/2")];
+
+        foreach (var hosts in new[] { new[] { "bead.test" }, new[] { "*" } })
+        {
+            await using var service = await TranscodingService.Start();
+            await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { Hosts = hosts });
+            var (application, port) = await MountedOverTls(gateway);
+            var drawn = 0;
+
+            service.Memory.Connection += (_) => { Interlocked.Increment(ref drawn); };
+
+            await using (application)
+            {
+                await using var sameSession = await TlsWire.Open(port, (Certificate.Value, SslApplicationProtocol.Http2));
+                var answers = new List<(string Form, TlsAnswer Answer)>();
+                var first = true;
+
+                Task<TlsAnswer> Answer(IReadOnlyList<(string Name, string Value)> fields)
+                {
+                    if (first)
+                    {
+                        first = false;
+
+                        return sameSession.Ask(fields);
+                    }
+
+                    return sameSession.AskNext(fields);
+                }
+
+                // ! Kestrel resets an authority off its own grammar and two host lines before the
+                // gateway reads the request, whatever its Hosts; the gateway resets brackets that
+                // hold no IPv6 address, an empty Host and a missing one itself, an unmet Expect
+                // beside them among them, before its 417
+                foreach (var form in NoHostForms.All)
+                {
+                    answers.Add((form.Name, await Answer([.. route, .. form.Fields])));
+                }
+
+                // PROTOCOL_ERROR (RFC 9113 §7), each read once every reset came: nothing drawn
+                Assert.Equal(23, answers.Count);
+                Assert.All(answers, (answer) =>
+                {
+                    Assert.Equal((answer.Form, new TlsAnswer(null, null, 0x1)), answer);
+                });
+                Assert.Equal(0, Volatile.Read(ref drawn));
+
+                // its own authority, an IP literal every hosts takes, on the same session
+                Assert.Equal(new TlsAnswer(200, null, null), await Answer([.. route, (":authority", $"127.0.0.1:{port}")]));
+                Assert.Equal(1, Volatile.Read(ref drawn));
+                await application.StopAsync(Cancelled);
+            }
+        }
+    }
+
+    // spec 15.12; RFC 9113 §8.3.1
+    [Fact]
+    public async Task Resets_over_HTTP_2_at_a_gateway_the_stream_of_a_request_whose_scheme_is_empty_PROTOCOL_ERROR_nothing_written()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var drawn = 0;
+
+        service.Memory.Connection += (_) => { Interlocked.Increment(ref drawn); };
+
+        var (application, port) = await MountedOverTls(gateway);
+
+        await using (application)
+        {
+            (string, string)[] book = [(":method", "GET"), (":path", "/v1/books/2"), (":authority", $"127.0.0.1:{port}")];
+
+            // Kestrel resets it before the gateway reads the request
+            Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Over(port, [(":scheme", ""), .. book]));
+            Assert.Equal(0, Volatile.Read(ref drawn));
+            Assert.Equal(new TlsAnswer(StatusCodes.Status200OK, null, null), await Http2Over(port, book));
+            await application.StopAsync(Cancelled);
+        }
+    }
+
+    // spec 15.12; transcoding 10.1: the row "An empty `:authority` beside a `host`, over HTTP/2" of
+    // docs/support.md
+    [Fact]
+    public async Task Reads_over_HTTP_2_at_a_gateway_a_request_whose_empty_authority_comes_beside_a_host_by_that_host_as_Kestrel_hands_it_on()
+    {
+        (string, string)[] route = [(":method", "GET"), (":path", "/v1/books/2"), (":authority", "")];
+
+        foreach (var hosts in new[] { new[] { "*" }, new[] { "bead.test" } })
+        {
+            await using var service = await TranscodingService.Start();
+            await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { Hosts = hosts });
+            var (application, port) = await MountedOverTls(gateway);
+
+            await using (application)
+            {
+                // ! Kestrel drops an empty :authority and hands the request on with the host beside it
+                // alone, which the gateway judges as any Host; Node's HTTP/2 and h2 reset its stream
+                Assert.Equal((hosts[0], new TlsAnswer(200, null, null)), (hosts[0], await Http2Over(port, [.. route, ("host", "localhost")])));
+
+                if (hosts[0] == "bead.test")
+                {
+                    Assert.Equal(new TlsAnswer(403, "host-refused", null), await Http2Over(port, [.. route, ("host", "elsewhere.test")]));
+                }
+
+                await application.StopAsync(Cancelled);
+            }
+        }
     }
 
     // spec 15.12
@@ -2922,6 +3107,72 @@ public sealed class HttpGatewayTests
                 return answer[..3];
             }));
             Assert.DoesNotContain("connection: close", came.ToString(), StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            await Stopped(started);
+        }
+    }
+
+    // spec 15.12; transcoding 10.1; RFC 9112 §3.2; RFC 3986 §3.2.2
+    [Fact]
+    public async Task Answers_400_unmarked_a_Host_whose_brackets_hold_no_IPv6_address_and_closes_its_connection_whatever_its_hosts()
+    {
+        foreach (var hosts in new[] { "*", "api.example" })
+        {
+            var started = await Started((options) =>
+            {
+                return options with { Hosts = [hosts] };
+            });
+
+            try
+            {
+                foreach (var authority in new[] { "[abcd]", "[1234]", "[:::::]", "[::1::2]", "[12345::1]", "[::1.2.3]", "[::1.2.3.04]", "[ffff]:0" })
+                {
+                    var (status, fields, body) = await Exchanged(started.Port, Encoding.ASCII.GetBytes($"GET /v1/books/2 HTTP/1.1\r\nhost: {authority}\r\n\r\n"));
+
+                    Assert.Equal((hosts, authority, 400, false, false, ""), (hosts, authority, status, fields.ContainsKey("bead-refusal"), fields.ContainsKey("cache-control"), body));
+                }
+
+                // brackets that hold one are a host
+                Assert.Equal(200, (await Exchanged(started.Port, "GET /v1/books/2 HTTP/1.1\r\nhost: [::1.2.3.4]\r\nconnection: close\r\n\r\n"u8.ToArray())).Status);
+            }
+            finally
+            {
+                await Stopped(started);
+            }
+        }
+    }
+
+    // RFC 9112 §3.2; spec 15.12; transcoding 10.1
+    [Fact]
+    public async Task Serves_at_a_gateway_no_request_whose_target_is_in_none_of_HTTP_s_four_forms()
+    {
+        var started = await Started();
+
+        try
+        {
+            // ! Kestrel reads a name with no path as the authority-form CONNECT alone takes (RFC 9112
+            // §3.2.3), and answers it 405 naming CONNECT; the others 400, each before the gateway
+            (string Target, int Status, string? Allow)[] targets =
+            [
+                ("http:localhost/", 400, null),
+                ("localhost/", 400, null),
+                ("?x", 400, null),
+                ("localhost:80", 405, "CONNECT"),
+                ("x:y", 405, "CONNECT"),
+                ("mailto:a@b", 405, "CONNECT"),
+                ("a", 405, "CONNECT"),
+            ];
+
+            foreach (var expected in targets)
+            {
+                var (status, fields, _) = await Exchanged(started.Port, Encoding.ASCII.GetBytes($"GET {expected.Target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n"));
+
+                Assert.Equal((expected, false), ((expected.Target, status, fields.GetValueOrDefault("allow")), fields.ContainsKey("bead-refusal")));
+            }
+
+            Assert.Equal(200, (await Exchanged(started.Port, "GET http://localhost/v1/books/2 HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n"u8.ToArray())).Status);
         }
         finally
         {
@@ -3617,6 +3868,366 @@ public sealed class HttpGatewayTests
         await application.StopAsync(Cancelled);
     }
 
+    // the linger's bound (spec 15.12): a server reads on behind an answer that left a body coming
+    // at most 2 seconds, and an HTTP/2 stream's reset behind an early answer is awaited as long
+    private static readonly TimeSpan LingerBound = TimeSpan.FromSeconds(2);
+
+    // a gateway mapped as the fallback of an application of Kestrel's, over TLS when a certificate is
+    // given, HTTP/2 offered by ALPN beside HTTP/1.1, beside two routes of the application's own:
+    // /app/read reads its body whole and answers it, /app/early answers from its head, then reads
+    // its body; and the port it listens on
+    private static async Task<(WebApplication Application, int Port)> BesideRoutes(HttpGateway gateway, X509Certificate2? certificate)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel((kestrel) =>
+        {
+            kestrel.Listen(IPAddress.Loopback, 0, (listen) =>
+            {
+                if (certificate is not null)
+                {
+                    listen.Protocols = HttpProtocols.Http1AndHttp2;
+                    listen.UseHttps(certificate);
+                }
+            });
+        });
+
+        var application = builder.Build();
+
+        application.MapPost("/app/read", async (HttpContext context) =>
+        {
+            using var body = new MemoryStream();
+
+            await context.Request.Body.CopyToAsync(body, context.RequestAborted);
+            await context.Response.Body.WriteAsync(body.ToArray(), context.RequestAborted);
+        });
+        application.MapPost("/app/early", async (HttpContext context) =>
+        {
+            context.Response.ContentLength = 5;
+            await context.Response.Body.WriteAsync("early"u8.ToArray(), context.RequestAborted);
+            await context.Response.CompleteAsync();
+
+            // * its body read after its final response, as a route that resumes its request
+            using var body = new MemoryStream();
+
+            await context.Request.Body.CopyToAsync(body, context.RequestAborted);
+        });
+        application.MapBeadGateway(gateway);
+        await application.StartAsync(Cancelled);
+
+        return (application, new Uri(application.Urls.First()).Port);
+    }
+
+    // spec 15.6, 15.12; transcoding 10.1; RFC 9110 §5.6.1.2, §10.1.1, §15.5.18; RFC 9113 §8.1
+    [Fact]
+    public async Task Answers_417_on_its_own_server_and_mounted_to_an_Expect_other_than_100_continue_alone_after_HTTP_s_own_refusals_and_before_its_host_serves_one_that_holds_no_member_and_over_HTTP_2_resets_its_stream_NO_ERROR_after_the_417_its_session_kept()
+    {
+        var started = await Started();
+        var mounted = new HttpGateway(Exchanges.OptionsOf(started.Service.Memory, null));
+        var reported = ReportedBy(started.Gateway);
+        var reportedMounted = ReportedBy(mounted);
+
+        try
+        {
+            await using var plain = (await BesideRoutes(mounted, null)).Application;
+            await using var secure = (await BesideRoutes(mounted, Certificate.Value)).Application;
+            var ports = new[] { started.Port, new Uri(plain.Urls.First()).Port };
+            var parted = new List<string>();
+
+            // a POST to its echo of the Expect lines given beside the host given, its body declared
+            // and withheld: its first answer, the fields that a response on its path carries, its
+            // body's length, and whether its socket then ended
+            static async Task<string> Withheld(int port, (string Expect, string Host) request)
+            {
+                using var socket = await Opened(port, Encoding.ASCII.GetBytes($"POST /api/Transcoding/echo HTTP/1.1\r\nhost: {request.Host}\r\ncontent-type: application/json\r\n{request.Expect}\r\ncontent-length: 2\r\n\r\n"));
+                var reader = new Exchanges.Reader(socket);
+                var head = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+                var body = await reader.ReadBody(head).WaitAsync(Patience, Cancelled);
+                var past = await reader.UntilEnd().WaitAsync(Patience, Cancelled);
+                string[] path = ["cache-control", "x-content-type-options", "vary", "bead-refusal"];
+
+                return $"{head.Status} connection={head.Fields.GetValueOrDefault("connection")} stamped={string.Join(",", path.Where(head.Fields.ContainsKey))} refusal={head.Fields.GetValueOrDefault("bead-refusal")} body={body.Length} past={past.Length}";
+            }
+
+            string[] expectations =
+            [
+                "expect: 200-ok",
+                "expect: 100-continue, foo",
+                "expect: 100-continue\r\nexpect: foo",
+                "expect: foo\r\nexpect: 100-continue",
+                "expect: 100-continue\r\nexpect: 100-continue",
+                "expect: 100-continue,",
+                "expect: 100-continue\r\nexpect: ",
+            ];
+
+            foreach (var port in ports)
+            {
+                var own = $"127.0.0.1:{port}";
+
+                // ! each step on a socket of its own at once: a 417 that leaves its body unread
+                // reads on behind it until its client leaves or the linger's 2 seconds pass
+                var refused = await Task.WhenAll(expectations.Select((expect) =>
+                {
+                    return Withheld(port, (expect, own));
+                }));
+
+                parted.AddRange(refused.Where((answer) =>
+                {
+                    return answer != "417 connection=close stamped= refusal= body=0 past=0";
+                }).Select((answer) =>
+                {
+                    return $"{port}: {answer}";
+                }));
+
+                // HTTP's own 400 of its authority before the 417; the 417 before its host's 403,
+                // which the lone token draws with no 100 before it
+                string[] judged = await Task.WhenAll(Withheld(port, ("expect: foo", "a@b")), Withheld(port, ("expect: foo", "elsewhere.test")), Withheld(port, ("expect: 100-continue", "elsewhere.test")));
+                string[] firsts =
+                [
+                    "400 connection=close stamped= refusal= body=0 past=0",
+                    "417 connection=close stamped= refusal= body=0 past=0",
+                    "403 connection=close stamped=cache-control,x-content-type-options,vary,bead-refusal refusal=host-refused",
+                ];
+
+                parted.AddRange(judged.Zip(
+                    firsts,
+                    (answer, expected) =>
+                    {
+                        return answer.StartsWith(expected, StringComparison.Ordinal) ? null : $"{port}: {answer}, not {expected}";
+                    }).OfType<string>());
+
+                // one that holds no member, its body with its head: served, as if it carried no
+                // Expect; the lone token in any case, its body withheld: 100, then its body, then
+                // its answer
+                string[] empty = ["expect:", "expect: ,"];
+
+                foreach (var expect in empty)
+                {
+                    var answered = await Exchanged(port, Encoding.ASCII.GetBytes($"POST /api/Transcoding/echo HTTP/1.1\r\nhost: {own}\r\ncontent-type: application/json\r\n{expect}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"));
+
+                    if ((answered.Status, answered.Body) != (200, "{}"))
+                    {
+                        parted.Add($"{port}: {expect} answered {answered.Status} {answered.Body}");
+                    }
+                }
+
+                using var continued = await Opened(port, Encoding.ASCII.GetBytes($"POST /api/Transcoding/echo HTTP/1.1\r\nhost: {own}\r\ncontent-type: application/json\r\nexpect: 100-Continue\r\ncontent-length: 2\r\n\r\n"));
+                var reader = new Exchanges.Reader(continued);
+                var interim = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+
+                await continued.SendAsync("{}"u8.ToArray(), Cancelled);
+
+                var head = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+                var body = Encoding.UTF8.GetString(await reader.ReadBody(head).WaitAsync(Patience, Cancelled));
+
+                if ((interim.Status, head.Status, body) != (100, 200, "{}"))
+                {
+                    parted.Add($"{port}: 100-Continue answered {interim.Status}, then {head.Status} {body}");
+                }
+            }
+
+            Assert.Empty(parted);
+
+            // * over HTTP/2, mounted: the 417 whole, then its stream reset NO_ERROR before its client
+            // ends it, and a request on the same session answered
+            var securePort = new Uri(secure.Urls.First()).Port;
+            await using var tls = await TlsWire.Open(securePort, (Certificate.Value, SslApplicationProtocol.Http2));
+            var answer = await tls.AskOpen([(":path", "/api/Transcoding/echo"), (":authority", $"127.0.0.1:{securePort}"), ("content-type", "application/json"), ("content-length", "8"), ("expect", "foo")]);
+            var ended = await tls.EndOf(LingerBound);
+            var next = await tls.AskNext([(":method", "GET"), (":path", "/v1/books/2"), (":authority", $"127.0.0.1:{securePort}")]);
+
+            Assert.Equal((new TlsAnswer(417, null, null), new TlsEnd(true, 0), 200), (answer, ended, next.Status));
+
+            // nothing reported, on its own server as mounted
+            Assert.Empty(reported);
+            Assert.Empty(reportedMounted);
+        }
+        finally
+        {
+            await mounted.DisposeAsync();
+            await Stopped(started);
+        }
+    }
+
+    // spec 15.12; transcoding 10.1; RFC 9112 §9.6: a server that answers before it read a body
+    // reads on behind it
+    [Fact]
+    public async Task Reads_on_behind_its_417_to_an_Expect_whose_request_to_the_gateway_sends_a_large_body_at_once_its_client_reading_the_417()
+    {
+        var started = await Started();
+
+        try
+        {
+            var body = new byte[8_000_000];
+            var came = new List<(int Status, string? Connection, int Length, int Past)>();
+
+            for (var run = 0; run < 5; run += 1)
+            {
+                using var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+
+                await socket.ConnectAsync(IPAddress.Loopback, started.Port, Cancelled);
+
+                // * its head and its whole body in one write, read as it goes: the 417 read whole,
+                // then its socket's end, a FIN or a reset once the gateway read on
+                var sending = socket.SendAsync((byte[])[.. Encoding.ASCII.GetBytes($"POST /api/Transcoding/echo HTTP/1.1\r\nhost: 127.0.0.1:{started.Port}\r\ncontent-type: application/json\r\nexpect: foo\r\ncontent-length: {body.Length}\r\n\r\n"), .. body], Cancelled).AsTask();
+                var reader = new Exchanges.Reader(socket);
+                var head = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+                var answered = await reader.ReadBody(head).WaitAsync(Patience, Cancelled);
+                var past = await reader.UntilEnd().WaitAsync(Patience, Cancelled);
+
+                came.Add((head.Status, head.Fields.GetValueOrDefault("connection"), answered.Length, past.Length));
+
+                try
+                {
+                    await sending;
+                }
+                catch (SocketException)
+                {
+                    // its socket ended under the write
+                }
+            }
+
+            Assert.Equal(Enumerable.Repeat((417, (string?)"close", 0, 0), 5), came);
+        }
+        finally
+        {
+            await Stopped(started);
+        }
+    }
+
+    // transcoding 10.1, 10.3; spec 15.12; RFC 9110 §10.1.1
+    [Fact]
+    public async Task Refuses_503_past_its_bounds_before_any_100_its_request_expects()
+    {
+        var started = await Started((options) =>
+        {
+            return options with { MaximumExchanges = 1 };
+        });
+
+        try
+        {
+            // a call that hangs holds its bound
+            using var held = await Opened(started.Port, OctetsOf(started.Port, new OwnCase(["POST /api/Transcoding/hang HTTP/1.1", "content-type: application/json"], 0, "") { Body = "{}" }));
+
+            await Until(() =>
+            {
+                return started.Service.Hanging == 1;
+            });
+
+            // * the lone token, its body withheld: the 503 its first answer, no 100 before it
+            using var socket = await Opened(started.Port, Encoding.ASCII.GetBytes($"POST /api/Transcoding/echo HTTP/1.1\r\nhost: 127.0.0.1:{started.Port}\r\ncontent-type: application/json\r\nexpect: 100-continue\r\ncontent-length: 2\r\n\r\n"));
+            var head = await new Exchanges.Reader(socket).ReadHead().WaitAsync(Patience, Cancelled);
+
+            Assert.Equal((503, "busy", "1"), (head.Status, head.Fields.GetValueOrDefault("bead-refusal"), head.Fields.GetValueOrDefault("retry-after")));
+        }
+        finally
+        {
+            await Stopped(started);
+        }
+    }
+
+    // spec 15.12; transcoding 10.1; RFC 9113 §8.1: an answer written before its request's body
+    // ended ends its stream
+    [Fact]
+    public async Task Resets_over_HTTP_2_NO_ERROR_the_stream_of_a_body_refused_413_as_it_is_read_after_its_answer_its_session_kept()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { MaximumBodyBytes = 1024 });
+        var (application, port) = await MountedOverTls(gateway);
+
+        await using (application)
+        {
+            await using var tls = await TlsWire.Open(port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+            // no length, 2,000 octets sent and its stream left open: past maximumBodyBytes as it is read
+            await tls.Withhold([(":path", "/api/Transcoding/echo"), (":authority", $"127.0.0.1:{port}"), ("content-type", "application/json")]);
+            await tls.Send(Encoding.ASCII.GetBytes(new string('a', 2_000)), false);
+
+            // * the 413 whole, then its stream reset NO_ERROR before its client ends it, and a
+            // request on the same session answered
+            var answer = await tls.Next();
+            var ended = await tls.EndOf(LingerBound);
+            var next = await tls.AskNext([(":method", "GET"), (":path", "/v1/books/2"), (":authority", $"127.0.0.1:{port}")]);
+
+            Assert.Equal((new TlsAnswer(413, "too-large", null), new TlsEnd(true, 0), 200), (answer, ended, next.Status));
+        }
+    }
+
+    // spec 15.12; RFC 9110 §10.1.1: Kestrel sends a route's 100 as it first reads its body, and none
+    // once its response began
+    [Fact]
+    public async Task Sends_100_as_an_application_route_first_reads_its_body_and_none_after_a_final_response()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var (plain, port) = await BesideRoutes(gateway, null);
+        var (secure, securePort) = await BesideRoutes(gateway, Certificate.Value);
+
+        await using (plain)
+        await using (secure)
+        {
+            string HeadOf(string path)
+            {
+                return $"POST {path} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\nexpect: 100-continue\r\ncontent-length: 2\r\nconnection: close\r\n\r\n";
+            }
+
+            // a route that reads: 100, then its body, then its answer
+            using (var socket = await Opened(port, Encoding.ASCII.GetBytes(HeadOf("/app/read"))))
+            {
+                var reader = new Exchanges.Reader(socket);
+                var interim = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+
+                await socket.SendAsync("{}"u8.ToArray(), Cancelled);
+
+                var head = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+                var body = Encoding.UTF8.GetString(await reader.ReadBody(head).WaitAsync(Patience, Cancelled));
+
+                Assert.Equal((100, 200, "{}"), (interim.Status, head.Status, body));
+            }
+
+            // a route that answers from its head, then reads: its answer first, no 100 before it nor
+            // after it, then its socket's end
+            using (var socket = await Opened(port, Encoding.ASCII.GetBytes(HeadOf("/app/early"))))
+            {
+                var reader = new Exchanges.Reader(socket);
+                var head = await reader.ReadHead().WaitAsync(Patience, Cancelled);
+                var body = Encoding.UTF8.GetString(await reader.ReadBody(head).WaitAsync(Patience, Cancelled));
+
+                await socket.SendAsync("{}"u8.ToArray(), Cancelled);
+
+                var past = await reader.UntilEnd().WaitAsync(Patience, Cancelled);
+
+                Assert.Equal((200, "early", 0), (head.Status, body, past.Length));
+            }
+
+            // * over HTTP/2, by order alone
+            (string Name, string Value)[] FieldsOf(string path)
+            {
+                return [(":path", path), (":authority", $"127.0.0.1:{securePort}"), ("expect", "100-continue"), ("content-length", "2")];
+            }
+
+            await using (var tls = await TlsWire.Open(securePort, (Certificate.Value, SslApplicationProtocol.Http2)))
+            {
+                await tls.Withhold(FieldsOf("/app/read"));
+
+                var interim = await tls.Next();
+
+                await tls.Send("{}"u8.ToArray(), true);
+
+                Assert.Equal((100, 200), (interim.Status, (await tls.Next()).Status));
+            }
+
+            await using (var tls = await TlsWire.Open(securePort, (Certificate.Value, SslApplicationProtocol.Http2)))
+            {
+                await tls.Withhold(FieldsOf("/app/early"));
+
+                Assert.Equal(200, (await tls.Next()).Status);
+                await tls.Send("{}"u8.ToArray(), true);
+            }
+        }
+    }
+
     [Fact]
     public async Task Answers_each_request_at_the_edges_of_its_gates()
     {
@@ -3635,7 +4246,7 @@ public sealed class HttpGatewayTests
             Assert.Equal((200, "{\"name\":\"2\",\"title\":\"A tale\",\"pages\":\"3\"}"), (absolute.Status, absolute.Body));
 
             // a range of application/* weighed below text/event-stream: a stream; a weight it cannot read is 1
-            foreach (var accept in new[] { "application/*;q=0.5, text/event-stream", "text/event-stream;q=x;level, application/json" })
+            foreach (var accept in new[] { "application/*;q=0.5, text/event-stream", "text/event-stream;q=x;level, application/json", "text/event-stream;q=;q=0.0001;q=2, application/json" })
             {
                 using var stream = await Opened(started.Port, OctetsOf(started.Port, new OwnCase(["POST /api/Transcoding/watch HTTP/1.1", "content-type: application/json", $"accept: {accept}"], 200, "") { Body = "{}" }));
 
@@ -5625,14 +6236,17 @@ public sealed class HttpGatewayTests
     // a gateway mapped as the fallback of an application of Kestrel's, behind a middleware that
     // reads each request's body first, by its x-reader, as the server it is mounted on may; and
     // the port it listens on
-    private static async Task<(WebApplication Application, int Port)> MountedBehindReader(HttpGateway gateway)
+    private static async Task<(WebApplication Application, int Port)> MountedBehindReader(HttpGateway gateway, HttpProtocols protocols = HttpProtocols.Http1)
     {
         var builder = WebApplication.CreateSlimBuilder();
 
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel((kestrel) =>
         {
-            kestrel.Listen(IPAddress.Loopback, 0);
+            kestrel.Listen(IPAddress.Loopback, 0, (listen) =>
+            {
+                listen.Protocols = protocols;
+            });
         });
 
         var application = builder.Build();

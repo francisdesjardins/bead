@@ -585,6 +585,21 @@ test.describe('the demo’s page', () => {
     await expect(page.locator('button.bead-mascot')).toBeHidden();
     await expect(page.locator('.topbar svg')).toHaveCount(1);
   });
+
+  test('keeps the bar’s mark at one face from scene to scene', async ({ page }) => {
+    await page.goto(served?.url ?? '');
+    await expect(page.locator('#connection')).toHaveAttribute('data-state', 'open');
+
+    const mark = page.locator('.topbar .brand .mark');
+
+    for (const scene of ['#calls-h', '#sign-up-h', '#sides-h', '#go-deeper-h']) {
+      await page.locator(scene).evaluate((heading) => {
+        heading.scrollIntoView({ block: 'center' });
+      });
+      await expect(mark).toHaveAttribute('data-face-shown', '');
+      await expect(mark).toHaveAttribute('data-face', 'listening');
+    }
+  });
 });
 
 test.describe('the demo’s page, over MQTT 5', () => {

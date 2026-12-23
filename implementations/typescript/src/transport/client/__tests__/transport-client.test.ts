@@ -288,7 +288,7 @@ test.describe('createTransportClient', () => {
     expect(calls).toEqual(['connect:1']);
   });
 
-  test('a dispose disconnects an open client, and drops one never opened', async () => {
+  test('a dispose disconnects an open client, and leaves one never opened closed', async () => {
     const opened = createStubClient();
     {
       await using client = opened.client;
@@ -300,6 +300,7 @@ test.describe('createTransportClient', () => {
     const fresh = createStubClient();
     await fresh.client[Symbol.asyncDispose]();
     expect(fresh.calls).toEqual(['dispose']);
+    expect(fresh.client.isClosed()).toBe(true);
   });
 
   test('a connect refused after a close keeps the target before it, which a reconnection replays', async () => {
@@ -361,7 +362,7 @@ test.describe('createTransportClient', () => {
       ]);
     }
 
-    // never connected: refused as disposed, not as never connected, uninitialized still
+    // never connected: refused as disposed, not as never connected, closed still
     {
       const { calls, client } = createStubClient({ clock });
 
@@ -369,7 +370,7 @@ test.describe('createTransportClient', () => {
 
       await expect(client.reconnect({ delay: 0 })).rejects.toThrow(refusal);
       await expect(client.connect(timed)).rejects.toThrow(refusal);
-      expect([calls, client.isUninitialized()]).toEqual([['dispose'], true]);
+      expect([calls, client.isClosed()]).toEqual([['dispose'], true]);
     }
   });
 
@@ -907,4 +908,64 @@ test.describe('createTransportClient #reconnect', () => {
     expect([calls, reconnects, client.isClosed()]).toEqual([['connect:1', 'connect:1'], 1, true]);
     expect(asserted, 'its connect, then each reconnect and its attempt').toEqual([1, 1, 1, 1, 1]);
   });
+});
+
+// spec 15.15
+test('a dispose that fails rejects, its client closed all the same', async () => {
+  const reason = new Error('drop refused');
+  const client = createTransportClient<object, ITransportClientAddressOptions>(() => {
+    return {
+      connect: async () => {},
+      disconnect: async () => {},
+      pause: noop,
+      resume: noop,
+      send: async () => {},
+      [dispose]: () => {
+        throw reason;
+      },
+    };
+  });
+  await expect(client[Symbol.asyncDispose]()).rejects.toBe(reason);
+  expect(client.isClosed()).toBe(true);
+  await expect(client[Symbol.asyncDispose]()).rejects.toBe(reason);
+});
+
+// spec 15.15
+test('a dispose tells the close its drop hands back, and a drop by itself tells none', async () => {
+  for (const isFinal of [false, true]) {
+    const client = createTransportClient<object, ITransportClientAddressOptions>(
+      (_, { dropped }) => {
+        return {
+          connect: async () => {},
+          disconnect: async () => {},
+          pause: noop,
+          resume: noop,
+          send: async () => {},
+          [dispose]: () => {
+            dropped(true, false);
+          },
+        };
+      }
+    );
+    let isSettled = false;
+    const closes: unknown[] = [];
+
+    client.on('close', (...given) => {
+      closes.push([...given, isSettled ? 'after its settle' : 'before its settle']);
+    });
+
+    if (isFinal) {
+      await client[Symbol.asyncDispose]().then(() => {
+        isSettled = true;
+      });
+    } else {
+      drop(client);
+    }
+
+    // past every continuation the drop could leave behind
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(closes).toEqual(isFinal ? [[true, false, 'before its settle']] : []);
+  }
 });

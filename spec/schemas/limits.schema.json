@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bead's router limits, spec/limits.json",
+  "type": "object",
+  "required": ["$schema", "$comment", "specVersion", "ranges", "rules", "messageBytes", "cases"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "const": "schemas/limits.schema.json" },
+    "$comment": { "$ref": "common.schema.json#/$defs/comment" },
+    "specVersion": { "$ref": "common.schema.json#/$defs/specVersion" },
+    "ranges": {
+      "type": "array",
+      "minItems": 9,
+      "maxItems": 9,
+      "items": {
+        "type": "object",
+        "required": ["limit", "row", "minimum", "maximum"],
+        "additionalProperties": false,
+        "properties": {
+          "limit": { "$ref": "#/$defs/limit" },
+          "row": { "type": "string", "pattern": "^12\\.2\\.(?:[1-9]|10)$" },
+          "minimum": { "type": "integer", "minimum": 0 },
+          "maximum": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "rules": { "const": ["chunkWithinEnvelope", "windowOfTwoChunks", "payloadWithinBudget"] },
+    "messageBytes": {
+      "description": "The message bound's range (spec 15.3): from the envelope, or from 64 on a transport built alone, up to this.",
+      "type": "object",
+      "required": ["clause", "maximum"],
+      "additionalProperties": false,
+      "properties": {
+        "clause": { "const": "15.3" },
+        "maximum": { "const": 1073741823 }
+      }
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "clauses", "builder", "given", "outcome"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "common.schema.json#/$defs/name" },
+          "clauses": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^(?:transcoding:)?[0-9]+(?:\\.[0-9]+)+$" }
+          },
+          "builder": {
+            "enum": [
+              "router",
+              "wholeEnvelope",
+              "httpServer",
+              "httpClient",
+              "webSocketServer",
+              "webSocketClient",
+              "httpGateway"
+            ]
+          },
+          "takesJwt": { "const": true },
+          "given": {
+            "type": "object",
+            "propertyNames": {
+              "enum": [
+                "bufferedBytesBudget",
+                "chunkBytes",
+                "maximumAnsweringCalls",
+                "maximumChunkRuns",
+                "maximumDetailBytes",
+                "maximumEnvelopeBytes",
+                "maximumPayloadBytes",
+                "maximumTransfers",
+                "windowBytes",
+                "transferInactivityTimeout"
+              ]
+            },
+            "additionalProperties": { "$ref": "#/$defs/value" }
+          },
+          "messageBytes": { "$ref": "#/$defs/value" },
+          "beside": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "maximumWaitingExchanges",
+                "exchangeTimeout",
+                "maximumConnections",
+                "heartbeat",
+                "maximumExchanges"
+              ]
+            },
+            "additionalProperties": { "type": "integer" }
+          },
+          "outcome": { "enum": ["taken", "refused"] },
+          "names": {
+            "anyOf": [
+              { "$ref": "#/$defs/limit" },
+              { "enum": ["transferInactivityTimeout", "maximumMessageBytes"] }
+            ]
+          },
+          "rule": {
+            "enum": ["chunkWithinEnvelope", "windowOfTwoChunks", "payloadWithinBudget", "jwtFloor"]
+          },
+          "held": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": { "$ref": "#/$defs/limit" },
+            "additionalProperties": { "type": "integer", "minimum": 0 }
+          },
+          "ceilings": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "propertyNames": { "enum": ["largestOutboxBytes", "largestUnsentBytes"] },
+            "additionalProperties": { "type": "integer", "minimum": 1 }
+          },
+          "differs": { "$ref": "common.schema.json#/$defs/differs" }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "outcome": { "const": "refused" } } },
+            "then": {
+              "oneOf": [{ "required": ["names"] }, { "required": ["rule"] }],
+              "not": { "required": ["held"] }
+            },
+            "else": { "not": { "anyOf": [{ "required": ["names"] }, { "required": ["rule"] }] } }
+          },
+          {
+            "if": { "properties": { "builder": { "enum": ["router", "wholeEnvelope"] } } },
+            "then": { "properties": { "given": { "minProperties": 1 } } }
+          },
+          {
+            "if": { "required": ["messageBytes"] },
+            "then": {
+              "properties": { "builder": { "enum": ["webSocketServer", "webSocketClient"] } }
+            }
+          },
+          {
+            "if": {
+              "properties": { "names": { "const": "maximumMessageBytes" } },
+              "required": ["names"]
+            },
+            "then": {
+              "required": ["messageBytes"],
+              "properties": { "builder": { "enum": ["webSocketServer", "webSocketClient"] } }
+            }
+          },
+          {
+            "if": { "properties": { "rule": { "const": "jwtFloor" } }, "required": ["rule"] },
+            "then": { "required": ["takesJwt"] }
+          },
+          {
+            "if": { "required": ["beside"] },
+            "then": {
+              "oneOf": [
+                {
+                  "properties": {
+                    "builder": { "const": "httpServer" },
+                    "beside": { "required": ["maximumWaitingExchanges"] }
+                  }
+                },
+                {
+                  "properties": {
+                    "builder": { "const": "httpClient" },
+                    "beside": { "required": ["exchangeTimeout"] }
+                  }
+                },
+                {
+                  "properties": {
+                    "builder": { "const": "webSocketServer" },
+                    "beside": { "required": ["maximumConnections"] }
+                  }
+                },
+                {
+                  "properties": {
+                    "builder": { "const": "webSocketClient" },
+                    "beside": { "required": ["heartbeat"] }
+                  }
+                },
+                {
+                  "properties": {
+                    "builder": { "const": "httpGateway" },
+                    "beside": { "required": ["maximumExchanges"] }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "if": { "required": ["ceilings"] },
+            "then": {
+              "properties": { "outcome": { "const": "taken" } },
+              "oneOf": [
+                {
+                  "properties": {
+                    "builder": { "const": "httpServer" },
+                    "ceilings": { "required": ["largestOutboxBytes"] }
+                  }
+                },
+                {
+                  "properties": {
+                    "builder": { "const": "webSocketServer" },
+                    "ceilings": { "required": ["largestUnsentBytes"] }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "limit": {
+      "enum": [
+        "bufferedBytesBudget",
+        "chunkBytes",
+        "maximumAnsweringCalls",
+        "maximumChunkRuns",
+        "maximumDetailBytes",
+        "maximumEnvelopeBytes",
+        "maximumPayloadBytes",
+        "maximumTransfers",
+        "windowBytes"
+      ]
+    },
+    "value": {
+      "oneOf": [
+        { "type": "number" },
+        {
+          "type": "object",
+          "required": ["nan"],
+          "additionalProperties": false,
+          "properties": { "nan": { "const": true } }
+        },
+        {
+          "type": "object",
+          "required": ["infinity"],
+          "additionalProperties": false,
+          "properties": { "infinity": { "const": true } }
+        },
+        {
+          "type": "object",
+          "required": ["json"],
+          "additionalProperties": false,
+          "properties": { "json": { "type": ["string", "boolean"] } }
+        }
+      ]
+    }
+  }
+}

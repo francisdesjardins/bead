@@ -28,6 +28,21 @@ use crate::transcoding::routes::{HttpRouteInit, route_of};
 
 const DOCUMENT: &str = "{\"openapi\":\"3.1.0\"}";
 
+#[test]
+fn keeps_a_held_stream_failure_first_while_it_is_being_written() {
+    let mut ending = Ending::default();
+    let first = problem_of_own(OwnFailure::Closed, "");
+    let later = problem_of_own(OwnFailure::Failed, "");
+
+    assert_eq!(ending.end(first.clone()), None);
+    let held = ending.settle();
+
+    // * the exchange releases the lock before its write, so the router can end the stream here
+    assert_eq!(ending.end(later), None);
+    assert!(ending.is_ending());
+    assert_eq!(held, Some(first));
+}
+
 fn procedure(name: &str, (procedure_id, kind): (u16, Option<ProcedureKind>)) -> Procedure {
     Procedure {
         service_id: 7,
@@ -658,6 +673,63 @@ async fn refuses_500_a_body_read_before_it_mounted_reported_its_call_never_made_
 
     assert_eq!(hidden.status(), 200, "a wrapper that forwards neither hint");
     assert_eq!(body_of(hidden).await, b"hi");
+    fixture.stop().await;
+}
+
+#[tokio::test]
+async fn refuses_500_over_http_2_a_body_read_before_it_reported_with_no_connection_field_its_session_serving_the_next()
+ {
+    let fixture = Fixture::new(|_| {}, false).await;
+    let echo = |handed: Handed| {
+        let mut request = mounted(
+            ("POST", "/v1/echo"),
+            (
+                &[("content-type", "text/plain"), ("content-length", "2")],
+                handed,
+            ),
+        );
+
+        *request.version_mut() = ::http::Version::HTTP_2;
+        request
+    };
+    let refused = fixture
+        .gateway
+        .answer(
+            echo(Handed {
+                frames: VecDeque::new(),
+                is_end_stream: true,
+                exact: Some(0),
+            }),
+            None,
+        )
+        .await;
+
+    assert_eq!(refused.status(), 500, "refused");
+    assert_eq!(
+        refused.headers().get("connection"),
+        None,
+        "no connection field"
+    );
+    assert_eq!(
+        fixture.reported(),
+        ["a body read before the gateway took its request"],
+        "reported"
+    );
+
+    let next = fixture
+        .gateway
+        .answer(
+            echo(Handed {
+                frames: [Bytes::from_static(b"hi")].into(),
+                is_end_stream: false,
+                exact: Some(2),
+            }),
+            None,
+        )
+        .await;
+
+    assert_eq!(next.status(), 200, "the next served");
+    assert_eq!(body_of(next).await, b"hi");
     fixture.stop().await;
 }
 

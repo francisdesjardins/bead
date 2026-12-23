@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Google.Protobuf;
 using Google.Protobuf.Reflection;
@@ -559,7 +560,7 @@ public static class ProtoRecords
                 // library reads it as its declared type
                 if (field is not null && !field.Takes(wireType))
                 {
-                    throw Refused($"field {number} at a wire type its type does not take");
+                    throw Refused(string.Create(CultureInfo.InvariantCulture, $"field {number} at a wire type its type does not take"));
                 }
 
                 Record(field, (tag, frame));
@@ -627,7 +628,7 @@ public static class ProtoRecords
                     Message(field?.Message ?? Shape.Unknown, new Frame(frame.End, Deeper(frame), (int)(tag >> FieldNumberShift)));
                     break;
                 default:
-                    throw Refused($"the wire type {wireType}");
+                    throw Refused(string.Create(CultureInfo.InvariantCulture, $"the wire type {wireType}"));
             }
         }
 
@@ -636,7 +637,7 @@ public static class ProtoRecords
         {
             if (frame.Depth >= Depth)
             {
-                throw new FormatException(NestedPast100, new FormatException($"a proto payload nests a message more than {Depth} deep below the top one"));
+                throw new FormatException(NestedPast100, new FormatException(string.Create(CultureInfo.InvariantCulture, $"a proto payload nests a message more than {Depth} deep below the top one")));
             }
 
             return frame.Depth + 1;

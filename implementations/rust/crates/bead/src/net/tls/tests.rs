@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::testing::tls::pki;
+use rustls::client::danger::ServerCertVerifier;
 
 #[test]
 fn refuses_a_tls_private_key_whose_pem_label_is_valid_and_whose_der_is_not() {
@@ -159,4 +160,78 @@ fn refuses_tls_certificates_with_unreadable_pem_or_der() {
             "certificate reads as no certificate"
         );
     }
+}
+
+#[test]
+fn refuses_a_server_name_from_its_common_name_or_a_wildcard_inside_a_label() {
+    let read = read_tls(&TlsOptions {
+        authorities: of("root.pem"),
+        ..TlsOptions::default()
+    })
+    .expect("the test authority");
+    let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
+        read.authorities.expect("the test root"),
+        provider(),
+    )
+    .build()
+    .expect("its verifier");
+    let name = ServerName::try_from("ada.example.test").expect("a DNS name");
+    let at =
+        rustls::pki_types::UnixTime::since_unix_epoch(core::time::Duration::from_hours(500_000));
+    for pem in [
+        "-----BEGIN CERTIFICATE-----
+MIIBmzCCAUGgAwIBAgIEALjL0TAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5CZWFk
+IHRlc3Qgcm9vdDAeFw0yNjEyMTQxMDA0MDFaFw0zNjEyMTExMDA0MDFaMBsxGTAX
+BgNVBAMMEGFkYS5leGFtcGxlLnRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC
+AATp8IUW/H8Yxu9aQ/RQdjtKBCFrIx2HlYGWwMwscTKAtWnFUpm/lx6po2OB+eNK
+OIMHU/dl+2VPsrs/KbvPRe9To3UwczAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQE
+AwIHgDATBgNVHSUEDDAKBggrBgEFBQcDATAdBgNVHQ4EFgQUl+g00YrLBfMD1IxY
+QVDLZB12VVIwHwYDVR0jBBgwFoAU1zmCHBlwVbJLEflsf44Gb4V1WP0wCgYIKoZI
+zj0EAwIDSAAwRQIgIpJL6vBRFX6RJmGEnFAnBlIFDRFzNOTr9I0f2HWdzRoCIQDX
+arGIO7cP9LNke8HNQMXUqMWl80YEy2h8infWeRi1LA==
+-----END CERTIFICATE-----",
+        "-----BEGIN CERTIFICATE-----
+MIIBwDCCAWWgAwIBAgIEALjL0jAKBggqhkjOPQQDAjAZMRcwFQYDVQQDDA5CZWFk
+IHRlc3Qgcm9vdDAeFw0yNjEyMTQxMDA4MTJaFw0zNjEyMTExMDA4MTJaMCExHzAd
+BgNVBAMMFnVucmVsYXRlZC5leGFtcGxlLnRlc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAATp8IUW/H8Yxu9aQ/RQdjtKBCFrIx2HlYGWwMwscTKAtWnFUpm/lx6p
+o2OB+eNKOIMHU/dl+2VPsrs/KbvPRe9To4GSMIGPMAwGA1UdEwEB/wQCMAAwDgYD
+VR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMBMBoGA1UdEQQTMBGCD2Eq
+LmV4YW1wbGUudGVzdDAdBgNVHQ4EFgQUl+g00YrLBfMD1IxYQVDLZB12VVIwHwYD
+VR0jBBgwFoAU1zmCHBlwVbJLEflsf44Gb4V1WP0wCgYIKoZIzj0EAwIDSQAwRgIh
+AIlc8TstdqeJehGqr76Ul79e6+211ZX64lBNZ5lOAN97AiEA3UHkisTqoCQCOdR0
+eOg1Q62YKE2ryVG1aE6CEx/i7ts=
+-----END CERTIFICATE-----",
+    ] {
+        let certificate = CertificateDer::from_pem_slice(pem.as_bytes()).expect("a certificate");
+        let refusal = verifier
+            .verify_server_cert(&certificate, &[], &name, &[], at)
+            .expect_err("the name is refused");
+        assert!(
+            refusal.to_string().contains("not valid for name"),
+            "{refusal}"
+        );
+    }
+}
+
+// RFC 6066 §3: a name of 253 octets and a final dot, which rustls names only bare
+#[test]
+fn names_a_host_with_a_final_dot_by_its_bare_name_and_refuses_one_rustls_cannot_name() {
+    let bare = format!(
+        "{}localhost",
+        core::iter::repeat_n("a.", 122).collect::<String>()
+    );
+
+    assert_eq!(
+        server_name_of(&format!("{bare}.")).expect("a name"),
+        ServerName::try_from(bare).expect("the bare name"),
+        "named bare"
+    );
+    assert_eq!(
+        server_name_of("a..localhost")
+            .expect_err("an empty label")
+            .kind(),
+        std::io::ErrorKind::InvalidInput,
+        "refused"
+    );
 }

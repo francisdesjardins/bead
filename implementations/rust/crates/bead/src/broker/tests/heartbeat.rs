@@ -12,7 +12,7 @@ use super::{locked, until};
 use crate::broker::heartbeat::{Heartbeat, HeartbeatHooks};
 use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
 use crate::duration::{LONGEST_TIMER, NEVER};
-use crate::testing::{Instant, platform_clock};
+use crate::testing::{Instant, SteppingClock, platform_clock};
 
 fn platform() -> SharedClock {
     Arc::new(platform_clock().expect("a runtime"))
@@ -40,6 +40,32 @@ fn heartbeat_of(
             },
         ),
     )
+}
+
+#[test]
+fn ignores_timer_callbacks_that_arrive_after_a_heartbeat_stops() {
+    let clock = Arc::new(DelayedClock::default());
+    let (pings, drops) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let shared: SharedClock = Arc::<DelayedClock>::clone(&clock);
+    let heartbeat = Heartbeat::start(
+        Duration::from_millis(100),
+        (
+            shared,
+            HeartbeatHooks {
+                ping: counting(&pings),
+                drop: counting(&drops),
+            },
+        ),
+    );
+    let (timer, mut callback) = locked(&clock.state).pending.take().expect("an armed timer");
+
+    heartbeat.stop();
+    callback();
+
+    assert!(timer.cancelled.load(Ordering::SeqCst));
+    assert_eq!(pings.load(Ordering::SeqCst), 0);
+    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    assert!(locked(&clock.state).pending.is_none());
 }
 
 #[test]
@@ -254,12 +280,14 @@ async fn pings_a_connection_silent_for_its_heartbeat_on_the_platform_s_timer_and
 #[tokio::test]
 async fn starts_a_fresh_silence_after_anything_heard_answers_its_ping_then_drops_a_ping_left_unanswered()
  {
+    let clock = SteppingClock::new(SystemTime::UNIX_EPOCH);
+    let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
     let heard: Arc<Mutex<Vec<&str>>> = Arc::default();
     let (pinging, dropping) = (Arc::clone(&heard), Arc::clone(&heard));
     let heartbeat = Heartbeat::start(
         Duration::from_millis(100),
         (
-            platform(),
+            shared,
             HeartbeatHooks {
                 ping: Arc::new(move || locked(&pinging).push("ping")),
                 drop: Arc::new(move || locked(&dropping).push("drop")),
@@ -267,11 +295,22 @@ async fn starts_a_fresh_silence_after_anything_heard_answers_its_ping_then_drops
         ),
     );
 
-    until(|| !locked(&heard).is_empty(), "pinged").await;
+    clock.advance(Duration::from_millis(99)).await;
+    assert!(locked(&heard).is_empty(), "still waiting to ping");
+    clock.advance(Duration::from_millis(1)).await;
     assert_eq!(*locked(&heard), ["ping"], "pinged once");
+
+    clock.advance(Duration::from_millis(50)).await;
     heartbeat.heard();
-    until(|| locked(&heard).len() >= 3, "pinged anew and dropped").await;
-    assert_eq!(*locked(&heard), ["ping", "ping", "drop"], "a fresh silence");
+    clock.advance(Duration::from_millis(99)).await;
+    assert_eq!(*locked(&heard), ["ping"], "a fresh silence");
+    clock.advance(Duration::from_millis(1)).await;
+    assert_eq!(*locked(&heard), ["ping", "ping"], "pinged again");
+
+    clock.advance(Duration::from_millis(99)).await;
+    assert_eq!(*locked(&heard), ["ping", "ping"], "still waiting to drop");
+    clock.advance(Duration::from_millis(1)).await;
+    assert_eq!(*locked(&heard), ["ping", "ping", "drop"], "dropped");
     heartbeat.stop();
 }
 

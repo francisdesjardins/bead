@@ -19,7 +19,7 @@ use crate::errors::{CallError, ProgrammerError};
 use crate::failure::{Failure, ProcedureAddress, byte_count_of};
 use crate::metrics::{CallEnding, ProcedureSeries};
 use crate::router::core::{
-    Answer, Deliver, Side, admit, deliver, microseconds_of, receive_unplaced, reported,
+    Answer, CallSignal, Deliver, Side, admit, deliver, microseconds_of, receive_unplaced, reported,
     send_credits, send_reporting,
 };
 use crate::router::parts::{
@@ -52,6 +52,8 @@ pub(crate) struct CoreRequest<S> {
     pub(crate) maximum_payload_bytes: Option<u64>,
     pub(crate) refusal: Option<CallError>,
     pub(crate) series: Option<ProcedureSeries>,
+    // its options' signal, held since the call was made; none, held as its turn starts
+    pub(crate) signal: Option<CallSignal>,
     pub(crate) transport_credential: Option<String>,
 }
 
@@ -508,13 +510,16 @@ pub(crate) fn request<S: Side>(
         return reply(Err(CallError::Refused(error)));
     }
 
+    let signal = request.signal.or_else(|| {
+        request
+            .options
+            .signal
+            .as_ref()
+            .map(|signal| core.disposal.watch(signal))
+    });
+
     // an aborted signal draws nothing
-    if request
-        .options
-        .signal
-        .as_ref()
-        .is_some_and(CancellationToken::is_cancelled)
-    {
+    if signal.as_ref().is_some_and(CallSignal::has_cancelled) {
         return reply(Err(CallError::Cancelled(None)));
     }
 
@@ -606,7 +611,7 @@ pub(crate) fn request<S: Side>(
         call_id,
     };
     let (ended, watched) = oneshot::channel::<()>();
-    let signal = request.options.signal.clone();
+    let token = signal.as_ref().map(|signal| signal.token().clone());
 
     core.pending.add(
         &call,
@@ -622,13 +627,11 @@ pub(crate) fn request<S: Side>(
                 drop(ended);
                 // ! cancellation settles the caller before its deferred cleanup; an answer read
                 // in that turn takes the pending call out, but cannot change that settlement
-                reply.settle(
-                    if signal.as_ref().is_some_and(CancellationToken::is_cancelled) {
-                        Err(CallError::Cancelled(Some(call_id)))
-                    } else {
-                        outcome
-                    },
-                );
+                reply.settle(if signal.as_ref().is_some_and(CallSignal::has_cancelled) {
+                    Err(CallError::Cancelled(Some(call_id)))
+                } else {
+                    outcome
+                });
             })),
             sending: false,
             timeout: Some(timeout),
@@ -636,8 +639,8 @@ pub(crate) fn request<S: Side>(
         },
     );
 
-    if let Some(signal) = request.options.signal.clone() {
-        watch_signal(state, ((signal, watched), (call.clone(), id)));
+    if let Some(token) = token {
+        watch_signal(state, ((token, watched), (call.clone(), id)));
     }
 
     // * its side's own step, within the turn: a subscription's call bound anew cancels the call

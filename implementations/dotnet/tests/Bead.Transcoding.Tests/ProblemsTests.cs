@@ -47,6 +47,11 @@ public sealed class ProblemsTests
             Text(HttpProblems.Own(OwnFailure.Timeout, "no answer within 5000 ms").Body));
         Assert.Empty(HttpProblems.Own(OwnFailure.Timeout, "no answer within 5000 ms").Fields);
         Assert.Equal(431, HttpProblems.Own(OwnFailure.Jwt, "x").Status);
+        Assert.Equal([502, 500, 500], [HttpProblems.Own(OwnFailure.Closed, "x").Status, HttpProblems.Own(OwnFailure.Unwritable, "x").Status, HttpProblems.Own(OwnFailure.Failed, "x").Status]);
+        Assert.Throws<ArgumentException>(() =>
+        {
+            return HttpProblems.Own((OwnFailure)99, "x");
+        });
         Assert.Equal(
             "{\"detail\":\"no route\",\"status\":404,\"title\":\"Not Found\",\"type\":\"about:blank\"}",
             Text(HttpProblems.Refusal(404, "no route")));

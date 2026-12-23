@@ -6,6 +6,7 @@ import { assertHeld, type IClock } from '../../transport/shared/clock';
 import { createPromise } from '../../transport/shared/create-promise';
 import { CancelError, ProgrammerError, TimeoutError, toError } from '../../transport/shared/errors';
 import type { IGauges } from '../../transport/shared/types';
+import { writtenOf } from '../../transport/shared/written-of';
 import { CredentialScheme, EnvelopeKind } from './constants';
 import { DisconnectError, FailureError, failureErrorOf } from './errors';
 import { headerBytesOf } from './header';
@@ -614,6 +615,12 @@ export const createRouterRequester = <Handle extends string>(
               series.end(ending, microsecondsOf(clock.performance.now() - startedAt));
             }
           };
+    const onAbort =
+      end === undefined
+        ? undefined
+        : (): void => {
+            end(CallEnding.CANCELLED);
+          };
 
     // the call's timer is the core's, which the signal alone is not
     return createPromise<IRouterResult>(
@@ -621,7 +628,7 @@ export const createRouterRequester = <Handle extends string>(
         // what no call can take draws nothing, and is no call: it is not counted
         if (!isPayloadLimit(procedure.maximumPayloadBytes)) {
           const refused = new ProgrammerError(
-            `a payload's limit is a whole number above 0, not ${String(procedure.maximumPayloadBytes)}`
+            `a payload's limit is a whole number above 0, not ${writtenOf(procedure.maximumPayloadBytes)}`
           );
 
           return (rejected(refused), undefined);
@@ -639,6 +646,12 @@ export const createRouterRequester = <Handle extends string>(
         if (series !== undefined) {
           series.start();
           startedAt = clock.performance.now();
+
+          // ! counted as the signal ends, which rejects the call now and is heard of a microtask
+          // later: a dispose between the two rejects it again, and would count it closed
+          if (onAbort !== undefined) {
+            signal?.addEventListener('abort', onAbort, { once: true });
+          }
         }
 
         const resolve =
@@ -749,7 +762,7 @@ export const createRouterRequester = <Handle extends string>(
       { signal }
     )
       .catch((reason: unknown) => {
-        // ended by its signal, which settles it beside the executor
+        // thrown by the executor, which settles it beside its reject
         end?.(madeEndingOf(reason));
 
         // gone out and unanswered, ended by its signal: the peer is told before the caller hears
@@ -766,6 +779,10 @@ export const createRouterRequester = <Handle extends string>(
         throw reason;
       })
       .finally(() => {
+        if (onAbort !== undefined) {
+          signal?.removeEventListener('abort', onAbort);
+        }
+
         // its own entry only: a response or a close took it out already, and another may hold it
         if (waiting !== undefined) {
           pendingCalls.forget(waiting.call, waiting.pendingRequest);

@@ -2,24 +2,26 @@
 
 Recipes for the questions a team meets once [the getting-started project](getting-started.md)
 runs: who may call, what happens when a connection drops, how to watch the server, and how to see
-a page's calls. Each builds on `StationService` and its C# server over WebSocket, at Bead 0.18.3.
+a page's calls. Each builds on `StationService` and its C# server over WebSocket, at Bead 0.19.0.
 
 > **How a team takes Bead.** Each release attaches the TypeScript tarball and the C# packages to
 > its GitHub Release, with SHA-256 sums and build provenance, and the Rust crates are taken by the
 > release's Git tag ([Install](../../README.md#install)). No package goes to npm, NuGet or
 > crates.io: their publication is ahead. beadc's image of the release comes from ghcr.io, verified
 > and pinned by its digest. [The getting-started guide](getting-started.md) takes all of them for
-> 0.18.3.
+> 0.19.0.
 
 ## Authenticate calls with a JWT and admission hooks
 
-Bead authenticates a **call**, not a connection: a request presents a credential in its own
-envelope, the server verifies it, and the call runs in the session it resolves to. A `JWT` is
+Bead authenticates a **call**, not a connection: a request presents a credential, the server
+verifies it, and the call runs in the session it resolves to. A `JWT` travels in the request's own
+envelope. The scheme `ELSEWHERE` stands for the credential the transport carries beside the envelope,
+such as the `Authorization` a client outside a browser writes on its WebSocket upgrade. A `JWT` is
 verified as an access token of RFC 9068's profile, by keys the server is given, each with its
 issuer and its one algorithm, `ES256` or `HS256`, for the audience the server names.
 
 **The server verifies.** `ServerOptions.Credentials` holds the keys and the audience. This
-compiles against the 0.18.3 packages, beside the getting-started project's `MetricsRegistry`:
+compiles against the 0.19.0 packages, beside the getting-started project's `MetricsRegistry`:
 
 ```csharp
     public static ServerOptions Options(JsonElement jwk, MetricsRegistry metrics)
@@ -79,7 +81,7 @@ server class requires every hook its procedures name. hello's C# server gives it
 
 **A hook reads the call's session.** A hook is synchronous: it sees the request's connection and
 header, never its payload, and its call's session, `request.Session`. A `JWT`'s session data is
-its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.18.3
+its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.19.0
 packages too:
 
 ```csharp
@@ -158,11 +160,19 @@ A connection's life, on the client:
   global `WebSocket` cannot ping, in a page or in Node; it answers the server's pings by itself, so
   the server's heartbeat covers it.
 - **The server closes a connection that breaks its bounds.** A message past `MaximumMessageBytes`
-  closes its connection with 1009, and one past 16,384 frames closes it with 1008. A message
-  slower than 240 bytes a second, once its first 5 seconds have passed, closes it with 1008 too.
-  The messages still arriving are charged to `MessageBytesBudget`, 256 MiB across the connections.
-  Past it, the server closes the connection whose message holds the most, with 1013. It reports
+  closes its connection with 1009, and one past `MaximumMessageFrames`, 16,384 by default, closes it
+  with 1008. A message slower than `MinimumBodyBytesPerSecond`, 240 by default, once
+  `BodyGracePeriod`, 5 seconds by default, has passed, closes it with 1008 too. The messages still
+  arriving are charged to `MessageBytesBudget`, 256 MiB across the connections by default. Past it,
+  the server closes as few connections as bring the sum back under it, with 1013: the one whose
+  message holds the most first and, between equals, the one whose message began first. It reports
   each close through `server.Transport.Error`, naming the bound and its value.
+
+On both sides, the bound on a message is 16,778,240 bytes by default, and a whole number from 64 to
+1,073,741,823. A TypeScript client takes it as its transport's option `maximumMessageBytes`, for use
+with `ws`; over the global `WebSocket`, its platform's bounds apply. `createWebSocketClient`, which
+builds its own router, refuses one below that router's `maximumEnvelopeBytes`, the largest envelope
+it takes.
 
 This client, added to the getting-started project as `typescript/src/reconnect.ts`, was run
 against its server on port 8080 while that server was killed and started again. It reconnected,
@@ -301,8 +311,8 @@ var metrics = new MetricsRegistry();
 
 await using var webSocket = new WebSocketTransportServer(new WebSocketTransportServerOptions
 {
-    // ! a page's upgrade is refused 403 unless its Origin is listed here, exactly; a client
-    // outside a browser sends none
+    // ! a page's upgrade is refused 403 unless its Origin is the server's own or one listed here,
+    // exactly; a client outside a browser sends none
     Origins = ["http://localhost:5173"],
 });
 await using var server = new Server<string>(webSocket, new ServerOptions { MetricsRegistry = metrics });
@@ -327,9 +337,9 @@ application.MapGet("/metrics", () =>
 await application.StartAsync();
 ```
 
-ASP.NET Core comes with the `Bead.Transport.WebSockets` package, which references its framework,
-so a `Microsoft.NET.Sdk` project needs no package for it; it writes its `using` lines itself:
-`Microsoft.AspNetCore.Builder`, `.Hosting`, `.Http`, and `Microsoft.Extensions.Logging` for
+ASP.NET Core comes with the `FrancisDesjardins.Bead.Transport.WebSockets` package, which references
+its framework, so a `Microsoft.NET.Sdk` project needs no package for it; it writes its `using` lines
+itself: `Microsoft.AspNetCore.Builder`, `.Hosting`, `.Http`, and `Microsoft.Extensions.Logging` for
 `ClearProviders`.
 
 `Exposition()` gives the text in Prometheus's text format 0.0.4 with its content type,
@@ -395,7 +405,7 @@ The release attaches no extension. To run the panel of the same release as the p
 build it from Bead's sources at the release's tag:
 
 ```sh
-git clone --branch v0.18.3 https://github.com/francisdesjardins/bead bead-source
+git clone --branch v0.19.0 https://github.com/francisdesjardins/bead bead-source
 cd bead-source/implementations/typescript
 node .yarn/releases/yarn-4.18.1.cjs install --immutable
 node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/dist/
@@ -403,7 +413,7 @@ node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/d
 
 Yarn 4 is vendored under `.yarn/releases/`; where `yarn` is installed, `yarn install --immutable`
 and `yarn devtools:build` are the same. The extension's manifest names the package's version,
-0.18.3. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
+0.19.0. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
 **Load unpacked**, and pick `devtools/dist/`.
 
 The panel shows what came after it opened, and the getting-started page makes its calls as it
@@ -433,5 +443,6 @@ What to know:
 
 For traces outside the panel, a client's `client.services.on('debug', …)` and its router's
 `client.router.on('debug', …)` tell each call's steps and envelopes, kept by `filterDebug` and
-`filterEnvelopeDebug`; the C# side has `RouterServer.Debug` and `DebugFilters.FilterDebug`
+`filterEnvelopeDebug`. On the C# side, `server.Services.Debug` takes a listener kept by
+`DebugFilters.FilterDebug`, and `server.Router.Debug` one kept by `DebugFilters.FilterEnvelopeDebug`
 ([Debugging and metrics](../../implementations/typescript/README.md#debugging-and-metrics)).

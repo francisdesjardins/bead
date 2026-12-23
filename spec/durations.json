@@ -12,7 +12,7 @@
     "reason is derived from the input, the place's kind and its never — under the floor, past the ceiling, 0 refused, never refused, or not a number — and held by the regeneration alone: the words of a refusal are each side's, which its harness builds, and a side that reports a refusal by a code checks the reason against that code.",
     "differs, on an input, a way or an outcome, names a row of docs/support.md, which names this file and what crosses it, and the language that row excuses from it: an input that language cannot be given, a way it lacks, or an outcome it reaches otherwise. A harness plays every input at every place and way but those a differs excuses its language from."
   ],
-  "specVersion": "0.21.0",
+  "specVersion": "0.22.0",
   "inputs": [
     {
       "name": "0",
@@ -3874,7 +3874,7 @@
     },
     {
       "id": "mqttBrokerAdapter.connectTimeout",
-      "name": "how long an MQTT 5 adapter waits: its start, for its password, where it asks its provider, and its CONNACK; a subscription let go, for its UNSUBACK; and its stop, for what it was handed and its UNSUBACKs, then for its DISCONNECT",
+      "name": "how long an MQTT 5 adapter waits: its start, for its password, where it asks its provider, and its CONNACK; a subscription, for its SUBACK; a subscription let go, for its UNSUBACK; and its stop, for what it was handed, its UNSUBACKs and the settle of what it handed on, then for its DISCONNECT and its close",
       "clauses": [
         "1.4",
         "15.30"
@@ -4121,7 +4121,7 @@
     },
     {
       "id": "amqpBrokerAdapter.connectTimeout",
-      "name": "how long an AMQP 1.0 adapter waits: its start, for its password, where it asks its provider, its broker's OPEN, its sessions and its inbox; its inbox's deletion; a name let go; and its stop",
+      "name": "how long an AMQP 1.0 adapter waits: its start, for its password, where it asks its provider, its broker's OPEN, its sessions and its inbox; its inbox's deletion; a name subscribed; a name let go; a name attached again; a sending session begun after its start; and its stop",
       "clauses": [
         "1.4",
         "15.37"

@@ -90,14 +90,13 @@ export const closedWithOf = (
 };
 
 /**
- * A name its broker refused a subscription to as its participant linked anew or its server's
- * transport served it again, as it is reported: the broker's refusal kept as `cause`.
+ * A name whose subscription failed as its participant linked anew or its server's transport served
+ * it again, as it is reported: its adapter's words, the failure kept as `cause`.
  */
 export const notServedOf = (name: string, reason: unknown): GenericError => {
-  return new GenericError(
-    `the name ${name} is not served: its broker refused its subscription, ${reasonMessage(reason)}`,
-    { cause: reason }
-  );
+  return new GenericError(`the name ${name} is not served: ${reasonMessage(reason)}`, {
+    cause: reason,
+  });
 };
 
 // definition

@@ -22,6 +22,12 @@ import { createMemoryBroker } from '../../shared/memory-broker';
 import type { BrokerTopic, IBrokerAdapter } from '../../shared/types';
 import { createTestClock } from '../../shared/__tests__/fixtures';
 import {
+  askedOf,
+  createNameControl,
+  REFUSED,
+  untilHolds,
+} from '../../shared/__tests__/name-control';
+import {
   ACCEPT_TIMEOUT,
   createBrokerTransportServer,
   MAXIMUM_UNSENT_BYTES,
@@ -137,6 +143,22 @@ const holdingOf = (adapter: IBrokerAdapter) => {
   });
 
   return { answers, held };
+};
+
+/** How `starting` settled, read as it stands: `undefined` while it is under way. */
+const startOf = (starting: Promise<unknown>) => {
+  const outcome: { said: string | undefined } = { said: undefined };
+
+  starting.then(
+    () => {
+      outcome.said = 'started';
+    },
+    (reason: unknown) => {
+      outcome.said = (reason as Error).message;
+    }
+  );
+
+  return outcome;
 };
 
 /** The kinds of `parcels`, in their order. */
@@ -1015,6 +1037,160 @@ test.describe('createBrokerTransportServer', () => {
     await other.stop();
   });
 
+  test('fails its start at the first name refused, another’s answer still awaited, and lets go of each name granted it before or after (spec 15.21)', async () => {
+    test.setTimeout(20_000);
+
+    for (const isGrantedBefore of [false, true]) {
+      const what = isGrantedBefore ? 'granted before the refusal' : 'granted after it';
+      const control = createNameControl();
+      const broker = createMemoryBroker();
+      const participant = createBrokerParticipant({
+        adapter: control.wrap(broker.adapter({ id: 'server' })),
+      });
+      const server = participant.transportServer({ names: ['orders', 'admin'] });
+      const told: string[] = [];
+
+      participant.on('debug', (event) => {
+        if (event.event === 'names') {
+          told.push(`${String(event.name)} ${event.isHeld === true ? 'held' : 'let go'}`);
+        }
+      });
+
+      try {
+        control.isHoldingSubscribes = true;
+
+        const starting = startOf(server.start());
+
+        await untilHolds(() => {
+          return control.subscribes.length === 2;
+        });
+
+        if (isGrantedBefore) {
+          control.subscribes[0]?.grant();
+          await turn();
+          expect(server.gauges().counts['names'], what).toBe(1);
+        }
+
+        control.subscribes[1]?.refuse();
+        await turn();
+        expect(starting.said, what).toContain(REFUSED.message);
+        expect(askedOf(control, 'unsubscribe'), `${what}: its let-go asked`).toBe(1);
+
+        if (!isGrantedBefore) {
+          control.subscribes[0]?.grant();
+        }
+
+        // * three seconds of real time: past spec 15.12's two, a word of it told late would show
+        await new Promise((resolve) => {
+          setTimeout(resolve, 3_000);
+        });
+        expect(told, what).toEqual(isGrantedBefore ? ['orders held', 'orders let go'] : []);
+        expect(server.gauges().counts['names'], what).toBe(0);
+
+        // * its broker holds nothing for it: an OPEN to that name finds no subscriber
+        const peer = await rawPeerOf(broker, 'peer');
+
+        expect(
+          await peer.adapter.publish({
+            payload: Uint8Array.of(0),
+            topic: ['bead', 's', 'orders'],
+          }),
+          what
+        ).toBe(BROKER_PUBLISHED.NO_SUBSCRIBER);
+        await peer.adapter.stop();
+      } finally {
+        await participant.stop();
+      }
+    }
+  });
+
+  test('fails a server’s start at its name’s refusal as another server’s name awaits its answer, both asked at once (spec 15.21)', async () => {
+    for (const isLinkedBefore of [false, true]) {
+      const what = isLinkedBefore ? 'over a participant linked' : 'as they link their participant';
+      const control = createNameControl();
+      const participant = createBrokerParticipant({
+        adapter: control.wrap(createMemoryBroker().adapter({ id: 'server' })),
+      });
+      const orders = participant.transportServer({ names: ['orders'] });
+      const admin = participant.transportServer({ names: ['admin'] });
+
+      try {
+        if (isLinkedBefore) {
+          await participant.start();
+        }
+
+        control.isHoldingSubscribes = true;
+
+        const first = startOf(orders.start());
+        const second = startOf(admin.start());
+
+        await untilHolds(() => {
+          return control.subscribes.length === 2;
+        });
+        control.subscribes[1]?.refuse();
+        await turn();
+        expect(second.said, what).toContain(REFUSED.message);
+        expect(first.said, `${what}: the other awaits its own`).toBeUndefined();
+
+        // * its own name granted, it starts (docs/support.md, "Differences")
+        control.subscribes[0]?.grant();
+        await turn();
+        expect(first.said, what).toBe('started');
+        expect([...participant.names], what).toEqual(['orders']);
+      } finally {
+        await participant.stop();
+      }
+    }
+  });
+
+  test('refuses 503 an OPEN to a name its broker granted while its server’s start awaits another (spec 15.18)', async () => {
+    const control = createNameControl();
+    const broker = createMemoryBroker();
+    const participant = createBrokerParticipant({
+      adapter: control.wrap(broker.adapter({ id: 'server' })),
+    });
+    const server = participant.transportServer({ names: ['interop', 'admin'] });
+    const refusals: number[] = [];
+    const peer = await rawPeerOf(broker, 'peer');
+
+    server.on('refusal', ({ status }) => {
+      refusals.push(status);
+    });
+
+    try {
+      control.isHoldingSubscribes = true;
+
+      const starting = startOf(server.start());
+
+      await untilHolds(() => {
+        return control.subscribes.length === 2;
+      });
+      control.subscribes[0]?.grant();
+      await turn();
+      expect([participant.isLinked, starting.said]).toEqual([true, undefined]);
+
+      await peer.open(halfOf(1));
+      await until(() => {
+        return peer.heard.length === 1;
+      });
+      expect(
+        peer.heard.map(({ kind, status }) => {
+          return [kind, status];
+        })
+      ).toEqual([[ParcelKind.REFUSE, 503]]);
+      expect([refusals, starting.said]).toEqual([[503], undefined]);
+
+      // * once its start settled, the next OPEN is taken
+      control.subscribes[1]?.grant();
+      await turn();
+      expect(starting.said).toBe('started');
+      await peer.openedAt(halfOf(2));
+    } finally {
+      await peer.adapter.stop();
+      await participant.stop();
+    }
+  });
+
   test('a server’s transport that stops hands each name’s unsubscription before each CLOSE of 1001, and settles once its broker let each go (spec 15.21)', async () => {
     const broker = createMemoryBroker();
     const adapter = broker.adapter({ id: 'server' });
@@ -1153,8 +1329,8 @@ test.describe('createBrokerTransportServer', () => {
     });
     expect(server.gauges().counts['names']).toBe(1);
 
-    // * one its broker refuses to let go is reported, and held still: served again, it asks
-    // nothing, counted
+    // * one its broker refuses to let go is reported, and held still: served again, its
+    // subscription asked anew, its grant telling nothing, counted all along (spec 15.21)
     const second = clients.transportClient();
 
     await second.connect({ server: 'interop' });
@@ -1167,8 +1343,10 @@ test.describe('createBrokerTransportServer', () => {
     });
     await second.disconnect();
     await until(() => {
-      return closes.length > 1;
+      return closes.length > 1 && asked('subscribe bead/s/interop') === 1;
     });
+    expect(server.gauges().counts['names']).toBe(1);
+    answers.shift()?.settle();
     await turn();
     expect([answers.length, server.gauges().counts['names']]).toEqual([0, 1]);
 
@@ -1197,10 +1375,64 @@ test.describe('createBrokerTransportServer', () => {
     });
     expect(reported).toEqual([
       'its broker refused to let bead/s/interop go: 0x80',
-      'the name interop is not served: its broker refused its subscription, its broker refused the subscription to $share/interop/bead/s/interop: 0x87',
+      'the name interop is not served: its broker refused the subscription to $share/interop/bead/s/interop: 0x87',
     ]);
     expect(server.gauges().counts['names']).toBe(0);
     await Promise.all([clients.stop(), participant.stop()]);
+  });
+
+  test('refuses 503 each OPEN it holds when its stop is called as its participant’s link tells up (spec 15.21)', async () => {
+    const broker = createMemoryBroker();
+    const inner = broker.adapter({ id: 'server' });
+    const control = createNameControl();
+    const participant = createBrokerParticipant({
+      adapter: control.wrap(inner),
+      heartbeat: Infinity,
+      reconnect: { delay: 0 },
+    });
+    const server = participant.transportServer({ names: ['interop'] });
+    const peer = await rawPeerOf(broker, 'peer');
+    const refusals: number[] = [];
+    let stopping: Promise<void> | undefined;
+
+    server.on('refusal', ({ status }) => {
+      refusals.push(status);
+    });
+    await server.start();
+
+    try {
+      // * an OPEN held as its participant links anew
+      control.isHoldingSubscribes = true;
+      inner.lose();
+      await until(() => {
+        return control.subscribes.length === 1;
+      });
+      await peer.open(halfOf(1));
+      await until(() => {
+        return server.gauges().counts['halfOpen'] === 1;
+      });
+      expect(peer.heard, 'held: unanswered').toEqual([]);
+
+      // * its stop called as its participant's link tells up
+      participant.on('debug', (event) => {
+        if (event.event === 'link' && event.state === 'up') {
+          stopping ??= server.stop();
+        }
+      });
+      control.subscribes[0]?.grant();
+      await until(() => {
+        return stopping !== undefined;
+      });
+      await stopping;
+      await until(() => {
+        return peer.heard.length > 0;
+      });
+      expect(kindsOf(peer.heard), 'refused').toEqual([ParcelKind.REFUSE]);
+      expect([peer.heard[0]?.status, refusals], '503, told').toEqual([503, [503]]);
+    } finally {
+      control.isHoldingSubscribes = false;
+      await Promise.all([participant.stop(), peer.adapter.stop()]);
+    }
   });
 
   // spec 15.21

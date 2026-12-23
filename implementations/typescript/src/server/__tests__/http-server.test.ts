@@ -41,6 +41,16 @@ import { expectAtRest } from './fixtures';
 
 const host = '127.0.0.1';
 
+test('refuses an HTTP transport with a router envelope limit of 2^30 by its range', () => {
+  // before its chunk and window are set from it (spec 15.11)
+  expect(() => {
+    return createHTTPServer({
+      limits: { maximumEnvelopeBytes: 2 ** 30 },
+      transport: { createServer },
+    });
+  }).toThrow('maximumEnvelopeBytes is a whole number from 64 to 1073741823, not 1073741824');
+});
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 

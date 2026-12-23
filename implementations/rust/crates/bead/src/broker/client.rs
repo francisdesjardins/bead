@@ -697,18 +697,18 @@ impl BrokerTransportClient {
         // * its dispose refuses first, before anything moves
         inner.life.admit(locked(&inner.state).is_attempting)?;
 
+        // held here, before anything moves or is kept for a reconnection
+        let timeout = hold(
+            "a connect's timeout",
+            options.timeout.unwrap_or(CONNECT_TIMEOUT),
+        )?;
+
         if !is_token(&options.server) {
             return Err(TransportError::Refused(ProgrammerError::new(format!(
                 "a server's name is a token of base64url's alphabet, 1 to 64 characters, not \"{}\"",
                 options.server
             ))));
         }
-
-        // held here, before anything moves or is kept for a reconnection
-        let timeout = hold(
-            "a connect's timeout",
-            options.timeout.unwrap_or(CONNECT_TIMEOUT),
-        )?;
 
         // * its participant outranks it: a connect once it is disposed is a misuse, refused before
         // its state is read, nothing kept
@@ -737,12 +737,6 @@ impl BrokerTransportClient {
                 ))));
             }
 
-            // without its signal: a reconnection brings its own
-            state.last_connect = Some(BrokerTransportClientConnectOptions {
-                signal: None,
-                ..options.clone()
-            });
-
             if options
                 .signal
                 .as_ref()
@@ -750,6 +744,12 @@ impl BrokerTransportClient {
             {
                 return Err(TransportError::cancelled("the connect was cancelled"));
             }
+
+            // without its signal: a reconnection brings its own
+            state.last_connect = Some(BrokerTransportClientConnectOptions {
+                signal: None,
+                ..options.clone()
+            });
 
             if !state.is_attempting {
                 state.ready = ReadyState::Connecting;
@@ -1198,6 +1198,7 @@ impl ClientTransport for BrokerTransportClient {
                 &TransportClientDisconnectOptions::default(),
             ));
             client.drop_all();
+            locked(&client.inner.state).ready = ReadyState::Closed;
 
             Box::pin(async { Ok(()) })
         })

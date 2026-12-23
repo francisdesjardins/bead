@@ -74,9 +74,11 @@ public sealed record MqttBrokerAdapterOptions
 
     /// <summary>
     /// How long it waits: its start, from its call, for its Password, where it asks its
-    /// <see cref="PasswordProvider"/>, and its CONNACK; a subscription let go, from its UNSUBSCRIBE,
-    /// for its UNSUBACK; and its stop, from its call, for what it was handed and its UNSUBACKs, then
-    /// for its DISCONNECT: 30 seconds unless told, never without end (spec 15.26, 15.27, 15.30).
+    /// <see cref="PasswordProvider"/>, and its CONNACK; a subscription, from its call, for its
+    /// SUBACK; a subscription let go, from its UNSUBSCRIBE, for its UNSUBACK; and its stop, from its
+    /// call, for what it was handed, its UNSUBACKs and the settle of each message it handed on, then
+    /// for its DISCONNECT and the close of its connection: 30 seconds unless told, never without end
+    /// (spec 15.26, 15.27, 15.30).
     /// </summary>
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
@@ -95,8 +97,8 @@ public sealed record MqttBrokerAdapterOptions
     // every member as the compiler writes it, but its password and its provider, of which whether one is set
     private bool PrintMembers(StringBuilder builder)
     {
-        // ! a password reaches no log, no exception's message and no debugger (spec 15.1)
-        builder.Append(CultureInfo.InvariantCulture, $"Uri = {Uri}, Id = {Id}, Password = {(Password is null ? "none" : "set")}, PasswordProvider = {(PasswordProvider is null ? "none" : "set")}, SecuredElsewhere = {SecuredElsewhere}, Tls = {Tls}, MaximumPacketSize = {MaximumPacketSize}, KeepAlive = {KeepAlive}, ConnectTimeout = {ConnectTimeout}, Delivery = {Delivery}, Groups = {Groups}");
+        // ! a password and a URL's user information, query and fragment reach no log or debugger (spec 15.1)
+        builder.Append(CultureInfo.InvariantCulture, $"Uri = {BrokerUrls.PrintableOf(Uri)}, Id = {Id}, Password = {(Password is null ? "none" : "set")}, PasswordProvider = {(PasswordProvider is null ? "none" : "set")}, SecuredElsewhere = {SecuredElsewhere}, Tls = {Tls}, MaximumPacketSize = {MaximumPacketSize}, KeepAlive = {KeepAlive}, ConnectTimeout = {ConnectTimeout}, Delivery = {Delivery}, Groups = {Groups}");
 
         return true;
     }

@@ -54,7 +54,8 @@ public sealed record HttpTransportServerOptions
     /// host in punycode: none besides when none or empty. A request names its host by its
     /// authority: an absolute-form target's, else its <c>Host</c>, which carries HTTP/2's
     /// <c>:authority</c> (spec 15.12). <c>*</c>, alone, takes every host, an empty one and none,
-    /// but over HTTP/2 a request with neither <c>:authority</c> nor <c>host</c>, whose stream is
+    /// but over HTTP/2 a request with neither <c>:authority</c> nor <c>host</c>, an empty
+    /// authority, or a <c>host</c> in two lines, whose stream is
     /// reset, <c>PROTOCOL_ERROR</c>, under any hosts (RFC 9113 §8.3.1),
     /// and makes none of their origins its own: the server's own origin is its request's authority
     /// only when its host is taken by name, one every server takes or one listed here, so under
@@ -139,12 +140,29 @@ public sealed record HttpTransportServerOptions
         }
     }
 
+    private readonly long _maximumOutboxBytes = 2L * LimitDefaults.MaximumEnvelopeBytes;
+
     /// <summary>
-    /// The bytes one connection's outbox holds: two of the largest envelopes by default; past it, the
-    /// connection is dropped, reported through <see cref="HttpTransportServer.Error"/> naming
+    /// The bytes one connection's outbox holds: two of the largest envelopes by default, and two of
+    /// its router's under an HTTP server, unless given; past it, the connection is dropped, reported through <see cref="HttpTransportServer.Error"/> naming
     /// <c>maximumOutboxBytes</c> and its value (spec 15.9).
     /// </summary>
-    public long MaximumOutboxBytes { get; init; } = 2L * LimitDefaults.MaximumEnvelopeBytes;
+    public long MaximumOutboxBytes
+    {
+        get
+        {
+            return _maximumOutboxBytes;
+        }
+        init
+        {
+            _maximumOutboxBytes = value;
+            IsMaximumOutboxBytesGiven = true;
+        }
+    }
+
+    // whether MaximumOutboxBytes was given, its default among what may be, so the HTTP server takes
+    // two of its router's envelopes for none given
+    internal bool IsMaximumOutboxBytesGiven { get; private init; }
 
     private readonly int _minimumSendBytesPerSecond = ServerBounds.MinimumSendBytesPerSecond;
 
@@ -317,7 +335,12 @@ public sealed record HttpTransportServerOptions
         }
     }
 
-    /// <summary>The path the transport answers on.</summary>
+    /// <summary>
+    /// The path the server answers on, written as spec 15.40 writes it: the URL Standard's
+    /// <c>pathname</c> setter, <c>|</c> as <c>%7C</c>; <see cref="HttpTransport.Pathname"/> by
+    /// default. A request at any other path is 404, and a pathname whose written path holds
+    /// <c>%00</c> is an <see cref="ArgumentException"/> as the server is built.
+    /// </summary>
     public string Pathname { get; init; } = HttpTransport.Pathname;
 
     private readonly IReadOnlyList<string>? _trustedProxies;
@@ -534,6 +557,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     // the networks of the proxies it believes X-Forwarded-For from
     private readonly ProxyTrust _proxyTrust;
 
+    // the path it answers on, as its pathname writes it (spec 15.40)
+    private readonly string _pathname;
+
     // the procedures each of its connections takes; none, every one
     private readonly FrozenSet<ProcedureAddress>? _procedures;
 
@@ -567,8 +593,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     /// A transport server, not yet listening, its durations held. A bound not above 0, or a timeout
     /// that is not from 1 to <see cref="Clocks.LongestTimer"/> milliseconds — infinite aside, but for
     /// the longest wait — is an <see cref="ArgumentOutOfRangeException"/> naming it; an entry of its
-    /// hosts, origins or trusted proxies none takes, an <see cref="ArgumentException"/> naming it;
-    /// procedures it takes out of their range, an <see cref="ArgumentException"/> (spec 9.12).
+    /// hosts, origins or trusted proxies none takes, and a pathname whose written path holds
+    /// <c>%00</c> (spec 15.40), an <see cref="ArgumentException"/> naming it; procedures it takes out
+    /// of their range, an <see cref="ArgumentException"/> (spec 9.12).
     /// </summary>
     public HttpTransportServer(HttpTransportServerOptions? options = null)
     {
@@ -577,6 +604,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         _procedures = ProceduresTaken.Of(given.Procedures, ("an HTTP transport server", nameof(options)));
         HostsAndOrigins.AssertHosts(given.Hosts, nameof(HttpTransportServerOptions.Hosts));
         HostsAndOrigins.AssertOrigins(given.Origins, nameof(HttpTransportServerOptions.Origins));
+        _pathname = WrittenPathOf((nameof(HttpTransportServerOptions.Pathname), given.Pathname));
         _proxyTrust = Bead.TrustedProxies.TrustOf(
             (given.TrustedProxies, nameof(HttpTransportServerOptions.TrustedProxies)),
             (given.UnnamedProxies, nameof(HttpTransportServerOptions.UnnamedProxies)));
@@ -1098,7 +1126,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             else if (!isAnswer)
             {
                 return Task.FromException(new InvalidOperationException(
-                    $"this connection does not listen: an envelope of kind 0x{(byte)kind:x} goes nowhere"));
+                    string.Create(CultureInfo.InvariantCulture, $"this connection does not listen: an envelope of kind 0x{(byte)kind:x} goes nowhere")));
             }
         }
 
@@ -1128,6 +1156,12 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     private static void AssertWhole((string Name, long Value) bound)
     {
         ServerBounds.AssertCount(bound);
+    }
+
+    // the path a pathname writes (spec 15.40): one that holds %00 is an ArgumentException naming it
+    private static string WrittenPathOf((string Name, string Pathname) option)
+    {
+        return UrlPath.PathnameOf(option.Pathname) ?? throw new ArgumentException(UrlPath.PathnameRefusalOf(option.Pathname), option.Name);
     }
 
     // a token as the server draws it: 22 characters of base64url
@@ -1440,17 +1474,36 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         // so it is read from the target as it came, and judged as HTTP judges a Host
         var targetAuthority = HttpServerFields.TargetAuthorityOf(context);
 
-        // ! an HTTP/2 request with neither :authority nor host is malformed (RFC 9113 §8.3.1), under
-        // * as under any hosts: its stream reset, PROTOCOL_ERROR, as Node's HTTP/2 resets it before
-        // any listener, where Kestrel hands it on with an empty Host
-        if (HttpProtocol.IsHttp2(request.Protocol) && request.Headers.Host.Count == 0 && HttpServerFields.ResetMalformedFields(context))
+        // ! an HTTP/2 request that names no host, with neither :authority nor host, an empty
+        // authority, or a host in two lines, is malformed (RFC 9113 §8.3.1, spec 15.12), under * as
+        // under any hosts: its stream reset, PROTOCOL_ERROR, as Node's HTTP/2 resets it before any
+        // listener, where Kestrel hands on neither field or an empty one as a Host
+        if (RequestFields.NamesNoHostOverHttp2(request.Protocol, request.Headers.Host) && HttpServerFields.ResetMalformedFields(context))
         {
             return;
         }
 
-        if (!HttpServerFields.IsTakenTarget(context))
+        // ! brackets that hold no IPv6 address, which Kestrel hands on as a Host over either protocol
+        if (!HttpServerFields.IsTakenTarget(context) || !HostsAndOrigins.IsWellFormedHost(request.Headers.Host, (HttpProtocol.IsHttp11(request.Protocol), targetAuthority)))
         {
+            if (HttpServerFields.ResetMalformedFields(context))
+            {
+                return;
+            }
+
             await HttpServerFields.RefuseAsHttp(context, StatusCodes.Status400BadRequest);
+
+            return;
+        }
+
+        // * an Expect other than 100-continue alone, the last of what HTTP refuses of its own, before
+        // its host (spec 15.6, 15.12): 417, unmarked, nothing told, before any 100, since Kestrel
+        // sends its own only as a body is first read; over HTTP/1 its socket closed in stages behind
+        // a body declared, over HTTP/2 its stream ended and reset NO_ERROR by Kestrel, its session
+        // kept (RFC 9113 §8.1), never reset PROTOCOL_ERROR
+        if (RequestFields.IsExpectationFailed(request.Protocol, request.Headers.Expect))
+        {
+            await HttpServerFields.RefuseAsHttp(context, StatusCodes.Status417ExpectationFailed);
 
             return;
         }
@@ -1464,8 +1517,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             return;
         }
 
-        // ! the path as it came (spec 15.12): Kestrel's Request.Path decodes it
-        if (HttpServerFields.PathOf(context) != _options.Pathname)
+        // ! the path as it came (spec 15.12), octet for octet against the one its pathname writes
+        // (spec 15.40): Kestrel's Request.Path decodes it
+        if (HttpServerFields.PathOf(context) != _pathname)
         {
             await Finish(context, new End(StatusCodes.Status404NotFound, HttpRefusals.Path));
 
@@ -1491,9 +1545,15 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             context.Response.Headers.AccessControlExposeHeaders = "*";
         }
 
-        // a preflight is no refusal, so EndWith, never Finish: nothing told, no connection drawn
+        // a preflight is no refusal, so EndWith, never Finish: nothing told, no connection drawn; a
+        // body it declares is left unread, its socket closed in stages behind it over HTTP/1 (spec 15.12)
         if (isListed && IsMethod(request, "OPTIONS") && request.Headers.ContainsKey(HeaderNames.AccessControlRequestMethod))
         {
+            if (HttpServerFields.HasBody(context))
+            {
+                HttpServerFields.CloseBehind(context);
+            }
+
             await HttpServerFields.EndWith(context, HttpServerFields.PreflightOf(request));
 
             return;

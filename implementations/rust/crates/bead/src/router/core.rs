@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bytes::Bytes;
+use tokio_util::sync::CancellationToken;
 
 use crate::clock::{SharedClock, Timer};
 use crate::constants::{
@@ -522,17 +523,74 @@ pub(crate) struct Registered {
 /// is dropped; what it holds is let go by the dispose's job, behind what came before it, which sets
 /// its state's own mark first (spec 9.0, 9.1; decision 0045).
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Disposal(Arc<AtomicBool>);
+pub(crate) struct Disposal(Arc<Disposed>);
+
+#[derive(Debug, Default)]
+struct Disposed {
+    is_set: AtomicBool,
+    // the signals of the calls under way; once it is set, those alone that had ended by then
+    signals: Mutex<BTreeMap<u64, CancellationToken>>,
+}
 
 impl Disposal {
     /// Marks it disposed.
     pub(crate) fn set(&self) {
-        self.0.store(true, Ordering::Release);
+        let mut signals = locked(&self.0.signals);
+
+        self.0.is_set.store(true, Ordering::Release);
+        // ! a signal that ends from now on ends no call: its call is the dispose's, though the
+        // dispose's job settles it in a later turn (spec 9.1)
+        signals.retain(|_, signal| signal.is_cancelled());
     }
 
     /// Whether it was disposed.
     pub(crate) fn is_set(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.is_set.load(Ordering::Acquire)
+    }
+
+    /// Holds a call's signal, to tell one that ended before the dispose from one that ended after.
+    pub(crate) fn watch(&self, token: &CancellationToken) -> CallSignal {
+        let mut signals = locked(&self.0.signals);
+        let id = signals
+            .last_key_value()
+            .map_or(0, |(id, _)| id.saturating_add(1));
+
+        if !self.is_set() {
+            signals.insert(id, token.clone());
+        }
+        drop(signals);
+
+        CallSignal {
+            disposal: self.clone(),
+            id,
+            token: token.clone(),
+        }
+    }
+}
+
+/// A call's signal, beside its router's dispose: what comes first ends the call.
+#[derive(Debug)]
+pub(crate) struct CallSignal {
+    disposal: Disposal,
+    id: u64,
+    token: CancellationToken,
+}
+
+impl CallSignal {
+    /// Whether it ended, its router not disposed by then.
+    pub(crate) fn has_cancelled(&self) -> bool {
+        self.token.is_cancelled() && locked(&self.disposal.0.signals).contains_key(&self.id)
+    }
+
+    /// The signal itself.
+    pub(crate) const fn token(&self) -> &CancellationToken {
+        &self.token
+    }
+}
+
+impl Drop for CallSignal {
+    fn drop(&mut self) {
+        locked(&self.disposal.0.signals).remove(&self.id);
     }
 }
 

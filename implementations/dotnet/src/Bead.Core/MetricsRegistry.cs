@@ -8,7 +8,8 @@ public sealed record MetricsRegistryOptions
 {
     /// <summary>
     /// The procedures each group of its families names at most — its client families, its server
-    /// families, its notification families — above 0; 1,000 when none is said. A declaration that
+    /// families, its notification families — a whole number from 1 to 2,147,483,647; 1,000 when
+    /// none is said. A declaration that
     /// would name one more is an <see cref="ArgumentException"/>, as it is made; <c>_OTHER</c>'s
     /// series count against none.
     /// </summary>
@@ -109,7 +110,8 @@ public sealed class MetricsRegistry
     private readonly Dictionary<ProcedureAddress, DroppedSeries> _dropped = [];
 
     /// <summary>
-    /// A registry, with its options: a ceiling not above 0 is an <see cref="ArgumentException"/>.
+    /// A registry, with its options: a ceiling outside 1 to 2,147,483,647 is an
+    /// <see cref="ArgumentException"/> (debugging 7.4).
     /// </summary>
     public MetricsRegistry(MetricsRegistryOptions? options = null)
     {
@@ -117,9 +119,8 @@ public sealed class MetricsRegistry
 
         if (maximumProcedures < 1)
         {
-            throw new ArgumentException(
-                $"{nameof(MetricsRegistryOptions.MaximumProcedures)} is a whole number above 0, not {maximumProcedures}",
-                nameof(options));
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture,
+                $"{nameof(MetricsRegistryOptions.MaximumProcedures)} is a whole number from 1 to 2147483647, not {maximumProcedures}"));
         }
 
         _maximumProcedures = maximumProcedures;

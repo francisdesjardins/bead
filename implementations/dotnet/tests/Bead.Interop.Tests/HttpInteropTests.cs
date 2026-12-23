@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using Bead.Transcoding.Http;
 using Bead.Transcoding.V1;
+using Bead.Transport.Http;
 using Google.Protobuf.WellKnownTypes;
 
 namespace Bead.Interop.Tests;
@@ -9,7 +11,8 @@ namespace Bead.Interop.Tests;
 /// <summary>
 /// The generated C# HTTP client against the TypeScript gateway, and against the Rust one, the cases
 /// of the trait <c>server=Rust</c>, where <c>BEAD_INTEROP_RUST_SERVER</c> names its built binary;
-/// twins of interop.test.ts.
+/// and the C# HTTP client against each one's HTTP server, started anew at a pathname that needs
+/// encoding; twins of interop.test.ts.
 /// </summary>
 public sealed class HttpInteropTests(InteropTests.TypeScriptServer server, InteropTests.RustServer rust)
 {
@@ -18,6 +21,11 @@ public sealed class HttpInteropTests(InteropTests.TypeScriptServer server, Inter
     // the gateway each test calls
     private const string TypeScript = "TypeScript";
     private const string Rust = "Rust";
+
+    // the server's pathname, and the client's, which writes the same path, /bead%20path/%C3%A9%7Cx
+    // (spec 15.40)
+    private const string ServedPathname = "/bead path/é|x";
+    private const string ConnectedPathname = "bead path/é|x";
 
     /// <summary>How long a stream waits for its place: the gateway keeps one stream an address.</summary>
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
@@ -35,6 +43,24 @@ public sealed class HttpInteropTests(InteropTests.TypeScriptServer server, Inter
         var port = side == Rust ? await rust.GatewayPort() : (await server.Ports()).GatewayPort;
 
         return new Uri($"http://127.0.0.1:{port}");
+    }
+
+    // ! the side's interop server, started anew at ServedPathname, given no broker: a second link of
+    // its participant's id would take its side's server over
+    private static Process StartedAtPathname(string side)
+    {
+        var start = side == Rust
+            ? new ProcessStartInfo(InteropTests.RustServer.Path ?? throw new InvalidOperationException(InteropTests.RustServer.Reason))
+            : new ProcessStartInfo("node", "interop/serve.ts") { WorkingDirectory = InteropTests.TypeScriptServer.TypeScript() };
+
+        start.RedirectStandardInput = true;
+        start.RedirectStandardOutput = true;
+        start.UseShellExecute = false;
+        start.Environment["BEAD_INTEROP_PATHNAME"] = ServedPathname;
+        start.Environment.Remove("BEAD_MQTT_URL");
+        start.Environment.Remove("BEAD_AMQP_URL");
+
+        return Process.Start(start) ?? throw new InvalidOperationException($"the {side} interop server did not start");
     }
 
     // * a stream's end, once the gateway frees the place the test before held: busy before any entry, it goes again
@@ -144,6 +170,36 @@ public sealed class HttpInteropTests(InteropTests.TypeScriptServer server, Inter
         var busy = await Assert.ThrowsAsync<FailureException>(async () => { await foreach (var entry in client.SubscribeWatch(new Empty())) { _ = entry; } });
         Assert.Equal(((ushort)ProtocolCode.CapacityExceeded, FailureOrigin.Peer), (busy.Code, busy.Origin));
         Assert.StartsWith("the HTTP call answers 503; Retry-After: 1;", busy.Detail, StringComparison.Ordinal);
+    }
+
+    [Theory(Skip = Reason, SkipUnless = nameof(InteropTests.IsInterop), SkipType = typeof(InteropTests))]
+    [InlineData(TypeScript)]
+    [InlineData(Rust, Skip = InteropTests.RustServer.Reason, SkipUnless = nameof(InteropTests.IsRustInterop), SkipType = typeof(InteropTests), Traits = ["server", "Rust"])]
+    public async Task Connects_at_a_pathname_that_needs_encoding(string side)
+    {
+        using var server = StartedAtPathname(side);
+
+        try
+        {
+            var (_, httpPort, _, _) = await InteropTests.TypeScriptServer.PortsOf(server);
+            await using var client = new BeadHttpClient();
+
+            await client.Connect(new HttpTransportClientConnectOptions { Host = "127.0.0.1", Port = httpPort, Pathname = ConnectedPathname, CancellationToken = Cancelled });
+
+            using var value = JsonDocument.Parse($$"""{"at":"{{ConnectedPathname}}"}""");
+            var echoed = await new InteropClient(client).Echo(value.RootElement)().WaitAsync(Patience, Cancelled);
+
+            Assert.Equal(ConnectedPathname, echoed.GetProperty("at").GetString());
+        }
+        finally
+        {
+            server.StandardInput.Close();
+
+            if (!server.WaitForExit(TimeSpan.FromSeconds(10)))
+            {
+                server.Kill(entireProcessTree: true);
+            }
+        }
     }
 
     [Theory(Skip = Reason, SkipUnless = nameof(InteropTests.IsInterop), SkipType = typeof(InteropTests))]

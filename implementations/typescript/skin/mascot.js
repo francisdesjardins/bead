@@ -119,42 +119,6 @@ export const blend = (from, to, { by }) => {
   );
 };
 
-// ── Reading ───────────────────────────────────────────────────────────────────
-
-/**
- * The keyframes on the page's axis, from its sections in their order: each section's centre holds
- * its face, and a section with none the default.
- */
-export const keyframesOf = (sections) => {
-  return sections.map(({ top, height, face }) => {
-    return { at: top + height / 2, face: face ?? DEFAULT_FACE };
-  });
-};
-
-/**
- * The face at the reading line: the two keyframes nearest it and how far it is from the first to
- * the second, smoothstepped; with reduced motion, the face changes at once at mid-way.
- */
-export const readingAt = (keyframes, line, options = {}) => {
-  const first = keyframes[0];
-  if (first === undefined) {
-    return { from: DEFAULT_FACE, to: DEFAULT_FACE, t: 0 };
-  }
-  let from = first;
-  let to = first;
-  keyframes.forEach((keyframe, index) => {
-    if (keyframe.at <= line) {
-      from = keyframe;
-      to = keyframes[index + 1] ?? keyframe;
-    }
-  });
-  const t = to.at > from.at ? smooth(clamp((line - from.at) / (to.at - from.at))) : 0;
-  if (options.reduced === true) {
-    return { from: from.face, to: to.face, t: t < 0.5 ? 0 : 1 };
-  }
-  return { from: from.face, to: to.face, t };
-};
-
 // ── The eclipse ───────────────────────────────────────────────────────────────
 
 // the mark's three beads, where they stand, and when each has gone out: the smallest first
@@ -178,6 +142,10 @@ const REDUCED_TOTALITY_MS = 3000;
 /** The eclipse's length: until the last bead is back where it was. */
 export const ECLIPSE_MS = RETURN_AT + (BEADS.length - 1) * RETURN_STEP + RETURN_MS;
 
+const eclipseDuration = (reduced) => {
+  return reduced ? REDUCED_TOTALITY_MS : ECLIPSE_MS;
+};
+
 const AT_REST = Object.freeze({
   beads: Object.freeze(
     BEADS.map(() => {
@@ -196,18 +164,17 @@ const AT_REST = Object.freeze({
  * smallest first, until the largest alone flares, the diamond ring; at totality the corona opens
  * and the face goes serene; then the three beads come back one after another where they were. It
  * adds no bead of its own, and the flare never comes back with them. A bead's light is its size, so
- * nothing shows through it; the rim ends where the lit beads end, drawing back to the largest as the
- * others go out, and growing back from it as the corona closes. Each changes smoothly, from the
+ * nothing shows through it. The rim draws back to the largest bead as the others go out, then
+ * fills from the first to the last as they return. Each changes smoothly, from the
  * mark at rest to the mark at rest. With reduced motion, it is the corona alone.
  */
 export const eclipseAt = (elapsed, options = {}) => {
-  if (!(elapsed >= 0 && elapsed < ECLIPSE_MS)) {
+  const reduced = options.reduced === true;
+  if (!(elapsed >= 0 && elapsed < eclipseDuration(reduced))) {
     return AT_REST;
   }
-  if (options.reduced === true) {
-    const corona = elapsed < REDUCED_TOTALITY_MS ? 1 : 0;
-    const rim = corona === 1 ? { from: 0.5, to: 0.5 } : AT_REST.rim;
-    return { ...AT_REST, rim, corona, serene: corona };
+  if (reduced) {
+    return { ...AT_REST, rim: { from: 0.5, to: 0.5 }, corona: 1, serene: 1 };
   }
   const flare = clamp((elapsed - 1500) / 300) * (1 - clamp((elapsed - 1950) / 250));
   const shut = clamp((elapsed - 4100) / 400);
@@ -224,10 +191,12 @@ export const eclipseAt = (elapsed, options = {}) => {
     const back = clamp((elapsed - (RETURN_AT + index * RETURN_STEP)) / RETURN_MS);
     return { light: twinkle * (1 - gone) + back * gone };
   });
-  // the rim's ends as shares of its length: its middle is the largest bead's
+  // move both ends of the empty rim back to the first bead as the corona closes
+  const rimShift = 0.5 * shut;
+  const rimReturn = clamp((elapsed - RETURN_AT) / (ECLIPSE_MS - RETURN_AT));
   const rim = {
-    from: 0.5 * ((goes[0] ?? 1) - shut),
-    to: 1 - 0.5 * ((goes[BEADS.length - 1] ?? 1) - shut),
+    from: 0.5 * (goes[0] ?? 1) - rimShift,
+    to: 1 - 0.5 * (goes[BEADS.length - 1] ?? 1) - rimShift + rimReturn,
   };
   // the click's wink, gone before totality
   const mischief = smooth(clamp(elapsed / FADE_MS)) * (1 - smooth(clamp((elapsed - 1250) / 650)));
@@ -364,7 +333,7 @@ ${rulesOf(FACE_DARK, { scope: SYSTEM_DARK, drawings: BOTH })}
 }
 /* * the bar's mark, taken over where no room is left beside the text: 36 px, so the face reads and
    the mark still sits with the name and the tools, its target the brand's link, a finger's size;
-   its face coming and going with the marked sections, its strokes about 1.2 px whatever its scale */
+   its face coming and going with the sections, its strokes about 1.2 px whatever its scale */
 :root[data-bead-mark] .bead-mark {
   width: 36px;
   height: 36px;
@@ -686,7 +655,7 @@ const LEAST = 96;
 const MOST = 168;
 const ARRIVE_MS = 500;
 const LEAVE_MS = 450;
-// how long it stays outside every marked section before it leaves
+// how long it stays outside every section before it leaves
 const LINGER_MS = 6000;
 // how far above and below it a wide block covers its place: a fast wheel's step in one frame
 const REACH = 128;
@@ -696,12 +665,12 @@ const REACT_OUT_MS = 600;
 
 /**
  * The mascot on the page. Where the page leaves room beside the text, a button at the end of the
- * body, hidden until the reading line, the middle of the viewport, first enters a section with a
- * face (`data-bead-face`) after a scroll; a click on it starts an eclipse. It stands still there,
- * and fades where a block wider than the text covers its place. Where it leaves none,
- * the bar's mark itself, its face shown while the reading line is in such a section; the brand's
- * link to the top starts the eclipse. One or the other, never both. Its face follows the scroll
- * from section to section, and `react` gives it one for a moment.
+ * body, hidden until the reading line, the middle of the viewport, first enters a section after a
+ * scroll; a click on it starts an eclipse. It stands still there, and fades where a block wider
+ * than the text covers its place. Where it leaves none, the bar's mark itself, its face shown while
+ * the reading line is in a section; the brand's link to the top starts the eclipse. One or the
+ * other, never both. Its face stays the same from section to section, and `react` gives it another
+ * for a moment.
  */
 export const mountMascot = (options = {}) => {
   const sectionsSelector = options.sections ?? 'main section[id]';
@@ -725,7 +694,6 @@ export const mountMascot = (options = {}) => {
 
   let state = 'hidden';
   let hasScrolled = false;
-  let keyframes = [];
   let obstacles = [];
   let marked = new Set();
   let place = { dock: 'none', size: 0, left: 0, room: 0, band: { top: 0, bottom: 0 } };
@@ -815,7 +783,7 @@ export const mountMascot = (options = {}) => {
     });
   };
 
-  // in a marked section, it comes after the first scroll and stays; outside every one, it leaves
+  // in a section, it comes after the first scroll and stays; outside every one, it leaves
   // after a while
   const settle = () => {
     if (place.dock !== 'margin') {
@@ -849,22 +817,10 @@ export const mountMascot = (options = {}) => {
     root.toggleAttribute('data-bead-mark', mark !== null);
   };
 
-  // * read once per change of the layout, never per frame: the sections' centres, what is wider
-  // than the text, and where the mascot stands
+  // * read once per change of the layout, never per frame: what is wider than the text, and where
+  // the mascot stands
   const measure = () => {
     const scrollY = window.scrollY;
-    const sections = [...document.querySelectorAll(sectionsSelector)].filter(visible);
-    keyframes = keyframesOf(
-      sections.map((section) => {
-        const box = section.getBoundingClientRect();
-        const face = section.getAttribute('data-bead-face');
-        return {
-          top: box.top + scrollY,
-          height: box.height,
-          face: face !== null && face in FACES ? face : null,
-        };
-      })
-    );
     const content = document.querySelector(contentSelector);
     const right = content === null ? window.innerWidth : content.getBoundingClientRect().right;
     obstacles = [...document.querySelectorAll(avoidSelector)]
@@ -926,9 +882,8 @@ export const mountMascot = (options = {}) => {
   const draw = (now) => {
     frame = null;
     const reduced = isReduced();
-    const reading = readingAt(keyframes, window.scrollY + window.innerHeight / 2, { reduced });
-    let face = blend(FACES[reading.from], FACES[reading.to], { by: reading.t });
-    let named = reading.t < 0.5 ? reading.from : reading.to;
+    let face = FACES[DEFAULT_FACE];
+    let named = DEFAULT_FACE;
     let isMoving = false;
     if (reaction !== null) {
       const since = now - reaction.at;
@@ -959,7 +914,7 @@ export const mountMascot = (options = {}) => {
       } else if (eclipse.mischief >= 0.5) {
         named = 'mischief';
       }
-      if (since < ECLIPSE_MS) {
+      if (since < eclipseDuration(reduced)) {
         isMoving = true;
       } else {
         eclipseStart = null;
@@ -987,7 +942,7 @@ export const mountMascot = (options = {}) => {
         lastFace = key;
         paint(mark, { face, eclipse });
       }
-      // * the face comes with a marked section, a reaction or an eclipse, and goes with them
+      // * the face comes with a section, a reaction or an eclipse, and goes with them
       const isFaceShown = marked.size > 0 || reaction !== null || eclipseStart !== null;
       mark.svg.toggleAttribute('data-face-shown', isFaceShown);
       mark.svg.setAttribute('data-face', named);
@@ -1030,7 +985,7 @@ export const mountMascot = (options = {}) => {
     crossing = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting && entry.target.hasAttribute('data-bead-face')) {
+          if (entry.isIntersecting) {
             marked.add(entry.target);
           } else {
             marked.delete(entry.target);

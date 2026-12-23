@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
@@ -122,6 +123,26 @@ internal sealed class TlsStore : IDisposable
     }
 }
 
+/// <summary>What a client's failed handshake says, along its causes.</summary>
+internal static class TlsRefusals
+{
+    /// <summary>
+    /// The messages of the <see cref="AuthenticationException"/>s along a failure's causes and an
+    /// aggregate's, so that a twin tells a certificate refused for its name,
+    /// <c>RemoteCertificateNameMismatch</c>, from any other failure.
+    /// </summary>
+    public static IReadOnlyList<string> Of(Exception? failure)
+    {
+        return failure switch
+        {
+            null => [],
+            AggregateException aggregate => [.. aggregate.InnerExceptions.SelectMany(Of)],
+            AuthenticationException authentication => [authentication.Message, .. Of(authentication.InnerException)],
+            _ => Of(failure.InnerException),
+        };
+    }
+}
+
 /// <summary>How a <see cref="TlsFront"/> takes TLS.</summary>
 internal sealed record TlsFrontOptions
 {
@@ -143,7 +164,8 @@ internal sealed record TlsFrontOptions
 /// The TLS front of the twins of spec 15.39, a small local proxy: it listens on the loopback, takes
 /// TLS under a certificate of the PKI, requires a client certificate under its root, or asks for
 /// none, and pipes the bytes to a plain transport server's port. It resumes no session, so each
-/// connect is judged by a handshake of its own.
+/// connect is judged by a handshake of its own. It selects no application protocol, and records the
+/// server name of each ClientHello, the connections it piped and those that ended.
 /// </summary>
 internal sealed class TlsFront : IAsyncDisposable
 {
@@ -153,7 +175,12 @@ internal sealed class TlsFront : IAsyncDisposable
     private readonly (int Port, TlsFrontOptions Options) _behind;
     private readonly CancellationTokenSource _stopped = new();
     private readonly List<Task> _pipes = [];
+    private readonly ConcurrentQueue<string> _serverNames = new();
+    // how many of its connections ended, and who waits on a count of them
+    private readonly List<(int Count, TaskCompletionSource Done)> _waiting = [];
     private readonly Task _accepting;
+    private int _piped;
+    private int _ended;
 
     private TlsFront((int Port, TlsFrontOptions Options) behind)
     {
@@ -170,6 +197,46 @@ internal sealed class TlsFront : IAsyncDisposable
         get
         {
             return ((IPEndPoint)_listener.LocalEndpoint).Port;
+        }
+    }
+
+    /// <summary>The server name of each ClientHello that sent one, as it came.</summary>
+    public IReadOnlyList<string> ServerNames
+    {
+        get
+        {
+            return [.. _serverNames];
+        }
+    }
+
+    /// <summary>
+    /// How many of its connections sent bytes past their handshake, piped to the plain server: under
+    /// TLS 1.3 a server's handshake completes before its client judges the certificate, so a
+    /// handshake completed tells no request came.
+    /// </summary>
+    public int Piped
+    {
+        get
+        {
+            return Volatile.Read(ref _piped);
+        }
+    }
+
+    /// <summary>Completes once <paramref name="count"/> of the connections it accepted have ended.</summary>
+    public Task Ended(int count)
+    {
+        lock (_waiting)
+        {
+            if (count <= _ended)
+            {
+                return Task.CompletedTask;
+            }
+
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            _waiting.Add((count, done));
+
+            return done.Task;
         }
     }
 
@@ -219,6 +286,22 @@ internal sealed class TlsFront : IAsyncDisposable
         }
     }
 
+    // what its client sends, piped on to the plain server, its connection counted once its first bytes came
+    private async Task Outward((SslStream From, Stream To) pipe, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[16_384];
+        var count = await pipe.From.ReadAsync(buffer, cancellationToken);
+
+        if (count == 0)
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref _piped);
+        await pipe.To.WriteAsync(buffer.AsMemory(0, count), cancellationToken);
+        await pipe.From.CopyToAsync(pipe.To, cancellationToken);
+    }
+
     // one connection: its handshake judged, then its bytes piped both ways until either end closes
     private async Task Pipe(TcpClient accepted)
     {
@@ -227,24 +310,36 @@ internal sealed class TlsFront : IAsyncDisposable
 
         policy.CustomTrustStore.Add(_root);
 
+        var serving = new SslServerAuthenticationOptions
+        {
+            AllowTlsResume = false,
+            CertificateChainPolicy = policy,
+            ClientCertificateRequired = options.IsRequiring,
+            EnabledSslProtocols = options.Protocol,
+            RemoteCertificateValidationCallback = (_, _, _, errors) =>
+            {
+                return !options.IsRequiring || errors == SslPolicyErrors.None;
+            },
+            ServerCertificate = _certificate,
+        };
+
         using (accepted)
         await using (var tls = new SslStream(accepted.GetStream(), false))
         {
             try
             {
+                // * read from the ClientHello before a certificate is picked, the one it serves either way
                 await tls.AuthenticateAsServerAsync(
-                    new SslServerAuthenticationOptions
+                    (_, hello, _, _) =>
                     {
-                        AllowTlsResume = false,
-                        CertificateChainPolicy = policy,
-                        ClientCertificateRequired = options.IsRequiring,
-                        EnabledSslProtocols = options.Protocol,
-                        RemoteCertificateValidationCallback = (_, _, _, errors) =>
+                        if (hello.ServerName.Length > 0)
                         {
-                            return !options.IsRequiring || errors == SslPolicyErrors.None;
-                        },
-                        ServerCertificate = _certificate,
+                            _serverNames.Enqueue(hello.ServerName);
+                        }
+
+                        return ValueTask.FromResult(serving);
                     },
+                    null,
                     _stopped.Token);
 
                 using var behind = new TcpClient();
@@ -253,7 +348,7 @@ internal sealed class TlsFront : IAsyncDisposable
 
                 await using var plain = behind.GetStream();
                 using var ending = CancellationTokenSource.CreateLinkedTokenSource(_stopped.Token);
-                var outward = tls.CopyToAsync(plain, ending.Token);
+                var outward = Outward((tls, plain), ending.Token);
                 var inward = plain.CopyToAsync(tls, ending.Token);
 
                 await Task.WhenAny(outward, inward);
@@ -263,6 +358,21 @@ internal sealed class TlsFront : IAsyncDisposable
             catch (Exception)
             {
                 // a handshake refused, or an end gone: the connection closes
+            }
+        }
+
+        // * its socket closed, whether its handshake completed or not
+        lock (_waiting)
+        {
+            _ended += 1;
+
+            foreach (var (count, done) in _waiting.Where((each) =>
+            {
+                return each.Count <= _ended;
+            }).ToList())
+            {
+                done.TrySetResult();
+                _waiting.Remove((count, done));
             }
         }
     }

@@ -82,7 +82,9 @@ alone reaches is left out. `cargo deny` holds the dependencies to RustSec's advi
 `deny.toml` allows, crates.io alone, and one version of each, in the workspace and in the projects
 outside it, each by its own lock: the fuzz targets, the conformance player, the protovalidate
 differential's testee and `examples/hello`'s Rust half, every one from this folder, so that the
-workspace's `deny.toml` is theirs.
+workspace's `deny.toml` is theirs. `node ../../tools/cargo-lock-align.mjs --check`, which CI runs
+before cargo-deny, fails a lock that holds a dependency twice where one version serves. Run without
+`--check`, it writes the locks that fix it.
 
 `bead-protobuf`'s tests read and write messages Buffa generates in its build script from
 `crates/bead-protobuf/proto/tests.binpb`, the set protoc writes of their `.proto` files at
@@ -111,8 +113,11 @@ features are additive:
 - `http`: the HTTP transport, server and client (RFC 9110, 9112), on hyper, HTTP/2 beside HTTP/1.1
   under TLS on the server (RFC 9113); `HttpServer` and `HttpClient` over them;
 - `mqtt`: MQTT 5 over a broker (decision 0041), a client of Bead's own over TCP, TLS or a WebSocket
-  of subprotocol `mqtt`, its upgrade and its frames its own; `MqttBrokerAdapter` over it, and its
-  defaults, `MQTT_CONNECT_TIMEOUT` among them;
+  of subprotocol `mqtt`, its upgrade and its frames its own. The adapter ends an open WebSocket
+  link with one close when it can still write. A failed start or a lost link settles while the
+  socket closes. A stop waits for the connection to end, up to five seconds or the time left for
+  its DISCONNECT, whichever comes first. `MqttBrokerAdapter` and its defaults, including
+  `MQTT_CONNECT_TIMEOUT`, are part of the feature;
 - `transcoding`: what a gateway reads and writes, with no socket and no dependency of its own: a
   route's templates and its table, `HttpMethod`, `HttpRouteInit` and `route_of`, its problems and
   its events, and the trait `MessageForm` a message's JSON form fills;
@@ -175,6 +180,9 @@ target at its `#` before the gateway reads it, so `GET /v1/books/a#b` answers th
 `http_reject_path_with_fragment` does by default. Mounting it in a framework, axum among them, is a
 round of its own, ahead.
 
+After a subscription's result, the gateway writes the first failure that ends it as the final
+event. The gateway keeps that failure if another arrives while the event waits to be written.
+
 `HttpCaller` calls a gateway over the HTTP transport client's own connector, and beadc's
 `<Service>HttpClient` over it: `say_hello(&request, &options)` on a procedure's default route, and
 `subscribe_count_down(&request, &options)`, a `Stream` of its result, then each notification, then
@@ -193,14 +201,23 @@ container's loopback is its own, which a published port never reaches. An addres
 that serves the network in the clear, its options say `secure: Some(false)`
 ([decision 0024](../../docs/decisions/0024-a-server-takes-the-loopbacks-names-ip-literals-and-the-hosts-it-is-told.md)).
 
+Over HTTP/2, the transport and the gateway on its own listener reset a stream `PROTOCOL_ERROR`
+when its request names no host, even under `*` and before answering 417 for an unmet `Expect`
+(spec 15.12). This includes an empty authority, a request with neither `:authority` nor `host`,
+and a `host` in two lines without `:authority`.
+
 A client connects `localhost`, or a name that ends in `.localhost`, to the loopback itself and
 asks no resolver: `127.0.0.1` first, then `::1` 250 ms later or once the first fails, whatever its
 scheme. It reads a host once, as the URL Standard's host parser reads a special scheme's host:
 `127.0.0.1.` and `127.1` connect to `127.0.0.1` and are named so. A host the parser fails on,
 `foo.123` say, is refused before any socket opens: by the MQTT 5 adapter and the caller as they are
-built, by a transport client at its connect (spec 13.4). Its request names the host it read, in its
-`Host` and in its TLS server name. It reads no proxy, for any host. A connect that fails says the
-name went to the loopback
+built, by a transport client at its connect (spec 13.4). So is a host it reads outside a host name,
+`-a.localhost` or `a!b.localhost` say. A transport client reads its connect's whole target once,
+before anything moves: its port, a `u16` from 0 to 65,535, and its host, which it judges, dials,
+names in its authority and hands on as it read it, `XN--LS8H.LOCALHOST` as `xn--ls8h.localhost`.
+Its refusals come in spec 15.15's order, and a refused host's words name nothing of it. Its request
+names the host it read in its `Host`, and in its TLS server name without a final dot, as RFC 6066 §3
+writes one. It reads no proxy, for any host. A connect that fails says the name went to the loopback
 ([decision 0054](../../docs/decisions/0054-a-client-connects-the-loopbacks-names-to-the-loopback-itself-through-no-resolver-and-no-proxy.md)).
 
 Behind a proxy, a server over HTTP or WebSocket believes `X-Forwarded-For` from the proxies
@@ -459,12 +476,12 @@ parcel's seeded mutations of `spec/vectors.json` in the suite, from `bead::testi
 generator every side shares; `mqtt_packets_fuzz.rs` feeds the MQTT 5 packets' reader seeded
 mutations of its own packets, and `mqtt_websocket_frames_fuzz.rs` the WebSocket's frame reader
 seeded mutations of its own frames; `websocket_frames_fuzz.rs` holds the frame meter to the
-`websocket-frames` target's properties over seeded mutations of a client's frames.
-`node ../../tools/bench-release.mjs rust` runs bead-bench in fresh processes, from its release
-build: the envelope's codec, a request written and read back, calls on one in-memory connection
-kept, exchanges, each a client and its connection drawn, called once and closed, and protobuf's
-JSON read and written by Bead's mapping beside Buffa's own;
-[`bench.yml`](../../.github/workflows/bench.yml) compares it with the last release's on every push
-to a release or hotfix branch. `cargo run --release --locked --manifest-path benches/Cargo.toml --
---scale` measures instead a message's cost through a router alone and through a `Server`, each
-holding 1, 1,000 and 10,000 connections, and fails unless it holds flat.
+`websocket-frames` target's properties over seeded mutations of a client's frames. `node
+../../tools/bench-release.mjs rust` runs bead-bench in fresh processes, from its release build: the
+envelope's codec, a request written and read back, calls on one in-memory connection kept,
+exchanges, each a client and its connection drawn, called once and closed, and protobuf's JSON read
+and written by Bead's mapping beside Buffa's own; [`bench.yml`](../../.github/workflows/bench.yml)
+compares it with the last release's on every push to a release or hotfix branch that changes what a
+bench measures. `cargo run --release --locked --manifest-path benches/Cargo.toml -- --scale`
+measures instead a message's cost through a router alone and through a `Server`, each holding 1,
+1,000 and 10,000 connections, and fails unless it holds flat.

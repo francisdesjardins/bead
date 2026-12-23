@@ -35,7 +35,15 @@ env:
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
   # ! the shards the TypeScript side's tests run in: the `typescript` job's matrix lists one entry a
   # shard, and typescript-coverage waits for the coverage of each
-  TYPESCRIPT_SHARDS: 2
+  TYPESCRIPT_SHARDS: 3
+  # Rust's builds without incremental state and with line tables for debuginfo: each checkout
+  # rebuilds the workspace, so incremental state only fills target/ and its cache. A cold build of
+  # the workspace's tests takes 186 s and 2.8 GB of target/ so, 257 s and 13 GB with the defaults.
+  # ! the caches holding a target/ name this profile by `lines` in their keys: a change here
+  # renames them, or a run restores targets of another profile for nothing
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
   # ── Scope ────────────────────────────────────────────────────────────────────
@@ -48,19 +56,28 @@ jobs:
     name: Scope
     runs-on: ubuntu-26.04
     timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: write
     outputs:
       areas: ${{ steps.areas.outputs.areas }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - id: areas
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node tools/ci-scope.mjs --github
+      - if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
 
   # ── Spec ─────────────────────────────────────────────────────────────────────
   # The conformance files are what their generators write: regenerated, they must come out
@@ -95,6 +112,7 @@ jobs:
       - run: python spec/generators/make_transports.py
       - run: python spec/generators/make_clocks.py
       - run: python spec/generators/make_durations.py
+      - run: python spec/generators/make_limits.py
       - run: python spec/generators/make_debug_filters.py
       - run: python spec/generators/make_metrics.py
       - run: python spec/generators/make_codecs.py
@@ -143,7 +161,7 @@ jobs:
   # `typescript`: types, lint and its plugin's cases, format, comment budget, doc examples, the
   # generated `Probe` held to its generator, its public surface held to `surface.txt` with its
   # options parameters, the generated interop's types and lint, the demo's static build and the
-  # DevTools extension's, then its tests, cut into shards by Playwright's `--shard`. On the current
+  # DevTools extension's, then its tests, cut into shards by their folders' time. On the current
   # line and on the floor `engines.node` declares, so the floor holds by a run; on the current line,
   # each shard runs under c8 and hands on the raw V8 coverage it wrote. The interop against the C#
   # server runs in the .NET job, against the Rust one in the interop-rust job.
@@ -162,13 +180,22 @@ jobs:
       matrix:
         node: ['26', '24.9']
         # ! one entry a shard: TYPESCRIPT_SHARDS is its length
-        shard: [1, 2]
+        shard: [1, 2, 3]
+        # ! the first shard takes every file the others do not name; `--shard` cuts by count, and the
+        # transports' tests hold most of the time
+        include:
+          - shard: 1
+            files: '^(?!.*src[\\/]transport[\\/](server|client|shared)[\\/])'
+          - shard: 2
+            files: 'src[\\/]transport[\\/]server[\\/]'
+          - shard: 3
+            files: 'src[\\/]transport[\\/](client|shared)[\\/]'
     defaults:
       run:
         working-directory: implementations/typescript
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
       - name: Locate the Yarn cache
@@ -194,14 +221,18 @@ jobs:
       - if: matrix.shard == 1
         run: $YARN devtools:build
       - if: matrix.node != '26'
+        env:
+          FILES: ${{ matrix.files }}
         run: >-
-          $YARN test --shard "${{ matrix.shard }}/$TYPESCRIPT_SHARDS"
+          $YARN test "$FILES"
           --grep-invert "the (C#|Rust) server of the interop service"
       # On the current line, the same tests under c8, which writes no report: the raw V8 coverage of
       # each process, in coverage/tmp/, goes to typescript-coverage.
       - if: matrix.node == '26'
+        env:
+          FILES: ${{ matrix.files }}
         run: >-
-          $YARN c8 --reporter none playwright test --shard "${{ matrix.shard }}/$TYPESCRIPT_SHARDS"
+          $YARN c8 --reporter none playwright test "$FILES"
           --grep-invert "the (C#|Rust) server of the interop service"
       - if: matrix.node == '26'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -235,7 +266,7 @@ jobs:
         working-directory: implementations/typescript
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Locate the Yarn cache
@@ -300,7 +331,7 @@ jobs:
         working-directory: implementations/typescript
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Locate the Yarn cache
@@ -348,7 +379,8 @@ jobs:
 
   # ── .NET ─────────────────────────────────────────────────────────────────────
   # The C# side's gate — `dotnet format --verify-no-changes` holds the layout, the code style and
-  # the analyzers, the generated folders left to their generator; `dotnet build` builds every
+  # the analyzers, the generated folders left to their generator, in dotnet-format beside this job;
+  # `dotnet build` builds every
   # project with every warning an error, the builder's C# goldens among them, which `Bead.Goldens`
   # compiles under this side's rules as a consumer compiles them, and holds each `src` project's
   # public surface to its `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` by
@@ -388,12 +420,11 @@ jobs:
           global-json-file: implementations/dotnet/global.json
           cache: true
           cache-dependency-path: implementations/dotnet/**/packages.lock.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - run: $YARN install --immutable
         working-directory: implementations/typescript
-      - run: dotnet format Bead.slnx --verify-no-changes --exclude ../../builder/test/golden/csharp interop/Bead.Interop/Generated tests/Bead.Protobuf.Tests/Generated
       # every project, which `dotnet test` does not: it builds the test projects alone
       - run: dotnet build Bead.slnx
       # the bench, outside Bead.slnx, built so that a release's measure finds it whole
@@ -420,6 +451,24 @@ jobs:
         working-directory: implementations/typescript
       - run: $YARN test:browser
         working-directory: implementations/typescript
+
+  dotnet-format:
+    name: .NET's format
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.areas), 'dotnet')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: implementations/dotnet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: implementations/dotnet/global.json
+          cache: true
+          cache-dependency-path: implementations/dotnet/**/packages.lock.json
+      - run: dotnet format Bead.slnx --verify-no-changes --exclude ../../builder/test/golden/csharp interop/Bead.Interop/Generated tests/Bead.Protobuf.Tests/Generated
 
   # ── Rust ─────────────────────────────────────────────────────────────────────
   # The Rust side's own gate (decision 0044): its toolchain from its rust-toolchain.toml, a warning
@@ -453,10 +502,10 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: rust-build-ubuntu-26.04-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: rust-build-ubuntu-26.04-
+          key: rust-build-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: rust-build-ubuntu-26.04-lines-
       # cargo-deny's prebuilt release, checked by its SHA-256 against the action's manifest
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deny@0.20.2
       - run: cargo fmt --all -- --check
@@ -483,6 +532,13 @@ jobs:
           path: ${{ runner.temp }}/rust-interop/
           if-no-files-found: error
           retention-days: 1
+      # ! a cargo update moves errno, rustix and their kin back onto ring's windows-sys 0.52, a
+      # duplicate cargo-deny refuses: every lock is checked first, failing with the command that
+      # realigns it
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: node ../../tools/cargo-lock-align.mjs --check
       - run: cargo deny --locked check
       # the projects outside the workspace, each by its own lock, held to the workspace's deny.toml,
       # cargo-deny's default, the one in the folder it runs from: the fuzz targets, the conformance
@@ -513,8 +569,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: rust-windows-2025-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: rust-windows-2025-
+          key: rust-windows-2025-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: rust-windows-2025-lines-
       - run: cargo test --workspace --all-features --locked
 
   # The Rust side's lints, by its workspace's `[lints]` table: clippy over every member and target
@@ -545,8 +601,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: rust-lints-ubuntu-26.04-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: rust-lints-ubuntu-26.04-
+          key: rust-lints-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: rust-lints-ubuntu-26.04-lines-
       - run: cargo clippy --workspace --all-targets --all-features --locked
       # each member on its default features too, where what a feature alone builds is left out
       - run: cargo clippy --workspace --all-targets --locked
@@ -591,10 +647,10 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: rust-coverage-ubuntu-26.04-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: rust-coverage-ubuntu-26.04-
+          key: rust-coverage-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: rust-coverage-ubuntu-26.04-lines-
       # cargo-llvm-cov's prebuilt release, checked by its SHA-256 against the action's manifest
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-llvm-cov@0.9.1
       # the unit tests, a module's tests.rs and its tests/ folder, the test kit, the code beadc
@@ -604,7 +660,7 @@ jobs:
           cargo llvm-cov --workspace --all-features --locked --json --summary-only
           --ignore-filename-regex '([/\\]tests\.rs|[/\\]tests[/\\].*|[/\\]testing\.rs|[/\\]testing[/\\].*|[/\\]generated[/\\].*|[/\\]crates[/\\]bead-goldens[/\\].*)$'
           --output-path coverage/rust.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Coverage, held to its floor
@@ -689,7 +745,7 @@ jobs:
           global-json-file: implementations/dotnet/global.json
           cache: true
           cache-dependency-path: implementations/dotnet/**/packages.lock.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - run: $YARN install --immutable
@@ -740,7 +796,7 @@ jobs:
       BEAD_INTEROP_REQUIRED: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -807,7 +863,7 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -836,8 +892,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/target
-          key: mqtt-rust-ubuntu-26.04-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: mqtt-rust-ubuntu-26.04-
+          key: mqtt-rust-ubuntu-26.04-lines-${{ hashFiles('implementations/rust/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: mqtt-rust-ubuntu-26.04-lines-
       # its cases over MQTT 5 and its vectors, then its adapter's twins, the fixture's among them
       - run: cargo test -p francisdesjardins-bead --features testing,mqtt --locked --test transports --test vectors
         working-directory: implementations/rust
@@ -889,7 +945,7 @@ jobs:
       BEAD_INTEROP_REQUIRED: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -984,7 +1040,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
       - name: Locate the Yarn cache
@@ -1159,7 +1215,7 @@ jobs:
             rust: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -1236,8 +1292,8 @@ jobs:
           path: |
             ~/.cargo/registry
             examples/hello/rust/target
-          key: examples-rust-${{ hashFiles('examples/hello/rust/Cargo.lock', 'examples/hello/rust/rust-toolchain.toml', 'implementations/rust/Cargo.lock') }}
-          restore-keys: examples-rust-
+          key: examples-rust-lines-${{ hashFiles('examples/hello/rust/Cargo.lock', 'examples/hello/rust/rust-toolchain.toml', 'implementations/rust/Cargo.lock') }}
+          restore-keys: examples-rust-lines-
       - if: matrix.rust
         run: cargo fmt --check
         working-directory: examples/hello/rust
@@ -1281,7 +1337,7 @@ jobs:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.areas), 'init')
     runs-on: ${{ matrix.os }}
-    # every row landed, each Rust row built in a target of its own, and each run over a broker
+    # every row landed, the Rust rows built in one target, and each run over a broker
     # bringing it up and down: about 10 minutes on a desktop
     timeout-minutes: 45
     strategy:
@@ -1310,7 +1366,7 @@ jobs:
       DOTNET_NOLOGO: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
       - if: matrix.sides
@@ -1392,7 +1448,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -1446,8 +1502,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/tools/protobuf-conformance/target
-          key: protobuf-conformance-rust-${{ hashFiles('implementations/rust/tools/protobuf-conformance/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: protobuf-conformance-rust-
+          key: protobuf-conformance-rust-lines-${{ hashFiles('implementations/rust/tools/protobuf-conformance/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: protobuf-conformance-rust-lines-
       - name: The suite through the Rust side's codec
         run: node tools/protobuf-conformance.mjs rust
       # the Rust testee lies outside the side's workspace, so its format is held here
@@ -1474,7 +1530,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -1530,8 +1586,8 @@ jobs:
           path: |
             ~/.cargo/registry
             implementations/rust/tools/protovalidate-differential/target
-          key: protovalidate-differential-rust-${{ hashFiles('implementations/rust/tools/protovalidate-differential/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
-          restore-keys: protovalidate-differential-rust-
+          key: protovalidate-differential-rust-lines-${{ hashFiles('implementations/rust/tools/protovalidate-differential/Cargo.lock', 'implementations/rust/rust-toolchain.toml') }}
+          restore-keys: protovalidate-differential-rust-lines-
       # assigned first: a failed fetch fails the step
       - name: protoc-gen-buffa, by its pin's sha256
         working-directory: builder
@@ -1562,11 +1618,14 @@ jobs:
     name: Commits
     runs-on: ubuntu-26.04
     timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       # ! on every push: check-versions.mjs decides by the ref whether it judges the floor, and a
@@ -1714,13 +1773,20 @@ jobs:
           --exclude spec/pki/server.key --exclude spec/pki/stranger-client.key
           --exclude spec/pki/stranger-server.key --exclude spec/pki/named-server.key
           --exclude spec/pki/addressed-server.key
+      - if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
 
   # ── Site ─────────────────────────────────────────────────────────────────────
   # The page beadproto.dev serves and its not-found page, as committed, laid out in Chromium by
   # site/layout.mjs: the top bar on one line at every width, in both languages and both themes, no
   # page wider than a phone, a finger's targets, the code's size, the menu and the theme. The image
   # of the site's own `playwright-core` holds the Chromium it drives, so a pull request that moves
-  # one folder's Playwright alone still finds its browser.
+  # one folder's Playwright alone still finds its browser. Then the page's check and its deploy's
+  # tests on Node 24.9, the floor `engines.node` declares.
   site:
     name: Site
     needs: [scope, playwright]
@@ -1735,12 +1801,21 @@ jobs:
         working-directory: site
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - run: $YARN install --immutable
       - name: The page's layout
         run: node layout.mjs
+      # the page's check and its deploy's tests again on the floor engines.node declares, as the
+      # TypeScript job runs the side on it (decision 0005)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.9'
+      - name: The page's check, on Node 24.9
+        run: node check.mjs
+      - name: The page's deploy tests, on Node 24.9
+        run: node --test "__tests__/*.test.mjs"
 
   # ── CI ok ────────────────────────────────────────────────────────────────────
   # The one check that stands for every job: green when the scope passed, every job in it passed and
@@ -1759,6 +1834,7 @@ jobs:
         typescript-apps,
         typescript-coverage,
         dotnet,
+        dotnet-format,
         rust,
         rust-lints,
         rust-coverage,
@@ -1784,7 +1860,7 @@ jobs:
         with:
           sparse-checkout: tools/ci-scope.mjs
           sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Each job as its scope asks

@@ -16,6 +16,27 @@ namespace Bead.Transcoding.Tests;
 public sealed class JsonFormTests
 {
     [Fact]
+    public void Reports_a_gateway_body_with_two_JSON_faults_by_the_first_fault_its_reader_meets()
+    {
+        (string Body, string Reason)[] cases =
+        [
+            ("[1e400,]", "a number past a double"),
+            ("[1e400x]", "not JSON"),
+            ("[1e400 x]", "a number past a double"),
+            ("{\"a\":1,\"a\",}", "not JSON"),
+            ("{\"a\":1,\"a\"x}", "not JSON"),
+            ("{\"\\ud800\",}", "not JSON"),
+            ("{\"\\ud800\"x}", "not JSON"),
+            ("\"\\ud800\\x\"", "not JSON"),
+        ];
+
+        foreach (var (body, reason) in cases)
+        {
+            Refused<Empty>(body, reason);
+        }
+    }
+
+    [Fact]
     public void Refuses_empty_and_trailing_JSON_texts_through_the_public_message_reader()
     {
         foreach (var text in new[] { "", " \t\r\n", "{} {}", "{} true", "[] 0", "null false", "{}x" })
@@ -362,6 +383,7 @@ public sealed class JsonFormTests
             (Edges.Descriptor, "{\"labels\":{\"a\":null}}", "a null value in a map"),
             (Edges.Descriptor, "{\"aliased\":1.5}", "an enum number that is no integer"),
             (Edges.Descriptor, "{\"aliased\":2147483648}", "an enum number past its range"),
+            (Edges.Descriptor, "{\"aliased\":-2147483649}", "an enum number past its range"),
             (Edges.Descriptor, "{\"aliased\":true}", "no Aliased"),
             (Edges.Descriptor, "{\"aliased\":\"NOPE\"}", "no value of Aliased of that name"),
             (Edges.Descriptor, "{\"aDouble\":\"abc\"}", "no double"),
@@ -393,6 +415,10 @@ public sealed class JsonFormTests
             (Edges.Descriptor, "{\"at\":\"2026-01-01T24:00:00Z\"}", "a Timestamp of no instant"),
             (Edges.Descriptor, "{\"at\":\"2026-04-31T00:00:00Z\"}", "a Timestamp of no instant"),
             (Edges.Descriptor, "{\"at\":\"1900-02-29T00:00:00Z\"}", "a Timestamp of no instant"),
+            (Edges.Descriptor, "{\"at\":\"2026-13-01T00:00:00Z\"}", "a Timestamp of no instant"),
+            (Edges.Descriptor, "{\"at\":\"2026-01-00T00:00:00Z\"}", "a Timestamp of no instant"),
+            (Edges.Descriptor, "{\"at\":\"2026-01-01T00:60:00Z\"}", "a Timestamp of no instant"),
+            (Edges.Descriptor, "{\"at\":\"2026-01-01T00:00:60Z\"}", "a Timestamp of no instant"),
             (Edges.Descriptor, "{\"at\":\"2026-01-01T00:00:00+24:00\"}", "a Timestamp of no offset"),
             (Edges.Descriptor, "{\"at\":\"0000-01-01T00:00:00Z\"}", "a Timestamp past its range"),
             (Edges.Descriptor, "{\"took\":1}", "a Duration off its form"),

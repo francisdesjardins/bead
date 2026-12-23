@@ -28,16 +28,16 @@
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
     "@francisdesjardins/bead": "portal:../../../implementations/typescript",
-    "ws": "^8.23.1"
+    "ws": "^8.23.3"
   },
   "devDependencies": {
-    "@bufbuild/buf": "1.75.0",
+    "@bufbuild/buf": "1.76.0",
     "@bufbuild/protoc-gen-es": "2.17.0",
-    "@types/node": "^24.19.4",
+    "@types/node": "^24.19.5",
     "@types/ws": "^8.18.2",
     "esbuild": "0.28.2",
-    "oxfmt": "0.80.0",
-    "oxlint": "^1.95.0",
+    "oxfmt": "0.82.0",
+    "oxlint": "^1.97.0",
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2"
   },

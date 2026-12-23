@@ -62,7 +62,7 @@ import {
   type IHTTPTransportServerOptions,
 } from '../http-transport-server';
 import type { ITransportServerRefusal, TransportServerConnectionHandle } from '../types';
-import type { IHeadBoundServerLike } from '../server-bounds';
+import { type IHeadBoundServerLike, LINGER_MILLISECONDS } from '../server-bounds';
 import { createWebSocketTransportServer } from '../websocket-transport-server';
 import {
   bindError,
@@ -74,12 +74,15 @@ import {
   NO_LISTENING_ADDRESSES,
 } from './addresses';
 import { createFakeHTTPServer } from './fake-http-server';
+import { NO_HOST_FORMS } from './no-host-forms';
 import {
   HEADERS_NEVER_WHOLE,
   idleEndsOverHTTP2,
   PING,
   PREFACE_AND_SETTINGS,
   rawResetOverHTTP2,
+  rawSessionOverHTTP2,
+  streamEndOf,
   tlsSocketOn,
 } from './raw-http2';
 import { TLS_FIXTURE } from './tls-fixture';
@@ -108,6 +111,8 @@ import {
   postHeadOf,
   rawSocketOn,
   refusalsOf,
+  routedHeadOf,
+  routeOfTheApplication,
   settled,
   startScripted,
   startTransport,
@@ -122,6 +127,49 @@ interface IRead {
   isClosed: boolean;
   text: string;
 }
+
+// spec 15.40; RFC 3986 §6.2.1
+test('answers at the path its pathname writes, octet for octet', async () => {
+  for (const [pathname, target, answer] of [
+    ['/bead path', '/bead%20path', [201, null]],
+    ['a/../bead', '/bead', [201, null]],
+    ['/bead%41path', '/bead%41path', [201, null]],
+    ['/bead%41path', '/beadApath', [404, HTTP_REFUSALS.PATH]],
+    ['bead|path', '/bead%7Cpath', [201, null]],
+    ['bead|path', '/bead|path', [404, HTTP_REFUSALS.PATH]],
+  ] as const) {
+    await using server = createHTTPTransportServer({ createServer, pathname });
+    const { port } = await server.start({ address: host, findOpenPort: true });
+    const response = await rawAnswerOf(
+      port,
+      `POST ${target} HTTP/1.1\r\nHost: localhost\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\nContent-Length: 0\r\n\r\n`
+    );
+
+    expect(response.answer, JSON.stringify({ pathname, target })).toEqual(answer);
+  }
+});
+
+// spec 15.40
+test('refuses as it is built a pathname whose path holds %00, naming it escaped', () => {
+  for (const [pathname, escaped] of [
+    ['bead\u0000path', 'bead\\u0000path'],
+    ['bead%00path', 'bead%00path'],
+    ['bead/%00/a/..', 'bead/%00/a/..'],
+  ] as const) {
+    expect(() => {
+      return createHTTPTransportServer({ createServer, pathname });
+    }, pathname).toThrow(
+      new ProgrammerError(
+        `the pathname "${escaped}" writes a path that holds %00, which no Bead server takes`
+      )
+    );
+  }
+
+  // * the written path is what is judged: a dot segment takes the NUL away with its segment
+  expect(() => {
+    return createHTTPTransportServer({ createServer, pathname: '\u0000/..' });
+  }).not.toThrow();
+});
 
 // helpers
 
@@ -359,10 +407,9 @@ test.describe('createHTTPTransportServer', () => {
       }
     };
 
-    const ends = await Promise.all([
-      idleEndOf(await rawSocketOn(portOf(clear.url))),
-      idleEndOf(await tlsSocketOn(secure.port, 'http/1.1')),
-    ]);
+    const clearEnd = idleEndOf(await rawSocketOn(portOf(clear.url)));
+    const secureEnd = idleEndOf(await tlsSocketOn(secure.port, 'http/1.1'));
+    const ends = await Promise.all([clearEnd, secureEnd]);
 
     for (const { elapsed, isAnswerAlone } of ends) {
       expectIdleEnd(elapsed);
@@ -1496,6 +1543,7 @@ test.describe('createHTTPTransportServer', () => {
       ['maximumWait', 0.5],
       ['maximumBodyBytes', 1.5],
       ['maximumBodyBytes', 0],
+      ['maximumBodyBytes', 2 ** 53],
       ['maximumConnections', -1],
       ['maximumConnectionsPerAddress', 0],
       ['maximumOutboxBytes', 0],
@@ -2230,41 +2278,272 @@ test.describe('createHTTPTransportServer, over TLS', () => {
   });
 
   test('resets over HTTP/2 the stream of a request whose :authority is no host, PROTOCOL_ERROR, nothing written', async () => {
-    await using started = await startSecure({ hosts: ['*'] });
-    const { server, session } = started;
+    for (const hosts of [['*'], ['localhost']]) {
+      await using started = await startSecure({ hosts });
+      const { port, server, session } = started;
+      const connections: unknown[] = [];
+      const told: unknown[] = [];
+
+      server.on('connection', (...params) => {
+        connections.push(params);
+      });
+      server.on('refusal', (refusal) => {
+        told.push(refusal);
+      });
+
+      const resets = await Promise.all(
+        NO_HOST_FORMS.map(({ authority, fields }) => {
+          const headers = Object.fromEntries(fields);
+
+          // ! Node's client sends no host in two lines
+          if (Object.keys(headers).length !== fields.length) {
+            return rawResetOverHTTP2(port, fields, { authority });
+          }
+          if (authority === null && Object.hasOwn(headers, 'host')) {
+            return answerOverHTTP2(session, headers);
+          }
+          // * an empty array omits :authority and suppresses Node's default authority
+          return answerOverHTTP2(session, { ':authority': authority ?? [], ...headers });
+        })
+      );
+
+      expect(resets, String(hosts)).toEqual(
+        Array.from({ length: NO_HOST_FORMS.length }, () => {
+          return PROTOCOL_ERROR;
+        })
+      );
+      expect(connections).toEqual([]);
+      expect(told).toEqual([]);
+      expect(await answerOverHTTP2(session, { ':authority': 'localhost' })).toEqual([
+        201,
+        undefined,
+      ]);
+      expect(connections).toHaveLength(1);
+      expect(told).toEqual([]);
+
+      // ! Node resets each over the socket before the transport reads it: the request as Node's
+      // server would hand it over, so the transport's own reading and its order are held
+      const scripted = await startScripted({ hosts, isExpecting: true });
+      const toldScripted: unknown[] = [];
+
+      scripted.server.on('refusal', (refusal) => {
+        toldScripted.push(refusal);
+      });
+
+      expect(
+        [
+          { ':authority': '' },
+          { ':authority': '', host: '' },
+          { host: '' },
+          { host: ['localhost', 'localhost'] },
+          { host: ['localhost', ''] },
+          {},
+          { ':authority': '', expect: 'foo' },
+          { host: '', expect: 'foo' },
+          { expect: 'foo' },
+        ].map((headers) => {
+          const { response } = scripted.fake.exchange({
+            headers: { 'content-type': BEAD_MEDIA_TYPE, ...headers },
+            httpVersionMajor: 2,
+          });
+
+          return [response.status, response.isDestroyed];
+        }),
+        String(hosts)
+      ).toEqual(
+        Array.from({ length: 9 }, () => {
+          return [undefined, true];
+        })
+      );
+      expect(scripted.server.clients).toEqual([]);
+      expect(toldScripted).toEqual([]);
+    }
+  });
+
+  test('resets over HTTP/2 the stream of a request whose :scheme is empty, PROTOCOL_ERROR, nothing written', async () => {
+    await using started = await startSecure();
+    const { port, server } = started;
+
+    expect(await rawResetOverHTTP2(port, [], { scheme: '' })).toBe(PROTOCOL_ERROR);
+    expect(server.clients).toEqual([]);
+    expect(await rawResetOverHTTP2(port, [])).toBeUndefined();
+    expect(server.clients).toHaveLength(1);
+  });
+
+  // docs/support.md
+  test('answers over HTTP/2 what its platform’s parser reads its own way as that platform does', async () => {
+    await using started = await startSecure();
+    const { port, session } = started;
+    const answers: unknown[] = [];
+
+    for (const headers of [
+      { ':authority': '[::]' },
+      { ':scheme': 'http' },
+      { ':scheme': 'ftp' },
+      { ':scheme': 'ws' },
+      { ':path': '*' },
+    ]) {
+      answers.push([headers, await answerOverHTTP2(session, headers)]);
+    }
+
+    expect(answers).toEqual([
+      [{ ':authority': '[::]' }, [201, undefined]],
+      [{ ':scheme': 'http' }, [201, undefined]],
+      [{ ':scheme': 'ftp' }, [201, undefined]],
+      [{ ':scheme': 'ws' }, [201, undefined]],
+      [{ ':path': '*' }, PROTOCOL_ERROR],
+    ]);
+    expect(
+      await rawResetOverHTTP2(port, [['host', 'localhost']], { authority: null, scheme: '' })
+    ).toBe(PROTOCOL_ERROR);
+  });
+
+  test('resets over HTTP/2 the stream of a request whose empty :authority comes beside a host, PROTOCOL_ERROR, nothing written', async () => {
+    for (const hosts of [['*'], ['localhost']]) {
+      await using started = await startSecure({ hosts });
+      const { server, session } = started;
+      const connections: unknown[] = [];
+      const told: unknown[] = [];
+
+      server.on('connection', (...params) => {
+        connections.push(params);
+      });
+      server.on('refusal', (refusal) => {
+        told.push(refusal);
+      });
+
+      expect(
+        await answerOverHTTP2(session, { ':authority': '', host: 'localhost' }),
+        String(hosts)
+      ).toBe(PROTOCOL_ERROR);
+
+      // ! Node resets it before the transport reads it: the request as Node's server would hand
+      // it over
+      const scripted = await startScripted({ hosts });
+
+      scripted.server.on('refusal', (refusal) => {
+        told.push(refusal);
+      });
+
+      const { response } = scripted.fake.exchange({
+        headers: { ':authority': '', 'content-type': BEAD_MEDIA_TYPE, host: 'localhost' },
+        httpVersionMajor: 2,
+      });
+
+      expect([response.status, response.isDestroyed], String(hosts)).toEqual([undefined, true]);
+      expect(scripted.server.clients).toEqual([]);
+      expect(connections).toEqual([]);
+      expect(told).toEqual([]);
+    }
+  });
+
+  test('resets over HTTP/2 by Node the stream of a request whose host beside its :authority is empty or in two lines, a host its own reading ignores', async () => {
+    await using started = await startSecure();
+    const { port, server } = started;
     const connections: unknown[] = [];
+    const told: unknown[] = [];
 
     server.on('connection', (...params) => {
       connections.push(params);
     });
+    server.on('refusal', (refusal) => {
+      told.push(refusal);
+    });
 
-    // a percent-encoded octet, `*`, `;` and `=`, `+` in a name, an IPvFuture literal, a colon with
-    // no port, after a name and after a literal; then one it takes, on the same session
+    // ! nghttp2 resets each before the transport reads it, its :authority the server's own
     expect(
-      await Promise.all(
-        [
-          'a%41.test',
-          'a*b.test',
-          'a;b=c',
-          'a+b.test',
-          '[v1.bead]',
-          'localhost:',
-          '[::1]:',
-          'bad host',
-        ].map((authority) => {
-          return resetOf(session, { ':authority': authority });
-        })
-      )
-    ).toEqual(
-      Array.from({ length: 8 }, () => {
-        return PROTOCOL_ERROR;
-      })
-    );
-    expect(await resetOf(session, { host: 'a*b.test' })).toBe(PROTOCOL_ERROR);
-    expect(await answerOverHTTP2(session, { ':authority': [] })).toBe(PROTOCOL_ERROR);
+      await Promise.all([
+        rawResetOverHTTP2(port, [['host', '']]),
+        rawResetOverHTTP2(port, [
+          ['host', 'localhost'],
+          ['host', 'elsewhere.test'],
+        ]),
+      ])
+    ).toEqual([PROTOCOL_ERROR, PROTOCOL_ERROR]);
     expect(connections).toEqual([]);
-    expect(await answerOverHTTP2(session, { ':authority': 'localhost' })).toEqual([201, undefined]);
-    expect(connections).toHaveLength(1);
+
+    // the transport's own reading names its host by its :authority, the host beside it ignored
+    const { fake } = await startScripted();
+
+    expect(
+      [{ host: '' }, { host: ['localhost', 'elsewhere.test'] }].map((headers) => {
+        const { response } = fake.exchange({
+          headers: { ':authority': 'localhost', 'content-type': BEAD_MEDIA_TYPE, ...headers },
+          httpVersionMajor: 2,
+        });
+
+        return [response.status, response.headers?.[REFUSAL_HEADER]];
+      })
+    ).toEqual([
+      [201, undefined],
+      [201, undefined],
+    ]);
+    expect(told).toEqual([]);
+  });
+
+  test('serves over HTTP/2 a request whose host beside its :authority starts or ends with a space or holds a character past ASCII, as Node drops it, a host its own reading resets', async () => {
+    await using started = await startSecure();
+    const { port, server } = started;
+    const told: unknown[] = [];
+
+    server.on('refusal', (refusal) => {
+      told.push(refusal);
+    });
+
+    // a host padded at its start and at its end, and one holding é in UTF-8, its octets written as
+    // they are
+    const padded = [' localhost', 'localhost ', Buffer.from('b\u00e9.test').toString('latin1')];
+    await using raw = await rawSessionOverHTTP2(port);
+
+    // ! nghttp2 drops each before the transport reads the request, which its :authority names
+    for (const [index, value] of padded.entries()) {
+      const stream = 2 * index + 1;
+
+      raw.request(stream, {
+        fields: [
+          ['content-type', BEAD_MEDIA_TYPE],
+          ['host', value],
+        ],
+        path: '/bead',
+      });
+      await raw.until((frames) => {
+        return (
+          streamEndOf(frames, stream).isWhole || streamEndOf(frames, stream).reset !== undefined
+        );
+      }, 10_000);
+    }
+
+    expect(
+      padded.map((_, index) => {
+        return streamEndOf(raw.frames, 2 * index + 1).status;
+      })
+    ).toEqual([201, 201, 201]);
+
+    // the transport's own reading resets each by the rule on every field's value
+    const scripted = await startScripted();
+    const toldScripted: unknown[] = [];
+
+    scripted.server.on('refusal', (refusal) => {
+      toldScripted.push(refusal);
+    });
+
+    expect(
+      [' localhost', 'localhost ', 'b\u00e9.test'].map((value) => {
+        const { response } = scripted.fake.exchange({
+          headers: { ':authority': 'localhost', 'content-type': BEAD_MEDIA_TYPE, host: value },
+          httpVersionMajor: 2,
+        });
+
+        return [response.status, response.isDestroyed];
+      })
+    ).toEqual([
+      [undefined, true],
+      [undefined, true],
+      [undefined, true],
+    ]);
+    expect(scripted.server.clients).toEqual([]);
+    expect(toldScripted).toEqual([]);
+    expect(told).toEqual([]);
   });
 
   test('resets over HTTP/2 the stream of a request with a field holding an octet past ASCII, PROTOCOL_ERROR, and tells nothing', async () => {
@@ -3113,6 +3392,150 @@ test.describe('createHTTPTransportServer, its edges', () => {
     expect(started.server.clients).toHaveLength(1);
   });
 
+  // spec 15.12; RFC 9112 §3.2; RFC 3986 §3.2.2
+  test('answers 400 unmarked a Host whose brackets hold no IPv6 address and closes its connection, whatever its hosts', async () => {
+    const authorities = [
+      '[abcd]',
+      '[1234]',
+      '[:::::]',
+      '[::1::2]',
+      '[12345::1]',
+      '[::1.2.3]',
+      '[::1.2.3.04]',
+      '[ffff]:0',
+    ];
+
+    for (const hosts of [['*'], ['bead.test']]) {
+      await using started = await startTransport({ hosts });
+      const answers: unknown[] = [];
+
+      for (const authority of authorities) {
+        answers.push([
+          authority,
+          await closingAnswerOf(portOf(started.url), rawConnectOf(authority)),
+        ]);
+      }
+
+      expect(answers).toEqual(
+        authorities.map((authority) => {
+          return [authority, [400, null]];
+        })
+      );
+      // brackets that hold one are a host
+      expect(
+        (
+          await rawAnswerOf(
+            portOf(started.url),
+            rawConnectOf('[::1.2.3.4]', 'Connection: close\r\n')
+          )
+        ).answer
+      ).toEqual([201, null]);
+      expect(started.server.clients).toHaveLength(1);
+    }
+  });
+
+  // docs/support.md
+  test('answers over HTTP/1.1 what its platform’s parser reads its own way as that platform does', async () => {
+    await using started = await startTransport();
+    const port = portOf(started.url);
+    const answers: unknown[] = [];
+
+    for (const [line, authority] of [
+      ['POST /bead HTTP/1.1', '[::]'],
+      ['POST http://localhost:65536/bead HTTP/1.1', 'localhost'],
+      ['POST http://~/bead HTTP/1.1', 'localhost'],
+      ['POST * HTTP/1.1', 'localhost'],
+      ['POST /bead  HTTP/1.1', 'localhost'],
+      ['POST /bead HTTP/2.0', 'localhost'],
+      ['POST /bead HTTP/1.2', 'localhost'],
+    ] as const) {
+      const { answer } = await rawAnswerOf(
+        port,
+        `${line}\r\nHost: ${authority}\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\n` +
+          'Content-Length: 0\r\nConnection: close\r\n\r\n'
+      );
+
+      answers.push([line, ...answer]);
+    }
+
+    expect(answers).toEqual([
+      ['POST /bead HTTP/1.1', 201, null],
+      ['POST http://localhost:65536/bead HTTP/1.1', 201, null],
+      ['POST http://~/bead HTTP/1.1', 403, 'host-refused'],
+      ['POST * HTTP/1.1', 404, 'path-unknown'],
+      ['POST /bead  HTTP/1.1', 201, null],
+      ['POST /bead HTTP/2.0', 201, null],
+      ['POST /bead HTTP/1.2', 400, null],
+    ]);
+  });
+
+  // docs/support.md
+  test('answers a CONNECT at an HTTP address as its platform hands it on', async () => {
+    await using started = await startTransport();
+
+    // ! Node's server listens for no connect here, and closes the socket with no byte
+    for (const target of ['/bead', 'localhost:80']) {
+      const { read, socket } = await rawSocketOn(portOf(started.url));
+
+      socket.write(`CONNECT ${target} HTTP/1.1\r\nHost: localhost:80\r\n\r\n`);
+      await expect
+        .poll(() => {
+          return read.isClosed;
+        })
+        .toBe(true);
+      expect(read.text, target).toBe('');
+    }
+
+    await using secure = await startSecure();
+
+    // over HTTP/2, Node answers it itself
+    const stream = secure.session.request({ ':authority': 'localhost', ':method': 'CONNECT' });
+    const [response] = (await once(stream, 'response')) as [Record<string, unknown>];
+
+    expect([response[':status'], response[REFUSAL_HEADER]]).toEqual([405, undefined]);
+    stream.destroy();
+  });
+
+  // RFC 9112 §3.2; spec 15.12
+  test('serves no request whose target is in none of HTTP’s four forms', async () => {
+    await using started = await startTransport();
+    const port = portOf(started.url);
+    const connectTo = (target: string): string => {
+      return (
+        `POST ${target} HTTP/1.1\r\nHost: localhost\r\nContent-Type: ${BEAD_MEDIA_TYPE}\r\n` +
+        'Content-Length: 0\r\nConnection: close\r\n\r\n'
+      );
+    };
+    const answers: unknown[] = [];
+
+    for (const target of [
+      'http:localhost/',
+      'localhost/',
+      '?x',
+      'localhost:80',
+      'x:y',
+      'mailto:a@b',
+      'a',
+    ]) {
+      answers.push([target, await closingAnswerOf(port, connectTo(target))]);
+    }
+
+    expect(answers).toEqual([
+      ['http:localhost/', [400, null]],
+      ['localhost/', [400, null]],
+      ['?x', [400, null]],
+      ['localhost:80', [400, null]],
+      ['x:y', [400, null]],
+      ['mailto:a@b', [400, null]],
+      ['a', [400, null]],
+    ]);
+    expect(started.server.clients).toHaveLength(0);
+    expect((await rawAnswerOf(port, connectTo('http://localhost/bead'))).answer).toEqual([
+      201,
+      null,
+    ]);
+  });
+
   // spec 15.12; RFC 9110 §8.6
   test('answers 400 unmarked a Content-Length past 2⁶³ − 1, before its host is judged, and closes its connection', async () => {
     await using started = await startTransport();
@@ -3661,6 +4084,19 @@ test.describe('createHTTPTransportServer, its edges', () => {
     connectScripted({ socket: { remoteAddress: '10.0.0.4' } });
 
     expect(server.clients.at(-1)?.port).toBe(0);
+
+    // and a refusal of its own to one with no port is told port 0
+    const ports: number[] = [];
+
+    server.on('refusal', ({ port }) => {
+      ports.push(port);
+    });
+    fake.exchange({
+      headers: { 'content-type': 'text/plain' },
+      socket: { remoteAddress: '10.0.0.5' },
+    });
+
+    expect(ports).toEqual([0]);
     await server.stop();
   });
 
@@ -6127,14 +6563,70 @@ test.describe('createHTTPTransportServer, on a request’s Expect', () => {
     }
   };
 
-  /** A transport under TLS, HTTP/2 and HTTP/1.1 on one port, and an HTTP/2 session to it. */
-  const startOverHTTP2 = async () => {
+  /**
+   * A POST's head on a connection from `authority`, its `Expect` lines in their order and the lines
+   * of `fields`, declaring `length` bytes of body, its connection not asked closed.
+   */
+  const withheldHeadOf = (
+    connectionToken: string,
+    {
+      authority = host,
+      expects,
+      fields = [],
+      length,
+    }: { authority?: string; expects: readonly string[]; fields?: string[]; length: number }
+  ): string => {
+    return [
+      'POST /bead HTTP/1.1',
+      `Host: ${authority}`,
+      `Content-Type: ${BEAD_MEDIA_TYPE}`,
+      `${CONNECTION_TOKEN_HEADER}: ${connectionToken}`,
+      ...fields,
+      ...expects.map((value) => {
+        return `Expect: ${value}`;
+      }),
+      `Content-Length: ${String(length)}`,
+      '',
+      '',
+    ].join('\r\n');
+  };
+
+  /** The status of a connect on `stream` of a raw session, its session ended by no GOAWAY. */
+  const connectedOn = async (
+    raw: Awaited<ReturnType<typeof rawSessionOverHTTP2>>,
+    stream: number
+  ): Promise<number | undefined> => {
+    raw.request(stream, {
+      fields: [
+        ['content-type', BEAD_MEDIA_TYPE],
+        ['content-length', '0'],
+      ],
+      path: '/bead',
+    });
+    await raw.until((frames) => {
+      return streamEndOf(frames, stream).isWhole;
+    }, EXPECT_PATIENCE);
+    expect(
+      raw.frames.filter(({ type }) => {
+        return type === 'GOAWAY';
+      })
+    ).toEqual([]);
+
+    return streamEndOf(raw.frames, stream).status;
+  };
+
+  /**
+   * A transport under TLS, HTTP/2 and HTTP/1.1 on one port, of `options` besides, and an HTTP/2
+   * session to it.
+   */
+  const startOverHTTP2 = async (options: Partial<IHTTPTransportServerOptions> = {}) => {
     const started = await startTransport({
       createServer: (listener) => {
         return createSecureServer({ ...TLS_FIXTURE, allowHTTP1: true }, (request, response) => {
           listener(request, response);
         });
       },
+      ...options,
     });
     const session = connectHTTP2(`https://${host}:${String(portOf(started.url))}`, {
       ca: TLS_FIXTURE.cert,
@@ -6308,7 +6800,7 @@ test.describe('createHTTPTransportServer, on a request’s Expect', () => {
       );
     }
 
-    expect(statuses).toEqual([['201'], ['100', '204'], ['100', '204'], ['100', '204']]);
+    expect(statuses).toEqual([['201'], ['100', '204'], ['100', '204'], ['417']]);
     expect(seen, 'the requests its listener saw').toBe(4);
   });
 
@@ -6368,61 +6860,330 @@ test.describe('createHTTPTransportServer, on a request’s Expect', () => {
     }
   });
 
-  // spec 15.12; RFC 9110 §10.1.1; RFC 9113 §8.1
-  test('answers 417 to an Expect without 100-continue, judges a list or two lines that hold it as 100-continue over HTTP/1.1, and answers 417 to them over HTTP/2, its stream not reset', async () => {
+  // spec 15.6, 15.12; RFC 9110 §5.6.1.2, §10.1.1, §15.5.18; RFC 9113 §8.1
+  test('answers 417 to an Expect other than 100-continue alone after HTTP’s own refusals and before its host, serves one that holds no member, and over HTTP/2 resets its stream NO_ERROR after the 417, its session kept', async () => {
     await using started = await startTransport();
     const port = portOf(started.url);
+    const refusals = refusalsOf(started.server);
     const { connectionToken } = await connect(started.url, started.server);
-    // * what Node's own server writes when nothing listens to checkExpectation, its date aside
-    const control = createServer(() => {});
+    const cancel = envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 3 });
 
-    await new Promise<void>((resolve) => {
-      control.listen(0, host, resolve);
-    });
-
-    try {
-      const address = control.address();
-      const controlPort = typeof address === 'object' && address !== null ? address.port : 0;
-      const refused = rawConnectOf(host, 'Expect: 200-ok\r\nConnection: close\r\n');
-      const undated = (text: string): string => {
-        return text.replace(/^date: [^\r]*\r\n/imu, '');
-      };
-      const answered = undated(await closedTextOf(port, refused));
-
-      expect(statusesOf(answered)).toEqual(['417']);
-      expect(answered).toBe(undated(await closedTextOf(controlPort, refused)));
-    } finally {
-      await new Promise((resolve) => {
-        control.close(resolve);
-      });
-    }
-
+    // * its body declared and withheld, its connection not asked closed: the 417 first, no 100
+    // before it, closing its connection, with none of the path's fields, then the socket's end
     for (const expects of [
+      ['200-ok'],
       ['100-continue, foo'],
       ['100-continue', 'foo'],
       ['foo', '100-continue'],
+      ['100-continue', '100-continue'],
+      ['100-continue,'],
+      ['100-continue', ''],
     ]) {
-      const cancel = envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 9 });
-      const text = await continuedOn(port, {
-        body: cancel,
-        head: expectingHeadOf(connectionToken, { expects, length: cancel.length }),
-      });
+      const text = await closedTextOf(
+        port,
+        withheldHeadOf(connectionToken, { expects, length: cancel.length })
+      );
+      const [head = '', body] = text.split('\r\n\r\n');
+      const fields = head.toLowerCase().split('\r\n').slice(1);
 
-      expect(statusesOf(text), expects.join(' | ')).toEqual(['100', '204']);
+      expect([statusesOf(text), body], expects.join(' | ')).toEqual([['417'], '']);
+      expect(fields, expects.join(' | ')).toContain('connection: close');
+      expect(
+        fields.filter((field) => {
+          return /^(?:bead-refusal|cache-control|vary|x-content-type-options):/u.test(field);
+        }),
+        expects.join(' | ')
+      ).toEqual([]);
     }
 
-    // over HTTP/2, a list is no 100-continue alone: 417, and the stream takes its body after it
-    await using over = await startOverHTTP2();
-    const { session } = over;
-    const listed = expectingOverHTTP2(session, {
-      [CONNECTION_TOKEN_HEADER]: await drawnOverHTTP2(session),
-      'content-length': '8',
-      expect: '100-continue, foo',
+    // one that holds no member, its body sent whole: its answer first, as with none
+    for (const value of ['', ',']) {
+      const text = await closedTextOf(
+        port,
+        Buffer.concat([
+          Buffer.from(
+            expectingHeadOf(connectionToken, { expects: [value], length: cancel.length }),
+            'latin1'
+          ),
+          cancel,
+        ])
+      );
+
+      expect(statusesOf(text), `Expect: ${value}`).toEqual(['204']);
+    }
+
+    // `100-continue` alone in any case: 100, then its body, then its answer
+    const cased = await continuedOn(port, {
+      body: cancel,
+      head: expectingHeadOf(connectionToken, { expects: ['100-Continue'], length: cancel.length }),
     });
 
-    await listed.until(1);
-    expect(listed.heard).toEqual(['417']);
-    listed.stream.end(envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 11 }));
-    expect(await listed.closed).toBe(http2Constants.NGHTTP2_NO_ERROR);
+    expect(statusesOf(cased)).toEqual(['100', '204']);
+
+    // HTTP's own 400 before it; the 417 before the host is judged, the lone token's 403 after it
+    const answers: (string | undefined)[][] = [];
+
+    for (const [authority, value] of [
+      ['a@b', 'foo'],
+      ['elsewhere.test', 'foo'],
+      ['elsewhere.test', '100-continue'],
+    ] as const) {
+      const text = await closedTextOf(
+        port,
+        withheldHeadOf(connectionToken, { authority, expects: [value], length: cancel.length })
+      );
+
+      answers.push([...statusesOf(text), /\r\nbead-refusal: ([^\r]*)/iu.exec(text)?.[1]]);
+    }
+
+    expect(answers).toEqual([
+      ['400', undefined],
+      ['417', undefined],
+      ['403', HTTP_REFUSALS.HOST],
+    ]);
+    // * read once each answer was read and its socket ended: a refusal is told as it is written
+    expect(
+      refusals.map(({ reason, status }) => {
+        return `${String(status)} ${reason}`;
+      })
+    ).toEqual([`403 ${HTTP_REFUSALS.HOST}`]);
+
+    // over HTTP/2, the stream left open: a whole 417, then its reset, then a connect on its session
+    await using over = await startOverHTTP2();
+    const token = await drawnOverHTTP2(over.session);
+    await using raw = await rawSessionOverHTTP2(portOf(over.started.url));
+
+    raw.request(1, {
+      fields: [
+        ['content-type', BEAD_MEDIA_TYPE],
+        [CONNECTION_TOKEN_HEADER, token],
+        ['content-length', '8'],
+        ['expect', 'foo'],
+      ],
+      isOpen: true,
+      path: '/bead',
+    });
+    await raw.until((frames) => {
+      return streamEndOf(frames, 1).isWhole;
+    }, EXPECT_PATIENCE);
+    // * the client never ends its stream: a reset read is the server's, within LINGER's bound
+    await raw.until((frames) => {
+      return streamEndOf(frames, 1).reset !== undefined;
+    }, LINGER_MILLISECONDS);
+    expect(streamEndOf(raw.frames, 1)).toEqual({
+      isAfterReset: false,
+      isWhole: true,
+      reset: http2Constants.NGHTTP2_NO_ERROR,
+      status: 417,
+    });
+    expect(await connectedOn(raw, 3)).toBe(201);
+  });
+
+  // spec 15.12; RFC 9112 §9.6
+  test('reads on behind a 417 to an Expect whose request sends a large body at once, its client reading the 417', async () => {
+    await using started = await startTransport();
+    const port = portOf(started.url);
+    const { connectionToken } = await connect(started.url, started.server);
+    const body = Buffer.alloc(8_000_000);
+
+    // * its 417 read whole, then its socket's end, a FIN or a reset: what it read on is dropped
+    for (let run = 1; run <= 5; run += 1) {
+      const text = await closedTextOf(
+        port,
+        Buffer.concat([
+          Buffer.from(
+            withheldHeadOf(connectionToken, { expects: ['foo'], length: body.length }),
+            'latin1'
+          ),
+          body,
+        ])
+      );
+      const [head = '', rest] = text.split('\r\n\r\n');
+
+      expect([statusesOf(text), rest], `run ${String(run)}`).toEqual([['417'], '']);
+      expect(head.toLowerCase().split('\r\n'), `run ${String(run)}`).toContain('connection: close');
+    }
+  });
+
+  // spec 15.6, 15.9, 15.12; RFC 9110 §10.1.1
+  test('judges a stop under way and a listen before any 100 its request expects', async () => {
+    const held: (() => void)[] = [];
+    // * the application's server holds what names /held until the stop began
+    await using started = await startTransport({
+      createServer: (listener) => {
+        return createServer((request, response) => {
+          if (request.headers['bead-test-hold'] === undefined) {
+            return (listener(request, response), undefined);
+          }
+
+          held.push(() => {
+            listener(request, response);
+          });
+
+          return undefined;
+        });
+      },
+    });
+    const port = portOf(started.url);
+    const deaf = await connect(started.url, started.server);
+    const listening = (await post(started.url, { headers: { [LISTEN_HEADER]: '?1' } })).headers.get(
+      CONNECTION_TOKEN_HEADER
+    );
+    const listenOf = (connectionToken: string): string => {
+      return [
+        'GET /bead HTTP/1.1',
+        `Host: ${host}`,
+        `${CONNECTION_TOKEN_HEADER}: ${connectionToken}`,
+        `${AFTER_HEADER}: 0`,
+        'Expect: 100-continue',
+        'Content-Length: 8',
+        '',
+        '',
+      ].join('\r\n');
+    };
+    const answers: (string | undefined)[][] = [];
+
+    // a listen that declares a body: 400 on a connection that said it listens, 409 on one that did
+    // not, each first, its body withheld
+    for (const connectionToken of [listening ?? '', deaf.connectionToken]) {
+      const text = await closedTextOf(port, listenOf(connectionToken));
+
+      answers.push([...statusesOf(text), /\r\nbead-refusal: ([^\r]*)/iu.exec(text)?.[1]]);
+    }
+
+    // a POST of a connection the stop under way closes: 404 connection-unknown first
+    const { read, socket } = await rawSocketOn(port);
+
+    try {
+      socket.write(
+        withheldHeadOf(deaf.connectionToken, {
+          expects: ['100-continue'],
+          fields: ['Bead-Test-Hold: 1'],
+          length: 8,
+        })
+      );
+      await expect
+        .poll(() => {
+          return held.length;
+        })
+        .toBe(1);
+      started.server.once('close', () => {
+        held.shift()?.();
+      });
+      await started.server.stop();
+      await expect
+        .poll(
+          () => {
+            return read.isClosed;
+          },
+          { timeout: EXPECT_PATIENCE }
+        )
+        .toBe(true);
+      answers.push([...statusesOf(read.text), /\r\nbead-refusal: ([^\r]*)/iu.exec(read.text)?.[1]]);
+    } finally {
+      socket.destroy();
+    }
+
+    expect(answers).toEqual([
+      ['400', HTTP_REFUSALS.MALFORMED],
+      ['409', HTTP_REFUSALS.LISTEN_UNDECLARED],
+      ['404', HTTP_REFUSALS.CONNECTION_UNKNOWN],
+    ]);
+  });
+
+  // spec 15.12; RFC 9113 §8.1
+  test('resets over HTTP/2 NO_ERROR the stream of a body refused 408 as it stops after its answer, its session kept', async () => {
+    await using over = await startOverHTTP2({ bodyGracePeriod: 1_000 });
+    const refusals = refusalsOf(over.started.server);
+    const token = await drawnOverHTTP2(over.session);
+    await using raw = await rawSessionOverHTTP2(portOf(over.started.url));
+
+    // half its body, then nothing: its 408 once its grace passed, whole, then its reset
+    raw.request(1, {
+      body: envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 3 }).subarray(0, 4),
+      fields: [
+        ['content-type', BEAD_MEDIA_TYPE],
+        [CONNECTION_TOKEN_HEADER, token],
+        ['content-length', '8'],
+      ],
+      isOpen: true,
+      path: '/bead',
+    });
+    await raw.until((frames) => {
+      return streamEndOf(frames, 1).isWhole;
+    }, EXPECT_PATIENCE);
+    await raw.until((frames) => {
+      return streamEndOf(frames, 1).reset !== undefined;
+    }, LINGER_MILLISECONDS);
+    expect(streamEndOf(raw.frames, 1)).toEqual({
+      isAfterReset: false,
+      isWhole: true,
+      reset: http2Constants.NGHTTP2_NO_ERROR,
+      status: 408,
+    });
+    expect(
+      refusals.map(({ reason, status }) => {
+        return `${String(status)} ${reason}`;
+      })
+    ).toEqual([`408 ${HTTP_REFUSALS.TOO_SLOW}`]);
+    expect(await connectedOn(raw, 3)).toBe(201);
+  });
+
+  // spec 15.12; RFC 9110 §10.1.1
+  test('sends 100 as a route of the application’s own beside the transport first reads its body and none after a final response', async () => {
+    // over HTTP/1.1: a 100 as the route reads, then its answer; the answer alone from its head,
+    // then the socket's end
+    await using started = await startTransport({
+      createServer: (listener) => {
+        return createServer((request, response) => {
+          if (request.url?.startsWith('/app/') === true) {
+            return (routeOfTheApplication(request, response), undefined);
+          }
+
+          listener(request, response);
+
+          return undefined;
+        });
+      },
+    });
+    const port = portOf(started.url);
+    const read = await continuedOn(port, {
+      body: 'hi',
+      head: routedHeadOf('/app/read', { isClosing: true }),
+    });
+
+    expect([statusesOf(read), read.endsWith('\r\n\r\nhi')]).toEqual([['100', '200'], true]);
+    expect(
+      statusesOf(await closedTextOf(port, routedHeadOf('/app/head', { isClosing: false })))
+    ).toEqual(['200']);
+
+    // over HTTP/2, by order alone: a stream that answers from its head is never ended
+    await using over = await startOverHTTP2({
+      createServer: (listener) => {
+        return createSecureServer({ ...TLS_FIXTURE, allowHTTP1: true }, (request, response) => {
+          if (request.url.startsWith('/app/')) {
+            return (routeOfTheApplication(request, response), undefined);
+          }
+
+          listener(request, response);
+
+          return undefined;
+        });
+      },
+    });
+    const routed = { 'content-length': '2', expect: '100-continue' };
+    const reading = expectingOverHTTP2(over.session, { ...routed, ':path': '/app/read' });
+
+    reading.stream.once('continue', () => {
+      reading.stream.end('hi');
+    });
+    await reading.until(2);
+    expect(reading.heard).toEqual(['100', '200']);
+
+    const heading = expectingOverHTTP2(over.session, { ...routed, ':path': '/app/head' });
+
+    await heading.until(1);
+    expect(heading.heard).toEqual(['200']);
+    heading.stream.close();
   });
 });

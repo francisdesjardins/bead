@@ -52,7 +52,8 @@ internal sealed class RacingTransportProvider : TransportProvider
                 stream = secured;
                 await secured.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
                 {
-                    TargetHost = address.Host,
+                    // * its server name without a domain's final dot (spec 13.4, RFC 6066 §3)
+                    TargetHost = UrlHost.TlsServerNameOf(address.Host) ?? address.Host,
                     ClientCertificates = Ssl?.ClientCertificates,
                     EnabledSslProtocols = Ssl?.Protocols ?? default,
                     CertificateRevocationCheckMode = Ssl?.CheckCertificateRevocation == true ? X509RevocationMode.Online : X509RevocationMode.NoCheck,

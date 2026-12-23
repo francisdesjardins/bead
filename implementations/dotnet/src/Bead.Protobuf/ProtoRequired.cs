@@ -173,7 +173,7 @@ internal static class ProtoRequired
         {
             throw new FormatException(
                 ProtoRecords.NestedPast100,
-                new FormatException($"a proto message nests one more than {ProtoRecords.Depth} deep below the top one"));
+                new FormatException(string.Create(CultureInfo.InvariantCulture, $"a proto message nests one more than {ProtoRecords.Depth} deep below the top one")));
         }
 
         steps.Add(step);

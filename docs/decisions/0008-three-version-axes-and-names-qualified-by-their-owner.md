@@ -116,8 +116,9 @@ Versions stay at `0.x`, and the CHANGELOG is kept current. The TypeScript manife
 `private: true` and the Rust workspace holds `publish = false` until a first publication on npm
 and crates.io. Each release attaches the TypeScript tarball and the C# packages to its GitHub
 Release ([0061](0061-the-libraries-are-attached-to-each-github-release-summed-and-attested-and-rust-is-taken-by-its-tag.md)).
-The C# projects carry no package id, so each package takes its project's name, such as `Bead.Core`.
-A first publication on NuGet gives each its qualified id.
+Each C# package's ID is `FrancisDesjardins.` and its project's name, `FrancisDesjardins.Bead.Core`
+say, set by `implementations/dotnet/src/Directory.Build.props`. The packages a release attaches
+carry that ID.
 
 ## Consequences
 

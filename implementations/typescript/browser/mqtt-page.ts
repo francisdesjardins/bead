@@ -114,6 +114,25 @@ const burstOverMqtt = async (
   }
 };
 
+/** Links `target.id` to its broker over its WebSocket and stops: whether it linked, or why not. */
+const linkOverMqtt = async (target: Omit<IMqttPageTarget, 'server'>): Promise<IMqttPageReport> => {
+  const adapter = createMqttBrokerAdapter({
+    id: target.id,
+    password: target.password,
+    url: target.url,
+  });
+
+  try {
+    await adapter.start();
+
+    return { isSecure: adapter.isSecure };
+  } catch (error) {
+    return { failure: String(error) };
+  } finally {
+    await adapter.stop();
+  }
+};
+
 /** The refusal the adapter meets in a page given a TLS client certificate, its message. */
 const refuseCertificate = (): string => {
   try {
@@ -151,4 +170,24 @@ const refuseTls = (): string[] => {
   });
 };
 
-Object.assign(globalThis, { burstOverMqtt, callOverMqtt, refuseCertificate, refuseTls });
+/** The refusal of a broker URL whose scheme needs TCP, which a page does not open. */
+const refuseTcp = (): string[] => {
+  return ['mqtt://broker.example', 'mqtts://broker.example'].map((url) => {
+    try {
+      createMqttBrokerAdapter({ id: 'page', url });
+    } catch (error) {
+      return (error as Error).message;
+    }
+
+    return 'taken';
+  });
+};
+
+Object.assign(globalThis, {
+  burstOverMqtt,
+  callOverMqtt,
+  linkOverMqtt,
+  refuseCertificate,
+  refuseTcp,
+  refuseTls,
+});

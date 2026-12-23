@@ -16,25 +16,25 @@
       },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
-        "requested": "[18.12.1, )",
-        "resolved": "18.12.1",
-        "contentHash": "sQt7NpnselT1gP1a7bTfhmfHYV0jbavst/8mOoWTMSjXhXzWPssqgBoIwrxNsgJUa7XQzD2raSRMAFfmlepxNw=="
+        "requested": "[18.13.4, )",
+        "resolved": "18.13.4",
+        "contentHash": "R/EkzNp9FRxDC5m81PVtytvlXgy04CKEv6YL4gvcooK1/UcfFfMyN6dec27O4kcmRc7dhooZZ2jkRsE2Ajv9uw=="
       },
-      "bead.core": {
+      "FrancisDesjardins.Bead.Core": {
         "type": "Project"
       },
-      "bead.protobuf": {
+      "FrancisDesjardins.Bead.Protobuf": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.3, )",
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
-      "bead.transcoding": {
+      "FrancisDesjardins.Bead.Transcoding": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.3, )",
-          "Bead.Protobuf": "[0.18.3, )",
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Protobuf": "[0.19.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },

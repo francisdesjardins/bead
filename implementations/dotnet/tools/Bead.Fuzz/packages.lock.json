@@ -10,15 +10,15 @@
       },
       "Grpc.Tools": {
         "type": "Direct",
-        "requested": "[2.85.0, )",
-        "resolved": "2.85.0",
-        "contentHash": "JpACpJuD56v9MBlgJEakwBLbbDifYwE3fpktbsKMPOI3yvs/VFFQVGnmWatu6mgZSNo7gzFe+TDmda9SOKg+NQ=="
+        "requested": "[2.86.0, )",
+        "resolved": "2.86.0",
+        "contentHash": "JkqBry18MoDq1aycMNT6VVDl4QXZHvmqqVM2OCxrBIuEiglrPmnJekcL6NWTlpfllzXjxzzFBNvpyqH2PrWzyQ=="
       },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
-        "requested": "[18.12.1, )",
-        "resolved": "18.12.1",
-        "contentHash": "sQt7NpnselT1gP1a7bTfhmfHYV0jbavst/8mOoWTMSjXhXzWPssqgBoIwrxNsgJUa7XQzD2raSRMAFfmlepxNw=="
+        "requested": "[18.13.4, )",
+        "resolved": "18.13.4",
+        "contentHash": "R/EkzNp9FRxDC5m81PVtytvlXgy04CKEv6YL4gvcooK1/UcfFfMyN6dec27O4kcmRc7dhooZZ2jkRsE2Ajv9uw=="
       },
       "SharpFuzz": {
         "type": "Direct",
@@ -40,28 +40,28 @@
         "resolved": "2.2.0",
         "contentHash": "biITWpwnMR7HUp43lAGU97DWq/4LfyXqqhuOK0Z4IuRP97KjQMOe/GKq3wE1KY21gNrc7OPO9HbAtQUvMKTImA=="
       },
-      "bead.core": {
+      "FrancisDesjardins.Bead.Core": {
         "type": "Project"
       },
-      "bead.protobuf": {
+      "FrancisDesjardins.Bead.Protobuf": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.3, )",
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
-      "bead.transcoding": {
+      "FrancisDesjardins.Bead.Transcoding": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.3, )",
-          "Bead.Protobuf": "[0.18.3, )",
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Protobuf": "[0.19.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
-      "bead.transport.websockets": {
+      "FrancisDesjardins.Bead.Transport.WebSockets": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.3, )"
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )"
         }
       }
     }

@@ -67,42 +67,51 @@
       "properties": {
         "maximumEnvelopeBytes": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 64,
+          "maximum": 1073741823
         },
         "maximumPayloadBytes": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 1073741823
         },
         "maximumTransfers": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 2147483647
         },
         "chunkBytes": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 64,
+          "maximum": 1073741823
         },
         "windowBytes": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 128,
+          "maximum": 2147483647
         },
         "bufferedBytesBudget": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 1,
+          "maximum": 9007199254740991
         },
         "maximumChunkRuns": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 2147483647
         },
         "transferInactivityTimeout": {
           "$ref": "common.schema.json#/$defs/duration"
         },
         "maximumDetailBytes": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 16777215
         },
         "maximumAnsweringCalls": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 2147483647
         }
       }
     },

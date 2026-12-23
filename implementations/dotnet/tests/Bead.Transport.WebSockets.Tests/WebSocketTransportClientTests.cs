@@ -33,6 +33,9 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     // a bearer credential, RFC 6750's own example, its auth-scheme included
     private const string Bearer = "Bearer mF_9.B5f-4.1JqM";
 
+    // the words of a host's refusal, which name nothing of it (spec 13.4)
+    private const string NoHost = "the host given is no host name a client dials";
+
     // a router's largest envelope by default (spec 15.3)
     private const int EnvelopeLimit = 16_778_240;
 
@@ -1032,16 +1035,6 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Throws_on_a_port_no_url_can_hold_ending_closed()
-    {
-        await Assert.ThrowsAsync<UriFormatException>(() =>
-        {
-            return _client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = 100_000, CancellationToken = Cancelled });
-        });
-        Assert.Equal(ReadyState.Closed, _client.ReadyState);
-    }
-
-    [Fact]
     public async Task Rejects_with_a_programmer_error_when_connecting_twice()
     {
         await _client.Connect(Target with { CancellationToken = Cancelled });
@@ -1708,6 +1701,171 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         }
     }
 
+    // spec 15.40
+    [Fact]
+    public async Task Sends_the_path_its_pathname_writes_octet_for_octet_in_its_upgrade()
+    {
+        (string Pathname, string Target)[] cases =
+        [
+            ("bead path ", "/bead%20path%20"),
+            ("bead%41path", "/bead%41path"),
+            ("bead|path", "/bead%7Cpath"),
+            ("bead%zzpath", "/bead%zzpath"),
+            ("//bead", "//bead"),
+            ("beadé\"path", "/bead%C3%A9%22path"),
+            ("a/../bead\\x", "/bead/x"),
+            ("bead?x#y", "/bead%3Fx%23y"),
+        ];
+
+        foreach (var (pathname, target) in cases)
+        {
+            using var listener = new Listener(IPAddress.Loopback);
+            using var source = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+            await using var client = new WebSocketTransportClient();
+            var connecting = client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, Pathname = pathname, CancellationToken = source.Token });
+            var (peer, head) = await listener.Next();
+
+            using (peer)
+            {
+                // * no WebSocket server judges a path: the line is what is asserted, not an open
+                Assert.StartsWith($"GET {target} HTTP/1.1\r\n", Encoding.ASCII.GetString(head), StringComparison.Ordinal);
+                await source.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                {
+                    return connecting.WaitAsync(Patience, Cancelled);
+                });
+            }
+        }
+    }
+
+    // spec 15.40, 13.4, 7.7
+    [Fact]
+    public async Task Refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_and_before_anything_moves()
+    {
+        (string Pathname, string Escaped)[] cases = [("bead\u0000path", "bead\\u0000path"), ("bead%00path", "bead%00path")];
+
+        foreach (var (pathname, escaped) in cases)
+        {
+            using var observed = new ObservedRequests(true);
+            await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = observed });
+            var refused = await Assert.ThrowsAsync<ConnectException>(() =>
+            {
+                return client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = 8_080, Pathname = pathname, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            Assert.Equal($"the pathname \"{escaped}\" writes a path that holds %00, which no Bead server takes", refused.Message);
+
+            // * as it was, and not secure, though the loopback it names is: no upgrade was sent
+            Assert.Equal((ReadyState.Uninitialized, false, 0), (client.ReadyState, client.IsSecure, observed.Uris.Count));
+        }
+
+        // * the host is refused first, and before a credential's own checks
+        using var spy = new ObservedRequests(true);
+        await using var named = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = spy });
+        var host = await Assert.ThrowsAsync<ConnectException>(() =>
+        {
+            return named.Connect(new WebSocketTransportClientConnectOptions { Host = "foo.123", Port = 8_080, Pathname = "bead%00path", Credential = Bearer, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal(NoHost, host.Message);
+        Assert.Equal((ReadyState.Uninitialized, false, 0), (named.ReadyState, named.IsSecure, spy.Uris.Count));
+    }
+
+    // spec 13.4, 15.15
+    [Fact]
+    public async Task Refuses_each_connect_target_refusal_of_the_vectors_before_anything_moves_its_state_its_security_and_its_target_as_they_were()
+    {
+        foreach (var entry in ConnectTargetRefusals.All)
+        {
+            // * once without a credential, and once with one, which its host or its port refuses first
+            foreach (var credential in new[] { null, Bearer })
+            {
+                var named = $"{entry.Name}, {(credential is null ? "no credential" : "a credential")}";
+                using var observed = new ObservedRequests(true);
+                await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = observed });
+                var refused = await Record.ExceptionAsync(() =>
+                {
+                    return client.Connect(new WebSocketTransportClientConnectOptions { Host = entry.Host, Port = entry.Port, Credential = credential, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+                });
+
+                // * read once the refusal settled: a connect that moved hands its upgrade on before it does
+                Assert.True(refused is not null, named);
+                Assert.Equal(
+                    (named, entry.IsPort ? typeof(ArgumentOutOfRangeException) : typeof(ConnectException), true, null, ReadyState.Uninitialized, false, 0),
+                    (named, refused.GetType(), refused.Message.StartsWith(entry.Words, StringComparison.Ordinal), refused.InnerException, client.ReadyState, client.IsSecure, observed.Uris.Count));
+
+                var reconnect = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                {
+                    return client.Reconnect(new TransportClientReconnectOptions()).WaitAsync(Patience, Cancelled);
+                });
+
+                Assert.Equal((named, "the transport client was never connected"), (named, reconnect.Message));
+            }
+        }
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Refuses_a_connect_whose_signal_has_already_ended_before_anything_moves_its_state_its_security_and_its_target_as_they_were()
+    {
+        using var observed = new ObservedRequests(true);
+        await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = observed });
+        using var ended = new CancellationTokenSource();
+        await ended.CancelAsync();
+
+        Assert.False(client.IsSecure);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return client.Connect(new WebSocketTransportClientConnectOptions { Host = "127.0.0.1", Port = 8_080, CancellationToken = ended.Token }).WaitAsync(Patience, Cancelled);
+        });
+        var reconnect = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return client.Reconnect(new TransportClientReconnectOptions { CancellationToken = ended.Token }).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal("the transport client was never connected", reconnect.Message);
+        Assert.Equal((ReadyState.Uninitialized, false, 0), (client.ReadyState, client.IsSecure, observed.Uris.Count));
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails()
+    {
+        const string InTheClear = "a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback";
+        var provider = (CancellationToken _) =>
+        {
+            return ValueTask.FromResult(Bearer);
+        };
+        (string Case, WebSocketTransportClientConnectOptions Given, string Refusal)[] cases =
+        [
+            ("its timeout before its port", new() { Host = "localhost", Port = 65_536, Timeout = TimeSpan.Zero }, "a connect's timeout is a number of milliseconds from 1 to 2147483647, or infinite for never, not 0"),
+            ("its port before its host", new() { Host = "x y", Port = 65_536 }, "a connect's port is a whole number from 0 to 65535, not 65536"),
+            ("its host before its path", new() { Host = "x y", Port = 8_080, Pathname = "bead%00path" }, NoHost),
+            ("its path before a credential in the clear", new() { Host = "evil.example", Port = 8_080, Pathname = "bead%00path", Credential = Bearer }, "the pathname \"bead%00path\" writes a path that holds %00, which no Bead server takes"),
+            ("its host before its credential, which a host refused leaves unjudged", new() { Host = "x y", Port = 8_080, Credential = Bearer }, NoHost),
+            ("a credential and a provider both before a credential in the clear", new() { Host = "evil.example", Port = 8_080, Credential = Bearer, CredentialProvider = provider }, "a connect takes a credential or a credential provider, not both"),
+            ("a credential that is no field value before a credential in the clear", new() { Host = "evil.example", Port = 8_080, Credential = $" {Bearer}" }, "a credential holds visible ASCII, spaces and tabs alone, none first or last"),
+            ("a credential in the clear", new() { Host = "evil.example", Port = 8_080, Credential = Bearer }, InTheClear),
+            ("a provider in the clear", new() { Host = "evil.example", Port = 8_080, CredentialProvider = provider }, InTheClear),
+        ];
+        using var observed = new ObservedRequests(true);
+
+        foreach (var (named, given, refusal) in cases)
+        {
+            await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Handler = observed });
+            var refused = await Record.ExceptionAsync(() =>
+            {
+                return client.Connect(given with { CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            // * an ArgumentException's message ends with .NET's parameter suffix
+            Assert.True(refused is not null, named);
+            Assert.Equal((named, true, ReadyState.Uninitialized), (named, refused.Message.StartsWith(refusal, StringComparison.Ordinal), client.ReadyState));
+        }
+
+        Assert.Empty(observed.Uris);
+    }
+
     [Fact]
     public async Task Offers_no_extension_in_its_upgrade_permessage_deflate_among_them()
     {
@@ -2116,6 +2274,134 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         await ConnectRefused(client, listener);
         refusals.Add(await SendRefusals.Of(client));
 
+        // * each dispose on a client of its own, a dispose being final: read as it settles, with
+        // nothing awaited between, it leaves the client closed whatever its state (spec 15.15)
+        foreach (var state in new[] { "never connected", "connecting", "reconnecting" })
+        {
+            using var held = new Listener(IPAddress.Loopback);
+            await using var disposed = new WebSocketTransportClient(new WebSocketTransportClientOptions { CloseTimeout = TimeSpan.FromMilliseconds(200) });
+            var heldTarget = target with { Port = held.Port };
+            var peers = new List<IDisposable>();
+            var closes = 0;
+            var interrupted = Task.CompletedTask;
+
+            if (state == "connecting")
+            {
+                // its handshake unanswered
+                interrupted = disposed.Connect(heldTarget);
+                peers.Add((await held.Next()).Peer);
+            }
+            else if (state == "reconnecting")
+            {
+                // its attempt's handshake unanswered
+                var opening = disposed.Connect(heldTarget);
+                var (openedPeer, openedHead) = await held.Next();
+
+                peers.Add(openedPeer);
+                peers.Add(await Listener.Answer(openedPeer, openedHead));
+                await opening.WaitAsync(Patience, Cancelled);
+                interrupted = disposed.Reconnect();
+                peers.Add((await held.Next()).Peer);
+            }
+
+            disposed.Close += (_, _) =>
+            {
+                Interlocked.Increment(ref closes);
+            };
+            await disposed.DisposeAsync();
+
+            Assert.Equal((state, ReadyState.Closed), (state, disposed.ReadyState));
+            refusals.Add(await SendRefusals.Of(disposed));
+
+            // what it cut short ends, failed as disposed or cancelled, and a turn past it moves nothing
+            if (state == "connecting")
+            {
+                Assert.Equal("the transport client was disposed as it connected", (await Assert.ThrowsAsync<WebSocketException>(() =>
+                {
+                    return interrupted.WaitAsync(Patience, Cancelled);
+                })).Message);
+            }
+            else if (state == "reconnecting")
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                {
+                    return interrupted.WaitAsync(Patience, Cancelled);
+                });
+            }
+
+            await Task.Yield();
+            Assert.Equal((state, ReadyState.Closed, 0), (state, disposed.ReadyState, Volatile.Read(ref closes)));
+
+            foreach (var opened in peers)
+            {
+                opened.Dispose();
+            }
+        }
+
+        // * a dispose during a close still waiting on its server cuts it short: its close told once,
+        // as it asked, before the dispose settles, and the server's late close tells nothing. A
+        // quick close, a send made before it and disposed at once, has told its own close already
+        var closeTimeout = TimeSpan.FromMilliseconds(200);
+
+        foreach (var isQuick in new[] { false, true })
+        {
+            using var held = new Listener(IPAddress.Loopback);
+            await using var disposed = new WebSocketTransportClient(new WebSocketTransportClientOptions { CloseTimeout = closeTimeout });
+            var closes = new ConcurrentQueue<(bool IsClean, bool IsQuick)>();
+            var errors = new ConcurrentQueue<Exception>();
+            var opening = disposed.Connect(target with { Port = held.Port });
+            var (heldPeer, heldHead) = await held.Next();
+
+            using var owned = heldPeer;
+            using var server = await Listener.Answer(heldPeer, heldHead);
+
+            await opening.WaitAsync(Patience, Cancelled);
+
+            // a quick one's send, which holds nothing: a WebSocket send waits on no answer
+            if (isQuick)
+            {
+                await disposed.Send(new TransportMessage(new byte[] { 0xa1 }, false)).WaitAsync(Patience, Cancelled);
+            }
+
+            disposed.Close += (isClean, isQuickClose) =>
+            {
+                closes.Enqueue((isClean, isQuickClose));
+            };
+            disposed.Error += (reason) =>
+            {
+                errors.Enqueue(reason);
+            };
+
+            // the server leaves its close unanswered, and a quick one is disposed at once
+            var disconnecting = disposed.CloseConnection(new TransportClientDisconnectOptions { IsQuick = isQuick });
+
+            await disposed.DisposeAsync();
+
+            var settled = (State: disposed.ReadyState, Closes: closes.ToArray(), Errors: errors.Count);
+
+            Assert.Equal((isQuick, ReadyState.Closed, 0), (isQuick, settled.State, settled.Errors));
+            Assert.Equal([(true, isQuick)], settled.Closes);
+
+            // the close cut short settles
+            await disconnecting.WaitAsync(Patience, Cancelled);
+            refusals.Add(await SendRefusals.Of(disposed));
+
+            // the server's close, late, then past the released socket's close timeout and a second
+            try
+            {
+                await server.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, Cancelled);
+            }
+            catch (Exception reason) when (reason is WebSocketException or IOException)
+            {
+                // the socket dropped already: the late close cannot go out
+            }
+
+            await Task.Delay(closeTimeout + TimeSpan.FromSeconds(1), Cancelled);
+
+            Assert.Equal((isQuick, ReadyState.Closed, 0), (isQuick, disposed.ReadyState, errors.Count));
+            Assert.Equal([(true, isQuick)], closes);
+        }
+
         Assert.Equal(
             [
                 "ReadyStateException Uninitialized: the transport client is uninitialized, not open",
@@ -2124,6 +2410,11 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                 "DisconnectException: the transport client is closing, not open",
                 "DisconnectException: the transport client is closed, not open",
                 "DisconnectException: the transport client is reconnecting, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
                 "DisconnectException: the transport client is closed, not open",
             ],
             refusals);
@@ -2303,10 +2594,37 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
             // the server's end has read nothing yet: a close that waited for its answer would wait
             // out its close timeout, 5 s
+            var again = new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, CancellationToken = Cancelled };
+            Task? reconnecting = null;
+
+            // a listener of its close connects again, and keeps that connect
+            _client.Close += (_, _) =>
+            {
+                reconnecting ??= _client.Connect(again);
+            };
+
             await _client.CloseConnection(new TransportClientDisconnectOptions { IsQuick = true }).WaitAsync(TimeSpan.FromSeconds(2), Cancelled);
 
+            // * its close told last: what its listener started is not undone, and a second connect
+            // is refused by it
+            Assert.True(_client.ReadyState is ReadyState.Connecting or ReadyState.Open, $"{_client.ReadyState}");
+            var refused = (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            {
+                return _client.Connect(again);
+            })).Message;
+
+            Assert.True(refused is "the transport client is already connecting" or "the transport client is already open", refused);
             Assert.Equal((true, true), await Next(closes));
-            Assert.Equal(ReadyState.Closed, _client.ReadyState);
+            Assert.NotNull(reconnecting);
+
+            // one socket more, which opens
+            var (next, nextHead) = await listener.Next();
+
+            using var nextPeer = next;
+            using var nextServer = await Listener.Answer(next, nextHead);
+
+            await reconnecting.WaitAsync(Patience, Cancelled);
+            Assert.False(listener.IsPending);
 
             // its close went out all the same, going away, which a server does not call clean
             var received = await server.ReceiveAsync(new byte[16], Cancelled).WaitAsync(Patience, Cancelled);
@@ -2318,7 +2636,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
     // spec 15.15
     [Fact]
-    public async Task A_dispose_during_a_close_settles_it_without_a_close_a_second_close_refused_meanwhile_and_a_connect_after_it_refused()
+    public async Task A_dispose_during_a_close_settles_it_its_close_told_once_a_second_close_refused_meanwhile_and_a_connect_after_it_refused()
     {
         using var listener = new Listener(IPAddress.Loopback);
         var closeTimeout = TimeSpan.FromMilliseconds(200);
@@ -2346,10 +2664,11 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             await disconnecting.WaitAsync(Patience, Cancelled);
             await disposing.WaitAsync(Patience, Cancelled);
 
-            // past its close timeout, and 1 s: dropped, not closed by a handshake
+            // past its close timeout, and 1 s: cut short by the dispose, which tells its close once
             await Task.Delay(closeTimeout + TimeSpan.FromSeconds(1), Cancelled);
 
-            Assert.Equal((0, ReadyState.Closed), (closes.Reader.Count, client.ReadyState));
+            Assert.Equal((1, ReadyState.Closed), (closes.Reader.Count, client.ReadyState));
+            Assert.Equal((true, false), await Next(closes));
         }
 
         Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
@@ -2360,7 +2679,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_second_disconnect_rejected_leaves_the_first_for_dispose_to_settle_with_no_close()
+    public async Task A_second_disconnect_rejected_leaves_the_first_for_a_drop_to_settle_with_no_close()
     {
         using var listener = new Listener(IPAddress.Loopback);
         var closes = ClosesOf(_client);
@@ -2387,7 +2706,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             await first.WaitAsync(TimeSpan.FromSeconds(2), Cancelled);
 
             Assert.Equal(ReadyState.Closed, _client.ReadyState);
-            // dropped, not closed by a handshake: no close says otherwise
+            // dropped without a handshake: a drop tells no close, and a dispose tells it
             Assert.True(closes.Reader.Count == 0);
         }
 
@@ -2425,11 +2744,19 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_dispose_on_a_client_never_connected_does_nothing()
+    public async Task A_dispose_on_a_client_never_connected_leaves_it_closed_refusing_a_send_and_a_connect()
     {
         await _client.DisposeAsync();
 
-        Assert.Equal(ReadyState.Uninitialized, _client.ReadyState);
+        Assert.Equal(ReadyState.Closed, _client.ReadyState);
+        Assert.Equal("the transport client is closed, not open", (await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return _client.Send(new TransportMessage(new byte[] { 1 }, false));
+        })).Message);
+        Assert.Equal("the transport client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+        {
+            return _client.Connect(Target with { CancellationToken = Cancelled });
+        })).Message);
     }
 
     // spec 15.15
@@ -2453,7 +2780,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
     // spec 15.15
     [Fact]
-    public async Task A_dispose_disconnects_an_open_client_and_drops_one_never_opened()
+    public async Task A_dispose_disconnects_an_open_client_and_leaves_one_never_opened_closed()
     {
         var closes = ClosesOf(_client);
 
@@ -2474,7 +2801,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
         await never.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
 
-        Assert.Equal((ReadyState.Uninitialized, 0), (never.ReadyState, neverCloses.Reader.Count));
+        Assert.Equal((ReadyState.Closed, 0), (never.ReadyState, neverCloses.Reader.Count));
     }
 
     // spec 15.15
@@ -2512,7 +2839,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
         Assert.Equal((0, 0, ReadyState.Closed), (Volatile.Read(ref reconnects), _connections.Reader.Count, _client.ReadyState));
 
-        // never connected: refused as disposed, not as never connected, uninitialized still
+        // never connected: refused as disposed, not as never connected, closed still
         await using var never = new WebSocketTransportClient();
 
         await never.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
@@ -2525,7 +2852,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         {
             return never.Connect(timed);
         });
-        Assert.Equal((ReadyState.Uninitialized, 0), (never.ReadyState, _connections.Reader.Count));
+        Assert.Equal((ReadyState.Closed, 0), (never.ReadyState, _connections.Reader.Count));
     }
 
     // spec 15.15
@@ -2905,6 +3232,41 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                 return _client.Connect(both with { CancellationToken = Cancelled });
             })).Message);
         Assert.Equal(ReadyState.Uninitialized, _client.ReadyState);
+    }
+
+    // spec 15.3
+    [Fact]
+    public async Task Refuses_a_message_bound_outside_64_to_1073741823_as_its_transport_is_built()
+    {
+        var culture = CultureInfo.CurrentCulture;
+
+        try
+        {
+            // * its number written alike in every culture
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
+
+            foreach (var maximumMessageBytes in new[] { 63, 0, -1, 1_073_741_824 })
+            {
+                Assert.Equal(
+                    string.Create(CultureInfo.InvariantCulture, $"MaximumMessageBytes is a whole number from 64 to 1073741823, not {maximumMessageBytes}"),
+                    Assert.Throws<ArgumentException>(() =>
+                    {
+                        return new WebSocketTransportClient(new WebSocketTransportClientOptions { MaximumMessageBytes = maximumMessageBytes });
+                    }).Message);
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+
+        // both ends of its range taken
+        foreach (var maximumMessageBytes in new[] { 64, 1_073_741_823 })
+        {
+            await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { MaximumMessageBytes = maximumMessageBytes });
+
+            Assert.Equal(maximumMessageBytes, client.MaximumMessageBytes);
+        }
     }
 
     [Fact]
@@ -3370,6 +3732,57 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
     // the next frame the client sends on `stream`, its opcode and its payload unmasked; none once
     // its socket ended or was reset
+    [Fact]
+    public async Task Sends_its_automatic_WebSocket_pong_after_the_application_frame_that_holds_its_send()
+    {
+        using var listener = new Listener(IPAddress.Loopback);
+        var connecting = _client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, CancellationToken = Cancelled });
+        var (peer, head) = await listener.Next();
+        using (peer)
+        {
+            await Listener.Upgrade(peer, head);
+            await connecting.WaitAsync(Patience, Cancelled);
+            var stream = peer.GetStream();
+            var payload = new byte[1024 * 1024];
+            var sending = Enumerable.Range(0, 64).Select((_) =>
+            {
+                return _client.Send(new TransportMessage(payload, false));
+            }).ToArray();
+            // the ping once its first frame is on the wire, or its pong may go before any frame
+            using (var patience = CancellationTokenSource.CreateLinkedTokenSource(Cancelled))
+            {
+                patience.CancelAfter(Patience);
+                while (peer.Available == 0) { await Task.Delay(1, patience.Token); }
+            }
+            await stream.WriteAsync(new byte[] { 0x89, 0x01, 0x07 }, Cancelled);
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Cancelled);
+            Assert.Contains(sending, (task) => { return !task.IsCompleted; });
+
+            var messages = 0;
+            var hasPong = false;
+            while (messages < sending.Length || !hasPong)
+            {
+                var frame = await FrameFrom(stream);
+                Assert.NotNull(frame);
+                if (frame.Value.Opcode == 0xA)
+                {
+                    Assert.True(messages > 0);
+                    Assert.Equal(new byte[] { 7 }, frame.Value.Payload);
+                    hasPong = true;
+                }
+                else
+                {
+                    Assert.Equal(0x2, frame.Value.Opcode);
+                    Assert.Equal(payload.Length, frame.Value.Payload.Length);
+                    messages += 1;
+                }
+            }
+
+            await Task.WhenAll(sending).WaitAsync(Patience, Cancelled);
+            Assert.Equal(ReadyState.Open, _client.ReadyState);
+        }
+    }
+
     private static async Task<(int Opcode, byte[] Payload)?> FrameFrom(NetworkStream stream)
     {
         try
@@ -5030,6 +5443,66 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                 Assert.Equal(ReadyState.Closed, refused.ReadyState);
             }
         }
+    }
+
+    // spec 13.4, 15.2
+    // docs/support.md
+    [Fact]
+    public async Task Dials_a_port_that_Fetch_blocks_as_its_platform_does()
+    {
+        using var listener = BlockedPorts.Listen();
+        await using var client = new WebSocketTransportClient();
+        var accepting = listener.AcceptTcpClientAsync(Cancelled).AsTask();
+        var connecting = client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = ((IPEndPoint)listener.LocalEndpoint).Port, CancellationToken = Cancelled });
+
+        // reached: its peer closes the socket at once
+        (await accepting.WaitAsync(Patience, Cancelled)).Dispose();
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+        {
+            return connecting.WaitAsync(Patience, Cancelled);
+        });
+    }
+
+    [Fact]
+    public async Task Opens_over_wss_on_the_loopback_behind_a_server_that_prefers_HTTP_2_and_upgrades_over_HTTP_1_1()
+    {
+        using var certificate = Pki.Serving("server");
+        var builder = WebApplication.CreateSlimBuilder();
+        var protocols = new ConcurrentQueue<string>();
+
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel((options) =>
+        {
+            options.Listen(IPAddress.Loopback, 0, (listen) =>
+            {
+                listen.Protocols = HttpProtocols.Http1AndHttp2;
+                listen.UseHttps(certificate);
+            });
+        });
+        await using var application = builder.Build();
+
+        application.UseWebSockets();
+        application.Run(async (context) =>
+        {
+            protocols.Enqueue(context.Request.Protocol);
+
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+
+            await socket.ReceiveAsync(new byte[16], context.RequestAborted);
+            await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", context.RequestAborted);
+        });
+        await application.StartAsync(Cancelled);
+
+        foreach (var host in new[] { "localhost", "127.0.0.1" })
+        {
+            await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Tls = new TlsOptions { Authorities = Pki.Read("root.pem") } });
+
+            await client.Connect(new WebSocketTransportClientConnectOptions { Host = host, Port = new Uri(application.Urls.Single()).Port, Secured = true, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            Assert.Equal((host, ReadyState.Open, true), (host, client.ReadyState, client.IsSecure));
+            await client.CloseConnection().WaitAsync(Patience, Cancelled);
+        }
+
+        Assert.Equal(["HTTP/1.1", "HTTP/1.1"], protocols);
     }
 
     // spec 15.39

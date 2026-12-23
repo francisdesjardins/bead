@@ -5,7 +5,7 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use rustls::pki_types::ServerName;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsConnector;
 
@@ -149,6 +149,113 @@ async fn settles_a_head_whose_stream_its_client_resets_before_an_answer_and_ends
     patience(PATIENCE, ended).await.unwrap().unwrap();
     drop(session);
     patience(PATIENCE, driven).await.unwrap().ok();
+}
+
+// one connection over a pipe that holds 16 bytes, its one request answered with `body` and closed:
+// its client's end, and its serving's
+fn served_over_a_pipe(
+    (body, lingers): (Bytes, bool),
+) -> (tokio::io::DuplexStream, JoinHandle<()>, Arc<Flow>) {
+    let (client, socket) = tokio::io::duplex(16);
+    let flow = Arc::new(Flow::default());
+    let told = Arc::clone(&flow);
+    let watched = Watched {
+        socket,
+        flow: Arc::clone(&flow),
+    };
+    let options = WireOptions {
+        runtime: runtime_of(None, "a test").unwrap(),
+        platform: Arc::new(platform_clock().unwrap()),
+        headers_timeout: PATIENCE,
+        tls: None,
+    };
+    let exchange = move |request: Request<Incoming>, flow: &Arc<Flow>| -> Answered {
+        let closing = [("connection", "close".to_owned())];
+        let fields = if request.uri().path() == "/kept" {
+            &[][..]
+        } else {
+            &closing[..]
+        };
+        let answer = response_of(200, (fields, AnswerBody::whole(Some(body.clone()))));
+
+        if lingers {
+            flow.linger();
+        }
+
+        Box::pin(async move { Ok(answer) })
+    };
+    let ended = crate::testing::spawn(serve_http1((watched, flow), (options, exchange)));
+
+    (client, ended, told)
+}
+
+// a request whose body never comes, which its answer closes the connection behind: hyper ends both
+// of its sides before its socket took that answer
+const UNREAD: &[u8] =
+    b"POST / HTTP/1.1\r\nHost: bead.test\r\nExpect: foo\r\nContent-Length: 2\r\n\r\n";
+
+// RFC 9112 §9.6: an answer that closes its connection is written whole before that close
+#[tokio::test]
+async fn writes_an_answer_whole_before_it_closes_its_connection_however_little_its_socket_takes_at_once()
+ {
+    for lingers in [false, true] {
+        for length in [0_usize, 200_000] {
+            let step = format!("{length} bytes, lingers: {lingers}");
+            let (mut client, ended, _flow) =
+                served_over_a_pipe((Bytes::from(vec![b'a'; length]), lingers));
+            let mut answer = Vec::new();
+
+            client.write_all(UNREAD).await.unwrap();
+            patience(PATIENCE, client.read_to_end(&mut answer))
+                .await
+                .unwrap()
+                .unwrap();
+            drop(client);
+            patience(PATIENCE, ended).await.unwrap().unwrap();
+
+            let head = answer
+                .windows(4)
+                .position(|window| window == b"\r\n\r\n")
+                .unwrap_or_else(|| panic!("{step}: its head whole, of {} bytes", answer.len()));
+
+            assert!(answer.starts_with(b"HTTP/1.1 200 "), "{step}: its status");
+            assert_eq!(answer.len(), head + 4 + length, "{step}: its body whole");
+        }
+    }
+}
+
+#[tokio::test]
+async fn lets_go_past_its_linger_a_client_that_reads_nothing_of_an_answer_no_pace_holds() {
+    let (mut client, ended, _flow) = served_over_a_pipe((Bytes::from_static(b"unread"), false));
+
+    client.write_all(UNREAD).await.unwrap();
+    patience(PATIENCE, ended).await.unwrap().unwrap();
+}
+
+// spec 15.12: a stop lets the last answer of a connection kept alive go whole
+#[tokio::test]
+async fn writes_the_last_answer_of_a_kept_alive_connection_whole_as_its_server_stops() {
+    let (mut client, ended, flow) =
+        served_over_a_pipe((Bytes::from_static(b"the last answer"), false));
+    let mut answer = Vec::new();
+
+    client
+        .write_all(b"GET /kept HTTP/1.1\r\nHost: bead.test\r\n\r\n")
+        .await
+        .unwrap();
+    until_counted(&flow, (1, 1)).await;
+    assert!(flow.is_blocked(), "its answer still to be taken");
+    flow.stop();
+    patience(PATIENCE, client.read_to_end(&mut answer))
+        .await
+        .unwrap()
+        .unwrap();
+    patience(PATIENCE, ended).await.unwrap().unwrap();
+    assert!(
+        answer.ends_with(b"the last answer"),
+        "its answer whole, not {} bytes",
+        answer.len()
+    );
 }
 
 #[test]

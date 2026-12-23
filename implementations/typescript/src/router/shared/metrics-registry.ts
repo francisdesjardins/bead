@@ -3,6 +3,7 @@
 // dependencies
 
 import { ProgrammerError } from '../../transport/shared/errors';
+import { writtenOf } from '../../transport/shared/written-of';
 import { FailureScope, ProtocolCode } from './constants';
 import { areOneName } from './identity';
 import type { IFailure, IProcedure, ProcedureId, RouterSide, ServiceId } from './types';
@@ -95,8 +96,8 @@ export interface IMetricsExposition {
 export interface IMetricsRegistryOptions {
   /**
    * The procedures its client families name at most, its server families as many, and its
-   * notification families as many: 1,000 when not given; a whole number above 0, or it is a
-   * {@link ProgrammerError}. `_OTHER`'s series count against none.
+   * notification families as many: 1,000 when not given; a whole number from 1 to 2,147,483,647,
+   * or it is a {@link ProgrammerError}. `_OTHER`'s series count against none.
    */
   maximumProcedures?: number | undefined;
 }
@@ -191,6 +192,9 @@ export const CallEnding = Object.freeze({
 
 /** What a registry holds at most when its options say nothing. */
 export const METRICS_REGISTRY_DEFAULTS = Object.freeze({ maximumProcedures: 1_000 });
+
+// the most procedures a registry is given, a count's ceiling in spec 12.2 (debugging 7.4)
+const LARGEST_MAXIMUM_PROCEDURES = 2_147_483_647;
 
 // an ending's place in a layout's table, the lowest ending at 0
 const ENDING_OFFSET = 8;
@@ -515,13 +519,16 @@ const sumOf = ({ sumMicroseconds, sumSeconds }: ICallData): string => {
   return `${String(sumSeconds)}.${String(sumMicroseconds).padStart(6, '0').replace(/0+$/, '')}`;
 };
 
-/** The ceiling a registry is given, held: a whole number above 0, its default when not given. */
+/**
+ * The ceiling a registry is given, held: a whole number from 1 to 2,147,483,647 (debugging 7.4), its
+ * default when not given.
+ */
 const maximumOf = (given: number | undefined): number => {
   const maximum = given ?? METRICS_REGISTRY_DEFAULTS.maximumProcedures;
 
-  if (!Number.isSafeInteger(maximum) || maximum < 1) {
+  if (!Number.isInteger(maximum) || maximum < 1 || maximum > LARGEST_MAXIMUM_PROCEDURES) {
     throw new ProgrammerError(
-      `maximumProcedures is a whole number above 0, not ${String(maximum)}`
+      `maximumProcedures is a whole number from 1 to ${String(LARGEST_MAXIMUM_PROCEDURES)}, not ${writtenOf(maximum)}`
     );
   }
 

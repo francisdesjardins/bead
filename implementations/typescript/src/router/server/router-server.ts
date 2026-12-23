@@ -15,12 +15,13 @@ import { createEventMethods } from '../../transport/shared/lifecycle';
 import type { ITransportMessage } from '../../transport/shared/types';
 import { presentedCredentialOf, uncarriedOf } from '../shared/call-session';
 import { CredentialScheme, EnvelopeKind, SERVER_FAILURES } from '../shared/constants';
-import { assertLimitsHoldJwt, createCredentialResolver } from '../shared/credentials';
+import { assertLimitsHoldJwt, createCredentialResolver, takesJwtOf } from '../shared/credentials';
 import { DisconnectError, FailureError } from '../shared/errors';
 import { checkDeclaration, checkProcedureKind } from '../shared/identity';
 import type { INotifyingSeries } from '../shared/metrics-registry';
 import { createProcedureMap } from '../shared/procedure-map';
 import { createRouterCore } from '../shared/router-core';
+import { limitsOf } from '../shared/router-limits';
 import { DISPOSED } from '../shared/router-writer';
 import { createTelling, toldOf } from '../shared/telling';
 import type {
@@ -219,6 +220,14 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     { beneath: transport.clock, given: options?.clock },
     { below: 'its transport', layer: "a server's router" }
   );
+  // * its limits first, the floor of a JWT it takes among them, before its credentials, its pacing
+  // and its intake (spec 12.2)
+  const limits = limitsOf(options?.limits);
+
+  if (takesJwtOf(options?.credentials)) {
+    assertLimitsHoldJwt(limits);
+  }
+
   // * what it tells its application, the core's and its own, runs within one telling: what that
   // application does with it from within one is taken in a later turn (spec 9.0; decision 0045)
   const telling = createTelling();
@@ -447,16 +456,11 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         });
       },
     },
-    { clock, intake: options?.intake, limits: options?.limits, metrics, telling }
+    { clock, intake: options?.intake, limits, metrics, telling }
   );
 
   // the handle's mark, set at once by its dispose: a call or an answer made after it fails unsent
   let isDisposeMarked = false;
-
-  // a router that takes a JWT holds its header: its limits hold 1,024 bytes at least
-  if (credentials.takesJwt) {
-    assertLimitsHoldJwt(core.limits);
-  }
 
   // one notification to one subscription, counted into its subscription's series; a connection
   // that cannot take it keeps none of the others from getting theirs

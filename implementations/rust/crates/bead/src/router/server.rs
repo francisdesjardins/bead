@@ -19,7 +19,7 @@ use crate::call_session::{Carriage, connection_session_of, presented_credential_
 use crate::clock::{SharedClock, Timer};
 use crate::constants::{CredentialScheme, ProtocolCode, RouterSide, SESSION_TOKEN_BYTES};
 use crate::credentials::{
-    CredentialRequest, CredentialResolver, Credentials, assert_limits_hold_jwt,
+    CredentialRequest, CredentialResolver, Credentials, assert_limits_hold_jwt, takes_jwt,
 };
 use crate::debug::{DebugDirection, TracedEnvelope};
 use crate::duration::{LONGEST_TIMER, hold};
@@ -37,9 +37,9 @@ use crate::metrics::{MetricsRegistry, NotificationSeries, ProcedureSeries, Route
 use crate::ordered::Ordered;
 use crate::owner::{Owner, WeakOwner};
 use crate::router::core::{
-    BeforeAnswer, CallAnswer, Core, Dispatch, Disposal, Handler, Resolution, Resolved, Resolvers,
-    Responded, SessionRequest as CoreSessionRequest, Side, Undo, Unresolved, answer_in_place,
-    is_answering, reported, reported_call,
+    BeforeAnswer, CallAnswer, CallSignal, Core, Dispatch, Disposal, Handler, Resolution, Resolved,
+    Resolvers, Responded, SessionRequest as CoreSessionRequest, Side, Undo, Unresolved,
+    answer_in_place, is_answering, reported, reported_call,
 };
 use crate::router::intake::Intake;
 use crate::router::requester::CoreRequest;
@@ -1792,6 +1792,9 @@ impl RouterServer {
             below: "its transport",
         })?;
         let limits = limits_of(&options.limits.clone().unwrap_or_default())?;
+        if takes_jwt(&options.credentials.clone().unwrap_or_default()) {
+            assert_limits_hold_jwt(&limits)?;
+        }
         let pacing = pacing_limits_of(&options.pacing.clone().unwrap_or_default())?;
         let intake = Intake::new(intake_limits_of(
             &options.intake.clone().unwrap_or_default(),
@@ -1800,11 +1803,6 @@ impl RouterServer {
             &options.credentials.clone().unwrap_or_default(),
             (Arc::clone(&clock), runtime.clone()),
         )?;
-
-        // a router that takes a JWT holds its header: its limits hold 1,024 bytes at least
-        if credentials.takes_jwt() {
-            assert_limits_hold_jwt(&limits)?;
-        }
 
         let relay = crate::router::relay::Relay::new(
             (RouterSide::Server, limits),
@@ -2057,7 +2055,13 @@ impl RouterServer {
             )));
         }
 
-        request_on(&self.shared.owner.downgrade(), (payload, request))
+        let signal = request
+            .options
+            .signal
+            .as_ref()
+            .map(|signal| self.shared.disposal.watch(signal));
+
+        request_on(&self.shared.owner.downgrade(), ((payload, request), signal))
     }
 
     /// Sends a notification's payload to each subscription its procedure holds that `filter`
@@ -2323,10 +2327,11 @@ fn named_of(request: &RouterRequest) -> Result<ConnectionHandle, ProgrammerError
     Ok(named)
 }
 
-/// Makes a call of the server's own on the owner `owner`, sent as it is made.
+/// Makes a call of the server's own on the owner `owner`, sent as it is made; its signal held
+/// already, or none, held as its turn starts.
 pub(crate) fn request_on(
     owner: &WeakOwner<ServerState>,
-    (payload, request): (Bytes, RouterRequest),
+    ((payload, request), signal): ((Bytes, RouterRequest), Option<CallSignal>),
 ) -> Result<Call, ProgrammerError> {
     let named = named_of(&request)?;
     let RouterRequest {
@@ -2412,6 +2417,7 @@ pub(crate) fn request_on(
                     // * its requester's refusal before the router's own
                     refusal: refusal.or(own_refusal),
                     series,
+                    signal,
                     transport_credential: carried,
                 },
                 Box::new(move |outcome| {

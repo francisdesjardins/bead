@@ -29,6 +29,7 @@ import type {
   ValueOf,
 } from './descriptors';
 import {
+  checkAddresses,
   type IJudgingOptions,
   judgingOf,
   listedResponseOf,
@@ -74,8 +75,8 @@ export interface IServiceClient<S extends ServiceProcedures> {
 
 /**
  * What a client side of a service is given besides its Bead client: the window of each procedure
- * that notifies, by its name; whether each requester judges its value by its rules, and whether a
- * judging stops at its first violation, a command's it answers among them.
+ * that notifies, by its key in the service's procedures; whether each requester judges its value by
+ * its rules, and whether a judging stops at its first violation, a command's it answers among them.
  */
 export interface IServiceClientOptions<S extends ServiceProcedures> extends IJudgingOptions {
   /** The window of each procedure that notifies, a whole number above 0; one not given, unpaced. */
@@ -116,8 +117,9 @@ type AnyCallback = (
 /**
  * The client side of a service, over `client`: a requester of each procedure its server answers
  * and a notification of each that notifies, each made once as it is built, at the window
- * `options.windows` gives it — unpaced when none — and `on`, for the commands it answers. A window
- * for a procedure that does not notify, or one that is not a whole number above 0, is a
+ * `options.windows` gives it — unpaced when none — and `on`, for the commands it answers. Two
+ * procedures at one address are a {@link ProgrammerError}, before any is made. A window for a
+ * procedure that does not notify, or one that is not a whole number above 0, is a
  * {@link ProgrammerError}, and so is a second client side over one Bead client at another window.
  * With `validates`, each requester judges its value by its descriptor's `validate` before it writes
  * it: a value its rules refuse fails its call before anything goes, PAYLOAD_INVALID (spec 18.2). A
@@ -144,6 +146,8 @@ export const createServiceClient = <const S extends ServiceProcedures>(
   client: IClient,
   options: IServiceClientOptions<S> = {}
 ): IServiceClient<S> => {
+  checkAddresses(procedures);
+
   const { failFast, validates = false } = options;
   const windows: Readonly<Record<string, number | undefined>> = options.windows ?? {};
   const services = client.services;

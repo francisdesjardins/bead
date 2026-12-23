@@ -979,6 +979,12 @@ const prepare = (context, row, number) => {
     timed('cargo build, locked', () => {
       return runTo(log('build'), 'cargo', ['build', '--locked'], { cwd: folder, env });
     });
+
+    // ! the Rust rows share one target, where rows of one contract write the same binary
+    const binary = join('debug', `${NAMES[row.contract]}${WINDOWS ? '.exe' : ''}`);
+
+    mkdirSync(join(folder, 'target', 'debug'), { recursive: true });
+    cpSync(join(env.CARGO_TARGET_DIR, binary), join(folder, 'target', binary));
   }
   if (number === AGAIN) {
     timed('init again, nothing to add', () => {
@@ -1580,7 +1586,7 @@ const main = async () => {
         return {
           ...process.env,
           RUSTUP_TOOLCHAIN: toolchain,
-          CARGO_TARGET_DIR: join(work, `row-${String(input.rows.indexOf(row) + 1)}`, 'target'),
+          CARGO_TARGET_DIR: join(work, 'target'),
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true',
           GIT_CONFIG_COUNT: '1',
           GIT_CONFIG_KEY_0: `url.${url}.insteadOf`,

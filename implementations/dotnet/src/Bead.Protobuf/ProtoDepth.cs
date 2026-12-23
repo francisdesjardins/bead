@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Globalization;
 using Google.Protobuf;
 using Google.Protobuf.Reflection;
 
@@ -43,7 +44,7 @@ internal static class ProtoDepth
         {
             throw new FormatException(
                 ProtoRecords.NestedPast100,
-                new FormatException($"a proto value nests a message more than {ProtoRecords.Depth} deep below the top one"));
+                new FormatException(string.Create(CultureInfo.InvariantCulture, $"a proto value nests a message more than {ProtoRecords.Depth} deep below the top one")));
         }
     }
 

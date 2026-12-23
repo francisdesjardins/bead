@@ -14,6 +14,7 @@ import {
   PACKAGE,
   PROPS,
   RUST_TOOLCHAIN,
+  SITE,
   checkVersions,
   documentOf,
   judge,
@@ -61,12 +62,15 @@ const RELEASED = changelog({ versions: [['0.2.0', '2026-10-07', ['A rule.']], FI
 
 // a lock file of the C# side: two projects that take a third, each at a range
 const lock = (range) => {
-  const project = { type: 'Project', dependencies: { 'Bead.Core': `[${range}, )` } };
+  const project = {
+    type: 'Project',
+    dependencies: { 'FrancisDesjardins.Bead.Core': `[${range}, )` },
+  };
   return json({
     version: 2,
     dependencies: {
       'net10.0': {
-        'bead.core': { type: 'Project' },
+        'francisdesjardins.bead.core': { type: 'Project' },
         'bead.http': project,
         'bead.sockets': project,
         xunit: { type: 'Direct', requested: '[2.0.0, )', resolved: '2.0.0' },
@@ -246,13 +250,24 @@ describe('versions, texts and modes', () => {
   });
 
   test('each kind of ref has its mode', () => {
-    for (const ref of ['release/0.2.0', 'hotfix/0.2.1', 'refs/heads/release/0.2.0']) {
+    for (const ref of [
+      'release/0.2.0',
+      'hotfix/0.2.1',
+      'refs/heads/release/0.2.0',
+      'fix/0.2.0-late-review',
+    ]) {
       assert.equal(modeOf({ ref }), MODES.release, ref);
     }
     for (const ref of ['main', 'refs/heads/main', 'refs/tags/v0.2.0']) {
       assert.equal(modeOf({ ref }), MODES.released, ref);
     }
-    for (const ref of ['develop', 'feature/x', 'refs/heads/develop', 'refs/pull/3/merge']) {
+    for (const ref of [
+      'develop',
+      'feature/x',
+      'fix/x',
+      'refs/heads/develop',
+      'refs/pull/3/merge',
+    ]) {
       assert.equal(modeOf({ ref }), MODES.develop, ref);
     }
     assert.equal(modeOf({ ref: 'release/0.2.0', base: 'main' }), MODES.release);
@@ -402,6 +417,34 @@ components = ["clippy", "rustfmt"]
     ]);
   });
 
+  test('holds beadc’s, the page’s and each example’s Node floor to the TypeScript side’s', () => {
+    const { write, problems } = repository(released());
+    const example = 'examples/hello/typescript/package.json';
+    const floors = (node) => {
+      return {
+        [PACKAGE]: json({ name: 'x', version: '0.1.0', engines: { node: '>=24.9' } }),
+        [BUILDER]: json({
+          name: 'beadc',
+          version: '0.1.0',
+          private: true,
+          engines: { node: '>=24.9' },
+        }),
+        [SITE]: json({ name: 'bead-site', private: true, engines: { node: '>=24.9' } }),
+        [example]: json({ name: 'hello', private: true, engines: { node } }),
+      };
+    };
+    write(floors('>=24.9'));
+    assert.deepEqual(problems(), []);
+    write(floors('>=22'));
+    assert.deepEqual(problems(), [
+      'examples/hello/typescript/package.json: engines.node >=22, where implementations/typescript/package.json declares >=24.9',
+    ]);
+    write({ ...floors('>=24.9'), [SITE]: json({ name: 'bead-site', private: true }) });
+    assert.deepEqual(problems(), [
+      'site/package.json: engines.node missing, where implementations/typescript/package.json declares >=24.9',
+    ]);
+  });
+
   test('the props apart from the package fail', () => {
     const { write, problems } = repository(released());
     write({ [PROPS]: '<Project><Version>0.2.0</Version></Project>\n' });
@@ -413,7 +456,10 @@ components = ["clippy", "rustfmt"]
     write({ 'implementations/dotnet/src/Http/packages.lock.json': lock('1.0.0') });
     const found = problems();
     assert.equal(found.length, 2);
-    assert.match(found[0], /bead\.http takes Bead\.Core at \[1\.0\.0, \), where <Version> 0\.1\.0/);
+    assert.match(
+      found[0],
+      /bead\.http takes FrancisDesjardins\.Bead\.Core at \[1\.0\.0, \), where <Version> 0\.1\.0/
+    );
   });
 
   test("an example's lock file's project range apart from <Version> fails", () => {
@@ -424,10 +470,10 @@ components = ["clippy", "rustfmt"]
         version: 1,
         dependencies: {
           'net10.0': {
-            'bead.core': { type: 'Project' },
+            'francisdesjardins.bead.core': { type: 'Project' },
             'bead.transport.websockets': {
               type: 'Project',
-              dependencies: { 'Bead.Core': `[${range}, )` },
+              dependencies: { 'FrancisDesjardins.Bead.Core': `[${range}, )` },
             },
           },
         },
@@ -435,7 +481,7 @@ components = ["clippy", "rustfmt"]
     };
     write({ 'examples/hello/dotnet/packages.lock.json': example('1.0.0') });
     assert.deepEqual(problems(), [
-      'examples/hello/dotnet/packages.lock.json: bead.transport.websockets takes Bead.Core at [1.0.0, ), where <Version> 0.1.0 owes [0.1.0, )',
+      'examples/hello/dotnet/packages.lock.json: bead.transport.websockets takes FrancisDesjardins.Bead.Core at [1.0.0, ), where <Version> 0.1.0 owes [0.1.0, )',
     ]);
     write({ 'examples/hello/dotnet/packages.lock.json': example('0.1.0') });
     assert.deepEqual(problems(), []);

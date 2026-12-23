@@ -169,7 +169,7 @@ test.describe('the clock', () => {
   test('refuses null and an object, which the durations file holds no input of, as it refuses what is not a number', () => {
     for (const [given, written] of [
       [null, 'null'],
-      [{}, '[object Object]'],
+      [{}, 'an object'],
     ] as const) {
       expect(() => {
         assertHeld('a duration', given);

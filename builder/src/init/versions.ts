@@ -14,7 +14,7 @@ export const TYPESCRIPT_VERSIONS = Object.freeze({
   /** The side's `typescript-7` alias's range. */
   typescript: '^7.0.2',
   /** The side's devDependency `@types/node`. */
-  nodeTypes: '^24.19.4',
+  nodeTypes: '^24.19.5',
   /** The side's peer `@bufbuild/protobuf`, for a `proto` binding. */
   protobuf: '^2.17.0',
   /** The side's peer `ws`, for a WebSocket server or client. */
@@ -24,7 +24,7 @@ export const TYPESCRIPT_VERSIONS = Object.freeze({
   /** The side's peer `undici`, for an HTTP client. */
   undici: '^8',
   /** The side's peer `mqtt`, for MQTT 5. */
-  mqtt: '^5.16.1',
+  mqtt: '^5.17.0',
   /** The side's peer `rhea`, for AMQP 1.0. */
   rhea: '^3.0.5',
   /** The side's `engines.node`. */

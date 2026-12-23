@@ -16,6 +16,13 @@ namespace Bead.Transport.Http.Tests;
 internal sealed record TlsAnswer(int? Status, string? Refusal, uint? Reset, uint? Ended = null);
 
 /// <summary>
+/// How a stream answered over HTTP/2 came to its end, its client's side left open: whether its
+/// answer came whole, END_STREAM on its HEADERS or on a DATA behind them, and the code a RST_STREAM
+/// then reset it with, none when no reset came within its bound.
+/// </summary>
+internal sealed record TlsEnd(bool IsWhole, uint? Reset);
+
+/// <summary>
 /// A socket of the tests' own over TLS, trusting the certificate given alone, which writes by hand
 /// what <see cref="HttpClient"/> will not, since it derives <c>:authority</c> from its URI and judges
 /// a <c>Host</c> itself: over HTTP/2 (RFC 9113), offered by ALPN, its preface, an empty SETTINGS and
@@ -53,6 +60,9 @@ internal sealed class TlsWire : IAsyncDisposable
     // since its handshake ended, where a server's idle time counts from
     private readonly Stopwatch _secured = Stopwatch.StartNew();
     private int _nextStream = 1;
+
+    // whether the last HEADERS a stream was answered with ended it
+    private bool _isEnded;
 
     private TlsWire(TcpClient tcp, SslStream tls)
     {
@@ -210,6 +220,19 @@ internal sealed class TlsWire : IAsyncDisposable
         return (head[3], head[4], BinaryPrimitives.ReadInt32BigEndian(head.AsSpan(5)) & 0x7FFF_FFFF, await ReadExactly(length));
     }
 
+    // a frame read within the bound given, null once it passed
+    private async Task<(byte Type, byte Flags, int Stream, byte[] Payload)?> ReadFrameWithin(CancellationToken bound)
+    {
+        try
+        {
+            return await ReadFrame().WaitAsync(bound);
+        }
+        catch (OperationCanceledException) when (!Cancelled.IsCancellationRequested && bound.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
     // the connection's preface and an empty SETTINGS, the server's own acknowledged
     private async Task Begin()
     {
@@ -235,9 +258,15 @@ internal sealed class TlsWire : IAsyncDisposable
     // a POST on the next client stream, its HEADERS of the flags given, and what came of it
     private async Task<TlsAnswer> Asked(IReadOnlyList<(string Name, string Value)> fields, byte flagged)
     {
+        return await AnswerOf(await Headed(fields, flagged));
+    }
+
+    // a POST on the next client stream, its HEADERS of the flags given, nothing read: its stream
+    private async Task<int> Headed(IReadOnlyList<(string Name, string Value)> fields, byte flagged)
+    {
         // ! a pseudo-header the fields given name takes the place of its default, every one before
-        // any regular field (RFC 9113 §8.3)
-        (string Name, string Value)[] defaults = [(":method", "POST"), (":scheme", "https"), (":path", "/bead")];
+        // any regular field (RFC 9113 §8.3); a CONNECT names no :scheme and no :path (§8.5)
+        (string Name, string Value)[] defaults = fields.Contains((":method", "CONNECT")) ? [] : [(":method", "POST"), (":scheme", "https"), (":path", "/bead")];
         (string, string)[] request = [.. defaults.Where((field) =>
         {
             return !fields.Any((given) =>
@@ -250,7 +279,7 @@ internal sealed class TlsWire : IAsyncDisposable
         _nextStream += 2;
         await _tls.WriteAsync(FrameOf((Headers, flagged, streamId), BlockOf(request)), Cancelled);
 
-        return await AnswerOf(streamId);
+        return streamId;
     }
 
     // what came of a stream next: its HEADERS, its reset, or its session's end
@@ -276,6 +305,8 @@ internal sealed class TlsWire : IAsyncDisposable
             }
             else if (stream == streamId && type == Headers)
             {
+                _isEnded = (flags & EndStream) != 0;
+
                 return new HeaderBlock(payload).Answer();
             }
         }
@@ -340,6 +371,16 @@ internal sealed class TlsWire : IAsyncDisposable
     }
 
     /// <summary>
+    /// One request over HTTP/2 as <see cref="AskOpen"/> sends it, its stream left open, nothing read of
+    /// what comes: what <see cref="Send"/>, <see cref="Next"/> and <see cref="EndOf"/> take on.
+    /// </summary>
+    public async Task Withhold(IReadOnlyList<(string Name, string Value)> fields)
+    {
+        await Begin();
+        await Headed(fields, EndHeaders);
+    }
+
+    /// <summary>
     /// The stream <see cref="AskOpen"/> left open ended by an empty DATA frame: what it was answered
     /// next, or reset or ended with.
     /// </summary>
@@ -350,6 +391,60 @@ internal sealed class TlsWire : IAsyncDisposable
         await _tls.WriteAsync(FrameOf((Data, EndStream, streamId), []), Cancelled);
 
         return await AnswerOf(streamId);
+    }
+
+    /// <summary>
+    /// A DATA frame of the bytes given on the stream left open last, which it ends
+    /// when <paramref name="isLast"/>.
+    /// </summary>
+    public async Task Send(byte[] data, bool isLast)
+    {
+        await _tls.WriteAsync(FrameOf((Data, isLast ? EndStream : (byte)0, _nextStream - 2), data), Cancelled);
+    }
+
+    /// <summary>What the stream left open last was answered next, a 100 among it.</summary>
+    public async Task<TlsAnswer> Next()
+    {
+        return await AnswerOf(_nextStream - 2);
+    }
+
+    /// <summary>
+    /// What came of the stream left open last past its answer's HEADERS, its client's
+    /// side never ended: whether its answer came whole, and the code a RST_STREAM reset it with, read
+    /// within the bound given.
+    /// </summary>
+    public async Task<TlsEnd> EndOf(TimeSpan within)
+    {
+        var streamId = _nextStream - 2;
+        var isWhole = _isEnded;
+
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+
+        bound.CancelAfter(within);
+
+        while (await ReadFrameWithin(bound.Token) is { } frame)
+        {
+            var (type, flags, stream, payload) = frame;
+
+            if (type == Settings && (flags & Acknowledged) == 0)
+            {
+                await _tls.WriteAsync(FrameOf((Settings, Acknowledged, 0), []), Cancelled);
+            }
+            else if (stream == streamId && type == Data)
+            {
+                isWhole |= (flags & EndStream) != 0;
+            }
+            else if (stream == streamId && type == ResetStream)
+            {
+                return new TlsEnd(isWhole, BinaryPrimitives.ReadUInt32BigEndian(payload));
+            }
+            else if (type == GoAway)
+            {
+                return new TlsEnd(isWhole, null);
+            }
+        }
+
+        return new TlsEnd(isWhole, null);
     }
 
     /// <summary>A POST on the next client stream of the same HTTP/2 session.</summary>

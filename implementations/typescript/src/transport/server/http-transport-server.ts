@@ -30,6 +30,7 @@ import { byteCountOf, GenericError, ProgrammerError } from '../shared/errors';
 import { gaugesOf } from '../shared/gauges';
 import { createHold, type IHold } from '../shared/hold';
 import type { Data } from '../shared/types';
+import { pathnameOf, pathnameRefusalOf } from '../shared/url-path';
 import {
   assertHosts,
   assertListeningAddress,
@@ -63,6 +64,7 @@ import {
   MAXIMUM_CONNECTIONS,
   MAXIMUM_CONNECTIONS_PER_ADDRESS,
   MINIMUM_SEND_BYTES_PER_SECOND,
+  resetOn,
   SEND_GRACE_PERIOD,
 } from './server-bounds';
 import { withPolicy } from './http-policy';
@@ -84,6 +86,7 @@ import {
   inTurn,
   isBeadBody,
   isContentLengthCounted,
+  isExpectationFailed,
   isTeTaken,
   isTransferEncodingTaken,
   joinedOf,
@@ -91,6 +94,7 @@ import {
   listeningOf,
   preflightOf,
   HTTP_REFUSALS,
+  refuseExpectation,
   refuseMalformed,
   RESPONSE_HEADERS,
   sendHead,
@@ -289,13 +293,6 @@ const drawToken = (): string => {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES))).toString('base64url');
 };
 
-// a whole number above 0
-const assertOption = (name: string, { value }: { value: number }) => {
-  if (!(Number.isInteger(value) && value > 0)) {
-    throw new ProgrammerError(`${name} is a whole number above 0, not ${String(value)}`);
-  }
-};
-
 // a timer that keeps no process alive: a browser's has no `unref`
 const unref = (timer: TimeoutId): void => {
   (timer as { unref?: () => unknown }).unref?.();
@@ -379,7 +376,7 @@ export const createHTTPTransportServer = (
     minimumBodyBytesPerSecond = MINIMUM_BODY_BYTES_PER_SECOND,
     minimumSendBytesPerSecond = MINIMUM_SEND_BYTES_PER_SECOND,
     origins = [],
-    pathname = PATHNAME,
+    pathname: givenPathname = PATHNAME,
     procedures,
     secure,
     sendGracePeriod: givenSendGracePeriod = SEND_GRACE_PERIOD,
@@ -390,17 +387,17 @@ export const createHTTPTransportServer = (
   const platform = options[PLATFORM] ?? PLATFORM_CLOCK;
   const clock = options.clock ?? platform;
 
-  assertOption('bodyBytesBudget', { value: bodyBytesBudget });
+  assertCount('bodyBytesBudget', { value: bodyBytesBudget });
   const exchangeTimeout = assertHeld('exchangeTimeout', givenExchangeTimeout);
   const inactivityTimeout = assertHeld('inactivityTimeout', givenInactivityTimeout);
-  assertOption('maximumBodyBytes', { value: maximumBodyBytes });
-  assertOption('maximumConnections', { value: maximumConnections });
-  assertOption('maximumConnectionsPerAddress', { value: maximumConnectionsPerAddress });
-  assertOption('maximumOutboxBytes', { value: maximumOutboxBytes });
+  assertCount('maximumBodyBytes', { value: maximumBodyBytes });
+  assertCount('maximumConnections', { value: maximumConnections });
+  assertCount('maximumConnectionsPerAddress', { value: maximumConnectionsPerAddress });
+  assertCount('maximumOutboxBytes', { value: maximumOutboxBytes });
   const maximumWait = assertHeldFinite('maximumWait', givenMaximumWait);
-  assertOption('maximumWaitingExchanges', { value: maximumWaitingExchanges });
+  assertCount('maximumWaitingExchanges', { value: maximumWaitingExchanges });
   const headersTimeout = assertHeldFinite('headersTimeout', givenHeadersTimeout);
-  assertOption('minimumBodyBytesPerSecond', { value: minimumBodyBytesPerSecond });
+  assertCount('minimumBodyBytesPerSecond', { value: minimumBodyBytesPerSecond });
   const bodyGracePeriod = assertHeldFinite('bodyGracePeriod', givenBodyGracePeriod);
   const pace: ISendPaceOptions = {
     minimumSendBytesPerSecond: assertCount('minimumSendBytesPerSecond', {
@@ -411,6 +408,13 @@ export const createHTTPTransportServer = (
   };
   assertHosts(hosts);
   assertOrigins(origins);
+  // * the path it answers on, written as its clients write theirs (spec 15.40)
+  const pathname = pathnameOf(givenPathname);
+
+  if (pathname === undefined) {
+    throw new ProgrammerError(pathnameRefusalOf(givenPathname));
+  }
+
   const proxies = trustedProxiesOf(trustedProxies, { unnamedProxies });
   const taking = takingOf(procedures, 'an HTTP transport server');
 
@@ -1038,6 +1042,9 @@ export const createHTTPTransportServer = (
       const serveExchange: HTTPRequestListener = (request, response) => {
         const exchange = { request, response };
 
+        // * over HTTP/2, a stream whose answer is written before its body ended is reset behind it
+        resetOn(response, { clock: platform });
+
         // * a field or a target past visible ASCII, or a target holding a #, before anything else:
         // Node's parser answers a control character itself and hands a # on, nghttp2 in :path too,
         // and drops a padded field over HTTP/2 unless `strictFieldWhitespaceValidation` is false
@@ -1062,6 +1069,11 @@ export const createHTTPTransportServer = (
         }
 
         const { authority } = named;
+
+        // the last of what HTTP refuses of its own, before its host (spec 15.6)
+        if (isExpectationFailed(request)) {
+          return (refuseExpectation(exchange, { clock: platform }), undefined);
+        }
 
         if (!isTakenHost(authority, hosts)) {
           return (finish(exchange, { reason: HTTP_REFUSALS.HOST, status: 403 }), undefined);

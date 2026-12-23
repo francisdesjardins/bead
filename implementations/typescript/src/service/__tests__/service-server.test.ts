@@ -12,6 +12,7 @@ import { commandOf, type IAdmissionHook, requestOf } from '../descriptors';
 import { createServiceClient } from '../service-client';
 import { createServiceServer } from '../service-server';
 import {
+  at,
   CONNECTION,
   connectWorker,
   deprecationsIn,
@@ -20,6 +21,7 @@ import {
   NOT_EMPTY,
   NOT_EMPTY_DETAIL,
   notEmpty,
+  SHARED_ADDRESSES,
 } from './fixtures';
 
 // helpers
@@ -774,6 +776,113 @@ test.describe('createServiceServer', () => {
       })
     ).toEqual([['a required field unset', UNSET]]);
     expect(reported[0]).toBeInstanceOf(TypeError);
+  });
+
+  test('refuses two procedures at one address, under two names or one, before its hooks', () => {
+    for (const { procedures, refusal } of SHARED_ADDRESSES) {
+      expect(() => {
+        return createServiceServer(procedures);
+      }).toThrow(new ProgrammerError(refusal));
+      // * a hook no procedure names, which a service of distinct addresses is refused for
+      expect(() => {
+        return createServiceServer(procedures, { admissions: { loud } as never });
+      }).toThrow(new ProgrammerError(refusal));
+    }
+  });
+
+  test('serves and calls each of two procedures of one name, at its own address', async () => {
+    await using connected = await connectWorker();
+    const procedures = {
+      ask: at(9, 1).request('ask'),
+      askToo: at(9, 2).request('ask'),
+      news: at(9, 3).notifying('news'),
+      newsToo: at(9, 4).notifying('news'),
+      tick: at(9, 5).command('tick'),
+      tickToo: at(9, 6).command('tick'),
+    };
+    const service = createServiceServer<typeof procedures, string>(procedures);
+    const client = createServiceClient(procedures, connected.client);
+    const heard: string[] = [];
+
+    service.on('ask', (_request, response) => {
+      return response('ask');
+    });
+
+    // * the resolver of one is no resolver of the other of its name
+    expect(
+      service.proceduresWithoutResolver().map(({ procedureId, serviceId }) => {
+        return `${String(serviceId)}/${String(procedureId)}`;
+      })
+    ).toEqual(['9/2', '9/3', '9/4']);
+
+    service.on('askToo', (_request, response) => {
+      return response('askToo');
+    });
+
+    for (const name of ['news', 'newsToo'] as const) {
+      service.on(name, (_request, response) => {
+        response.registerNotification();
+
+        return response(name);
+      });
+    }
+
+    for (const name of ['tick', 'tickToo'] as const) {
+      client.on(name, (_request, response) => {
+        return response(name);
+      });
+    }
+
+    service.offer(connected.server);
+
+    for (const name of ['ask', 'askToo'] as const) {
+      await expect(client.request[name]('')()).resolves.toBe(name);
+    }
+
+    for (const name of ['tick', 'tickToo'] as const) {
+      await expect(
+        service.command[name]('')({ connectionHandle: CONNECTION, timeout: 1_000 })
+      ).resolves.toBe(name);
+    }
+
+    for (const name of ['news', 'newsToo'] as const) {
+      await using _registration = await client.notifications[name]('', (notification) => {
+        heard.push(`${name}: ${notification}`);
+      })();
+
+      await service.notify[name](name);
+      await expect
+        .poll(() => {
+          return heard.at(-1);
+        })
+        .toBe(`${name}: ${name}`);
+    }
+
+    expect(heard).toHaveLength(2);
+  });
+
+  test('serves a request and a command at one address through two service servers and two client sides', async () => {
+    await using connected = await connectWorker();
+    const asked = { ping: at(9, 1).request('ping') };
+    const commanded = { ping: at(9, 1).command('ping') };
+    const answering = createServiceServer<typeof asked, string>(asked);
+    const commanding = createServiceServer<typeof commanded, string>(commanded);
+    const requesting = createServiceClient(asked, connected.client);
+    const obeying = createServiceClient(commanded, connected.client);
+
+    answering.on('ping', (_request, response) => {
+      return response('the server');
+    });
+    obeying.on('ping', (_request, response) => {
+      return response('the client');
+    });
+    answering.offer(connected.server);
+    commanding.offer(connected.server);
+
+    await expect(requesting.request.ping('')()).resolves.toBe('the server');
+    await expect(
+      commanding.command.ping('')({ connectionHandle: CONNECTION, timeout: 1_000 })
+    ).resolves.toBe('the client');
   });
 
   test("a mapped member keeps its descriptor's @deprecated", async () => {

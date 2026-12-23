@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { createServer as createNodeServer } from 'node:http';
+import { createServer as createNodeServer, type Server } from 'node:http';
+import { createSecureServer } from 'node:http2';
 import { createServer as createTlsServer } from 'node:https';
 import { createServer as createTcpServer, type AddressInfo, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { getCACertificates, setDefaultCACertificates } from 'node:tls';
+import { mock } from 'node:test';
+import { getCACertificates, setDefaultCACertificates, type TLSSocket } from 'node:tls';
 import { expect, test } from '@playwright/test';
 import { WebSocket as WsClient, type WebSocket as WsWebSocket, WebSocketServer } from 'ws';
 import { createRouterClient } from '../../../router/client/router-client';
@@ -67,12 +69,14 @@ import { createWebSocketTransportServer } from '../../server/websocket-transport
 import { hasIPv6Loopback } from '../../server/__tests__/addresses';
 import { TLS_FIXTURE } from '../../server/__tests__/tls-fixture';
 import { createFakeWebSocket } from './fake-websocket';
-import { createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
+import { codesOf, createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
+import { VECTORS } from '../../../router/shared/__tests__/vectors';
 import {
   closedPort,
   PROBE,
   replaceResolver,
   settledOf,
+  startCounting,
   startDropping,
   startHeard,
   startPlatformProxy,
@@ -80,6 +84,43 @@ import {
   watchResolver,
   withoutUndici,
 } from '../../shared/__tests__/loopback-fixtures';
+
+// spec 15.40
+test('sends the path its pathname writes, octet for octet, in its upgrade', async () => {
+  for (const [named, WebSocket] of IMPLEMENTATIONS) {
+    const server = new WebSocketServer({ host, port: 0 });
+
+    await once(server, 'listening');
+    try {
+      for (const [pathname, path] of [
+        ['bead path ', '/bead%20path%20'],
+        ['bead%41path', '/bead%41path'],
+        ['bead|path', '/bead%7Cpath'],
+        ['bead%zzpath', '/bead%zzpath'],
+        ['//bead', '//bead'],
+        ['beadé"path', '/bead%C3%A9%22path'],
+        ['a/../bead\\x', '/bead/x'],
+        ['bead?x#y', '/bead%3Fx%23y'],
+      ] as const) {
+        await using client = createWebSocketTransportClient({ WebSocket });
+        const connected = nextConnection(server);
+
+        await client.connect({ host, pathname, port: (server.address() as AddressInfo).port });
+        expect((await connected).url, `${named}, ${JSON.stringify(pathname)}`).toBe(path);
+      }
+    } finally {
+      for (const socket of server.clients) {
+        socket.terminate();
+      }
+
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    }
+  }
+});
 
 test('reads a message of frames past 64 KiB whose first came with its 101', async () => {
   for (const [, WebSocket] of IMPLEMENTATIONS) {
@@ -162,6 +203,23 @@ test('a connect cancelled before its handshake changes nothing, and one cancelle
   expect(fake.sockets[0]?.readyState).toBe(3);
 });
 
+// docs/support.md
+test('dials a port that Fetch blocks as its platform does', async () => {
+  await using listener = await startCounting(true);
+  const target = { host, port: listener.port };
+
+  // * the platform's own WebSocket, the default, opens no socket; `ws` dials
+  await using own = createWebSocketTransportClient();
+
+  await expect(own.connect(target)).rejects.toThrow('1006');
+  expect(listener.counted.sockets).toBe(0);
+
+  await using given = createWebSocketTransportClient({ WebSocket: WsClient });
+
+  await expect(given.connect(target)).rejects.toBeInstanceOf(ConnectError);
+  expect(listener.counted.sockets).toBe(1);
+});
+
 test('its own close or dispose raises a clean close, not quick, on both ends', async () => {
   const server = await startServer();
 
@@ -219,6 +277,42 @@ const RECONNECTION_CANCELLED = Object.freeze({
 
 // a bearer credential, as RFC 6750 §2.1 writes one
 const BEARER = 'Bearer mF_9.B5f-4.1JqM';
+
+// the words of a host's refusal, which name nothing of it (spec 13.4)
+const NO_HOST = 'the host given is no host name a client dials';
+
+// the connect target refusals of the vectors this side plays: those no row excuses it from
+const CONNECT_TARGET_REFUSALS = VECTORS.connectTargetRefusals.filter(({ differs }) => {
+  return !(
+    differs?.some(({ language }) => {
+      return language === 'TypeScript';
+    }) === true
+  );
+});
+
+/** The class and the words a connect target refusal of the vectors is refused with (spec 15.15). */
+const connectRefusalOf = ({ port, refused }: { port: number; refused: 'host' | 'port' }) => {
+  return refused === 'port'
+    ? [ProgrammerError, `a connect's port is a whole number from 0 to 65535, not ${String(port)}`]
+    : [ConnectError, NO_HOST];
+};
+
+/** `WebSocket`, its every construction noted by the URL it is given and the options beside it. */
+const constructionsOf = (WebSocket: IWebSocketConstructor) => {
+  const handed: { options: Record<string, unknown> | undefined; url: string }[] = [];
+  const Spied = new Proxy(WebSocket, {
+    construct: (target, given: unknown[]) => {
+      handed.push({
+        options: given[2] as Record<string, unknown> | undefined,
+        url: String(given[0]),
+      });
+
+      return Reflect.construct(target, given) as object;
+    },
+  });
+
+  return { handed, Spied };
+};
 
 const nextEvent = <K extends TRANSPORT_CLIENT_EVENTS>(
   client: WebSocketTransportClient,
@@ -624,11 +718,6 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
           }
         });
       }
-
-      test('rejects with a ConnectError on a port no URL can hold', async () => {
-        await expect(client.connect({ host, port: 100_000 })).rejects.toBeInstanceOf(ConnectError);
-        expect(client.isClosed()).toBe(true);
-      });
 
       test('throws what its socket threw when nothing listens, ending closed, and can connect again', async () => {
         await using closed = await closedPort();
@@ -1225,18 +1314,24 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
       // debugging 9.7
       test('refuses a close before it connects and once closed', async () => {
         // a lifecycle operation, refused by its ready state in every state but open
-        await expect(client.disconnect()).rejects.toMatchObject({
-          got: ReadyState.UNINITIALIZED,
-          message: 'the transport client is uninitialized, not open',
-          name: 'ReadyStateError',
-        });
+        for (const disconnectOptions of [undefined, { isQuick: true }]) {
+          await expect(client.disconnect(disconnectOptions)).rejects.toMatchObject({
+            got: ReadyState.UNINITIALIZED,
+            message: 'the transport client is uninitialized, not open',
+            name: 'ReadyStateError',
+          });
+        }
+
         await client.connect({ host, port });
         await client.disconnect();
-        await expect(client.disconnect()).rejects.toMatchObject({
-          got: ReadyState.CLOSED,
-          message: 'the transport client is closed, not open',
-          name: 'ReadyStateError',
-        });
+
+        for (const disconnectOptions of [undefined, { isQuick: true }]) {
+          await expect(client.disconnect(disconnectOptions)).rejects.toMatchObject({
+            got: ReadyState.CLOSED,
+            message: 'the transport client is closed, not open',
+            name: 'ReadyStateError',
+          });
+        }
       });
 
       test('emits "close" with wasClean=true and wasQuick=false when the client disconnects', async () => {
@@ -1259,12 +1354,29 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
       test('says a quick close was quick and settles it without waiting on the server', async () => {
         const closed = nextEvent(client, 'close');
 
-        await client.connect({ host, port });
-        await client.disconnect({ isClean: true, isQuick: true });
+        let connections = 0;
 
+        server.on('connection', () => {
+          connections += 1;
+        });
+        await client.connect({ host, port });
+
+        // * it ends at its tell: a listener of `close` that connects again keeps its connect
+        let connecting: Promise<void> | undefined;
+
+        client.once('close', () => {
+          connecting = client.connect({ host, port });
+        });
+        await client.disconnect({ isClean: true, isQuick: true });
+        expect(client.isConnecting()).toBe(true);
+        await expect(client.connect({ host, port })).rejects.toThrow(
+          new ProgrammerError('the transport client is already connecting')
+        );
         expect(await closed).toEqual([true, true]);
-        expect(client.isClosed()).toBe(true);
-        expect(client.socket).toBeNull();
+        expect(connecting).toBeDefined();
+        await connecting;
+        expect(client.isOpen()).toBe(true);
+        expect(connections).toBe(2);
       });
 
       test('says a close the server made was neither clean nor quick and refuses a send after it', async () => {
@@ -1324,10 +1436,16 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
         expect(client.isUninitialized()).toBe(true);
       });
 
-      test('a dispose on a client never connected does nothing', async () => {
+      test('a dispose on a client never connected leaves it closed, refusing a send and a connect', async () => {
         await client[Symbol.asyncDispose]();
 
-        expect(client.isUninitialized()).toBe(true);
+        expect(client.isClosed()).toBe(true);
+        await expect(client.send({ data: 'x' })).rejects.toThrow(
+          new DisconnectError('the transport client is closed, not open')
+        );
+        await expect(client.connect({ host, port })).rejects.toThrow(
+          new ProgrammerError('the transport client is disposed')
+        );
       });
 
       test('a drop on an open client leaves it closed, refusing a send, and ready to connect again', async () => {
@@ -1355,7 +1473,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
       });
 
       // spec 15.15
-      test('a dispose during a close settles it without a close, a second close refused meanwhile, and a connect after it refused', async () => {
+      test('a dispose during a close settles it, its close told once, a second close refused meanwhile, and a connect after it refused', async () => {
         const closes: unknown[] = [];
 
         client.on('close', (...params) => {
@@ -1374,8 +1492,8 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
         await disposing;
         // * past Node's one-second check of its connections, so a close told late is seen
         await sleep(1_100);
-        // dropped, not closed by a handshake
-        expect(closes).toEqual([]);
+        // cut short by the dispose, which tells its close once
+        expect(closes).toEqual([[true, false]]);
         expect(client.isClosed()).toBe(true);
 
         await expect(client.connect({ host, port })).rejects.toThrow(
@@ -1675,7 +1793,7 @@ test.describe('WebSocketTransportClient, with a scripted WebSocket', () => {
     expect(client.isOpen()).toBe(true);
   });
 
-  test('a second disconnect, rejected, leaves the first for dispose to settle, with no close', async () => {
+  test('a second disconnect, rejected, leaves the first for a drop to settle, with no close', async () => {
     const { FakeWebSocket, sockets } = createFakeWebSocket();
     const client = createWebSocketTransportClient({ WebSocket: FakeWebSocket });
     const closes: unknown[] = [];
@@ -1702,7 +1820,7 @@ test.describe('WebSocketTransportClient, with a scripted WebSocket', () => {
 
     await expect(first).resolves.toBeUndefined();
     expect(client.isClosed()).toBe(true);
-    // dropped without a handshake, as a dispose does: no close says otherwise
+    // dropped without a handshake: a drop tells no close, and a dispose tells it
     expect(closes).toEqual([]);
 
     const again = client.connect({ host: 'h', port: 1 });
@@ -1763,6 +1881,93 @@ test.describe('WebSocketTransportClient, with a scripted WebSocket', () => {
     await expect(failing).rejects.toBeInstanceOf(ConnectError);
     refusals.push(await sendRefusalOf(client));
 
+    // closed by a dispose: before any connect, as a connect is under way, during a reconnection,
+    // each read as the dispose settles, then once what it interrupted ended, with no close told
+    for (const phase of ['never connected', 'connecting', 'reconnecting'] as const) {
+      const scripted = createFakeWebSocket();
+      const disposed = createWebSocketTransportClient({ WebSocket: scripted.FakeWebSocket });
+      let interrupted: Promise<unknown> | undefined;
+
+      if (phase === 'reconnecting') {
+        const opened = disposed.connect({ host: 'h', port: 1 });
+
+        scripted.sockets[0]?.fireOpen();
+        await opened;
+        interrupted = disposed.reconnect().catch((reason: unknown) => {
+          return reason;
+        });
+      } else if (phase === 'connecting') {
+        interrupted = disposed.connect({ host: 'h', port: 1 }).catch((reason: unknown) => {
+          return reason;
+        });
+      }
+
+      const closes: unknown[] = [];
+
+      disposed.on('close', (...given) => {
+        closes.push(given);
+      });
+      await disposed[Symbol.asyncDispose]();
+      expect.soft(disposed.isClosed(), phase).toBe(true);
+      refusals.push(await sendRefusalOf(disposed));
+
+      if (interrupted !== undefined) {
+        expect(await interrupted, phase).toBeInstanceOf(
+          phase === 'connecting' ? ConnectError : CancelError
+        );
+      }
+
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      expect.soft([disposed.isClosed(), closes], phase).toEqual([true, []]);
+    }
+
+    // * closed by a dispose during a disconnect: one waiting on its peer's Close is dropped, its
+    // close told once before the dispose settles, and nothing told of the peer's late Close; a
+    // quick one has told its own close already
+    for (const isQuick of [false, true]) {
+      const scripted = createFakeWebSocket();
+      const disposed = createWebSocketTransportClient({ WebSocket: scripted.FakeWebSocket });
+      const opened = disposed.connect({ host: 'h', port: 1 });
+      const peer = scripted.sockets[0];
+
+      peer?.fireOpen();
+      await opened;
+
+      if (peer !== undefined) {
+        peer.closeBehaviour = 'ignore';
+      }
+
+      const closes: unknown[] = [];
+      const errors: unknown[] = [];
+      const label = isQuick ? 'quick' : 'waiting on its peer';
+
+      disposed.on('close', (...given) => {
+        closes.push(given);
+      });
+      disposed.on('error', (reason) => {
+        errors.push(reason);
+      });
+
+      const disconnecting = disposed.disconnect({ isQuick });
+
+      await disposed[Symbol.asyncDispose]();
+      expect
+        .soft([disposed.isClosed(), closes, errors], label)
+        .toEqual([true, [[true, isQuick]], []]);
+      await disconnecting;
+      refusals.push(await sendRefusalOf(disposed));
+      // the fake socket holds no timer: its late close is the only source left
+      peer?.fireClose({ code: 1000, reason: '' });
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      expect
+        .soft([disposed.isClosed(), closes, errors], `${label}, at its late Close`)
+        .toEqual([true, [[true, isQuick]], []]);
+    }
+
     expect(refusals).toEqual([
       [
         'ReadyStateError',
@@ -1774,6 +1979,11 @@ test.describe('WebSocketTransportClient, with a scripted WebSocket', () => {
       ['DisconnectError', undefined, 'the transport client is closing, not open'],
       ['DisconnectError', undefined, 'the transport client is closed, not open'],
       ['DisconnectError', undefined, 'the transport client is reconnecting, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
       ['DisconnectError', undefined, 'the transport client is closed, not open'],
     ]);
   });
@@ -3020,6 +3230,33 @@ test.describe('WebSocketTransportClient, its message limit', () => {
       await allClosed();
     }
   });
+
+  // spec 15.3
+  test('refuses a message bound outside 64 to 1073741823 as its transport is built', () => {
+    for (const [maximumMessageBytes, written] of [
+      [63, '63'],
+      [0, '0'],
+      [-1, '-1'],
+      [1_073_741_824, '1073741824'],
+      ['abc', '"abc"'],
+    ] as const) {
+      expect(() => {
+        return createWebSocketTransportClient({
+          maximumMessageBytes: maximumMessageBytes as number,
+        });
+      }, written).toThrow(
+        new ProgrammerError(
+          `maximumMessageBytes is a whole number from 64 to 1073741823, not ${written}`
+        )
+      );
+    }
+
+    // its edges held
+    expect(() => {
+      createWebSocketTransportClient({ maximumMessageBytes: 64 });
+      createWebSocketTransportClient({ maximumMessageBytes: 1_073_741_823 });
+    }).not.toThrow();
+  });
 });
 
 // a frame as a server writes it, unmasked, whole: its opcode, then its payload, up to 64 KiB
@@ -3341,7 +3578,10 @@ test.describe('WebSocketTransportClient, what its error tells', () => {
 
   test('fails with 1009 a message past its bound, telling one error that names maximumMessageBytes, then an unclean close, even when its server answers its close', async () => {
     await using raw = await startRaw();
-    const client = createWebSocketTransportClient({ maxPayload: 1_024, WebSocket: TrackedWs });
+    const client = createWebSocketTransportClient({
+      maximumMessageBytes: 1_024,
+      WebSocket: TrackedWs,
+    });
     const told = toldBy(client);
     const causes: unknown[] = [];
     const sent: (number | undefined)[] = [];
@@ -3381,7 +3621,7 @@ test.describe('WebSocketTransportClient, what its error tells', () => {
     await using raw = await startRaw();
     const client = createWebSocketTransportClient({
       closeTimeout: 200,
-      maxPayload: 1_024,
+      maximumMessageBytes: 1_024,
       WebSocket: TrackedWs,
     });
     const told = toldBy(client);
@@ -3541,7 +3781,7 @@ test.describe('WebSocketTransportClient, the frames it reads at their heads', ()
   // a client over `ws` connected to a raw server, the close it sends and what it tells, in order
   const connectRaw = async (
     raw: Awaited<ReturnType<typeof startRaw>>,
-    options: { maxPayload?: number; maximumMessageFrames?: number } = {}
+    options: { maximumMessageBytes?: number; maximumMessageFrames?: number } = {}
   ) => {
     const client = createWebSocketTransportClient({ ...options, WebSocket: TrackedWs });
     const told = toldBy(client);
@@ -3567,8 +3807,8 @@ test.describe('WebSocketTransportClient, the frames it reads at their heads', ()
   // spec 15.3
   test('fails with 1009 at its head, without waiting for its payload, a frame that would take its message past maximumMessageBytes, a continuation among them', async () => {
     await using raw = await startRaw();
-    const whole = await connectRaw(raw, { maxPayload: 1_024 });
-    const continued = await connectRaw(raw, { maxPayload: 1_024 });
+    const whole = await connectRaw(raw, { maximumMessageBytes: 1_024 });
+    const continued = await connectRaw(raw, { maximumMessageBytes: 1_024 });
 
     // a head that announces 4,096 bytes, none of them sent
     whole.socket.write(Uint8Array.of(0x82, 126, 0x10, 0x00));
@@ -4507,6 +4747,45 @@ test.describe('WebSocketTransportClient, paused by its router', () => {
   });
 });
 
+test('writes each automatic WebSocket pong to a socket that reports backpressure', async () => {
+  const server = await startServer();
+  await using client = createWebSocketTransportClient({ WebSocket: WsClient });
+  let restore: (() => void) | undefined;
+
+  try {
+    const connected = nextConnection(server);
+    await client.connect({ host, port: portOf(server) });
+    const { socket: peer } = await connected;
+    const native = client.socket as unknown as WsWebSocket & { _socket: Socket };
+    const writes: Buffer[] = [];
+    const held = mock.method(native._socket, 'write', (chunk: unknown) => {
+      writes.push(
+        typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk as Uint8Array)
+      );
+      return false;
+    });
+    restore = () => {
+      held.mock.restore();
+    };
+
+    for (let index = 0; index < 4; index += 1) {
+      writes.length = 0;
+      const ping = once(native, 'ping');
+      peer.ping(Uint8Array.of(index));
+      await ping;
+      expect(writes.length).toBeGreaterThan(0);
+      expect(writes[0]![0]! & 0x0f).toBe(0x0a);
+      expect(writes[0]![1]! & 0x80).toBe(0x80);
+      expect(native.readyState).toBe(WsClient.OPEN);
+    }
+  } finally {
+    restore?.();
+    await client.disconnect({ isQuick: true });
+    await stopServer(server);
+    await allClosed();
+  }
+});
+
 test('delivers binary as bytes', async () => {
   const server = await startServer();
   await using client = createWebSocketTransportClient({ WebSocket: IMPLEMENTATIONS[1][1] });
@@ -4813,28 +5092,193 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
     ]);
   });
 
-  // spec 13.4; RFC 3696 §2
-  test('refuses a host the URL Standard fails on, foo.123 or x%20.localhost, before any socket opens', async () => {
-    using resolver = watchResolver();
+  // spec 13.4, 15.15
+  test('refuses each connect target refusal of the vectors before anything moves, its state, its security and its target as they were', async () => {
+    const { handed, Spied } = constructionsOf(WsClient);
 
-    for (const written of ['foo.123', 'x%20.localhost']) {
+    for (const entry of CONNECT_TARGET_REFUSALS) {
+      // * once without a credential, and once with one, which its host or its port refuses first
+      for (const credential of [undefined, BEARER]) {
+        await using client = createWebSocketTransportClient({ WebSocket: Spied });
+        const refused = (await settledOf(() => {
+          return client.connect({
+            host: entry.host,
+            port: entry.port,
+            ...(credential === undefined ? {} : { credential }),
+          });
+        })) as Error;
+        const named = `${entry.name}, ${credential === undefined ? 'no credential' : 'a credential'}`;
+
+        // * read once the refusal settled: a connect that moved constructs its socket before it does
+        expect(
+          [
+            refused.constructor,
+            refused.message,
+            refused.cause,
+            client.isUninitialized(),
+            client.isSecure,
+            handed,
+          ],
+          named
+        ).toEqual([...connectRefusalOf(entry), undefined, true, false, []]);
+        await expect(client.reconnect(), named).rejects.toThrow(
+          'the transport client was never connected'
+        );
+      }
+    }
+  });
+
+  // spec 15.15
+  test('refuses a connect whose signal has already ended before anything moves, its state, its security and its target as they were', async () => {
+    const { handed, Spied } = constructionsOf(WsClient);
+    await using client = createWebSocketTransportClient({ WebSocket: Spied });
+    const signal = AbortSignal.abort();
+
+    expect(client.isSecure).toBe(false);
+    await expect(client.connect({ host: '127.0.0.1', port: 8_080, signal })).rejects.toBeInstanceOf(
+      CancelError
+    );
+    await expect(client.reconnect({ signal })).rejects.toThrow(
+      new ProgrammerError('the transport client was never connected')
+    );
+    expect([client.isUninitialized(), client.isSecure, handed]).toEqual([true, false, []]);
+  });
+
+  // spec 15.15
+  test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+    const ws = constructionsOf(WsClient);
+    const platform = constructionsOf(WebSocket);
+    const IN_THE_CLEAR =
+      'a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback';
+
+    for (const [given, Constructor, refusal] of [
+      // its timeout before its port
+      [
+        { host: 'localhost', port: 65_536, timeout: 0 },
+        ws.Spied,
+        "a connect's timeout is a number of milliseconds from 1 to 2147483647, or Infinity for never, not 0",
+      ],
+      // its port before its host
+      [
+        { host: 'x y', port: 65_536 },
+        ws.Spied,
+        "a connect's port is a whole number from 0 to 65535, not 65536",
+      ],
+      // its host before its path
+      [{ host: 'x y', pathname: 'bead%00path', port: 8_080 }, ws.Spied, NO_HOST],
+      // its path before a credential in the clear
+      [
+        { credential: BEARER, host: 'evil.example', pathname: 'bead%00path', port: 8_080 },
+        ws.Spied,
+        'the pathname "bead%00path" writes a path that holds %00, which no Bead server takes',
+      ],
+      // its host before its credential, which a host refused leaves unjudged
+      [{ credential: BEARER, host: 'x y', port: 8_080 }, ws.Spied, NO_HOST],
+      // a credential and a provider both before a credential in the clear
+      [
+        {
+          credential: BEARER,
+          credentialProvider: () => {
+            return BEARER;
+          },
+          host: 'evil.example',
+          port: 8_080,
+        },
+        ws.Spied,
+        'a connect takes a credential or a credential provider, not both',
+      ],
+      // a credential in the clear before a constructor without ws's shape
+      [{ credential: BEARER, host: 'evil.example', port: 8_080 }, platform.Spied, IN_THE_CLEAR],
+    ] as const) {
+      await using client = createWebSocketTransportClient({ WebSocket: Constructor });
+      const refused = (await settledOf(() => {
+        return client.connect(given);
+      })) as Error;
+
+      expect([refused.message, client.isUninitialized()]).toEqual([refusal, true]);
+    }
+
+    expect([ws.handed, platform.handed]).toEqual([[], []]);
+  });
+
+  // spec 13.4, 15.40
+  test('refuses a pathname whose path holds %00 at its connect, after its host and before anything moves', async () => {
+    await using heard = await startHeard();
+    const asked: string[] = [];
+    // * a constructor that notes each URL it is given. The default client dials a loopback through
+    // undici, which no constructor sees, so for it the state alone shows that nothing moved
+    const spiedOf = (WebSocket: IWebSocketConstructor): IWebSocketConstructor => {
+      return new Proxy(WebSocket, {
+        construct: (target, given: unknown[]) => {
+          asked.push(String(given[0]));
+
+          return Reflect.construct(target, given) as object;
+        },
+      });
+    };
+
+    for (const [named, pathname, message] of [
+      [
+        host,
+        'bead\u0000path',
+        'the pathname "bead\\u0000path" writes a path that holds %00, which no Bead server takes',
+      ],
+      [
+        host,
+        'bead%00path',
+        'the pathname "bead%00path" writes a path that holds %00, which no Bead server takes',
+      ],
+      ['foo.123', 'bead%00path', NO_HOST],
+    ] as const) {
       for (const client of [
         createWebSocketTransportClient(),
-        createWebSocketTransportClient({ WebSocket: WsClient as unknown as IWebSocketConstructor }),
+        createWebSocketTransportClient({ WebSocket: spiedOf(WebSocket) }),
+        createWebSocketTransportClient({ WebSocket: spiedOf(WsClient) }),
       ]) {
         const refused = await settledOf(() => {
-          return client.connect({ host: written, port: 1 });
+          return client.connect({ host: named, pathname, port: heard.port });
         });
 
-        expect([refused instanceof ConnectError, (refused as Error).message]).toEqual([
-          true,
-          `${written} is no host a URL can name`,
-        ]);
-        expect(client.isClosed()).toBe(true);
+        // * the loopback it names is secure, yet the refusal leaves the client as it was
+        expect([
+          refused instanceof ConnectError,
+          (refused as Error).message,
+          client.isUninitialized(),
+          client.isSecure,
+        ]).toEqual([true, message, true, false]);
+        await client[Symbol.asyncDispose]();
       }
     }
 
-    expect(resolver.asked).toEqual([]);
+    // * before a credential's own checks, and before its provider is asked
+    const provided: string[] = [];
+    await using credited = createWebSocketTransportClient({ WebSocket: spiedOf(WsClient) });
+    const refused = await settledOf(() => {
+      return credited.connect({
+        credentialProvider: () => {
+          provided.push('asked');
+
+          return BEARER;
+        },
+        host,
+        pathname: 'bead%00path',
+        port: heard.port,
+      });
+    });
+
+    expect([
+      (refused as Error).message,
+      credited.isUninitialized(),
+      provided,
+      asked,
+      heard.heard,
+    ]).toEqual([
+      'the pathname "bead%00path" writes a path that holds %00, which no Bead server takes',
+      true,
+      [],
+      [],
+      [],
+    ]);
   });
 
   test('reaches a localhost name on the loopback whatever the platform’s resolver answers, over ws', async () => {
@@ -4889,6 +5333,60 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
     expect(resolver.asked).toEqual([]);
   });
 
+  // spec 13.4; UTS #46, whose first step maps an ASCII letter to its lower case
+  test('judges, dials, names and hands on the host it read: XN--LS8H.LOCALHOST as xn--ls8h.localhost on the loopback', async () => {
+    const written = 'XN--LS8H.LOCALHOST';
+    const read = 'xn--ls8h.localhost';
+    const server = await startServer();
+    const upgrades: (string | undefined)[][] = [];
+    await using closed = await closedPort();
+    using resolver = replaceResolver();
+    const { handed, Spied } = constructionsOf(WsClient);
+
+    server.on('connection', (_socket, request) => {
+      upgrades.push([request.headers.host, request.headers.authorization]);
+    });
+
+    try {
+      // * judged on the loopback, so its credential goes, and dialed there by its localhost name,
+      // asking no resolver
+      const client = createWebSocketTransportClient({ WebSocket: Spied });
+
+      await client.connect({ credential: BEARER, host: written, port: portOf(server) });
+      const opened = [client.isSecure, client.carries(BEARER)];
+      await client.disconnect();
+
+      // * named as it was read where every attempt failed
+      await using failing = createWebSocketTransportClient({ WebSocket: Spied });
+      const refused = (await settledOf(() => {
+        return failing.connect({ host: written, port: closed.port });
+      })) as Error;
+
+      expect([
+        opened,
+        upgrades,
+        resolver.asked,
+        handed.map(({ options, url }) => {
+          return [url, typeof options?.['createConnection']];
+        }),
+        refused.message.includes(
+          `${read} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked`
+        ),
+      ]).toEqual([
+        [true, true],
+        [[`${read}:${String(portOf(server))}`, BEARER]],
+        [],
+        [
+          [`ws://${read}:${String(portOf(server))}/`, 'function'],
+          [`ws://${read}:${String(closed.port)}/`, 'function'],
+        ],
+        true,
+      ]);
+    } finally {
+      await stopServer(server);
+    }
+  });
+
   test('says nothing of the loopback once a localhost name’s connect opened a socket', async () => {
     // * its upgrade refused, and its socket closed unanswered
     await using refusing = await startHeard();
@@ -4937,4 +5435,189 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
 
     expect([resolver.asked, server.hosts.length]).toEqual([[PROBE], 2]);
   });
+
+  // spec 13.4, 15.39; RFC 6066 §3
+  test('connects over TLS naming its host without its final dot', async () => {
+    await using server = await startNoting();
+    // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback
+    using resolver = replaceResolver('127.0.0.1');
+    const clientOf = () => {
+      return createWebSocketTransportClient({
+        tls: { authorities: PKI.root },
+        WebSocket: WsClient as unknown as IWebSocketConstructor,
+      });
+    };
+
+    // * the leaf names `localhost` alone, which the handshake checked
+    {
+      await using front = await createTlsFront(server.port, { serves: 'named' });
+      const client = clientOf();
+
+      await client.connect({ host: 'localhost.', port: front.port, secured: true });
+      const isOpen = client.isOpen();
+      await client.disconnect();
+
+      expect([isOpen, resolver.asked, front.serverNames, server.hosts]).toEqual([
+        true,
+        ['localhost.'],
+        ['localhost'],
+        [`localhost.:${String(front.port)}`],
+      ]);
+    }
+
+    // * a name the leaf does not hold refused on it, the front reading no upgrade
+    {
+      await using front = await createTlsFront(server.port, { serves: 'named' });
+      const client = clientOf();
+      const refused = await settledOf(() => {
+        return client.connect({ host: 'other.localhost.', port: front.port, secured: true });
+      });
+
+      await front.ended(1);
+      expect([
+        refused instanceof ConnectError,
+        codesOf(refused).includes('ERR_TLS_CERT_ALTNAME_INVALID'),
+        front.serverNames,
+        server.hosts.length,
+      ]).toEqual([true, true, ['other.localhost'], 1]);
+    }
+  });
+
+  // spec 13.4, 15.2
+  test('opens over wss on the loopback behind a server that prefers HTTP/2 and upgrades over HTTP/1.1', async () => {
+    // * the default client takes no tls: its dialer trusts the process's own authorities
+    const roots = getCACertificates('default');
+    const negotiated: unknown[] = [];
+    const secured = createSecureServer({
+      allowHTTP1: true,
+      cert: PKI.server,
+      key: PKI.serverKey,
+    });
+    const websocket = new WebSocketServer({ server: secured as unknown as Server });
+
+    secured.on('secureConnection', (socket: TLSSocket) => {
+      negotiated.push(socket.alpnProtocol);
+    });
+    setDefaultCACertificates([...roots, PKI.root]);
+    secured.listen(0, '127.0.0.1');
+    await once(secured, 'listening');
+
+    try {
+      for (const named of ['localhost', '127.0.0.1']) {
+        const client = createWebSocketTransportClient();
+        const connection = nextConnection(websocket);
+
+        await client.connect({
+          host: named,
+          port: (secured.address() as AddressInfo).port,
+          secured: true,
+        });
+        await connection;
+        expect([named, client.isOpen(), client.isSecure]).toEqual([named, true, true]);
+        await client.disconnect();
+      }
+
+      // * each connect asks HTTP/2 first, then HTTP/1.1 alone once its Extended CONNECT is refused
+      expect(negotiated).toEqual(['h2', 'http/1.1', 'h2', 'http/1.1']);
+    } finally {
+      await stopServer(websocket);
+      secured.close();
+      setDefaultCACertificates(roots);
+    }
+  });
+
+  // spec 13.4; RFC 8441 §4
+  test('opens over the HTTP/2 stream of a front on the loopback that takes an Extended CONNECT', async () => {
+    const roots = getCACertificates('default');
+    const negotiated: unknown[] = [];
+    const asked: unknown[] = [];
+    const secured = createSecureServer({
+      allowHTTP1: true,
+      cert: PKI.server,
+      key: PKI.serverKey,
+      settings: { enableConnectProtocol: true },
+    });
+
+    secured.on('secureConnection', (socket: TLSSocket) => {
+      negotiated.push(socket.alpnProtocol);
+    });
+    secured.on('stream', (stream, headers) => {
+      asked.push([headers[':method'], headers[':protocol']]);
+      stream.on('error', () => {});
+      stream.respond({ ':status': 200 });
+      // its client's close, answered 1000 in a frame of its own (RFC 6455 §5.5.1)
+      stream.once('data', () => {
+        stream.end(Buffer.from([0x88, 0x02, 0x03, 0xe8]));
+      });
+    });
+    setDefaultCACertificates([...roots, PKI.root]);
+    secured.listen(0, '127.0.0.1');
+    await once(secured, 'listening');
+
+    try {
+      for (const named of ['localhost', '127.0.0.1']) {
+        const client = createWebSocketTransportClient();
+
+        await client.connect({
+          host: named,
+          port: (secured.address() as AddressInfo).port,
+          secured: true,
+        });
+        expect([named, client.isOpen()]).toEqual([named, true]);
+        await client.disconnect();
+      }
+
+      expect([negotiated, asked]).toEqual([
+        ['h2', 'h2'],
+        [
+          ['CONNECT', 'websocket'],
+          ['CONNECT', 'websocket'],
+        ],
+      ]);
+    } finally {
+      secured.close();
+      setDefaultCACertificates(roots);
+    }
+  });
+
+  // spec 13.4; docs/support.md, Differences
+  test('keeps a host’s final dot in its TLS server name through Node’s global dialer', async () => {
+    await using server = await startNoting();
+    await using front = await createTlsFront(server.port, { serves: 'named' });
+    using resolver = replaceResolver('127.0.0.1');
+    // * its default constructor, Node's global WebSocket for a host off the machine, whose roots
+    // hold no test root, so its handshake fails after its ClientHello came
+    const client = createWebSocketTransportClient();
+    const refused = await settledOf(() => {
+      return client.connect({ host: 'localhost.', port: front.port, secured: true });
+    });
+
+    await front.ended(1);
+    expect([
+      refused instanceof ConnectError,
+      [...new Set(resolver.asked)],
+      [...new Set(front.serverNames)],
+      front.piped,
+      server.hosts,
+    ]).toEqual([true, ['localhost.'], ['localhost.'], 0, []]);
+  });
+});
+
+test('refuses application TLS options in a browser before it constructs a WebSocket', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'process');
+  expect(descriptor).toBeDefined();
+  Object.defineProperty(globalThis, 'process', { configurable: true, value: undefined });
+
+  try {
+    expect(() => {
+      return createWebSocketTransportClient({
+        WebSocket: globalThis.WebSocket,
+        tls: { authorities: PKI.root },
+      });
+    }).toThrow(new ProgrammerError('a page chooses no TLS client certificate, its browser does'));
+  } finally {
+    if (descriptor !== undefined) {
+      Object.defineProperty(globalThis, 'process', descriptor);
+    }
+  }
 });

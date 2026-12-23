@@ -28,12 +28,13 @@ use crate::clock::{Schedule, SharedClock, SystemClock, Timer};
 use crate::duration::{NEVER, hold};
 use crate::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportError};
 use crate::failure::byte_count_of;
-use crate::judgement::security::is_secure;
+use crate::judgement::connect_target::ConnectTarget;
 use crate::life::ClientLife;
 use crate::net::bounds::hold_count;
 use crate::net::credential::{CredentialProvider, CredentialProviderError};
 use crate::net::dial::{ClientSocket, dial};
-use crate::net::racing::{RacingOptions, Resolve, host_of};
+use crate::net::racing::{RacingOptions, Resolve};
+use crate::net::target::{Target, target_of};
 use crate::net::tls::{ClientTls, NO_TLS, TlsOptions, client_tls_of, http1_config_of};
 use crate::platform::{self, Handle};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
@@ -96,7 +97,7 @@ pub struct WebSocketTransportClientOptions {
     /// none.
     pub heartbeat: Option<Duration>,
     /// The largest message it reads, past which it fails its connection with 1009 at the head that
-    /// takes it past (spec 15.3): [`MAXIMUM_MESSAGE_BYTES`] when none.
+    /// takes it past (spec 15.3): [`MAXIMUM_MESSAGE_BYTES`] when none, from 64 to 1,073,741,823.
     pub maximum_message_bytes: Option<u64>,
     /// The frames one message may have, an empty one counting, past which it fails its connection
     /// with 1008 at the head of the frame past them (spec 15.3): [`crate::MAXIMUM_MESSAGE_FRAMES`]
@@ -124,7 +125,9 @@ pub struct WebSocketTransportClientConnectOptions {
     pub host: String,
     /// The server's port.
     pub port: u16,
-    /// The path the server listens on, given a single leading slash: `/` when none.
+    /// The path the server listens on, written as spec 15.40 writes it: the URL Standard's
+    /// `pathname` setter, `|` as `%7C`. `/` when none. One whose path holds `%00` is refused at
+    /// the connect.
     pub pathname: Option<String>,
     /// Whether the connection is over TLS: `false` when none.
     pub secured: Option<bool>,
@@ -218,11 +221,13 @@ struct Settings {
 // a timer armed, and its wait
 type Armed = (Arc<dyn Timer>, oneshot::Receiver<()>);
 
-// a connect under way: given up once its client is disposed; its timeout, armed as it was asked
+// a connect under way: given up once its client is disposed; its timeout, armed as it was asked;
+// the target its connect named, written before anything moved
 struct Attempt {
     given_up: CancellationToken,
     timeout: Duration,
     timer: Mutex<Option<Armed>>,
+    target: Target,
 }
 
 // the open connection: what it is asked by, its heartbeat, and the credential its upgrade carried
@@ -245,6 +250,8 @@ struct ClientState {
     ready: ReadyState,
     // the options of the last connect its guard let through, without their signal
     last_connect: Option<WebSocketTransportClientConnectOptions>,
+    // whether the host that connect read is on the loopback, which its security is judged by
+    is_loopback: bool,
     is_attempting: bool,
     attempt: Option<Arc<Attempt>>,
     serial: u64,
@@ -331,10 +338,11 @@ impl fmt::Debug for WebSocketTransportClient {
     }
 }
 
-// a connect's credential, refused before anything moves: one a field cannot carry as it is, one
-// beside a provider, and one its upgrade would carry off the machine in the clear (spec 13.4), the
-// upgrade being where it would cross
+// a connect's credential, refused before anything moves: one beside a provider, one a field cannot
+// carry as it is, and one its upgrade would carry off the machine in the clear (spec 13.4), the
+// upgrade being where it would cross, judged on the host its connect read
 fn assert_credential(
+    target: &ConnectTarget,
     options: &WebSocketTransportClientConnectOptions,
 ) -> Result<(), ProgrammerError> {
     if options.credential.is_some() && options.credential_provider.is_some() {
@@ -350,7 +358,7 @@ fn assert_credential(
     }
 
     if (options.credential.is_some() || options.credential_provider.is_some())
-        && !is_secure(options.secured.unwrap_or(false), Some(&options.host))
+        && !(options.secured.unwrap_or(false) || target.is_loopback)
     {
         return Err(ProgrammerError::new(
             "a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback",
@@ -569,23 +577,16 @@ impl ClientInner {
         }
     }
 
-    // an attempt's connection: its credential, its socket raced, TLS under `wss`, and its upgrade
+    // an attempt's connection at `target`: its credential, its socket raced, TLS under `wss`, and
+    // its upgrade
     async fn opening(
         &self,
         (options, signal): (&WebSocketTransportClientConnectOptions, &CancellationToken),
+        Target { url, read }: &Target,
     ) -> Result<Opened, TransportError> {
         let credential = self.credential_of((options, signal)).await?;
-        let (host, bare) = host_of(&options.host)?;
         let is_secured = options.secured.unwrap_or(false);
-        let pathname = options.pathname.as_deref().unwrap_or(PATHNAME);
-        let path = if pathname.starts_with('/') {
-            pathname.to_owned()
-        } else {
-            format!("/{pathname}")
-        };
-        let scheme = if is_secured { "wss" } else { "ws" };
-        let url = format!("{scheme}://{host}:{}{path}", options.port);
-        let mut request = url.as_str().into_client_request().map_err(upgrade_error)?;
+        let mut request = url.into_client_request().map_err(upgrade_error)?;
         let headers = request.headers_mut();
 
         if let Some(credential) = &credential {
@@ -615,9 +616,12 @@ impl ClientInner {
         } else {
             None
         };
-        let socket = dial((&bare, options.port), (&self.racing, tls.as_ref()))
-            .await
-            .map_err(connect_error)?;
+        let socket = dial(
+            (read.bare.as_str(), read.port),
+            (&self.racing, tls.as_ref()),
+        )
+        .await
+        .map_err(connect_error)?;
         // each read of its socket stamped, what its heartbeat counts its silence from (spec 15.3)
         let reads = Reads::new(Arc::clone(&self.platform));
         let mut frames = FrameMeterOptions::new(false);
@@ -690,7 +694,7 @@ impl ClientInner {
             timer.map_or((None, None), |(timer, wait)| (Some(timer), Some(wait)));
         let signal = options.signal.clone().unwrap_or_default();
         let outcome = {
-            let mut opening = pin!(self.opening((&options, &provider_signal)));
+            let mut opening = pin!(self.opening((&options, &provider_signal), &attempt.target));
             let mut cancelled = pin!(signal.cancelled());
             let mut given_up = pin!(attempt.given_up.cancelled());
             let mut timed_out = timed_out;
@@ -901,9 +905,9 @@ impl ClientInner {
     }
 
     // gives up on the connect under way, and drops the open connection, its close going out going
-    // away, 1001, unwaited: what it ends tells nothing; a close under way settles, its close told
-    // to no one
-    fn drop_all(&self) {
+    // away, 1001, unwaited: what it ends tells nothing; a close still waiting on its server is
+    // handed back, its close told by the dispose that called it, and by no one when it runs alone
+    fn dropping(&self) -> Option<Disconnecting> {
         let (attempt, open, disconnecting) = {
             let mut state = locked(&self.state);
             let attempt = state.attempt.take();
@@ -929,7 +933,12 @@ impl ClientInner {
             released(&open);
         }
 
-        if let Some(disconnecting) = disconnecting {
+        disconnecting
+    }
+
+    // drops it all, alone: a disconnect it cut short settles, its close told to no one
+    fn drop_all(&self) {
+        if let Some(disconnecting) = self.dropping() {
             disconnecting.done.send(()).ok();
         }
     }
@@ -987,11 +996,11 @@ impl WebSocketTransportClient {
             options.close_timeout.unwrap_or(CLOSE_TIMEOUT),
         )?;
         let heartbeat = hold_heartbeat(options.heartbeat.unwrap_or(HEARTBEAT))?;
-        let maximum_message_bytes = hold_count(
-            "maximumMessageBytes",
+        let maximum_message_bytes = super::message_bytes_of(
             options
                 .maximum_message_bytes
                 .unwrap_or(MAXIMUM_MESSAGE_BYTES),
+            64,
         )?;
         let maximum_message_frames = hold_count(
             "maximumMessageFrames",
@@ -1035,6 +1044,7 @@ impl WebSocketTransportClient {
                 state: Mutex::new(ClientState {
                     ready: ReadyState::Uninitialized,
                     last_connect: None,
+                    is_loopback: false,
                     is_attempting: false,
                     attempt: None,
                     serial: 0,
@@ -1049,6 +1059,13 @@ impl WebSocketTransportClient {
     }
 
     /// Connects to its server, started as it is called: open once its upgrade was answered 101.
+    ///
+    /// It judges what it is given before anything moves, in spec 15.15's order: a timeout out of
+    /// bounds, a host no host name holds (spec 13.4), a `pathname` whose path holds `%00` (spec
+    /// 15.40), then a credential beside a provider, one no field carries, and one it would carry off
+    /// the machine in the clear, judged on the host it read. No socket opens, no credential
+    /// provider is asked, and its state, its security and the target a reconnection replays stay
+    /// as they were.
     pub fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect {
         match self.start_connect(options) {
             Ok(outcome) => Connect::of(outcome),
@@ -1065,13 +1082,23 @@ impl WebSocketTransportClient {
         // * its dispose refuses first, before anything moves
         inner.life.admit(locked(&inner.state).is_attempting)?;
 
-        // * held before anything moves or is kept, so a reconnection connects again with them held
-        assert_credential(options)?;
-
         let timeout = hold(
             "a connect's timeout",
             options.timeout.unwrap_or(CONNECT_TIMEOUT),
         )?;
+        // * its host, then its path, then its credential, refused before anything moves in 15.15's
+        // order: its state, its security and the target a reconnection replays stay as they were
+        // (spec 13.4 and 15.40); a port, a u16, is none to refuse
+        let scheme = if options.secured.unwrap_or(false) {
+            "wss"
+        } else {
+            "ws"
+        };
+        let pathname = options.pathname.as_deref().unwrap_or(PATHNAME);
+        let target = target_of((scheme, &options.host), (options.port, pathname))?;
+
+        // * held before anything moves or is kept, so a reconnection connects again with them held
+        assert_credential(&target.read, options)?;
         let attempt = {
             let mut state = locked(&inner.state);
 
@@ -1088,12 +1115,6 @@ impl WebSocketTransportClient {
                 ))));
             }
 
-            // without its signal: a reconnection brings its own
-            state.last_connect = Some(WebSocketTransportClientConnectOptions {
-                signal: None,
-                ..options.clone()
-            });
-
             if options
                 .signal
                 .as_ref()
@@ -1101,6 +1122,13 @@ impl WebSocketTransportClient {
             {
                 return Err(TransportError::cancelled(CANCELLED));
             }
+
+            // without its signal: a reconnection brings its own
+            state.last_connect = Some(WebSocketTransportClientConnectOptions {
+                signal: None,
+                ..options.clone()
+            });
+            state.is_loopback = target.read.is_loopback;
 
             if state.ready != ReadyState::Reconnecting {
                 state.ready = ReadyState::Connecting;
@@ -1112,6 +1140,7 @@ impl WebSocketTransportClient {
                 given_up: CancellationToken::new(),
                 timeout,
                 timer: Mutex::new(timer_of(&inner.clock, timeout)),
+                target,
             });
 
             state.attempt = Some(Arc::clone(&attempt));
@@ -1193,8 +1222,8 @@ impl RouterClientTransport for WebSocketTransportClient {
     /// Closes its connection and tells its close, which says it was clean as its options say: with
     /// 1000, settling once its server answered or its close timeout passed; or, quick, at once, its
     /// socket dropped, its close going out going away, 1001, unwaited. A dispose meanwhile drops the
-    /// socket, and no close is told. It ends closed. Its close starts as it is called, the future
-    /// only waiting for its end.
+    /// socket and tells this close itself, once, before it settles. It ends closed. Its close
+    /// starts as it is called, the future only waiting for its end.
     ///
     /// # Errors
     ///
@@ -1281,13 +1310,15 @@ impl RouterClientTransport for WebSocketTransportClient {
         Arc::clone(&self.inner.clock)
     }
 
-    // * judged from the options of its last connect, never from what its host resolves to (spec
-    // 13.4): `wss`, or a host on the loopback; none before its first connect
+    // * judged from its last connect, never from what its host resolves to (spec 13.4): `wss`, or
+    // the host it read on the loopback; none before its first connect
     fn is_secure(&self) -> bool {
-        locked(&self.inner.state)
+        let state = locked(&self.inner.state);
+
+        state
             .last_connect
             .as_ref()
-            .is_some_and(|given| is_secure(given.secured.unwrap_or(false), Some(&given.host)))
+            .is_some_and(|given| given.secured.unwrap_or(false) || state.is_loopback)
     }
 
     // * the bytes the upgrade of its open connection carried alone, compared in constant time
@@ -1428,9 +1459,10 @@ impl ClientTransport for WebSocketTransportClient {
         }))
     }
 
-    // * its connection closed cleanly when open, as its disconnect does, telling its close, then
-    // everything let go, as its drop does; not open, let go at once: its close waits on its
-    // server's answer, its close timeout at most
+    // * open, its connection closed cleanly, as its disconnect does, telling its close, then
+    // everything let go, as its drop does: its close waits on its server's answer, its close
+    // timeout at most; not open, let go at once, a disconnect still waiting on its server cut
+    // short, its close told before it settles
     fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
         let client = self.clone();
 
@@ -1439,7 +1471,14 @@ impl ClientTransport for WebSocketTransportClient {
                 &client,
                 &TransportClientDisconnectOptions::default(),
             ) else {
-                client.inner.drop_all();
+                let dropped = client.inner.dropping();
+                locked(&client.inner.state).ready = ReadyState::Closed;
+                if let Some(Disconnecting { is_clean, done, .. }) = dropped {
+                    client
+                        .inner
+                        .tell(|listener: &dyn ClientListener| listener.on_close(is_clean, false));
+                    done.send(()).ok();
+                }
 
                 return Box::pin(async { Ok(()) });
             };
@@ -1447,6 +1486,7 @@ impl ClientTransport for WebSocketTransportClient {
             Box::pin(async move {
                 closing.await;
                 client.inner.drop_all();
+                locked(&client.inner.state).ready = ReadyState::Closed;
 
                 Ok(())
             })

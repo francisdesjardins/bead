@@ -59,7 +59,7 @@ internal static class ServerBounds
     {
         if (count.Value < 1)
         {
-            throw new ArgumentOutOfRangeException(count.Name, $"{count.Name} is a whole number above 0, not {count.Value}");
+            throw new ArgumentOutOfRangeException(count.Name, string.Create(CultureInfo.InvariantCulture, $"{count.Name} is a whole number above 0, not {count.Value}"));
         }
 
         return count.Value;
@@ -73,7 +73,7 @@ internal static class ServerBounds
     {
         if (count.Value < 0)
         {
-            throw new ArgumentOutOfRangeException(count.Name, $"{count.Name} is a whole number, not {count.Value}");
+            throw new ArgumentOutOfRangeException(count.Name, string.Create(CultureInfo.InvariantCulture, $"{count.Name} is a whole number, not {count.Value}"));
         }
 
         return count.Value;
@@ -81,13 +81,16 @@ internal static class ServerBounds
 
     /// <summary>
     /// What a peer that keeps every rule can be owed at once on a connection under
-    /// <paramref name="limits"/> (spec 15.12): the answers to the calls it has answered, each of a
-    /// chunk, the server's own commands to it, as many, the transfers it receives, each a window, and
-    /// two envelopes of the server's own besides, as an HTTP outbox holds.
+    /// <paramref name="limits"/>, judged ones (spec 12.2, 15.12): the answers to the calls it has
+    /// answered, each of a chunk, the server's own commands to it, as many, the transfers it
+    /// receives, each a window, and two envelopes of the server's own besides, as an HTTP outbox
+    /// holds, at most 2⁵³ − 1.
     /// </summary>
     public static long UnsentBytesOf(RouterLimits limits)
     {
-        return (2L * limits.MaximumAnsweringCalls * limits.ChunkBytes) + ((long)limits.MaximumTransfers * limits.WindowBytes) + (2L * limits.MaximumEnvelopeBytes);
+        // ! limits never judged can wrap the sum: a count under zero, or past its range, gives a
+        // bound of no meaning
+        return Math.Min((2L * limits.MaximumAnsweringCalls * limits.ChunkBytes) + ((long)limits.MaximumTransfers * limits.WindowBytes) + (2L * limits.MaximumEnvelopeBytes), 9_007_199_254_740_991L);
     }
 
     /// <summary>

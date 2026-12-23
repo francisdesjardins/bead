@@ -269,6 +269,38 @@ test.describe('the AMQP management', () => {
       "the management's connection ended as it asked GET /queues/four"
     );
 
+    // its connection closed at this end as it waits for the last one's channel: nothing of it begun
+    const closing = await connectionTo(script);
+
+    script.policy.answer = () => {
+      return 200;
+    };
+    script.policy.end = () => {
+      return 'hold';
+    };
+    expect(await heldRequest(closing.connection, '/queues/six')).toMatchObject({
+      answer: { status: 200 },
+    });
+
+    const waiting = heldRequest(closing.connection, '/queues/seven');
+
+    await closing.link.until(() => {
+      return closing.link.endsHeld.length === 1;
+    });
+    // * the END written first and alone, so that it is read before the CLOSE's answer
+    closing.link.releaseEnd();
+    await new Promise<void>((resolve) => {
+      process.nextTick(() => {
+        process.nextTick(resolve);
+      });
+    });
+    closing.connection.close();
+    expect(String(((await waiting) as { error: Error }).error)).toContain(
+      "the management's connection ended as it asked GET /queues/seven"
+    );
+    await closing.link.closed;
+    expect(closing.link.sessions).toHaveLength(1);
+
     // and a signal aborted fails it, its session ended
     await expect(
       requestOf(connection, { method: 'GET', path: '/queues/five', signal: AbortSignal.abort() })

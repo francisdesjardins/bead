@@ -7,12 +7,13 @@ use core::fmt;
 use std::sync::Arc;
 
 use crate::client::{Client, ClientOptions};
+use crate::credentials::{assert_limits_hold_jwt, takes_jwt};
 use crate::errors::{ProgrammerError, TransportError};
-use crate::failure::byte_count_of;
 use crate::managers::service::{ServiceManagerClient, ServiceManagerServer};
 use crate::platform;
 use crate::router::client::RouterClient;
 use crate::router::server::RouterServer;
+use crate::router::types::RequestCredential;
 use crate::router::types::{BoxFuture, RouterError, RouterLimits, limits_of};
 use crate::server::{Health, Server, ServerGauges, ServerOptions, SessionManager};
 use crate::transport::{
@@ -28,7 +29,7 @@ use crate::websocket::server::{WebSocketTransportServer, WebSocketTransportServe
 mod tests;
 
 // what a peer that keeps every rule can be owed at once under `limits` (spec 15.12): a chunk a
-// call each way, a window a transfer, and two envelopes of this side's own
+// call each way, a window a transfer, and two envelopes of this side's own, at most 2⁵³ − 1
 fn unsent_bytes_of(limits: &RouterLimits) -> u64 {
     limits
         .maximum_answering_calls
@@ -36,6 +37,7 @@ fn unsent_bytes_of(limits: &RouterLimits) -> u64 {
         .saturating_mul(2)
         .saturating_add(limits.maximum_transfers.saturating_mul(limits.window_bytes))
         .saturating_add(limits.maximum_envelope_bytes.saturating_mul(2))
+        .min(9_007_199_254_740_991)
 }
 
 // the message bound `given` says, or an envelope's under `limits`; less is refused, since the
@@ -43,12 +45,7 @@ fn unsent_bytes_of(limits: &RouterLimits) -> u64 {
 fn message_bytes_of(given: Option<u64>, limits: &RouterLimits) -> Result<u64, ProgrammerError> {
     let maximum_message_bytes = given.unwrap_or(limits.maximum_envelope_bytes);
 
-    if maximum_message_bytes < limits.maximum_envelope_bytes {
-        return Err(ProgrammerError::new(format!(
-            "maximumMessageBytes is an envelope's limit at least, {}, not {maximum_message_bytes}",
-            byte_count_of(limits.maximum_envelope_bytes)
-        )));
-    }
+    super::message_bytes_of(maximum_message_bytes, limits.maximum_envelope_bytes)?;
 
     Ok(maximum_message_bytes)
 }
@@ -90,11 +87,14 @@ impl WebSocketServer {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for limits that do not hold, a message bound below an envelope's, and
-    /// what its transport, its router, its sessions or its services refuse their options with.
+    /// A [`ProgrammerError`] for limits that do not hold, a message bound outside the range from
+    /// the envelope's size to 1,073,741,823, and what its transport, its router, its sessions or its services refuse their options with.
     pub fn new(options: &WebSocketServerOptions) -> Result<Self, ProgrammerError> {
         let server_options = options.server.clone().unwrap_or_default();
         let limits = limits_of(&server_options.limits.clone().unwrap_or_default())?;
+        if takes_jwt(&server_options.credentials.clone().unwrap_or_default()) {
+            assert_limits_hold_jwt(&limits)?;
+        }
         let mut transport_options = options.transport.clone().unwrap_or_default();
 
         // * every layer on one runtime: the transport's own where its options name one, else the
@@ -217,12 +217,17 @@ impl WebSocketClient {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for limits that do not hold, a message bound below an envelope's, and
-    /// what its transport, its router or its services refuse their options with.
+    /// A [`ProgrammerError`] for limits that do not hold, a message bound outside the range from
+    /// the envelope's size to 1,073,741,823, and what its transport, its router or its services refuse their options with.
     pub fn new(options: &WebSocketClientOptions) -> Result<Self, ProgrammerError> {
         let client_options = options.client.clone().unwrap_or_default();
         let runtime = platform::runtime_of(client_options.runtime.as_ref(), "a WebSocket client")?;
         let limits = limits_of(&client_options.limits.clone().unwrap_or_default())?;
+        if takes_jwt(&client_options.credentials.clone().unwrap_or_default())
+            || matches!(client_options.credential, Some(RequestCredential::Jwt(_)))
+        {
+            assert_limits_hold_jwt(&limits)?;
+        }
         let mut transport_options = options.transport.clone().unwrap_or_default();
 
         // * every layer on one runtime: the transport's own where its options name one, else the

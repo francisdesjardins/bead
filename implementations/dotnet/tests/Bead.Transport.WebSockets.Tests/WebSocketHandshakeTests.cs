@@ -75,6 +75,10 @@ public sealed class WebSocketHandshakeTests
         (400, null, "GET / HTTP/1.1", ["Host: a*b.test"]),
         (400, null, "GET / HTTP/1.1", ["Host: a;b=c"]),
         (400, null, "GET / HTTP/1.1", ["Host: [v1.bead]"]),
+        (400, null, "GET / HTTP/1.1", ["Host: [abcd]"]),
+        (400, null, "GET / HTTP/1.1", ["Host: [::1.2.3.04]"]),
+        (400, null, "GET / HTTP/2", ["Host: [abcd]"]),
+        (400, null, "GET http://[abcd]/ HTTP/1.1", []),
         (400, null, "GET / HTTP/1.1", ["Host: localhost:"]),
         (400, null, "GET / HTTP/1.1", ["Host: [::1]:"]),
         (400, null, "GET http://bead.test:/ HTTP/1.1", []),
@@ -507,13 +511,13 @@ public sealed class WebSocketHandshakeTests
             Assert.Equal((403, WebSocketRefusals.Host), AnswerOf(("GET / HTTP/1.1", ["Host: elsewhere.test", "Origin: http://elsewhere.test"]), options));
             Assert.Equal((403, WebSocketRefusals.Host), AnswerOf(("POST / HTTP/1.1", ["Host: elsewhere.test", "Upgrade", "Connection"]), options));
             Assert.Equal((403, WebSocketRefusals.Host), AnswerOf(("GET / HTTP/1.1", ["Host: localhost."]), options));
-            Assert.Equal((403, WebSocketRefusals.Host), AnswerOf(("GET / HTTP/1.1", ["Host: :8080"]), options));
             Assert.Equal((403, WebSocketRefusals.Host), AnswerOf(("GET / HTTP/1.0", ["Host"]), options));
             Assert.Equal((403, WebSocketRefusals.Host), AnswerOf(("POST / HTTP/2", ["Host"]), options));
 
             // never a Host HTTP refuses
             Assert.Equal((400, null), AnswerOf(("GET / HTTP/1.1", ["Host"]), options));
             Assert.Equal((400, null), AnswerOf(("GET / HTTP/1.1", ["Host: [::1"]), options));
+            Assert.Equal((400, null), AnswerOf(("GET / HTTP/1.1", ["Host: :8080"]), options));
             foreach (var (start, fields, status, refusal) in new (string, string[], int, string?)[]
             {
                 ("GET / HTTP/1.1", ["Host: localhost"], 101, null),
@@ -560,7 +564,7 @@ public sealed class WebSocketHandshakeTests
         Assert.Equal((101, null), AnswerOf(("GET / HTTP/1.1", ["Host: a.localhost:8080", "Origin: http://a.localhost:8080"]), any));
         Assert.Equal((403, WebSocketRefusals.Origin), AnswerOf(("GET / HTTP/1.1", ["Host: rebind.example:8080", "Origin: http://rebind.example:8080"]), any));
         Assert.Equal((403, WebSocketRefusals.Origin), AnswerOf(("GET / HTTP/1.1", ["Host: xn---bad-cpa.test", "Origin: http://xn---bad-cpa.test"]), any));
-        Assert.Equal((101, null), AnswerOf(("GET / HTTP/1.1", ["Host: :8080"]), any));
+        Assert.Equal((400, null), AnswerOf(("GET / HTTP/1.1", ["Host: :8080"]), any));
         Assert.Equal((403, WebSocketRefusals.Origin), AnswerOf(("GET / HTTP/1.1", ["Host: elsewhere.test", "Origin: https://bead.example"]), any));
         Assert.Equal((426, WebSocketRefusals.Upgrade), AnswerOf(("GET / HTTP/1.0", ["Host"]), any));
         Assert.Equal((405, WebSocketRefusals.Method), AnswerOf(("POST / HTTP/2", ["Host"]), any));

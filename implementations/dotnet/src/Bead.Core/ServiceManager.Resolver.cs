@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 public sealed partial class ServiceManager
@@ -262,7 +264,7 @@ public sealed partial class ServiceManager
             }
 
             throw new ArgumentException(
-                $"a resolver answers a failure of its own, from 1 to 65535, or a refusal of admission, not {failure.Code}",
+                string.Create(CultureInfo.InvariantCulture, $"a resolver answers a failure of its own, from 1 to 65535, or a refusal of admission, not {failure.Code}"),
                 nameof(failure));
         }
 

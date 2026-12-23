@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text.Json;
+
 namespace Bead.Tests;
 
 /// <summary><see cref="RouterLimits"/>: its defaults, and the rules its limits hold together by.</summary>
@@ -9,13 +12,13 @@ public sealed class RouterLimitsTests
     // name, and limits that do not hold together by the rule they break
     public static TheoryData<string, RouterLimits> Broken { get; } = new()
     {
-        { "WindowBytes is a whole number above 0, not 0", RouterLimits.Default with { WindowBytes = 0 } },
-        { "MaximumTransfers is a whole number, not -1", RouterLimits.Default with { MaximumTransfers = -1 } },
-        { "MaximumDetailBytes is a whole number, not -1", RouterLimits.Default with { MaximumDetailBytes = -1 } },
-        { "the router's limits do not hold together: an envelope is 64 bytes at least", RouterLimits.Default with { MaximumEnvelopeBytes = 63, ChunkBytes = 63 } },
-        { "the router's limits do not hold together: a chunk's envelope is 64 bytes at least, and an envelope at most", RouterLimits.Default with { ChunkBytes = 63 } },
-        { "the router's limits do not hold together: a chunk's envelope is 64 bytes at least, and an envelope at most", RouterLimits.Default with { ChunkBytes = 1_024, MaximumEnvelopeBytes = 1_023 } },
-        { "the router's limits do not hold together: a chunk's envelope is 64 bytes at least, and an envelope at most", RouterLimits.Default with { ChunkBytes = 2_049, MaximumEnvelopeBytes = 2_048 } },
+        { "WindowBytes is a whole number from 128 to 2147483647, not 0", RouterLimits.Default with { WindowBytes = 0 } },
+        { "MaximumTransfers is a whole number from 0 to 2147483647, not -1", RouterLimits.Default with { MaximumTransfers = -1 } },
+        { "MaximumDetailBytes is a whole number from 0 to 16777215, not -1", RouterLimits.Default with { MaximumDetailBytes = -1 } },
+        { "ChunkBytes is a whole number from 64 to 1073741823, not 63", RouterLimits.Default with { MaximumEnvelopeBytes = 63, ChunkBytes = 63 } },
+        { "ChunkBytes is a whole number from 64 to 1073741823, not 63", RouterLimits.Default with { ChunkBytes = 63 } },
+        { "the router's limits do not hold together: a chunk's envelope is an envelope at most", RouterLimits.Default with { ChunkBytes = 1_024, MaximumEnvelopeBytes = 1_023 } },
+        { "the router's limits do not hold together: a chunk's envelope is an envelope at most", RouterLimits.Default with { ChunkBytes = 2_049, MaximumEnvelopeBytes = 2_048 } },
         { "the router's limits do not hold together: a window holds two chunks at least, so a sender waits for no credit it is owed", RouterLimits.Default with { WindowBytes = (2 * LimitDefaults.ChunkBytes) - 1 } },
         { "the router's limits do not hold together: a payload fits in the budget of the transfers received", RouterLimits.Default with { BufferedBytesBudget = LimitDefaults.MaximumPayloadBytes - 1 } },
         { "the router's limits do not hold together: a payload fits in the budget of the transfers received", RouterLimits.Default with { MaximumPayloadBytes = 268_435_457 } },
@@ -78,7 +81,7 @@ public sealed class RouterLimitsTests
     {
         foreach (var maximumAnsweringCalls in new[] { 0, -1, int.MinValue })
         {
-            Assert.Equal($"MaximumAnsweringCalls is a whole number above 0, not {maximumAnsweringCalls}", Assert.Throws<ArgumentException>(() =>
+            Assert.Equal($"MaximumAnsweringCalls is a whole number from 1 to 2147483647, not {maximumAnsweringCalls}", Assert.Throws<ArgumentException>(() =>
             {
                 return (RouterLimits.Default with { MaximumAnsweringCalls = maximumAnsweringCalls }).Validate();
             }).Message);
@@ -151,7 +154,7 @@ public sealed class RouterLimitsTests
         Assert.Same(RouterLimits.Default, RouterLimits.Default.Validate());
         Assert.Equal(given, held);
         Assert.Equal(RouterLimits.Default with { BufferedBytesBudget = 1_024, ChunkBytes = 64, MaximumEnvelopeBytes = 64, MaximumPayloadBytes = 1_024, WindowBytes = 128 }, held);
-        var changed = held with { WindowBytes = 64 };
+        var changed = held with { WindowBytes = 128, ChunkBytes = 128, MaximumEnvelopeBytes = 128 };
         Assert.Equal(128, held.WindowBytes);
         Assert.Equal("the router's limits do not hold together: a window holds two chunks at least, so a sender waits for no credit it is owed", Assert.Throws<ArgumentException>(() =>
         {
@@ -188,7 +191,13 @@ public sealed class RouterLimitsTests
 
         foreach (var (limits, name) in refused)
         {
-            Assert.Equal($"{name} is a whole number above 0, not 0", Assert.Throws<ArgumentException>(() =>
+            var range = name switch
+            {
+                "WindowBytes" => "128 to 2147483647",
+                "ChunkBytes" => "64 to 1073741823",
+                _ => "1 to 1073741823",
+            };
+            Assert.Equal($"{name} is a whole number from {range}, not 0", Assert.Throws<ArgumentException>(() =>
             {
                 return limits.Validate();
             }).Message);
@@ -198,4 +207,99 @@ public sealed class RouterLimitsTests
         Assert.Same(absent, absent.Validate());
     }
 
+
+    // spec 12.2, 15.11
+    [Fact]
+    public async Task Plays_every_limit_case_but_those_a_row_of_the_support_matrix_excuses_this_side_from()
+    {
+        using var file = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "limits.json"), TestContext.Current.CancellationToken));
+        var culture = CultureInfo.CurrentCulture;
+        var played = 0;
+
+        await using var transport = new MemoryTransportServer();
+
+        // the router's own cases, their numbers written alike in every culture; the facades' are
+        // Bead.Transport.Http.Tests' LimitsTests'
+        RouterServer Build(JsonElement entry)
+        {
+            var limits = LimitCases.LimitsOf(entry);
+
+            return new RouterServer(transport, new RouterServerOptions
+            {
+                Credentials = LimitCases.TakesJwt(entry) ? LimitCases.JwtCredentials : null,
+                Limits = entry.GetProperty("builder").GetString() == "wholeEnvelope" ? RouterLimits.WholeEnvelopeOf(limits) : limits,
+            });
+        }
+
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
+
+            foreach (var entry in file.RootElement.GetProperty("cases").EnumerateArray())
+            {
+                if (entry.GetProperty("builder").GetString() is not ("router" or "wholeEnvelope") || LimitCases.IsExcused(entry))
+                {
+                    continue;
+                }
+
+                played += 1;
+
+                if (entry.GetProperty("outcome").GetString() == "taken")
+                {
+                    using var router = Build(entry);
+
+                    foreach (var expected in entry.GetProperty("held").EnumerateObject())
+                    {
+                        Assert.Equal((entry.GetProperty("name").GetString(), expected.Value.GetInt64()), (entry.GetProperty("name").GetString(), LimitCases.ValueOf(router.Limits, expected.Name)));
+                    }
+                }
+                else
+                {
+                    LimitCases.AssertRefused(file.RootElement, (entry, Record.Exception(() =>
+                    {
+                        using var router = Build(entry);
+                    })));
+                }
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+
+        Assert.True(played > 0);
+    }
+
+    // spec 12.2
+    [Fact]
+    public async Task Refuses_a_limit_outside_its_range_as_the_router_is_built_naming_its_range_and_value()
+    {
+        await using var transport = new MemoryTransportServer();
+        RouterServer Build(RouterLimits limits)
+        {
+            return new RouterServer(transport, new RouterServerOptions { Limits = limits });
+        }
+
+        Assert.Equal("ChunkBytes is a whole number from 64 to 1073741823, not 1073741824", Assert.Throws<ArgumentException>(() => { return Build(RouterLimits.Default with { ChunkBytes = 1_073_741_824 }); }).Message);
+        Assert.Equal("MaximumAnsweringCalls is a whole number from 1 to 2147483647, not 0", Assert.Throws<ArgumentException>(() => { return Build(RouterLimits.Default with { MaximumAnsweringCalls = 0 }); }).Message);
+        var culture = CultureInfo.CurrentCulture;
+        try
+        {
+            foreach (var name in new[] { "sv-SE", "fa-IR" })
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(name);
+                Assert.Equal("MaximumTransfers is a whole number from 0 to 2147483647, not -1", Assert.Throws<ArgumentException>(() => { return Build(RouterLimits.Default with { MaximumTransfers = -1 }); }).Message);
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+
+        foreach (var budget in new[] { 2_147_483_648L, 4_294_967_296L, 9_007_199_254_740_991L })
+        {
+            using var router = Build(RouterLimits.Default with { BufferedBytesBudget = budget });
+            Assert.Equal(budget, router.Limits.BufferedBytesBudget);
+        }
+    }
 }

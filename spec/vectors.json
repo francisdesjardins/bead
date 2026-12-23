@@ -6,9 +6,13 @@
     "A header is the fields an envelope's header carries. credential is its CREDENTIAL block: its scheme, NONE, OPAQUE, JWT or ELSEWHERE by name, a scheme to come by its number; OPAQUE's bytes and a scheme to come's in bytes, in hexadecimal, a JWT's in token, a character a byte.",
     "kind: REQUEST 16, RESULT 17, FAILURE 18, NOTIFICATION 19, CHUNK 20, CREDIT 21, CANCEL 22. scope: PROTOCOL 0, APPLICATION 1.",
     "A refusal names the protocol code a reader answers with; its detail, where given, is the detail every side writes, compared (spec 7.6).",
-    "maximumEnvelopeBytes, chunkBytes and maximumDetailBytes, where given, are the reader's bounds, chunkBytes the one it holds a request and a result to (spec 12.2); where not, the vector is within any bound.",
+    "maximumEnvelopeBytes, chunkBytes and maximumDetailBytes, where given, are the reader's bounds, chunkBytes the one it holds a request and a result to (spec 12.2); where not, the vector is within any bound. A bound may sit below section 12.2's floor, to keep the bytes short: these entries drive the envelope reader, which takes any bound, and no router is built with them.",
     "side is the side that reads: a failure says which side raised it.",
     "An escaped detail is what a side writes of a failure's detail into the message of the error that is that failure: record its failure, escaped its detail as section 7.7 writes it.",
+    "A pathname is what an application gives a transport's client or its HTTP server, and path the path section 15.40 writes of it, which a client sends and a server answers at; a pathname refusal is one whose written path holds %00, which a client refuses at its connect and a server as it is built, in the words: the pathname \"<pathname escaped as section 7.7 escapes it>\" writes a path that holds %00, which no Bead server takes.",
+    "A connect target is the host and the port an application gives a transport client over HTTP or over a WebSocket, read once as section 13.4 reads a host: read, the host as its URL writes it, an IPv6 one in brackets, which the client judges, connects, names and hands on; loopback, whether 13.4 judges it on the loopback without TLS; and localhostName, whether the client connects it by its localhost name, asking no resolver; and tlsServerName, the name the client sends under TLS and checks its server's certificate against, the domain read without its final dot, null for an IP address.",
+    "A connect target refusal is one a transport client refuses before anything of its connect moves, in section 15.15's order: refused host, a host the host parser fails on or reads outside a host name (section 13.4), a connect refusal in the words: the host given is no host name a client dials; refused port, a port outside 0 to 65,535 or no whole number, refused as its timeout is, in the words: a connect's port is a whole number from 0 to 65535, not <port>, the port written as the side writes a number.",
+    "An entry's differs names the rows of docs/support.md it crosses, each with the side it excuses: that side's player plays what its row states.",
     "clauses are the units of spec.md an entry checks: a clause, 9.2; an item of its numbered list, 9.2.5; a row of its table, counted from 1, 15.6.8.",
     "A JWT verdict gives a token, the keys, each a JWK with its issuer and its algorithm, the receiver's audience, or the set of them a relay that verifies holds, an array, any of which aud may name, and now, the wall clock's reading, which a test gives as W; then whether the token holds, with its session's identifier, its claims set and its end, in milliseconds since the epoch, or why it does not: the step of section 13.8 that refused it.",
     "A credential refusal gives the scheme a request presents, by its name or, to come, its number, and the situation a test sets up on a server of its own before it: another-connections-session, an OPAQUE of the session another connection holds; no-session, an OPAQUE no session holds; nothing-carried, an ELSEWHERE whose transport carried nothing; verifier-makes-none, an ELSEWHERE its verifier settles with no session of; end-come, an ELSEWHERE whose end the wall clock has reached as its verifier settles; scheme-to-come; no-verifier, an ELSEWHERE to a server given no verifier; no-keys, a JWT to a server given no keys and no key set. Then the code the request is answered with, and the one word the server tells the access it refused with (section 13.12); a JWT's reasons are its verdicts', the step of section 13.8 that refused it.",
@@ -20,7 +24,7 @@
     "An AMQP 1.0 message is section 15.35's profile: a message to the address to, its UTF-8 bytes, of payloadLength bytes each payloadByte, with a header whose ttl is ttl, in milliseconds, where ttl is given, and none where it is not; bytes is the whole message, which a side's writer writes to its every byte.",
     "An AMQP 1.0 publish bound is section 15.37's count with no broker: a message to address, its UTF-8 bytes, a life counted whatever the message; largestPayload, the largest payload whose message is within maximumMessageSize, at most 4,294,967,295, null where an empty one does not fit; and messageBytes, that message's every byte, null alike."
   ],
-  "specVersion": "0.21.0",
+  "specVersion": "0.22.0",
   "headers": [
     {
       "name": "a request",
@@ -2285,6 +2289,1448 @@
       ],
       "record": "00 07 00 01  20 7E C2 A0 E2 80 A7 E2 80 AF E2 81 A5 E2 81 AA E2 80 8E E2 80 8F D8 9C C3 A9 EF BF BD F0 9F 98 80",
       "escaped": " ~ ‧ \u2065\u206a\u200e\u200f\u061cé�😀"
+    }
+  ],
+  "pathnames": [
+    {
+      "name": "an empty pathname, written as the root",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "",
+      "path": "/"
+    },
+    {
+      "name": "the root",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "/",
+      "path": "/"
+    },
+    {
+      "name": "a segment with no slash before it, which one starts",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a segment after its slash",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "/bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a space, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead path",
+      "path": "/bead%20path"
+    },
+    {
+      "name": "a space after a first slash, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "/bead path",
+      "path": "/bead%20path"
+    },
+    {
+      "name": "two spaces, each percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead  path",
+      "path": "/bead%20%20path"
+    },
+    {
+      "name": "a leading space, path data",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": " bead path",
+      "path": "/%20bead%20path"
+    },
+    {
+      "name": "a trailing space, path data",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead path ",
+      "path": "/bead%20path%20"
+    },
+    {
+      "name": "the escape of a space, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%20path",
+      "path": "/bead%20path"
+    },
+    {
+      "name": "the escape of a percent sign, kept as given and never decoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%2520path",
+      "path": "/bead%2520path"
+    },
+    {
+      "name": "the escape of an unreserved letter, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%41path",
+      "path": "/bead%41path"
+    },
+    {
+      "name": "an escape in lower case, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%7epath",
+      "path": "/bead%7epath"
+    },
+    {
+      "name": "a percent sign before no hex digits, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%zzpath",
+      "path": "/bead%zzpath"
+    },
+    {
+      "name": "a final percent sign, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%",
+      "path": "/bead%"
+    },
+    {
+      "name": "a quotation mark, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\"path",
+      "path": "/bead%22path"
+    },
+    {
+      "name": "angle brackets, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead<path>",
+      "path": "/bead%3Cpath%3E"
+    },
+    {
+      "name": "a grave accent, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead`path",
+      "path": "/bead%60path"
+    },
+    {
+      "name": "a circumflex accent, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead^path",
+      "path": "/bead%5Epath"
+    },
+    {
+      "name": "curly brackets, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead{path}",
+      "path": "/bead%7Bpath%7D"
+    },
+    {
+      "name": "a vertical line, written %7C as a Chromium page writes it",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead|path",
+      "path": "/bead%7Cpath"
+    },
+    {
+      "name": "a vertical line between two letters, written %7C",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a|b",
+      "path": "/a%7Cb"
+    },
+    {
+      "name": "a vertical line alone, written %7C after the slash put first",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "|",
+      "path": "/%7C"
+    },
+    {
+      "name": "a vertical line as a whole segment, written %7C",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/|",
+      "path": "/a/%7C"
+    },
+    {
+      "name": "a letter and a vertical line, which a special URL reads as no drive letter, written %7C",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "C|/b",
+      "path": "/C%7C/b"
+    },
+    {
+      "name": "the escape of a vertical line, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%7cpath",
+      "path": "/bead%7cpath"
+    },
+    {
+      "name": "square brackets, kept",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead[path]",
+      "path": "/bead[path]"
+    },
+    {
+      "name": "a C0 control, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u0001path",
+      "path": "/bead%01path"
+    },
+    {
+      "name": "the last C0 control, percent-encoded in upper case",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u001fpath",
+      "path": "/bead%1Fpath"
+    },
+    {
+      "name": "DEL, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u007fpath",
+      "path": "/bead%7Fpath"
+    },
+    {
+      "name": "the escape of a percent sign before 00, kept as given, which holds no %00",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%2500path",
+      "path": "/bead%2500path"
+    },
+    {
+      "name": "a final C0 control, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u0001",
+      "path": "/bead%01"
+    },
+    {
+      "name": "a final DEL, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u007f",
+      "path": "/bead%7F"
+    },
+    {
+      "name": "a final C0 control and a final space, each percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u0001 ",
+      "path": "/bead%01%20"
+    },
+    {
+      "name": "a tab, removed",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\tpath",
+      "path": "/beadpath"
+    },
+    {
+      "name": "a line feed, removed",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\npath",
+      "path": "/beadpath"
+    },
+    {
+      "name": "a carriage return, removed",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\rpath",
+      "path": "/beadpath"
+    },
+    {
+      "name": "a leading tab, removed",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "\tbead",
+      "path": "/bead"
+    },
+    {
+      "name": "a final CR LF, removed",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\r\n",
+      "path": "/bead"
+    },
+    {
+      "name": "a question mark, path data, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead?path",
+      "path": "/bead%3Fpath"
+    },
+    {
+      "name": "a number sign, path data, percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead#path",
+      "path": "/bead%23path"
+    },
+    {
+      "name": "a code point past ~, its UTF-8 octets percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "beadépath",
+      "path": "/bead%C3%A9path"
+    },
+    {
+      "name": "a code point past the Basic Multilingual Plane, its four UTF-8 octets percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead😀path",
+      "path": "/bead%F0%9F%98%80path"
+    },
+    {
+      "name": "a no-break space, its UTF-8 octets percent-encoded",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead path",
+      "path": "/bead%C2%A0path"
+    },
+    {
+      "name": "a backslash, read as a slash",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\\path",
+      "path": "/bead/path"
+    },
+    {
+      "name": "a first backslash, which starts the path",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "\\bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a double-dot segment, resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/../bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a first single-dot segment, resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "./bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a double-dot segment spelled %2e%2e, resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/%2e%2e/bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a double-dot segment spelled .%2E, resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/.%2E/bead",
+      "path": "/bead"
+    },
+    {
+      "name": "a final single-dot segment, which leaves a final slash",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead/.",
+      "path": "/bead/"
+    },
+    {
+      "name": "a final double-dot segment, which leaves a final slash",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead/..",
+      "path": "/"
+    },
+    {
+      "name": "a single-dot segment between two, resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/./b",
+      "path": "/a/b"
+    },
+    {
+      "name": "two first slashes, the second kept as an empty segment",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "//bead",
+      "path": "//bead"
+    },
+    {
+      "name": "a final slash, kept",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead/",
+      "path": "/bead/"
+    },
+    {
+      "name": "the sub-delimiters, a colon and a commercial at, kept",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead!$&'()*+,;=:@x",
+      "path": "/bead!$&'()*+,;=:@x"
+    },
+    {
+      "name": "a tab inside a double-dot segment, removed before the segment is read",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/.\t./b",
+      "path": "/b"
+    },
+    {
+      "name": "a tab inside a %2e, removed before the segment is read",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/%2\te/b",
+      "path": "/a/b"
+    },
+    {
+      "name": "three dots, a segment of its own",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/.../b",
+      "path": "/a/.../b"
+    },
+    {
+      "name": "a double-dot segment spelled %2e., resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/%2e./b",
+      "path": "/b"
+    },
+    {
+      "name": "a single-dot segment spelled %2e, resolved",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/%2e/b",
+      "path": "/a/b"
+    },
+    {
+      "name": "a double-dot segment above the root, dropped",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "../b",
+      "path": "/b"
+    },
+    {
+      "name": "a double-dot segment at the root, which leaves the root",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "/..",
+      "path": "/"
+    },
+    {
+      "name": "a NUL that a double-dot segment removes, gone from the path",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "\u0000/..",
+      "path": "/"
+    },
+    {
+      "name": "the escape of NUL in a segment that a double-dot segment removes, gone from the path",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "a/%00/..",
+      "path": "/a/"
+    }
+  ],
+  "pathnameRefusals": [
+    {
+      "name": "a NUL, written %00",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead\u0000path"
+    },
+    {
+      "name": "the escape of NUL, kept as given",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead%00path"
+    },
+    {
+      "name": "the escape of NUL alone",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "%00"
+    },
+    {
+      "name": "the escape of NUL in a segment that a later double-dot segment leaves",
+      "clauses": [
+        "15.40"
+      ],
+      "pathname": "bead/%00/a/.."
+    }
+  ],
+  "connectTargets": [
+    {
+      "name": "localhost, read as given",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "localhost",
+      "port": 8080,
+      "read": "localhost",
+      "loopback": true,
+      "localhostName": true,
+      "tlsServerName": "localhost"
+    },
+    {
+      "name": "localhost in upper case, read in lower case",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "LOCALHOST",
+      "port": 8080,
+      "read": "localhost",
+      "loopback": true,
+      "localhostName": true,
+      "tlsServerName": "localhost"
+    },
+    {
+      "name": "a name under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "dev.localhost",
+      "port": 8080,
+      "read": "dev.localhost",
+      "loopback": true,
+      "localhostName": true,
+      "tlsServerName": "dev.localhost"
+    },
+    {
+      "name": "127.1, read as 127.0.0.1",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "127.1",
+      "port": 8080,
+      "read": "127.0.0.1",
+      "loopback": true,
+      "localhostName": false,
+      "tlsServerName": null
+    },
+    {
+      "name": "127.0.0.1 with a final dot, read as 127.0.0.1",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "127.0.0.1.",
+      "port": 8080,
+      "read": "127.0.0.1",
+      "loopback": true,
+      "localhostName": false,
+      "tlsServerName": null
+    },
+    {
+      "name": "an IPv4 address with a hexadecimal part, read as 127.0.0.1",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "0x7f.1",
+      "port": 8080,
+      "read": "127.0.0.1",
+      "loopback": true,
+      "localhostName": false,
+      "tlsServerName": null
+    },
+    {
+      "name": "a percent-escaped letter, decoded to localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "%6Cocalhost",
+      "port": 8080,
+      "read": "localhost",
+      "loopback": true,
+      "localhostName": true,
+      "tlsServerName": "localhost"
+    },
+    {
+      "name": "the IPv6 loopback without brackets, read in brackets",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "::1",
+      "port": 8080,
+      "read": "[::1]",
+      "loopback": true,
+      "localhostName": false,
+      "tlsServerName": null
+    },
+    {
+      "name": "the IPv6 loopback in brackets",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "[::1]",
+      "port": 8080,
+      "read": "[::1]",
+      "loopback": true,
+      "localhostName": false,
+      "tlsServerName": null
+    },
+    {
+      "name": "the IPv6 loopback written whole, read compressed",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "[0:0:0:0:0:0:0:1]",
+      "port": 8080,
+      "read": "[::1]",
+      "loopback": true,
+      "localhostName": false,
+      "tlsServerName": null
+    },
+    {
+      "name": "the IPv6 address that maps 127.0.0.1, off the loopback",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "[::ffff:7f00:1]",
+      "port": 8080,
+      "read": "[::ffff:7f00:1]",
+      "loopback": false,
+      "localhostName": false,
+      "tlsServerName": null
+    },
+    {
+      "name": "localhost with a final dot, kept and off the loopback",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "localhost.",
+      "port": 8080,
+      "read": "localhost.",
+      "loopback": false,
+      "localhostName": false,
+      "tlsServerName": "localhost"
+    },
+    {
+      "name": "a name under .localhost with a final dot, kept and off the loopback",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "dev.localhost.",
+      "port": 8080,
+      "read": "dev.localhost.",
+      "loopback": false,
+      "localhostName": false,
+      "tlsServerName": "dev.localhost"
+    },
+    {
+      "name": "a name off the machine",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "evil.example",
+      "port": 8080,
+      "read": "evil.example",
+      "loopback": false,
+      "localhostName": false,
+      "tlsServerName": "evil.example"
+    },
+    {
+      "name": "a label in xn-- in upper case, read in lower case as UTS #46 maps it",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "XN--LS8H.LOCALHOST",
+      "port": 8080,
+      "read": "xn--ls8h.localhost",
+      "loopback": true,
+      "localhostName": true,
+      "tlsServerName": "xn--ls8h.localhost"
+    },
+    {
+      "name": "localhost in fullwidth letters, mapped to localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "ｌｏｃａｌｈｏｓｔ",
+      "port": 8080,
+      "read": "localhost",
+      "loopback": true,
+      "localhostName": true,
+      "tlsServerName": "localhost"
+    },
+    {
+      "name": "a label outside ASCII under .localhost, written in Punycode",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "bücher.localhost",
+      "port": 8080,
+      "read": "xn--bcher-kva.localhost",
+      "loopback": true,
+      "localhostName": true,
+      "tlsServerName": "xn--bcher-kva.localhost"
+    },
+    {
+      "name": "port 0, the lowest",
+      "clauses": [
+        "15.15"
+      ],
+      "host": "localhost",
+      "port": 0,
+      "read": "localhost",
+      "loopback": true,
+      "localhostName": true,
+      "tlsServerName": "localhost"
+    },
+    {
+      "name": "port 65535, the highest",
+      "clauses": [
+        "15.15"
+      ],
+      "host": "localhost",
+      "port": 65535,
+      "read": "localhost",
+      "loopback": true,
+      "localhostName": true,
+      "tlsServerName": "localhost"
+    },
+    {
+      "name": "an underscore that opens a label, kept",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "_a.localhost",
+      "port": 8080,
+      "read": "_a.localhost",
+      "loopback": true,
+      "localhostName": true,
+      "tlsServerName": "_a.localhost"
+    },
+    {
+      "name": "a label of 63 octets, the longest",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost",
+      "port": 8080,
+      "read": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost",
+      "loopback": true,
+      "localhostName": true,
+      "tlsServerName": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost"
+    },
+    {
+      "name": "a name of 253 octets, the longest",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost",
+      "port": 8080,
+      "read": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost",
+      "loopback": true,
+      "localhostName": true,
+      "tlsServerName": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost"
+    },
+    {
+      "name": "a name of 253 octets and a final dot, the longest with one",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost.",
+      "port": 8080,
+      "read": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost.",
+      "loopback": false,
+      "localhostName": false,
+      "tlsServerName": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.localhost"
+    }
+  ],
+  "connectTargetRefusals": [
+    {
+      "name": "a name followed by a path",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "dev.localhost/x",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a name followed by a query",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "dev.localhost?x",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a name followed by a fragment",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "dev.localhost#x",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a name followed by a backslash",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "dev.localhost\\x",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a tab inside a name",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "local\thost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "localhost followed by a path",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "localhost/x",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "127.0.0.1 followed by a path",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "127.0.0.1/x",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "user information before localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a@localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "localhost as user information before a name off the machine",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "localhost@evil.example",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a name off the machine followed by a path",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "evil.example/x",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "the IPv6 loopback followed by a port",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "[::1]:80",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a space inside a name",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "x y",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a name whose last label is a number and no IPv4 address",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "foo.123",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "user information before 127.0.0.1",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "user@127.0.0.1",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "user information with a password before 127.0.0.1",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "user:pw@127.0.0.1",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a percent-escaped space inside a label",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "x%20.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a percent-escaped slash after a name",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "dev.localhost%2Fx",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "localhost followed by a port, read as an IPv6 address",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "localhost:80",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "the IPv6 loopback followed by a colon",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "[::1]:",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "the IPv6 loopback without its closing bracket",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "[::1",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a line feed inside a name",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "local\nhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a carriage return inside a name",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "local\rhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "the empty host",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "localhost followed by a space",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "localhost ",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "an IPv6 address with a zone",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "fe80::1%25eth0",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "an empty label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a..localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "an exclamation mark in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a!b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a quotation mark in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a\"b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a dollar sign in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a$b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "an ampersand in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a&b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "an apostrophe in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a'b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a left parenthesis in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a(b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a right parenthesis in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a)b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "an asterisk in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a*b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a plus sign in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a+b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a comma in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a,b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a semicolon in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a;b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "an equals sign in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a=b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a grave accent in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a`b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a left curly bracket in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a{b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a right curly bracket in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a}b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a tilde in a label under .localhost",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a~b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a percent-escaped asterisk in a label, decoded to an asterisk",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a%2Ab.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a fullwidth asterisk in a label, mapped to an asterisk",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a＊b.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label that opens with a hyphen",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "-a.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label that ends with a hyphen",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a-.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label of 64 octets, past 63",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a name of 254 octets, past 253",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.alocalhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a name of 254 octets and a final dot, past 253",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.alocalhost.",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label past 63 octets, which the URL Standard does not hold to 63",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "éaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a domain past 253 octets, which the URL Standard does not hold to 253",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaé.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label outside ASCII that opens with a hyphen",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "-aé.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label outside ASCII that ends with a hyphen",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "aé-.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label outside ASCII before an empty label",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "é..localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label in xn-- whose Punycode decodes to a code point UTS #46 disallows",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "xn--a.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label in xn-- with no Punycode after it",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "xn--.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label in xn-- whose Punycode does not decode",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "xn--ab--c.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label in xn-- whose Punycode decodes to a label that opens with a hyphen",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "xn---a-cja.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label in xn-- whose Punycode decodes to code points UTS #46 maps",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "xn--8i7caa.localhost",
+      "port": 8080,
+      "refused": "host"
+    },
+    {
+      "name": "a label that opens with a right-to-left letter and holds a left-to-right one",
+      "clauses": [
+        "13.4.1"
+      ],
+      "host": "אa.localhost",
+      "port": 8080,
+      "refused": "host",
+      "differs": [
+        {
+          "row": "A host's IDNA reading",
+          "language": "C#"
+        }
+      ]
+    },
+    {
+      "name": "a port under 0",
+      "clauses": [
+        "15.15"
+      ],
+      "host": "localhost",
+      "port": -1,
+      "refused": "port",
+      "differs": [
+        {
+          "row": "A port outside 0 to 65,535, or not a whole number",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "a port past 65535",
+      "clauses": [
+        "15.15"
+      ],
+      "host": "localhost",
+      "port": 65536,
+      "refused": "port",
+      "differs": [
+        {
+          "row": "A port outside 0 to 65,535, or not a whole number",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "a port that is no whole number",
+      "clauses": [
+        "15.15"
+      ],
+      "host": "localhost",
+      "port": 1.5,
+      "refused": "port",
+      "differs": [
+        {
+          "row": "A port outside 0 to 65,535, or not a whole number",
+          "language": "C#"
+        },
+        {
+          "row": "A port outside 0 to 65,535, or not a whole number",
+          "language": "Rust"
+        }
+      ]
+    },
+    {
+      "name": "a port past 65535 with a host refused too, refused for its port",
+      "clauses": [
+        "15.15"
+      ],
+      "host": "x y",
+      "port": 65536,
+      "refused": "port",
+      "differs": [
+        {
+          "row": "A port outside 0 to 65,535, or not a whole number",
+          "language": "Rust"
+        }
+      ]
     }
   ],
   "jwtVerdicts": [
@@ -6474,6 +7920,43 @@
         143,
         145
       ]
+    }
+  ],
+  "mqttConnect": [
+    {
+      "name": "a CONNECT with its will: the properties whose value is 0 left out",
+      "clauses": [
+        "15.26"
+      ],
+      "id": "ada",
+      "keepAlive": 30,
+      "maximumPacketSize": 2048,
+      "will": {
+        "topic": "bead/d/ada",
+        "payload": "07"
+      },
+      "fixedHeader": "102d",
+      "connectFlags": "8e",
+      "properties": {
+        "21": "ffff",
+        "27": "00000800"
+      },
+      "willProperties": ""
+    },
+    {
+      "name": "a CONNECT without a will: no will property length",
+      "clauses": [
+        "15.26"
+      ],
+      "id": "ada",
+      "keepAlive": 30,
+      "maximumPacketSize": 2048,
+      "fixedHeader": "101d",
+      "connectFlags": "82",
+      "properties": {
+        "21": "ffff",
+        "27": "00000800"
+      }
     }
   ],
   "amqpMessages": [

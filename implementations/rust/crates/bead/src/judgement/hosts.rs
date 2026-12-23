@@ -277,9 +277,11 @@ fn path_and_query(read: &str) -> (&str, &str) {
 /// path or a query, `^`, `` ` ``, `{` or `}` in a path, by the URL Standard's path and query
 /// percent-encode sets, which hold `#` too. Any percent-encoded octet is otherwise taken, `%01`,
 /// `%7F` and `%23` among them, and `%00` in a query; and so are the other visible characters a URI
-/// leaves out, `\` and `|`, and `^`, `` ` ``, `{` and `}` in a query, as a page's browser sends them
-/// unencoded. A request that holds another is answered 400 unmarked, or over HTTP/2 its stream
-/// reset, before anything else of it is judged (RFC 9112 §3).
+/// leaves out, `\` and `|` in a path or a query, and `^`, `` ` ``, `{` and `}` in a query, as they
+/// came. A page's browser sends each of them unencoded in a query. In a path no page sends `\`,
+/// which the URL Standard reads as `/`, and a Chromium page sends `|` as `%7C`, as every Bead
+/// client writes it (spec 15.40). A request that holds another is answered 400 unmarked, or over
+/// HTTP/2 its stream reset, before anything else of it is judged (RFC 9112 §3).
 #[must_use]
 pub fn is_visible_target(target: Option<&str>) -> bool {
     let Some(target) = target else {
@@ -346,16 +348,17 @@ pub fn origin_of(lines: &[&str]) -> Option<String> {
 
 /// Whether `value` is an authority of spec 15.12's grammar.
 ///
-/// A host, then an optional `:` and a port of one digit at least. A percent-encoded octet, `*`,
-/// `+`, `,`, `;` or `=` in a name, an `IPvFuture` literal, a zone, and a colon with no port are
-/// none.
+/// A host, then an optional `:` and a port of one digit at least, or nothing at all. A
+/// percent-encoded octet, `*`, `+`, `,`, `;` or `=` in a name, an `IPvFuture` literal, a zone, an
+/// empty name before a port and a colon with no port are none.
 #[must_use]
 pub fn is_authority(value: &str) -> bool {
     let (host, port) = parts_of(value);
 
     is_host(host)
-        && port
-            .is_none_or(|port| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()))
+        && port.is_none_or(|port| {
+            !host.is_empty() && !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit())
+        })
 }
 
 /// An authority's host, its port aside (RFC 9110 §4.2.3): the bracketed literal, or the text
@@ -387,13 +390,26 @@ fn names_other_scheme(target: &str) -> bool {
     })
 }
 
+/// Whether an HTTP/1 request's target is in a form its method takes (RFC 9112 §3.2).
+///
+/// Origin-form, a path; absolute-form, its scheme `http` or `https`; asterisk-form, `*`; or
+/// authority-form, `CONNECT`'s alone. The WebSocket server asks it, since it reads its heads
+/// itself; over HTTP, hyper has parsed the target already.
+#[must_use]
+pub(crate) fn is_target_in_form(method: Option<&str>, target: Option<&str>) -> bool {
+    method == Some("CONNECT")
+        || target.is_none_or(|given| {
+            given.starts_with('/') || given == "*" || absolute_form_of(given).is_some()
+        })
+}
+
 /// A request's target as HTTP reads it (spec 15.12).
 ///
 /// In absolute-form, its scheme `http` or `https`, in any case (RFC 3986 §3.1), then `://` and an
 /// authority as it came (RFC 9112 §3.2.2), then its path, `/` when it names none; otherwise its
 /// path whole, `/` when there is none. None for a target HTTP refuses: another scheme's
-/// absolute-form, or an authority that is no host, a userinfo, a colon with no port and an empty
-/// one among them (RFC 9110 §4.2.1, §4.2.4).
+/// absolute-form, or an authority that is no host, a userinfo, an empty name before a port, a colon
+/// with no port and an empty one among them (RFC 9110 §4.2.1, §4.2.4).
 #[must_use]
 pub fn request_target_of(target: Option<&str>) -> Option<RequestTarget<'_>> {
     let given = target.unwrap_or("/");

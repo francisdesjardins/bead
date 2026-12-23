@@ -191,9 +191,12 @@ export interface ITransportClient<
   send(message: ITransportMessage): Promise<void>;
   /**
    * What `await using` calls: ends it for good. A reconnection under way is cancelled, as its
-   * signal's abort does. An open client disconnects, and a connecting one is dropped. A connect or a
-   * reconnect after it is a {@link ProgrammerError}, `the transport client is disposed`, its state
-   * kept; a later dispose settles with the first (spec 15.15).
+   * signal's abort does. An open client disconnects, and a connecting one is dropped. It ends closed
+   * once it settles, whatever its state before it, one never connected among them. A disconnect it
+   * finds still waiting on its server it cuts short, telling that close once, as the disconnect
+   * asked, before it settles. A connect or a reconnect after it is a {@link ProgrammerError}, `the
+   * transport client is disposed`, its state kept; a later dispose settles with the first (spec
+   * 15.15).
    */
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -209,8 +212,8 @@ export interface ITransportClientInternal<
 > extends ITransportClient<Socket, ConnectOptions> {
   /**
    * The drop: the socket let go without a handshake and without a `close`, a connect in flight
-   * rejecting, a disconnect in flight resolving. It is not final: a reconnection replaces a
-   * connection by it, and a connect may follow it.
+   * rejecting, a disconnect in flight resolving, its close handed to `dropped`. It is not final: a
+   * reconnection replaces a connection by it, and a connect may follow it.
    */
   [dispose](): void;
 }
@@ -219,7 +222,8 @@ export interface ITransportClientInternal<
  * What a transport supplies to {@link createTransportClient}. It sets OPEN on every successful
  * connect, and moves its client through CONNECTING, CLOSING and CLOSED, emitting `close`, except
  * while `client.isReconnecting()`, when the shared half owns those; its `[dispose]` never touches the
- * state.
+ * state. Its `[dispose]` tells nothing: a disconnect it drops while that disconnect waits on its
+ * server it hands to `dropped`, whose close the client's dispose tells.
  */
 export interface ITransportClientImplementation<
   ConnectOptions extends ITransportClientConnectOptions,
@@ -257,6 +261,12 @@ export interface ITransportClientImplementation<
 /** What {@link createTransportClient} gives its transport beside the client. */
 export interface ITransportClientDefineOptions {
   /**
+   * What a `[dispose]` calls for a disconnect it drops while that disconnect waits on its server,
+   * before it settles it: the close that disconnect asked. The client's dispose tells it once its
+   * drop returns; a drop by itself tells nothing.
+   */
+  readonly dropped: (wasClean: boolean, wasQuick: boolean) => void;
+  /**
    * Tells `error` to each of its listeners within a guard (spec 15.1): what one throws is dropped,
    * and the listeners after it are told all the same. Returns whether it had any.
    */
@@ -288,7 +298,7 @@ export type ConnectParameters<ConnectOptions extends ITransportClientConnectOpti
 export type TransportClientEventMap = {
   /**
    * `wasClean` is what `disconnect` was told, and false when the peer or the network closed;
-   * `wasQuick` is true when the socket was dropped without a handshake.
+   * `wasQuick` is what `disconnect` was told: true when it dropped the socket without a handshake.
    */
   close: [wasClean: boolean, wasQuick: boolean];
   /**
@@ -464,7 +474,11 @@ export interface IWebSocketTransportClientConnectOptions extends ITransportClien
    * failure while the attempt's signal stays live.
    */
   credentialProvider?: ((options: { signal: AbortSignal }) => string | Promise<string>) | undefined;
-  /** The path the server listens on, prefixed with a single leading slash; `/` by default. */
+  /**
+   * The path the server answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
+   * setter, `|` as `%7C`; `/` by default. One whose written path holds `%00` is a
+   * {@link ConnectError} at its connect, before anything moves.
+   */
   pathname?: string | undefined;
   /** The subprotocols offered in the handshake. */
   protocols?: string[] | undefined;
@@ -488,9 +502,9 @@ export interface IWebSocketTransportClientOptions extends ITransportClientOption
   binaryType?: 'arraybuffer' | 'blob' | 'nodebuffer' | undefined;
   /**
    * Milliseconds the server gets to answer a close before it is dropped, which bounds `disconnect`,
-   * a dispose's close and the 1009 a message past `maxPayload` fails it with, on the real clock
-   * whatever `clock` is: it bounds the platform's own close handshake, and is given to `ws` as its
-   * own. From 1 to 2³¹ − 1, rounded to the nearest whole one, or `Infinity` to wait without end,
+   * a dispose's close and the 1009 a message past `maximumMessageBytes` fails it with, on the real
+   * clock whatever `clock` is: it bounds the platform's own close handshake, and is given to `ws` as
+   * its own. From 1 to 2³¹ − 1, rounded to the nearest whole one, or `Infinity` to wait without end,
    * which the timer `ws` arms on every close holds to 2³¹ − 1; any other, 0 among them, is a
    * {@link ProgrammerError}. The global `WebSocket` takes none, its platform's bound applying.
    * Defaults to {@link CLOSE_TIMEOUT}.
@@ -508,11 +522,13 @@ export interface IWebSocketTransportClientOptions extends ITransportClientOption
    * The largest message it reads, in bytes, where its `WebSocket` takes a bound — `ws`'s, which
    * closes a connection that sends a larger one with 1009, told on `error` naming it and its value;
    * the global `WebSocket` takes none, its
-   * platform's bound applying. Defaults to {@link MAXIMUM_MESSAGE_BYTES}, the default envelope's
-   * limit: a router whose `maximumEnvelopeBytes` is raised needs it raised alike, as
+   * platform's bound applying. `ws` is given it as its `maxPayload`. A whole number from 64 to
+   * 1,073,741,823, spec 12.2's smallest and largest envelopes; any other is a
+   * {@link ProgrammerError} (spec 15.3). Defaults to {@link MAXIMUM_MESSAGE_BYTES}, the default
+   * envelope's limit: a router whose `maximumEnvelopeBytes` is raised needs it raised alike, as
    * `createWebSocketClient` does.
    */
-  maxPayload?: number | undefined;
+  maximumMessageBytes?: number | undefined;
   /**
    * The frames of one message it reads, the first and an empty one among them, control frames
    * aside, where its `WebSocket` takes a bound — `ws`'s, given it as its `maxFragments`, which
@@ -589,7 +605,11 @@ export interface IFetchResponseLike {
 }
 
 export interface IHTTPTransportClientConnectOptions extends ITransportClientAddressOptions {
-  /** The path the server answers on, prefixed with a single leading slash; `/bead` by default. */
+  /**
+   * The path the server answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
+   * setter, `|` as `%7C`; `/bead` by default. One whose written path holds `%00` is a
+   * {@link ConnectError} at its connect, before anything moves.
+   */
   pathname?: string | undefined;
   /** `https` rather than `http`. */
   secured?: boolean | undefined;
@@ -637,7 +657,8 @@ export interface IHTTPTransportClientOptions extends ITransportClientOptions {
   /**
    * The largest answer taken, in bytes: an envelope's limit; one past it closes the connection, told
    * on `error` first, naming it and its value. It is checked once the answer is read, and it bounds
-   * each envelope a listen brings back, alone, as it comes. Defaults to {@link MAXIMUM_BODY_BYTES}.
+   * each envelope a listen brings back, alone, as it comes. A whole number above 0; any other is a
+   * {@link ProgrammerError} as the client is built. Defaults to {@link MAXIMUM_BODY_BYTES}.
    */
   maximumBodyBytes?: number | undefined;
   /**

@@ -8,7 +8,8 @@
 // The Rust server is the binary `BEAD_INTEROP_RUST_SERVER` names, built: where it names none, its
 // half is skipped, saying so.
 // A page of its server's own origin, that server answering its connect with a redirect, shows what
-// a page's fetch reads of one: no status (spec 15.6).
+// a page's fetch reads of one: no status (spec 15.6). A page whose client is given a pathname that
+// needs encoding, `|` among it, sends the path every side writes (spec 15.40).
 
 // dependencies
 
@@ -21,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 import { build } from 'esbuild';
 import type { ICrossOriginReport, ICrossOriginTarget } from '../cors-page';
+import { createNamedFront, PAGE_SERVER_NAMES } from './named-front';
 
 // constants
 
@@ -167,17 +169,23 @@ const startNotingProxy = async (port: number) => {
 };
 
 /**
- * An interop server, started, naming `origin`, and the HTTP port it says it listens on: what it
- * writes before, `dotnet run` building it, comes first. It is given no broker: `mqtt-page`'s server
- * of the same side links its participant's id, and a second link of it would take the first over.
+ * An interop server, started, naming `origin`, its HTTP server at `pathname`, `/bead` when none,
+ * and the HTTP port it says it listens on: what it writes before, `dotnet run` building it, comes
+ * first. It is given no broker: `mqtt-page`'s server of the same side links its participant's id,
+ * and a second link of it would take the first over.
  */
 const startServer = async (
   { args, command, cwd }: (typeof SERVERS)[number],
-  { origin }: { origin: string }
+  { origin, pathname }: { origin: string; pathname?: string }
 ): Promise<{ httpPort: number; server: ChildProcessWithoutNullStreams }> => {
   const server = spawn(command, args, {
     cwd,
-    env: { ...process.env, BEAD_INTEROP_ORIGINS: origin, BEAD_MQTT_URL: undefined },
+    env: {
+      ...process.env,
+      BEAD_INTEROP_ORIGINS: origin,
+      BEAD_INTEROP_PATHNAME: pathname,
+      BEAD_MQTT_URL: undefined,
+    },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
 
@@ -313,6 +321,47 @@ for (const each of SERVERS) {
 
       expect(report).toEqual({ connectFailure: expect.stringContaining('ConnectError') });
     });
+
+    test('a page connects at a pathname that needs encoding, |, a space and é among it, and calls', async ({
+      page,
+    }) => {
+      // a server of its own, at the path `bead|path é` writes on every side
+      test.setTimeout(60_000);
+
+      const started = await startServer(each, {
+        origin: `http://localhost:${String(served?.port)}`,
+        pathname: '/bead|path é',
+      });
+      const exited = once(started.server, 'exit');
+      const proxy = await startNotingProxy(started.httpPort);
+
+      try {
+        await page.goto(`http://localhost:${String(served?.port)}/`);
+        await page.waitForFunction(() => {
+          return 'echoAcrossOrigins' in globalThis;
+        });
+
+        const report = await page.evaluate(
+          (given) => {
+            const { echoAcrossOrigins } = globalThis as unknown as {
+              echoAcrossOrigins: (on: ICrossOriginTarget) => Promise<ICrossOriginReport>;
+            };
+
+            return echoAcrossOrigins(given);
+          },
+          { host: HOST, pathname: 'bead|path é', port: proxy.port }
+        );
+
+        expect([report, proxy.noted.targets]).toEqual([
+          { disconnected: true, echoed: { at: 'bead|path é' } },
+          new Set(['/bead%7Cpath%20%C3%A9']),
+        ]);
+      } finally {
+        proxy.close();
+        started.server.stdin.end();
+        await exited;
+      }
+    });
   });
 }
 
@@ -357,6 +406,74 @@ test.describe('a page of its server’s own origin', () => {
       served.close();
       target.close();
       target.closeAllConnections();
+    }
+  });
+});
+
+test.describe('a page under TLS', () => {
+  // spec 13.4; docs/support.md, Differences
+  test('a page leaves the TLS server name to its browser', async ({ browser, browserName }) => {
+    const served = await servePage();
+    // * one front for the transport, one for the gateway
+    const transport = await createNamedFront();
+    const gateway = await createNamedFront();
+    // * the leaf is under no root the browser trusts, and its check is not what this test reads
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+
+    try {
+      const page = await context.newPage();
+      const urls = new Set<string>();
+
+      page.on('request', (request) => {
+        urls.add(request.url());
+      });
+      await page.goto(`http://localhost:${String(served.port)}/`);
+      await page.waitForFunction(() => {
+        return 'reachEach' in globalThis;
+      });
+
+      const [transported, called] = [transport, gateway].map(({ port }) => {
+        return `localhost.:${String(port)}`;
+      });
+      const outcomes = await page.evaluate(
+        (given) => {
+          const { reachEach } = globalThis as unknown as {
+            reachEach: (options: {
+              gateway: string;
+              target: ICrossOriginTarget;
+            }) => Promise<string[]>;
+          };
+
+          return reachEach(given);
+        },
+        {
+          gateway: `https://${called}`,
+          target: { host: 'localhost.', port: transport.port, secured: true },
+        }
+      );
+
+      expect([
+        outcomes[0],
+        [...new Set(transport.serverNames)],
+        [...new Set(transport.hosts)],
+        [...new Set(gateway.serverNames)],
+        [...new Set(gateway.hosts)],
+        [...urls].filter((url) => {
+          return url.startsWith('https:');
+        }),
+      ]).toEqual([
+        'done',
+        [PAGE_SERVER_NAMES[browserName]],
+        [transported],
+        [PAGE_SERVER_NAMES[browserName]],
+        [called],
+        [`https://${transported}/bead`, `https://${called}/api/Transcoding/json`],
+      ]);
+    } finally {
+      await context.close();
+      transport.close();
+      gateway.close();
+      served.close();
     }
   });
 });

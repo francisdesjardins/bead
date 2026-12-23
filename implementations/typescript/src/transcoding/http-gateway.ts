@@ -17,6 +17,8 @@ import {
   FailureScope,
   ProtocolCode,
 } from '../router/shared/constants';
+import { assertLimitsHoldJwt } from '../router/shared/credentials';
+import { limitsOf } from '../router/shared/router-limits';
 import type {
   INotificationLike,
   IReceivedFailure,
@@ -39,6 +41,7 @@ import {
 import { HEARTBEAT } from '../transport/shared/heartbeat';
 import { noop } from '../transport/shared/noop';
 import type { EmitterListener, IMemoryTransportServerLike } from '../transport/shared/types';
+import { writtenOf } from '../transport/shared/written-of';
 import {
   assertHosts,
   assertListeningAddress,
@@ -68,6 +71,7 @@ import {
   type IExchangeIn,
   inTurn,
   isContentLengthCounted,
+  isExpectationFailed,
   isTeTaken,
   isTransferEncodingTaken,
   isUnencoded,
@@ -76,6 +80,7 @@ import {
   linesOf,
   preflightOf,
   HTTP_REFUSALS,
+  refuseExpectation,
   refuseMalformed,
   RESPONSE_HEADERS,
   routeExpectations,
@@ -90,6 +95,7 @@ import {
   MAXIMUM_CONNECTIONS,
   MAXIMUM_CONNECTIONS_PER_ADDRESS,
   MINIMUM_SEND_BYTES_PER_SECOND,
+  resetOn,
   SEND_GRACE_PERIOD,
 } from '../transport/server/server-bounds';
 import {
@@ -153,17 +159,21 @@ export interface IHTTPGatewayOptions extends IHTTPPolicyOptions, IHTTPPolicyOpti
   /**
    * Builds its own listener, `node:http`'s `createServer` or `node:http2`'s, for `start`; none, and
    * it answers as a handler alone, `listener`, which an application mounts on a server of its own.
-   * Mounted, it leaves `Expect` to the server it is mounted on: Node's server sends 100 before the
-   * gateway judges the request and answers 417 to another expectation, and a server that listens to
-   * `checkContinue` writes its own 100. The gateway sets its `headersTimeout` and its
+   * Mounted on a server nothing routes, it leaves `Expect` to that server: Node's server sends 100
+   * before the gateway judges the request to a value its token test takes, and answers 417 itself to
+   * any other, a value that holds no member among them; a server that listens to `checkContinue`
+   * writes its own 100. Mounted on a server the transport's `createServer` builds, it judges
+   * `Expect` as on its own. The gateway sets its `headersTimeout` and its
    * `keepAliveTimeout` to its own `headersTimeout`, its `requestTimeout` to 0 and its
    * `connectionsCheckingInterval` to a second, where the server has them, and times each HTTP/2
    * session and each TLS handshake to its `headersTimeout` itself. A server that listens to
    * `checkContinue` or `checkExpectation` itself answers `Expect` itself, the gateway leaving it each
    * event; otherwise the gateway takes both, and hands each request to `listener` once. A request
    * listener hands on the response it is given, the same object: the 100 owed is kept against it.
-   * A request the listener keeps for a route of the application's own gets no 100 from Node: the
-   * route writes it, by `response.writeContinue()`, before it reads the body.
+   * A request the listener keeps for a route of the application's own is handed on with its
+   * `Expect` as it came. A `100-continue` alone gets its 100 as the route first reads the body, once,
+   * whether the read or the route's own `response.writeContinue()` writes it. A route that set its
+   * head before that read has its head sent then, and no 100; none comes once its answer ended.
    */
   readonly createServer?:
     | ((listener: HTTPRequestListener, options: { address: string }) => IHTTPServerLike)
@@ -172,7 +182,11 @@ export interface IHTTPGatewayOptions extends IHTTPPolicyOptions, IHTTPPolicyOpti
   readonly document?: string | undefined;
   /** Milliseconds between a quiet stream's comments, 30 s by default; `Infinity`, none (8.7). */
   readonly heartbeat?: number | undefined;
-  /** The router limits of each exchange's client; `LIMIT_DEFAULTS`' where they say nothing. */
+  /**
+   * The router limits of each exchange's client; `LIMIT_DEFAULTS`' where they say nothing. They are
+   * judged as the gateway is built, before any option of its own, and under `bearer-jwt` hold a
+   * `JWT`'s header (10.2).
+   */
   readonly limits?: RouterLimitsOptions | undefined;
   /** The calls under way at once, every caller's (10.3), 10,000 by default. */
   readonly maximumExchanges?: number | undefined;
@@ -544,6 +558,14 @@ const decodedOf = <T>(read: () => T): T => {
  * });
  */
 export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
+  // * its limits first, as a router judges them, and under `bearer-jwt` the floor of the JWT it
+  // presents for each caller that brings one, before any option of its own (10.2)
+  const limits = limitsOf(given.limits);
+
+  if (given.authorization === 'bearer-jwt') {
+    assertLimitsHoldJwt(limits);
+  }
+
   const options = withPolicy(given);
   const {
     authorization = 'elsewhere',
@@ -556,15 +578,14 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     headersTimeout: givenHeadersTimeout = HEADERS_TIMEOUT,
     heartbeat: givenHeartbeat = HEARTBEAT,
     hosts,
-    limits,
     maximumBodyBytes = MAXIMUM_BODY_BYTES,
     maximumConnections = MAXIMUM_CONNECTIONS,
     maximumConnectionsPerAddress = MAXIMUM_CONNECTIONS_PER_ADDRESS,
     maximumExchanges = MAXIMUM_EXCHANGES,
     maximumExchangesPerAddress = MAXIMUM_EXCHANGES_PER_ADDRESS,
     maximumUnsentBytes = MAXIMUM_UNSENT_BYTES,
-    minimumBodyBytesPerSecond = MINIMUM_BODY_BYTES_PER_SECOND,
-    minimumSendBytesPerSecond = MINIMUM_SEND_BYTES_PER_SECOND,
+    minimumBodyBytesPerSecond: givenMinimumBody = MINIMUM_BODY_BYTES_PER_SECOND,
+    minimumSendBytesPerSecond: givenMinimumSend = MINIMUM_SEND_BYTES_PER_SECOND,
     origins = [],
     problemTypes,
     routes,
@@ -594,7 +615,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     window,
   })) {
     if (!(Number.isSafeInteger(value) && value > 0)) {
-      throw new ProgrammerError(`${name} is a whole number above 0, not ${String(value)}`);
+      throw new ProgrammerError(`${name} is a whole number above 0, not ${writtenOf(value)}`);
     }
   }
 
@@ -602,13 +623,29 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
   const heartbeat = assertHeld('heartbeat', givenHeartbeat);
   // * its own bounds of its platform, its pace and its linger, run on the platform's clock
   const platform = PLATFORM_CLOCK;
-  // 15.12's three durations, held once by the policy's own check and in its words, as an HTTP
-  // server built on a policy holds them: each given, so each kept
-  const { bodyGracePeriod, headersTimeout, sendGracePeriod } = httpPolicyOf({
+  // 15.12's three durations and two rates, held once by the policy's own check and in its words, as
+  // an HTTP server built on a policy holds them: each given, so each kept
+  const {
+    bodyGracePeriod,
+    headersTimeout,
+    minimumBodyBytesPerSecond,
+    minimumSendBytesPerSecond,
+    sendGracePeriod,
+  } = httpPolicyOf({
     bodyGracePeriod: givenBodyGracePeriod,
     headersTimeout: givenHeadersTimeout,
+    minimumBodyBytesPerSecond: givenMinimumBody,
+    minimumSendBytesPerSecond: givenMinimumSend,
     sendGracePeriod: givenSendGracePeriod,
-  }) as IHTTPPolicy & Record<'bodyGracePeriod' | 'headersTimeout' | 'sendGracePeriod', number>;
+  }) as IHTTPPolicy &
+    Record<
+      | 'bodyGracePeriod'
+      | 'headersTimeout'
+      | 'minimumBodyBytesPerSecond'
+      | 'minimumSendBytesPerSecond'
+      | 'sendGracePeriod',
+      number
+    >;
   const pace = { minimumSendBytesPerSecond, sendGracePeriod };
 
   assertHosts(hosts);
@@ -1868,6 +1905,13 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       return;
     }
 
+    // and last of those, an Expect other than 100-continue alone, 417
+    if (isExpectationFailed(request)) {
+      refuseExpectation({ request, response }, { clock: platform });
+
+      return;
+    }
+
     // 2: its host
     if (!isTakenHost(named.authority, hosts)) {
       refuse(exchange, {
@@ -1995,6 +2039,9 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       if (createServer === undefined && !isDocument && matching.length === 0) {
         return false;
       }
+
+      // * over HTTP/2, a stream whose answer is written before its body ended is reset behind it
+      resetOn(response, { clock: platform });
 
       // ! over HTTP/1, in its socket's turn, none behind an answer that closes its connection, and
       // its socket read no further than its bound

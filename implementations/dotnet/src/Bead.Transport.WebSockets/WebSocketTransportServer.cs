@@ -24,9 +24,11 @@ public sealed record WebSocketTransportServerOptions
     /// frame that announces a length taking its message past it fails its connection with 1009, at
     /// its head, reported through <see cref="WebSocketTransportServer.Error"/> naming the bound; it
     /// sends its close, then drops what comes unparsed until the peer ends or
-    /// <see cref="CloseTimeout"/> passes, its close unclean whatever the peer answers (spec 15.3). A
-    /// router's envelope
-    /// limit at least, as the TypeScript side's <c>maxPayload</c> is; an envelope's limit by default.
+    /// <see cref="CloseTimeout"/> passes, its close unclean whatever the peer answers (spec 15.3).
+    /// The TypeScript side's <c>maximumMessageBytes</c>; an envelope's limit by default. A whole
+    /// number from 64, spec 12.2's smallest envelope, or from its router's envelope limit under a
+    /// <c>WebSocketServer</c>, to 1,073,741,823; any other is an <see cref="ArgumentException"/> as
+    /// the server is built.
     /// </summary>
     public int? MaximumMessageBytes { get; init; }
 
@@ -300,7 +302,8 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
     /// A transport server, not yet listening, its heartbeat and close timeout held: one no timer
     /// holds is an <see cref="ArgumentOutOfRangeException"/>; an entry of its hosts, origins or
     /// trusted proxies none takes, an <see cref="ArgumentException"/> naming it; procedures it takes
-    /// out of their range, an <see cref="ArgumentException"/> (spec 9.12).
+    /// out of their range, an <see cref="ArgumentException"/> (spec 9.12); a message bound off its
+    /// range, an <see cref="ArgumentException"/> (spec 15.3).
     /// </summary>
     public WebSocketTransportServer(WebSocketTransportServerOptions? options = null)
     {
@@ -308,6 +311,7 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
 
         ServerBounds.AssertCount((nameof(WebSocketTransportServerOptions.MaximumConnections), given.MaximumConnections));
         ServerBounds.AssertCount((nameof(WebSocketTransportServerOptions.MaximumConnectionsPerAddress), given.MaximumConnectionsPerAddress));
+        WebSocketConnection.AssertMessageBytes(given.MaximumMessageBytes ?? LimitDefaults.MaximumEnvelopeBytes, WebSocketConnection.MessageBytesFloor);
         ServerBounds.AssertCountOrNone((nameof(WebSocketTransportServerOptions.MinimumSendBytesPerSecond), given.MinimumSendBytesPerSecond));
         ServerBounds.AssertCount((nameof(WebSocketTransportServerOptions.MaximumUnsentBytes), given.MaximumUnsentBytes ?? 1));
         ServerBounds.AssertCount((nameof(WebSocketTransportServerOptions.MessageBytesBudget), given.MessageBytesBudget));

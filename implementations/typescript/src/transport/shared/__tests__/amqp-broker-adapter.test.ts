@@ -18,6 +18,7 @@ import rhea, {
   type EventContext,
   type Receiver,
   type Sender,
+  type Session,
 } from 'rhea';
 import { createBrokerTransportServer } from '../../server/broker-transport-server';
 import { createLinkRelay, type ILinkRelay } from '../../server/__tests__/link-relay';
@@ -50,7 +51,7 @@ import {
   startDropping,
   watchResolver,
 } from './loopback-fixtures';
-import { PKI } from './tls-front';
+import { createTlsFront, PKI } from './tls-front';
 import { createTestClock, duesOn } from './fixtures';
 
 // constants
@@ -236,6 +237,101 @@ const settledOf = (pending: Promise<unknown>): Promise<unknown> => {
   );
 };
 
+/** How `pending` settled, read as it stands: its value, `done` for none, or its refusal's words. */
+const watchedOf = (pending: Promise<unknown>) => {
+  const watched: { said: unknown } = { said: undefined };
+
+  void settledOf(pending).then((settled) => {
+    watched.said = settled instanceof Error ? settled.message : (settled ?? 'done');
+  });
+
+  return watched;
+};
+
+/** What `pending` settled with, within a second of it: what is done at once. */
+const atOnce = (pending: Promise<unknown>): Promise<unknown> => {
+  return Promise.race([settledOf(pending), sleep(1_000, 'not at once')]);
+};
+
+/**
+ * Three seconds of real time, in which what must not happen would: past the two seconds of spec
+ * 15.12, Node's one-second check and a server's heartbeat.
+ */
+const silence = (): Promise<void> => {
+  return sleep(3_000);
+};
+
+const nameOf = (name: string): BrokerTopic => {
+  return ['bead', 's', name];
+};
+
+const queueOf = (name: string): string => {
+  return `/queues/bead.s.${name}`;
+};
+
+/** An adapter up under a scripted broker's channel-max of `channelMax`, holding each of `names`. */
+const narrowUp = async ({
+  channelMax,
+  connectTimeout = 10_000,
+  names,
+}: {
+  channelMax: number;
+  connectTimeout?: number;
+  names: readonly string[];
+}) => {
+  const script = await createAmqpScript({ channelMax });
+  const adapter = adapterOf(script, { connectTimeout });
+  const { downs } = heardOf(adapter);
+  const link = await inboxUp({ adapter, script });
+
+  for (const name of names) {
+    await adapter.subscribe(nameOf(name));
+  }
+
+  return {
+    adapter,
+    downs,
+    link,
+    script,
+    /** Detaches the adapter's last sender to inboxes: its session's END follows. */
+    detachSender: () => {
+      const [first, , ...later] = attachesOf(link, { address: undefined, role: 'sender' });
+
+      (later.at(-1) ?? first)?.link.close({ condition: 'amqp:not-found' });
+    },
+    holdEnds: () => {
+      script.policy.end = () => {
+        return 'hold';
+      };
+    },
+    /** Each END read from here on answered: those held already stay held. */
+    answerEnds: () => {
+      script.policy.end = () => {
+        return 'answer';
+      };
+    },
+    /** The highest channel the adapter began a session on. */
+    highest: () => {
+      return Math.max(
+        ...link.sessions.map((session) => {
+          return (session as unknown as { remote: { channel: number } }).remote.channel;
+        })
+      );
+    },
+    publish: () => {
+      return adapter.publish({ payload: Uint8Array.of(1), topic: ['bead', 'i', 'peer'] });
+    },
+    [Symbol.asyncDispose]: async () => {
+      script.policy.end = () => {
+        return 'answer';
+      };
+      link.releaseEnds();
+      await adapter.stop();
+      await script[Symbol.asyncDispose]();
+    },
+  };
+};
+
 // ── against a broker ──
 
 /** A connection of rhea's to the broker at `url` as `user`, its OPEN answered. */
@@ -301,23 +397,205 @@ const brokerUrl = (): string => {
 // definition
 
 test.describe('createAmqpBrokerAdapter', () => {
-  test('refuses simultaneous invalid AMQP options in its side’s order', () => {
-    expect(() => {
-      return createAmqpBrokerAdapter({
-        id: '',
-        idleTimeout: 0,
-        url: 'https://broker.invalid/path',
-      });
-    }).toThrow('idleTimeout');
-    expect(() => {
-      return createAmqpBrokerAdapter({ id: '', url: 'https://broker.invalid/path' });
-    }).toThrow('an AMQP 1.0 adapter\'s id is the user its broker authenticates, not ""');
+  test('refuses an AMQP 1.0 id that is no token', async () => {
+    for (const id of ['', 'a\0b', 'a'.repeat(65), 'a'.repeat(65_536), 'a.b', 'é', 'a b']) {
+      expect(builtRefusalOf({ id, url: 'amqp://127.0.0.1', password: PASSWORD })).toBe(
+        "an AMQP 1.0 adapter's id is the user its broker authenticates, a token of base64url's alphabet, 1 to 64 characters"
+      );
+    }
+    for (const id of ['ada', 'a'.repeat(64), 'A-_0']) {
+      const adapter = createAmqpBrokerAdapter({ id, url: 'amqp://127.0.0.1', password: PASSWORD });
+
+      expect(adapter.id).toBe(id);
+      await adapter.stop();
+    }
   });
 
-  test('names a refused AMQP scheme as its side does', () => {
-    expect(() => {
-      return createAmqpBrokerAdapter({ id: ID, url: 'https://broker.invalid/path' });
-    }).toThrow("an AMQP 1.0 adapter's url is amqp or amqps, not https://broker.invalid/path");
+  // spec 13.4, 15.26
+  test('refuses an AMQP 1.0 URL whose host is no host name as it is built, as -a.example', () => {
+    const words = 'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host';
+
+    for (const scheme of ['amqp', 'amqps']) {
+      for (const host of ['-a.example', `${'a'.repeat(64)}.example`]) {
+        const error = refusalOf(() => {
+          return createAmqpBrokerAdapter({ id: ID, url: `${scheme}://${host}` });
+        });
+
+        expect(
+          [error instanceof ProgrammerError, (error as Error).message, (error as Error).cause],
+          host
+        ).toEqual([true, words, undefined]);
+      }
+    }
+  });
+
+  test('refuses an AMQP 1.0 URL in words that name nothing of it', async () => {
+    const words = 'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host';
+    const urls = [
+      'http://sentinel.example/p?token=sentinel#sentinel',
+      'unknown://sentinel.example/',
+      'sentinel.example:1883',
+      'localhost:1883',
+      'ada:pw＠sentinel.example',
+      'amqp:127.0.0.1',
+      'amqp:/127.0.0.1',
+      'amqp://',
+      'amqp://sentinel.example:0',
+      'amqp://sentinel.example:+1883',
+      'amqp://sentinel.example:65536',
+      'amqp://[::1]junk?token=sentinel',
+      'amqp://[:::1]/',
+      'amqp://sentinel.123/',
+      'amqp://sentinel.example\\x',
+    ];
+    for (const url of urls) {
+      const error = refusalOf(() => {
+        return createAmqpBrokerAdapter({ id: ID, url, password: PASSWORD });
+      });
+
+      expect(error).toBeInstanceOf(ProgrammerError);
+      expect(error).toMatchObject({ message: words });
+      expect((error as Error).cause).toBeUndefined();
+      expect(String(error)).not.toMatch(/sentinel|s3ntinel/u);
+    }
+    for (const url of [
+      'amqp://sentinel.example/?token=sentinel',
+      'amqp://sentinel.example/#sentinel',
+    ]) {
+      expect(builtRefusalOf({ id: ID, url, tls: CERTIFIED })).toBe(
+        "an adapter's tls is carried over amqps"
+      );
+    }
+    for (const url of [
+      'ws://sentinel.example/?token=sentinel',
+      'wss://[::1]junk/',
+      'ws:sentinel.example',
+      'ws://sentinel.example:0',
+    ]) {
+      expect(builtRefusalOf({ id: ID, url, password: PASSWORD })).toBe(
+        'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host: no open-source RabbitMQ 4 carries AMQP 1.0 over a WebSocket'
+      );
+    }
+    for (const url of ['amqp://127.0.0.1:05672', 'amqp://127.0.0.1:']) {
+      const adapter = createAmqpBrokerAdapter({ id: ID, url, password: PASSWORD });
+
+      expect(adapter.isSecure).toBe(true);
+      await adapter.stop();
+    }
+
+    // * a colon with no port names none: amqps dials its own, 5671 (spec 15.33)
+    await using secured = await createAmqpScript({
+      port: 5671,
+      tls: { ca: TLS_FIXTURE.cert, cert: PKI.addressedServer, key: PKI.addressedServerKey },
+    });
+    const dialed = createAmqpBrokerAdapter({
+      id: ID,
+      tls: { ...CERTIFIED, authorities: PKI.root },
+      url: 'amqps://127.0.0.1:',
+    });
+
+    try {
+      expect((await linkUp({ adapter: dialed, script: secured })).open).toMatchObject({
+        container_id: ID,
+      });
+    } finally {
+      await dialed.stop();
+    }
+  });
+
+  test('refuses simultaneous invalid AMQP options in one order', async () => {
+    let asked = 0;
+    const provider = (): string => {
+      asked += 1;
+
+      return PASSWORD;
+    };
+    let options: IAmqpBrokerAdapterOptions = {
+      id: '',
+      url: 'ftp://user@sentinel.example:0/?token=sentinel',
+      idleTimeout: 0,
+      linkCredit: 0,
+      maximumMessageSize: 0,
+      connectTimeout: 0,
+      tls: { certificate: TLS_FIXTURE.cert },
+      password: '',
+      passwordProvider: provider,
+    };
+    const rows: { change: Partial<IAmqpBrokerAdapterOptions>; words: string; exact?: boolean }[] = [
+      { change: {}, words: 'idleTimeout' },
+      { change: { idleTimeout: 1_000 }, words: 'connectTimeout' },
+      { change: { connectTimeout: 1_000 }, words: 'linkCredit' },
+      { change: { linkCredit: 1 }, words: 'maximumMessageSize' },
+      {
+        change: { maximumMessageSize: 2_048 },
+        words:
+          "an AMQP 1.0 adapter's id is the user its broker authenticates, a token of base64url's alphabet, 1 to 64 characters",
+        exact: true,
+      },
+      { change: { id: ID }, words: USER_INFORMATION, exact: true },
+      {
+        change: { url: 'ws://sentinel.example:0' },
+        words:
+          'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host: no open-source RabbitMQ 4 carries AMQP 1.0 over a WebSocket',
+        exact: true,
+      },
+      {
+        change: { url: 'amqp://sentinel.123:0' },
+        words: 'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host',
+        exact: true,
+      },
+      {
+        change: { url: 'amqp://127.0.0.1' },
+        words: "an adapter's tls is carried over amqps",
+        exact: true,
+      },
+      {
+        change: { url: 'amqps://127.0.0.1' },
+        words: 'a TLS client certificate is given with its key, and a key with its certificate',
+        exact: true,
+      },
+      {
+        change: { tls: CERTIFIED },
+        words: 'a link takes a password or a password provider, not both',
+        exact: true,
+      },
+      {
+        change: { passwordProvider: undefined },
+        words: 'a link authenticates by its client certificate or by a password, not both',
+        exact: true,
+      },
+      {
+        change: { tls: undefined, password: undefined },
+        words: 'an AMQP link authenticates by a password or by its client certificate',
+        exact: true,
+      },
+      {
+        change: { tls: undefined, password: '' },
+        words: 'a password is a non-empty string holding no NUL',
+        exact: true,
+      },
+      {
+        change: { password: PASSWORD, url: 'amqp://broker.example' },
+        words: IN_THE_CLEAR,
+        exact: true,
+      },
+    ];
+
+    for (const row of rows) {
+      options = { ...options, ...row.change };
+      const refusal = builtRefusalOf(options);
+
+      if (row.exact === true) {
+        expect(refusal).toBe(row.words);
+      } else {
+        expect(refusal).toContain(row.words);
+      }
+    }
+
+    const adapter = createAmqpBrokerAdapter({ ...options, securedElsewhere: true });
+
+    expect(asked).toBe(0);
+    await adapter.stop();
   });
 
   test.describe.configure({ timeout: 20_000 });
@@ -400,7 +678,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     // a certificate in the clear is refused as it is built
     expect(() => {
       return createAmqpBrokerAdapter({ id: ID, tls: CERTIFIED, url: script.url });
-    }).toThrow('a TLS client certificate is carried over amqps');
+    }).toThrow("an adapter's tls is carried over amqps");
   });
 
   test('fails its start over TLS where its broker’s certificate chains to no authority it trusts', async () => {
@@ -482,6 +760,19 @@ test.describe('createAmqpBrokerAdapter', () => {
         await adapter.stop();
       }
     }
+  });
+
+  test('reads its link down from its AMQP 1.0 stop’s call', async () => {
+    const adapter = adapterOf(script);
+
+    await inboxUp({ adapter, script });
+    expect(adapter.isLinked).toBe(true);
+
+    const stopping = adapter.stop();
+
+    expect(adapter.isLinked).toBe(false);
+    await stopping;
+    expect(adapter.isLinked).toBe(false);
   });
 
   test('fails its queued publications and pending name subscription when stopped and lets none reach its next link', async () => {
@@ -1815,6 +2106,812 @@ test.describe('createAmqpBrokerAdapter', () => {
     } finally {
       await narrow[Symbol.asyncDispose]();
     }
+
+    // * sessions it ended whose END its broker never answered hold their channels: two names failed
+    // past their bound, so a third under channel-max 5 waits, and fails at its own, its link kept
+    const holding = await createAmqpScript({ channelMax: 5 });
+
+    try {
+      const bounded = adapterOf(holding, { connectTimeout: 1_000 });
+      const boundedLink = await inboxUp({ adapter: bounded, script: holding });
+
+      holding.policy.attach = ({ address }) => {
+        return address?.startsWith('/queues/bead.s.') === true ? 'hold' : 'take';
+      };
+      holding.policy.end = () => {
+        return 'hold';
+      };
+
+      for (const queue of ['bead.s.one', 'bead.s.two']) {
+        expect(
+          await Promise.race([
+            settledOf(bounded.subscribe(queue.split('.'))),
+            sleep(10_000, 'no failure'),
+          ]),
+          `ended: ${queue} failed past its bound`
+        ).toMatchObject({
+          message: `the subscription of ada to ${queue} was not held within 1000 ms, its connectTimeout`,
+        });
+      }
+
+      await boundedLink.until(() => {
+        return boundedLink.endsHeld.length === 2;
+      });
+
+      const begun = boundedLink.sessions.length;
+
+      await expect(bounded.subscribe(['bead', 's', 'three'])).rejects.toThrow(
+        "the subscription of ada to bead.s.three was not held within 1000 ms, its connectTimeout, no session of its link freed a channel under its broker's channel-max, 5"
+      );
+      // * a BEGIN for it would have come before the next TRANSFER (AMQP 1.0 §2.4)
+      await bounded.publish({ payload: Uint8Array.of(1), topic: ['bead', 'i', 'peer'] });
+      expect(boundedLink.sessions, 'ended: no session began for it').toHaveLength(begun);
+      expect(bounded.isLinked, 'ended: its link kept').toBe(true);
+      await bounded.stop();
+    } finally {
+      await holding[Symbol.asyncDispose]();
+    }
+  });
+
+  test('tells its link lost before it fails a name’s subscription whose ATTACH is pending, its connection cut or closed by its broker (spec 15.21, 15.24, 15.33)', async () => {
+    // * the cut and a CLOSE naming an error; rhea holds its inbox on channel 0 for the whole link,
+    // so no name's session is on a channel below it
+    const legs: [string, (link: IAmqpScriptedLink) => void][] = [
+      [
+        'cut',
+        (link) => {
+          link.cut();
+        },
+      ],
+      [
+        'closed, amqp:internal-error',
+        (link) => {
+          link.connection.close({ condition: 'amqp:internal-error', description: 'scripted' });
+        },
+      ],
+    ];
+
+    for (const [name, end] of legs) {
+      // the adapter alone: its down told before the subscription fails, in the loss's words
+      {
+        const adapter = adapterOf(script);
+        const { downs } = heardOf(adapter);
+        const link = await inboxUp({ adapter, script });
+
+        script.policy.attach = ({ address }) => {
+          return address === NAME_QUEUE ? 'hold' : 'take';
+        };
+
+        const subscribing = adapter.subscribe(NAME);
+        const toldAsItFailed = subscribing.then(
+          () => {
+            return -1;
+          },
+          (error: unknown) => {
+            return { downs: downs.length, message: (error as Error).message };
+          }
+        );
+
+        await link.until(() => {
+          return link.heldAttaches === 1;
+        });
+        script.policy.attach = () => {
+          return 'take';
+        };
+        end(link);
+        expect(await toldAsItFailed, `${name}: its loss told first`).toMatchObject({
+          downs: 1,
+          message: expect.stringMatching(/^the link of ada went down/u),
+        });
+        expect(downs, `${name}: told once`).toHaveLength(1);
+        await adapter.stop();
+      }
+
+      // * a participant over it: its server's start settles started, nothing is reported, and its
+      // next link serves the name
+      {
+        const participant = createBrokerParticipant({
+          adapter: adapterOf(script),
+          heartbeat: Infinity,
+          reconnect: { delay: 0 },
+        });
+        const reported: string[] = [];
+
+        participant.on('error', (error) => {
+          reported.push(error.message);
+        });
+
+        const starting = participant.start();
+        const link = await script.link();
+
+        await starting;
+        script.policy.attach = ({ address }) => {
+          return address === NAME_QUEUE ? 'hold' : 'take';
+        };
+
+        const serving = participant.transportServer({ names: ['interop'] }).start();
+
+        await link.until(() => {
+          return link.heldAttaches === 1;
+        });
+        script.policy.attach = () => {
+          return 'take';
+        };
+        end(link);
+        await serving;
+
+        const next = await script.link();
+
+        await next.attachOf(NAME_QUEUE, { role: 'receiver' });
+        await until(() => {
+          return [...participant.names].includes('interop');
+        });
+        expect([...participant.names], `${name}: its next link serves it`).toEqual(['interop']);
+        expect(reported, `${name}: nothing reported`).toEqual([]);
+        await participant.stop();
+      }
+    }
+  });
+
+  test('fails a name’s subscription not held within connectTimeout, ends its session and keeps its link, gives no credit to an ATTACH answered after that END, and lets that name go at once (spec 15.34)', async () => {
+    test.setTimeout(60_000);
+
+    const pastBound = (queue: string): string => {
+      return `the subscription of ada to ${queue} was not held within 1000 ms, its connectTimeout`;
+    };
+
+    // * its ATTACH withheld: past its bound, its session's END, then the late ATTACH, given no
+    // credit, and that END answered; its let-go settles at once, and its link takes another name
+    {
+      const adapter = adapterOf(script, { connectTimeout: 1_000 });
+      const { downs } = heardOf(adapter);
+      const link = await inboxUp({ adapter, script });
+
+      script.policy.attach = ({ address }) => {
+        return address === NAME_QUEUE ? 'hold' : 'take';
+      };
+      script.policy.end = () => {
+        return 'hold';
+      };
+
+      const subscribing = settledOf(adapter.subscribe(NAME));
+      const failure = await Promise.race([subscribing, sleep(10_000, 'no failure')]);
+
+      expect(failure, 'attach: failed past its bound').toBeInstanceOf(GenericError);
+      expect(failure, 'attach: in its words').toMatchObject({
+        message: pastBound('bead.s.interop'),
+      });
+      await link.until(() => {
+        return link.endsHeld.length === 1;
+      });
+      await adapter.unsubscribe(NAME);
+      script.policy.attach = () => {
+        return 'take';
+      };
+      script.policy.end = () => {
+        return 'answer';
+      };
+      link.releaseAttaches();
+      link.releaseEnds();
+      await adapter.subscribe(['bead', 's', 'second']);
+
+      // ! a FLOW for the late ATTACH would have come before the next ATTACH (AMQP 1.0 §2.4)
+      const [late] = attachesOf(link, { address: NAME_QUEUE, role: 'receiver' });
+
+      expect(creditOf(late?.link as Sender), 'attach: no credit').toBe(0);
+      expect(link.pastEnd, 'attach: nothing past its END').toEqual([]);
+      expect([adapter.isLinked, downs], 'attach: its link kept').toEqual([true, []]);
+      await adapter.stop();
+    }
+
+    // * its BEGIN withheld: past its bound, and its END once its BEGIN came
+    {
+      const adapter = adapterOf(script, { connectTimeout: 1_000 });
+      const { downs } = heardOf(adapter);
+      const link = await inboxUp({ adapter, script });
+
+      script.policy.begin = () => {
+        return 'hold';
+      };
+
+      const subscribing = settledOf(adapter.subscribe(NAME));
+      const failure = await Promise.race([subscribing, sleep(10_000, 'no failure')]);
+
+      expect(failure, 'begin: failed past its bound').toBeInstanceOf(GenericError);
+      expect(failure, 'begin: in its words').toMatchObject({
+        message: pastBound('bead.s.interop'),
+      });
+      script.policy.begin = () => {
+        return 'answer';
+      };
+      // * an END that went would come before this publication's frames (AMQP 1.0 §2.4)
+      await adapter.publish({ payload: Uint8Array.of(1), topic: ['bead', 'i', 'peer'] });
+      expect(
+        link.beginsHeld.flatMap(({ performatives }) => {
+          return performatives;
+        }),
+        'begin: no END before its BEGIN came'
+      ).not.toContain('end');
+
+      const sessions = link.sessions.length;
+
+      link.releaseBegins();
+      await link.until(() => {
+        return link.ended.includes(link.sessions[sessions] as Session);
+      });
+      await adapter.subscribe(['bead', 's', 'second']);
+      expect([adapter.isLinked, downs], 'begin: its link kept').toEqual([true, []]);
+      await adapter.stop();
+    }
+
+    // * a participant's name whose ATTACH is withheld as it links anew: reported in the timeout's
+    // words, then up with its other name
+    {
+      const participant = createBrokerParticipant({
+        adapter: adapterOf(script, { connectTimeout: 1_000 }),
+        heartbeat: Infinity,
+        reconnect: { delay: 0 },
+      });
+      const states: string[] = [];
+      const reported: string[] = [];
+
+      participant.on('debug', (event) => {
+        if (event.event === 'link') {
+          states.push(String(event.state));
+        }
+      });
+      participant.on('error', (error) => {
+        reported.push(error.message);
+      });
+
+      const starting = participant.transportServer({ names: ['alpha', 'beta'] }).start();
+      const first = await script.link();
+
+      await starting;
+      script.policy.attach = ({ address }) => {
+        return address === '/queues/bead.s.beta' ? 'hold' : 'take';
+      };
+      first.cut();
+      await script.link();
+      await until(() => {
+        return states.length === 3;
+      }, 10_000);
+      expect(states, 'participant: up again').toEqual(['up', 'down', 'up']);
+      expect(reported, 'participant: reported').toEqual([
+        `the name beta is not served: ${pastBound('bead.s.beta')}`,
+      ]);
+      expect([...participant.names], 'participant: unheld').toEqual(['alpha']);
+      script.policy.attach = () => {
+        return 'take';
+      };
+      await participant.stop();
+    }
+  });
+
+  test('waits for the channel an ended session holds, begins each name’s session as its broker’s END comes, in the order asked, and fails one past its connectTimeout, naming channel-max, its link kept (spec 15.34)', async () => {
+    test.setTimeout(60_000);
+
+    const waits = async (): Promise<void> => {
+      await using narrow = await narrowUp({ channelMax: 5, names: ['one', 'two'] });
+      const { adapter, downs, link } = narrow;
+
+      narrow.holdEnds();
+      await adapter.unsubscribe(nameOf('one'));
+      await adapter.unsubscribe(nameOf('two'));
+      await link.until(() => {
+        return link.endsHeld.length === 2;
+      });
+
+      const begun = link.sessions.length;
+      const three = watchedOf(adapter.subscribe(nameOf('three')));
+      const four = watchedOf(adapter.subscribe(nameOf('four')));
+
+      await silence();
+      expect(link.sessions, 'no BEGIN while both ENDs are held').toHaveLength(begun);
+      expect([three.said, four.said]).toEqual([undefined, undefined]);
+
+      link.releaseEnd();
+      await link.until(() => {
+        return three.said !== undefined;
+      });
+      expect([three.said, four.said, link.sessions.length], 'the first asked, alone').toEqual([
+        'done',
+        undefined,
+        begun + 1,
+      ]);
+      link.releaseEnd();
+      await link.until(() => {
+        return four.said !== undefined;
+      });
+      expect([four.said, link.sessions.length], 'then the second').toEqual(['done', begun + 2]);
+
+      // * past what the names held leave: refused at once, waiting for nothing
+      expect(await atOnce(adapter.subscribe(nameOf('five')))).toMatchObject({
+        message:
+          'the broker of ada gives 6 sessions a connection, its channel-max 5, so no session for bead.s.five',
+      });
+      expect(narrow.highest()).toBeLessThanOrEqual(5);
+      expect([downs, adapter.isLinked]).toEqual([[], true]);
+    };
+
+    const fails = async (): Promise<void> => {
+      await using narrow = await narrowUp({
+        channelMax: 5,
+        connectTimeout: 1_000,
+        names: ['one', 'two'],
+      });
+      const { adapter, downs } = narrow;
+
+      narrow.holdEnds();
+      await adapter.unsubscribe(nameOf('one'));
+      expect(await settledOf(adapter.subscribe(nameOf('three')))).toMatchObject({
+        message:
+          "the subscription of ada to bead.s.three was not held within 1000 ms, its connectTimeout, no session of its link freed a channel under its broker's channel-max, 5",
+      });
+      await silence();
+      expect([downs, adapter.isLinked], 'its link kept').toEqual([[], true]);
+    };
+
+    await Promise.all([waits(), fails()]);
+  });
+
+  test('lets go at once of a name whose session waits for a channel, beginning none (spec 15.34)', async () => {
+    test.setTimeout(60_000);
+
+    const asked = async (): Promise<void> => {
+      await using narrow = await narrowUp({ channelMax: 5, names: ['one', 'two'] });
+      const { adapter, downs, link } = narrow;
+
+      narrow.holdEnds();
+      await adapter.unsubscribe(nameOf('one'));
+      await adapter.unsubscribe(nameOf('two'));
+      await link.until(() => {
+        return link.endsHeld.length === 2;
+      });
+
+      const begun = link.sessions.length;
+      const three = watchedOf(adapter.subscribe(nameOf('three')));
+
+      expect(await atOnce(adapter.unsubscribe(nameOf('three')))).toBeUndefined();
+      expect(three.said).toBe('the subscription to bead.s.three was let go as it attached');
+      narrow.answerEnds();
+      link.releaseEnds();
+      await silence();
+      expect(link.sessions, 'asked: no BEGIN').toHaveLength(begun);
+      expect([downs, adapter.isLinked]).toEqual([[], true]);
+    };
+
+    const attachedAgain = async (): Promise<void> => {
+      await using narrow = await narrowUp({ channelMax: 5, names: ['one', 'two'] });
+      const { adapter, downs, link } = narrow;
+
+      narrow.holdEnds();
+      await adapter.unsubscribe(nameOf('one'));
+      attachesOf(link, { address: queueOf('two'), role: 'receiver' })[0]?.link.close({
+        condition: 'amqp:resource-deleted',
+      });
+      await link.until(() => {
+        return link.endsHeld.length === 2;
+      });
+
+      const begun = link.sessions.length;
+
+      expect(await atOnce(adapter.unsubscribe(nameOf('two')))).toBeUndefined();
+      narrow.answerEnds();
+      link.releaseEnds();
+      await silence();
+      expect(link.sessions, 'attached again: no BEGIN').toHaveLength(begun);
+      expect([downs, adapter.isLinked]).toEqual([[], true]);
+    };
+
+    const stopped = async (): Promise<void> => {
+      await using narrow = await narrowUp({ channelMax: 5, names: ['one', 'two'] });
+      const { adapter, link, script } = narrow;
+
+      // * a publication without credit keeps its stop's drain open past the END
+      script.policy.credit = 0;
+      narrow.detachSender();
+      await link.until(() => {
+        return link.ended.length === 3;
+      });
+
+      const published = watchedOf(narrow.publish());
+
+      await link.until(() => {
+        return attachesOf(link, { address: undefined, role: 'sender' }).length === 3;
+      });
+      script.policy.credit = 1_000;
+      narrow.holdEnds();
+      await adapter.unsubscribe(nameOf('one'));
+      await link.until(() => {
+        return link.endsHeld.length === 1;
+      });
+
+      const three = watchedOf(adapter.subscribe(nameOf('three')));
+      const begun = link.sessions.length;
+      const stopping = watchedOf(adapter.stop());
+
+      narrow.answerEnds();
+      link.releaseEnd();
+      await silence();
+      expect(link.sessions, 'its stop: no BEGIN').toHaveLength(begun);
+      expect([published.said, three.said, stopping.said]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+      link.grantCredit(
+        attachesOf(link, { address: undefined, role: 'sender' })[2] as IScriptedAttach,
+        1
+      );
+      await link.until(() => {
+        return stopping.said !== undefined;
+      });
+      expect([published.said, three.said]).toEqual([
+        BROKER_PUBLISHED.TAKEN,
+        'the link of ada stopped',
+      ]);
+      expect(attachesOf(link, { address: queueOf('three'), role: 'receiver' })).toEqual([]);
+    };
+
+    await Promise.all([asked(), attachedAgain(), stopped()]);
+  });
+
+  test('attaches a lost name again before a sending session and a new name that wait for a channel, none past its broker’s channel-max (spec 15.33, 15.34)', async () => {
+    test.setTimeout(60_000);
+
+    const againOf = async (link: IAmqpScriptedLink): Promise<void> => {
+      attachesOf(link, { address: queueOf('two'), role: 'receiver' })[0]?.link.close({
+        condition: 'amqp:resource-deleted',
+      });
+      await link.until(() => {
+        return attachesOf(link, { address: queueOf('two'), role: 'receiver' }).length === 2;
+      });
+    };
+
+    const beforeSending = async (): Promise<void> => {
+      await using narrow = await narrowUp({ channelMax: 5, names: ['one', 'two'] });
+      const { adapter, downs, link } = narrow;
+
+      narrow.holdEnds();
+      narrow.detachSender();
+      await link.until(() => {
+        return link.endsHeld.length === 1;
+      });
+
+      const published = watchedOf(narrow.publish());
+
+      narrow.answerEnds();
+      await againOf(link);
+      await silence();
+      expect([published.said, downs, adapter.isLinked]).toEqual([undefined, [], true]);
+      expect(narrow.highest()).toBeLessThanOrEqual(4);
+    };
+
+    const beforeAsked = async (): Promise<void> => {
+      await using narrow = await narrowUp({
+        channelMax: 5,
+        connectTimeout: 1_000,
+        names: ['one', 'two'],
+      });
+      const { adapter, downs, link } = narrow;
+
+      narrow.holdEnds();
+      await adapter.unsubscribe(nameOf('one'));
+      await link.until(() => {
+        return link.endsHeld.length === 1;
+      });
+
+      const three = watchedOf(adapter.subscribe(nameOf('three')));
+
+      narrow.answerEnds();
+      await againOf(link);
+      await link.until(() => {
+        return three.said !== undefined;
+      });
+      expect(three.said, 'the new name fails alone').toContain('its connectTimeout, no session');
+      await silence();
+      expect([downs, adapter.isLinked]).toEqual([[], true]);
+      expect(narrow.highest()).toBeLessThanOrEqual(4);
+    };
+
+    const sendingBeforeAsked = async (): Promise<void> => {
+      await using narrow = await narrowUp({ channelMax: 5, names: ['one', 'two'] });
+      const { adapter, link } = narrow;
+
+      narrow.holdEnds();
+      await adapter.unsubscribe(nameOf('one'));
+      narrow.detachSender();
+      await link.until(() => {
+        return link.endsHeld.length === 2;
+      });
+
+      const three = watchedOf(adapter.subscribe(nameOf('three')));
+      const published = watchedOf(narrow.publish());
+
+      link.releaseEnd();
+      await link.until(() => {
+        return published.said !== undefined;
+      });
+      await silence();
+      expect([published.said, three.said]).toEqual([BROKER_PUBLISHED.TAKEN, undefined]);
+      link.releaseEnd();
+      await link.until(() => {
+        return three.said !== undefined;
+      });
+      expect(three.said).toBe('done');
+      expect(narrow.highest()).toBeLessThanOrEqual(4);
+    };
+
+    await Promise.all([beforeSending(), beforeAsked(), sendingBeforeAsked()]);
+  });
+
+  test('begins its next sending session once a channel is free, its publications waiting in it, and loses its link where its sender is not attached within its connectTimeout (spec 15.33, 15.34)', async () => {
+    test.setTimeout(60_000);
+
+    const lost =
+      'the link of ada was lost: its sender to inboxes was not attached within 1000 ms, its connectTimeout';
+    const unfreed = (channelMax: number): string => {
+      return `, no session of its link freed a channel under its broker's channel-max, ${String(channelMax)}`;
+    };
+
+    const waits = async (): Promise<void> => {
+      await using narrow = await narrowUp({ channelMax: 4, names: ['one'] });
+      const { adapter, downs, link } = narrow;
+
+      narrow.holdEnds();
+      narrow.detachSender();
+      await link.until(() => {
+        return link.endsHeld.length === 1;
+      });
+
+      const begun = link.sessions.length;
+      const published = watchedOf(narrow.publish());
+      const bound = sleep(11_000);
+
+      await silence();
+      expect([published.said, link.sessions.length, adapter.isLinked]).toEqual([
+        undefined,
+        begun,
+        true,
+      ]);
+      link.releaseEnd();
+      await link.until(() => {
+        return published.said !== undefined;
+      });
+      expect(published.said).toBe(BROKER_PUBLISHED.TAKEN);
+      await bound;
+      expect([downs, adapter.isLinked], 'its bound cleared').toEqual([[], true]);
+    };
+
+    const withheld = async (what: 'ATTACH' | 'BEGIN' | 'END'): Promise<void> => {
+      await using narrow = await narrowUp({
+        channelMax: 4,
+        connectTimeout: 1_000,
+        names: ['one'],
+      });
+      const { adapter, downs, link, script } = narrow;
+
+      if (what === 'END') {
+        narrow.holdEnds();
+        narrow.detachSender();
+        await link.until(() => {
+          return link.endsHeld.length === 1;
+        });
+      } else {
+        script.policy[what === 'BEGIN' ? 'begin' : 'attach'] = () => {
+          return 'hold';
+        };
+        attachesOf(link, { address: undefined, role: 'sender' })[0]?.session.close({
+          condition: 'amqp:not-found',
+        });
+        await sleep(200);
+      }
+
+      expect(await settledOf(narrow.publish()), what).toMatchObject({
+        message: `${lost}${what === 'END' ? unfreed(4) : ''}`,
+      });
+      expect([downs.length, adapter.isLinked], `${what}: one down`).toEqual([1, false]);
+    };
+
+    const stopped = async (): Promise<void> => {
+      await using narrow = await narrowUp({
+        channelMax: 4,
+        connectTimeout: 6_000,
+        names: ['one'],
+      });
+      const { adapter, downs, link } = narrow;
+
+      narrow.holdEnds();
+      narrow.detachSender();
+      await link.until(() => {
+        return link.endsHeld.length === 1;
+      });
+
+      const published = watchedOf(narrow.publish());
+
+      await sleep(4_000);
+
+      const stopping = watchedOf(adapter.stop());
+
+      await sleep(5_000);
+      expect([published.said, stopping.said], 'its stop past the session’s bound').toEqual([
+        undefined,
+        undefined,
+      ]);
+      await link.until(() => {
+        return stopping.said !== undefined;
+      });
+      expect([published.said, downs]).toEqual(['the link of ada stopped', []]);
+    };
+
+    // * a name that waits beside it fails with that loss, before its own bound
+    const besideAName = async (): Promise<void> => {
+      await using narrow = await narrowUp({
+        channelMax: 5,
+        connectTimeout: 1_000,
+        names: ['one', 'two'],
+      });
+      const { adapter, downs, link } = narrow;
+
+      narrow.holdEnds();
+      await adapter.unsubscribe(nameOf('one'));
+      narrow.detachSender();
+      await link.until(() => {
+        return link.endsHeld.length === 2;
+      });
+
+      const published = watchedOf(narrow.publish());
+
+      await sleep(500);
+
+      const three = watchedOf(adapter.subscribe(nameOf('three')));
+
+      await link.until(() => {
+        return three.said !== undefined;
+      });
+      expect([published.said, three.said]).toEqual([
+        `${lost}${unfreed(5)}`,
+        `${lost}${unfreed(5)}`,
+      ]);
+      expect(downs).toHaveLength(1);
+    };
+
+    // * a link lost while all three kinds wait fails each at once, and none reaches the next link
+    const cut = async (): Promise<void> => {
+      await using narrow = await narrowUp({
+        channelMax: 5,
+        connectTimeout: 1_500,
+        names: ['one', 'two'],
+      });
+      const { adapter, downs, link, script } = narrow;
+
+      narrow.holdEnds();
+      await adapter.unsubscribe(nameOf('one'));
+      narrow.detachSender();
+      await link.until(() => {
+        return link.endsHeld.length === 2;
+      });
+
+      const published = watchedOf(narrow.publish());
+      const three = watchedOf(adapter.subscribe(nameOf('three')));
+
+      attachesOf(link, { address: queueOf('two'), role: 'receiver' })[0]?.link.close({
+        condition: 'amqp:resource-deleted',
+      });
+      await link.until(() => {
+        return link.endsHeld.length === 3;
+      });
+      link.cut();
+      await link.until(() => {
+        return published.said !== undefined && three.said !== undefined;
+      });
+      expect([published.said, three.said]).toEqual([
+        expect.stringMatching(/^the link of ada went down/u),
+        expect.stringMatching(/^the link of ada went down/u),
+      ]);
+      narrow.answerEnds();
+
+      const next = await inboxUp({ adapter, script });
+
+      await silence();
+      expect([next.deliveries, downs.length, adapter.isLinked]).toEqual([[], 1, true]);
+      expect(
+        next.attaches.filter(({ address }) => {
+          return address === queueOf('two') || address === queueOf('three');
+        })
+      ).toEqual([]);
+    };
+
+    await Promise.all([
+      waits(),
+      withheld('END'),
+      withheld('BEGIN'),
+      withheld('ATTACH'),
+      stopped(),
+      besideAName(),
+      cut(),
+    ]);
+  });
+
+  test('links under a channel-max of 3, one session of its management at a time, and fails its start under one of 2, naming it (spec 15.33, 15.34)', async () => {
+    const narrow = await createAmqpScript({ channelMax: 3 });
+
+    try {
+      const adapter = adapterOf(narrow, { connectTimeout: 10_000 });
+      const link = await linkUp({ adapter, script: narrow });
+
+      narrow.policy.end = () => {
+        return 'hold';
+      };
+
+      const held = watchedOf(adapter.subscribe(INBOX));
+
+      await link.until(() => {
+        return link.endsHeld.length === 1;
+      });
+      await silence();
+      expect([link.sessions.length, link.requests.length, held.said]).toEqual([4, 1, undefined]);
+      narrow.policy.end = () => {
+        return 'answer';
+      };
+      link.releaseEnd();
+      await link.until(() => {
+        return held.said !== undefined;
+      });
+      expect(held.said).toBe('done');
+      await adapter.stop();
+      expect(
+        link.requests.map(({ method }) => {
+          return method;
+        })
+      ).toEqual(['PUT', 'POST', 'DELETE']);
+      expect(
+        Math.max(
+          ...link.sessions.map((session) => {
+            return (session as unknown as { remote: { channel: number } }).remote.channel;
+          })
+        )
+      ).toBe(3);
+    } finally {
+      await narrow[Symbol.asyncDispose]();
+    }
+
+    const under = await createAmqpScript({ channelMax: 2 });
+
+    try {
+      const adapter = adapterOf(under);
+      const starting = adapter.start();
+      const refused = atOnce(starting);
+      const link = await under.link();
+
+      expect(await refused).toMatchObject({
+        message:
+          'the broker of ada gives 3 sessions a connection, its channel-max 2, and its link takes 4',
+      });
+      await link.closed;
+      expect(link.sessions).toEqual([]);
+      await adapter.stop();
+    } finally {
+      await under[Symbol.asyncDispose]();
+    }
+  });
+
+  test('ends the session of a sender its broker detached, its channel free for the next (spec 15.33)', async () => {
+    await using narrow = await narrowUp({ channelMax: 9, names: [] });
+    const { downs, link } = narrow;
+    const ended = link.ended.length;
+
+    for (let count = 1; count <= 12; count += 1) {
+      narrow.detachSender();
+      await link.until(() => {
+        return link.ended.length === ended + count;
+      });
+      expect(await settledOf(narrow.publish()), String(count)).toBe(BROKER_PUBLISHED.TAKEN);
+    }
+
+    expect(narrow.highest()).toBeLessThanOrEqual(9);
+    expect(downs).toEqual([]);
   });
 
   test('grants its inbox’s receiver linkCredit as it attaches and one more as each message is settled, never as it arrives (spec 15.34)', async () => {
@@ -1850,6 +2947,24 @@ test.describe('createAmqpBrokerAdapter', () => {
     });
     expect([creditOf(sender), adapter.unsettled]).toEqual([3, 0]);
     await adapter.stop();
+  });
+
+  test('deletes its inbox by name when it has no local receiving link', async () => {
+    const adapter = adapterOf(script);
+
+    try {
+      const link = await linkUp({ adapter, script });
+      await adapter.unsubscribe(INBOX);
+      expect(
+        link.requests.map(({ method, path }) => {
+          return { method, path };
+        })
+      ).toEqual([{ method: 'DELETE', path: INBOX_QUEUE }]);
+      await adapter.subscribe(INBOX);
+      expect(adapter.isLinked).toBe(true);
+    } finally {
+      await adapter.stop();
+    }
   });
 
   // spec 15.37.2
@@ -2140,7 +3255,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect([downs.length, adapter.isLinked]).toEqual([3, false]);
   });
 
-  test('waits, subscribing a name under way, for its ATTACH to name its source, and lets a name whose subscription an unsubscription met go once it attached, given no credit and never held (spec 15.34)', async () => {
+  test('waits, subscribing a name under way, for its ATTACH to name its source, and fails a subscription an unsubscription met once it attached, given no credit and never held (spec 15.34)', async () => {
     const adapter = adapterOf(script);
     const { downs, messages } = heardOf(adapter);
     const link = await inboxUp({ adapter, script });
@@ -2172,13 +3287,14 @@ test.describe('createAmqpBrokerAdapter', () => {
     ]);
     await adapter.unsubscribe(NAME);
 
-    // * an unsubscription meets one under way: it is let go once attached, given no credit, so that
-    // its broker sends it nothing before its DETACH, and never held
+    // * an unsubscription meets one under way: that subscription fails once attached, and the name is
+    // let go then, given no credit, so that its broker sends it nothing before its DETACH, and never
+    // held
     script.policy.detach = ({ address }) => {
       return address === NAME_QUEUE ? 'hold' : 'answer';
     };
 
-    const subscribed = adapter.subscribe(NAME);
+    const subscribed = settledOf(adapter.subscribe(NAME));
 
     await link.until(() => {
       return link.sessions.length === begun + 2 && link.heldAttaches === 1;
@@ -2204,7 +3320,8 @@ test.describe('createAmqpBrokerAdapter', () => {
       0,
     ]);
     link.releaseDetaches();
-    await Promise.all([subscribed, unsubscribing]);
+    await unsubscribing;
+    expect(String(await subscribed)).toContain('let go as it attached');
     expect([held.at(-1), messages]).toEqual(['let go', []]);
     script.policy.detach = () => {
       return 'answer';
@@ -2217,7 +3334,7 @@ test.describe('createAmqpBrokerAdapter', () => {
 
     // ! a BEGIN can arrive before its ATTACH: release only once the script holds that ATTACH
     const before = link.sessions.length;
-    const letGoFirst = adapter.subscribe(NAME);
+    const letGoFirst = settledOf(adapter.subscribe(NAME));
 
     await link.until(() => {
       return link.sessions.length === before + 1 && link.heldAttaches === 1;
@@ -2227,7 +3344,8 @@ test.describe('createAmqpBrokerAdapter', () => {
     const anew = adapter.subscribe(NAME);
 
     link.releaseAttaches();
-    await Promise.all([letGoFirst, leaving]);
+    expect(String(await letGoFirst)).toContain('let go as it attached');
+    await leaving;
     await link.until(() => {
       return link.sessions.length === before + 2 && link.heldAttaches === 1;
     });
@@ -2281,6 +3399,37 @@ test.describe('createAmqpBrokerAdapter', () => {
     );
     expect([downs, adapter.isLinked]).toEqual([[], true]);
     await adapter.stop();
+  });
+
+  test('fails the let-go of a name whose subscription is under way once its link is lost (spec 15.34)', async () => {
+    const adapter = adapterOf(script);
+    const { downs } = heardOf(adapter);
+    const link = await inboxUp({ adapter, script });
+
+    script.policy.attach = ({ address }) => {
+      return address === NAME_QUEUE ? 'hold' : 'take';
+    };
+
+    const begun = link.sessions.length;
+    const subscribed = settledOf(adapter.subscribe(NAME));
+
+    await link.until(() => {
+      return link.sessions.length === begun + 1 && link.heldAttaches === 1;
+    });
+
+    // * met before its ATTACH is answered, then its link lost: both fail with that loss
+    const letGo = settledOf(adapter.unsubscribe(NAME));
+
+    link.cut();
+
+    const [subscription, leaving] = await Promise.all([subscribed, letGo]);
+
+    expect(subscription).toBeInstanceOf(GenericError);
+    expect(leaving).toBeInstanceOf(GenericError);
+    expect((subscription as Error).message).toContain('the link of ada went down');
+    expect((leaving as Error).message).toBe((subscription as Error).message);
+    await adapter.stop();
+    expect([downs, adapter.isLinked]).toEqual([[{ isTakenOver: false }], false]);
   });
 
   test('hands on and credits what comes to its inbox while its deletion is under way, and keeps its inbox where its deletion is refused or not answered within connectTimeout (spec 15.34, 15.37)', async () => {
@@ -3508,7 +4657,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     expect(ordered).toEqual([
       'a link takes a password or a password provider, not both',
       'a password is a non-empty string holding no NUL',
-      'foo.123 is no host a URL can name',
+      'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host',
     ]);
 
     for (const message of [...refused, ...ordered]) {
@@ -3578,7 +4727,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     for (const url of ['ws://broker.example/amqp', 'wss://broker.example/amqp']) {
       expect(() => {
         return createAmqpBrokerAdapter({ id: ID, url });
-      }).toThrow('RabbitMQ 4 carries AMQP 1.0 over no WebSocket');
+      }).toThrow('no open-source RabbitMQ 4 carries AMQP 1.0 over a WebSocket');
     }
 
     // * a page: no Node beneath it
@@ -4148,6 +5297,115 @@ test.describe('createAmqpBrokerAdapter, on the loopback', () => {
     expect(resolver.asked).toEqual([]);
   });
 
+  // spec 13.4, 15.33, 15.39; RFC 6066 §3; AMQP 1.0 security §5.3.3.2
+  test('links over AMQP 1.0 naming its broker without its final dot, in its TLS server name and its SASL hostname', async () => {
+    // * a peer that offers PLAIN and EXTERNAL, notes each SASL init, and fails it, which ends the
+    // connection: no broker behind it
+    const inits: { hostname: string | undefined; mechanism: string }[] = [];
+    const container = rhea.create_container({ id: 'sasl' });
+    const mechanisms = container.sasl_server_mechanisms as unknown as Record<string, unknown>;
+
+    for (const mechanism of ['PLAIN', 'EXTERNAL']) {
+      mechanisms[mechanism] = () => {
+        const noted = { outcome: undefined as boolean | undefined };
+
+        return Object.assign(noted, {
+          start: (_response: unknown, hostname: string | undefined) => {
+            inits.push({ hostname, mechanism });
+            noted.outcome = false;
+          },
+        });
+      };
+    }
+
+    container.on('error', () => {
+      // a SASL failed is the test's outcome
+    });
+    container.on('disconnected', () => {
+      // and so is the connection it ended
+    });
+
+    const listener = container.listen({ host: '127.0.0.1', port: 0 });
+
+    await once(listener, 'listening');
+
+    try {
+      const port = (listener.address() as AddressInfo).port;
+      // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback
+      using resolver = replaceResolver('127.0.0.1');
+      const tls = {
+        authorities: PKI.root,
+        certificate: PKI.clientChain,
+        key: PKI.clientKey,
+      };
+
+      // * under TLS, the leaf naming `localhost` alone, which the handshake checked: EXTERNAL
+      {
+        await using front = await createTlsFront(port, {
+          requiresCertificate: true,
+          serves: 'named',
+        });
+        const adapter = createAmqpBrokerAdapter({
+          connectTimeout: 2_000,
+          id: ID,
+          tls,
+          url: `amqps://localhost.:${String(front.port)}`,
+        });
+
+        expect(await settledOf(adapter.start())).toBeInstanceOf(GenericError);
+        await adapter.stop();
+        expect([resolver.asked, front.serverNames, inits.splice(0)]).toEqual([
+          ['localhost.'],
+          ['localhost'],
+          [{ hostname: 'localhost', mechanism: 'EXTERNAL' }],
+        ]);
+      }
+
+      // * a name the leaf does not hold refused on it, no SASL reaching the peer
+      {
+        await using front = await createTlsFront(port, {
+          requiresCertificate: true,
+          serves: 'named',
+        });
+        const adapter = createAmqpBrokerAdapter({
+          connectTimeout: 2_000,
+          id: ID,
+          tls,
+          url: `amqps://other.localhost.:${String(front.port)}`,
+        });
+        const refused = await settledOf(adapter.start());
+
+        await front.ended(1);
+        await adapter.stop();
+        expect([
+          refused instanceof GenericError,
+          // * rhea carries the words of Node's refusal, not its error
+          String(refused).includes("does not match certificate's altnames"),
+          front.serverNames,
+          front.piped,
+          inits,
+        ]).toEqual([true, true, ['other.localhost'], 0, []]);
+      }
+
+      // * in the clear, PLAIN over a leg its application says is secured elsewhere
+      {
+        const adapter = createAmqpBrokerAdapter({
+          connectTimeout: 2_000,
+          id: ID,
+          password: PASSWORD,
+          securedElsewhere: true,
+          url: `amqp://localhost.:${String(port)}`,
+        });
+
+        expect(await settledOf(adapter.start())).toBeInstanceOf(GenericError);
+        await adapter.stop();
+        expect(inits).toEqual([{ hostname: 'localhost', mechanism: 'PLAIN' }]);
+      }
+    } finally {
+      listener.close();
+    }
+  });
+
   // spec 13.4; RFC 3696 §2
   test('refuses a host the URL Standard fails on, foo.123 or x%20.localhost, before any socket opens', () => {
     using resolver = watchResolver();
@@ -4160,7 +5418,11 @@ test.describe('createAmqpBrokerAdapter, on the loopback', () => {
             password: PASSWORD,
             url: `${scheme}://${host}:5672`,
           });
-        }).toThrow(new ProgrammerError(`${host} is no host a URL can name`));
+        }).toThrow(
+          new ProgrammerError(
+            'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host'
+          )
+        );
       }
     }
 

@@ -37,6 +37,27 @@ public sealed class TransportServerLifeTests
     // definition
 
     [Fact]
+    public async Task Reports_a_stop_failure_from_dispose_and_shares_that_failure()
+    {
+        var life = new TransportServerLife();
+        await life.Start(Starting([]));
+        var reason = new IOException("the transport could not finish its stop");
+        var disposing = life.Dispose(() =>
+        {
+            return Task.FromException(reason);
+        });
+        var again = life.Dispose(Stopping([]));
+
+        Assert.Same(disposing, again);
+        Assert.Same(reason, await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return disposing;
+        }));
+        Assert.Equal(ReadyState.Closed, life.ReadyState);
+        Assert.True(life.IsDisposed);
+    }
+
+    [Fact]
     public async Task Starts_reporting_where_it_listens()
     {
         var life = new TransportServerLife();

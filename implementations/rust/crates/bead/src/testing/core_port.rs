@@ -505,6 +505,7 @@ pub(crate) fn request_of(handle: &str) -> CoreRequest<State> {
         maximum_payload_bytes: None,
         refusal: None,
         series: None,
+        signal: None,
         transport_credential: None,
     }
 }

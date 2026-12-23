@@ -32,7 +32,7 @@ that hold what of them a test can. The why of each rule is in the decisions:
 - [0048](../docs/decisions/0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md):
   a call its connection's transport does not take, counted under its procedure (7.6, 7.7, 8.3).
 
-**Version: 0.13.0**. Each of its conformance files repeats it as its `debuggingVersion`, and follows
+**Version: 0.14.0**. Each of its conformance files repeats it as its `debuggingVersion`, and follows
 its schema in [`schemas/`](schemas/). It moves by `spec.md`'s rule, under a version of its own
 ([0008](../docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)): the minor
 when an implementation that conforms to its last version must change to conform to this one, the
@@ -289,8 +289,10 @@ their order:
 A declaration refused declares nothing.
 
 7.4. A side's client families name `maximumProcedures` procedures at most, its server families as
-many, and its notification families as many: 1,000 by default. `_OTHER`'s series are its router's,
-and count against none.
+many, and its notification families as many: 1,000 by default, a whole number from 1 to
+2,147,483,647, as `spec.md` 12.2 holds a count. A side MUST refuse one outside that range as the
+registry is made, naming `maximumProcedures`, its range and the value. `_OTHER`'s series are its
+router's, and count against none.
 
 7.5. Every series is made before it counts. As a procedure is declared, the registry makes its
 series at 0 in each family it is declared to, under the `type` its router gives it (section 8.2):
@@ -477,10 +479,12 @@ subscription and is refused in its own answer, its queue past its bounds before 
 with, and counts alike, `closed`: the two are one race with a close. A client's connection is not
 open once its transport's state is a close's — closing, closed or reconnecting — however it came to
 be so: a close, a connection lost, or a connect that started and failed, refused by its server or
-ended as `spec.md` 15.15 ends one, which leaves its client closed. Before its open, its transport
-uninitialized or connecting, a client has no close to race: its transport refuses the call by its
-ready state, and it counts `error`, as the WebSocket API's `send()` throws an `InvalidStateError`
-in CONNECTING alone and leaves a connection closing or closed, a failed one among them, to its close
+ended as `spec.md` 15.15 ends one, which leaves its client closed. A dispose of its transport
+leaves the transport closed too, whatever its state before it, one never connected among them
+(`spec.md` 15.15). Before its open, its transport uninitialized or connecting, a client has no
+close to race: its transport refuses the call by its ready state, and it counts `error`, as the
+WebSocket API's `send()` throws an `InvalidStateError` in CONNECTING alone and leaves a connection
+closing or closed, a failed one among them, to its close
 ([WHATWG WebSockets §3.1](https://websockets.spec.whatwg.org/#dom-websocket-send),
 [§4](https://websockets.spec.whatwg.org/#feedback-from-the-protocol)). A connect refused before it
 moves leaves the state as it was. A call made on a connection that closes fails and counts so too,
@@ -634,22 +638,39 @@ alone: a client's envelope trace knows no participant ordinal, and the join is b
 An incoming message is told once, with its judgment, never as a preliminary reading and another
 event after it.
 
-13.5. A `link` event tells a transition once complete: `state` is `up`, `down`, `taken-over`
-(`spec.md` 15.21, 0041) or `stopped`. It names its `incarnation`, the one drawn on `up`, and on a
-`down`, `taken-over` or `stopped` the ordinals of the connections it ends, `ended`, read as it is
-called. Its names are cleared and those connections dropped first. Before it, and once its CLOSEs
-were handed, a stop has told a `names` event for each name its broker or its adapter let go, unless
-it heard its link lost before telling that name, and its `stopped` clears each name it told nothing
-of (`spec.md` 15.21, 15.24). A server's transport that stops tells no `link` event of its own. If
-its participant stays linked through that stop, it tells, once its CLOSEs were handed, the `names`
-event of each name its broker or its adapter let go (`spec.md` 15.21). A takeover tells no later
-transition until the application starts the participant again. A stop tells none after its
-`stopped` until the participant's next link, told `up`; a link the stop met as it connected is never
-told `up`, a stop after a stop with no link between tells nothing, and a dispose tells none after
-it. A `names` event gives `name`, `isHeld` and `group` when any. It tells a name held or let go only
-when its adapter says so: once its broker acknowledged it, or at once where its adapter holds or
-lets it go at once (`spec.md` 15.24, 15.33, 15.34). It is never told on a refusal. It covers a name
-let go at `maximumConnections` while its participant stays linked, and taken again below it
+13.5. A `link` event tells a transition once complete: `state` is `up`, as `spec.md` 15.21 defines
+it, `down`, `taken-over` (0041) or `stopped`. It names its `incarnation`, the one drawn as its link
+started, whether that link told `up` or not, and on a `down`, `taken-over` or `stopped` the ordinals
+of the connections it ends, `ended`, read as it is called. Its names are cleared and those
+connections dropped first. Before it, and once its CLOSEs were handed, a stop has told one `names`
+event for each held name its broker or its adapter let go, unless it heard its link lost before
+telling that name, and its `stopped` clears each name it told nothing of (`spec.md` 15.21, 15.24). A
+server's transport that stops tells no `link` event of its own. Once its CLOSEs were handed, it
+tells one `names` event for each held name its broker or its adapter let go, unless its participant
+heard the link that asked it lost (`spec.md` 15.21). A name two stops let go together is told once.
+A loss
+heard as the link connects, before its `up` (`spec.md` 15.21), tells nothing. A takeover heard then
+tells `taken-over`, unless a stop is under way: that stop tells `stopped`. A takeover tells no later
+transition until the application starts the participant again. A stop tells none after its `stopped`
+until the participant's next link starts; a reconnection that stop ends is reported (13.6) before
+its `stopped`; a link the stop met as it connected is never told `up`, a
+stop after a stop with no link started between tells nothing, and a dispose tells none after it. A
+`names` event gives `name`, `isHeld` and `group` when any. It tells a name held or let go only when
+its adapter says so: once its broker acknowledged it, or at once where its adapter holds or lets it
+go at once (`spec.md` 15.24, 15.33, 15.34). A name held as the link connects is told as that link
+tells `up`, just before it, in the order its broker acknowledged them: a link lost, taken over or
+stopped before its `up` tells none of its names, and a name let go before it is told nothing. A
+listener that comes as the link connects hears, just before its `up`, every name held as that link
+connects, those its broker acknowledged before the listener came among them, and no let-go of a name
+it was not told held. Read by pull (13.8), the names held include it from its broker's
+acknowledgement. It is never told on a refusal, nor on an answer from a link its participant heard
+lost, whenever that answer comes. A name is told let go only once it was told held, and a
+subscription asked again of a name held tells nothing. A name let go while its subscription awaits
+its answer is never held, and neither transition is told of it. If that let-go fails, at a server's
+transport's stop or at `maximumConnections`, and its adapter says the subscription held, the name is
+told held once, as the later of the two answers comes and after that failure's report (`spec.md`
+15.21). It covers a name let go at `maximumConnections` while its participant stays linked, and
+taken again below it
 (`spec.md` 15.18), and each name a stop lets go, as said above (`spec.md` 15.21).
 
 13.6. A `report` event tells what the participant or one of its transports reports through its error
@@ -665,11 +686,15 @@ serving the name reads it in OPEN. Ids, topics and incarnations stay; a GONE is 
 participant's will alone, guarded by its authenticated id (`spec.md` 15.22).
 
 13.8. Levels are read by pull, each in its platform's form: `gauges`, with their bounds,
-`incarnation`, `isLinked`, the inbox and the names held. The gauges give connections, half-open
-connections, parts held against `heldBytesBudget`, the largest parts against
-`maximumEnvelopePartsBytes`, bytes unsent and the largest unsent against `maximumUnsentBytes`, and
-departures (`spec.md` 15.20, 15.23). Transitions are pushed: a pull can miss a down and an up, or a
-name let go and held again, between two reads. A pull costs nothing while nobody reads.
+`incarnation`, `isLinked`, the inbox and the names held. A participant's gauges give the connections
+it holds, half-open ones apart; parts held against `heldBytesBudget`, and the largest one connection
+holds against `maximumEnvelopePartsBytes`; bytes unsent against the sum of its connections'
+`maximumUnsentBytes`, and the most one connection holds against that connection's, the smallest
+among connections tied; and departures, the peers whose departure its broker holds a subscription to
+(`spec.md` 15.20, 15.21, 15.23). A server's transport counts an OPEN it holds before its
+participant's `up` among its own half-open connections (`spec.md` 15.18).
+Transitions are pushed: a pull can miss a down and an up, or a name let go and held again, between
+two reads. A pull costs nothing while nobody reads.
 
 13.9. While nobody listens, one check a parcel is the whole cost: no event is built, no clock read,
 no byte copied or decoded for the trace, and no topic joined. Each event is told synchronously at
@@ -681,10 +706,18 @@ filters what it receives, as 0013's call listener does; there is no per-kind sel
 source.
 
 13.10. Twin tests hold each event and verdict, a takeover and no later transition, a link lost with
-the ordinals it ends and restored as another incarnation, each name a stop lets go told after its
-CLOSEs and before its `stopped`, each name a server transport's stop lets go told after its CLOSEs
-while its participant stays linked, a name let go at `maximumConnections` while its participant
-stays linked and told held again below it, the acceptor's half absent from every event, a throwing
+the ordinals it ends and restored as another incarnation, the names held as the link connects told
+just before its `up`, in the order its broker acknowledged them, reversed from the order asked, the
+pull reading each from its acknowledgement, a listener that came meanwhile hearing them all, none
+told of a link lost before its `up` and a name let go before it told nothing, a reconnection a stop
+ends reported before its `stopped`, each name a stop lets go told once after
+its CLOSEs and before its `stopped`, each name a server transport's stop lets go told once after its
+CLOSEs while its participant stays linked, a name two stops let go told once, nothing told of a name
+let go once its link was lost, the answer coming before or after the next link is up, or before it
+was held, at a stop or at `maximumConnections`, a name whose let-go its broker refuses kept held and
+told held once, after the report, where its subscription was under way, a name let go at
+`maximumConnections` while its participant stays linked and told held again below it, the acceptor's
+half absent from every event, a throwing
 listener reported while the
 participant goes on, and no clock reading or trace construction while unwatched. Where the platform counts a thread's allocations, that count around a
 parcel taken and one sent pins what they allocate while nobody listens and shows no additional trace

@@ -10,8 +10,8 @@ use tungstenite::protocol::frame::FrameHeader;
 use tungstenite::protocol::frame::coding::{Control, Data, OpCode};
 
 use super::{
-    MqttFrameEvent, MqttFrameReader, MqttFrameRefusal, binary_of, close_of, judged, pong_of,
-    request_of,
+    MqttFrameEvent, MqttFrameReader, MqttFrameRefusal, binary_of, close_of, echo_of, judged,
+    normal_closure, pong_of, request_of,
 };
 use crate::judgement::head::{MAXIMUM_HEAD_BYTES, MAXIMUM_HEAD_FIELDS};
 use crate::mqtt::link::address_of;
@@ -167,12 +167,70 @@ fn reads_a_fragmented_message_a_ping_between_its_fragments_and_an_empty_frame_pa
             MqttFrameEvent::Ping(Bytes::from_static(b"beat")),
             piece(&[0xBB]),
             MqttFrameEvent::Pong,
-            MqttFrameEvent::Close,
+            MqttFrameEvent::Close(Bytes::new()),
         ],
         "each event in its order, an empty fragment and an empty frame giving none"
     );
     assert_eq!(refusal, None, "none refused");
     assert!(rest.is_empty(), "every byte taken");
+}
+
+#[test]
+fn gives_a_close_with_its_body_as_it_came() {
+    let (events, refusal, rest) = events_of(&[0x88, 0x04, 0x03, 0xE9, 0xFF, 0xFE]);
+
+    assert_eq!(
+        events,
+        vec![MqttFrameEvent::Close(Bytes::from_static(&[
+            0x03, 0xE9, 0xFF, 0xFE
+        ]))],
+        "its body unjudged, a reason that is no UTF-8 among it"
+    );
+    assert_eq!(refusal, None, "none refused");
+    assert!(rest.is_empty(), "every byte taken");
+}
+
+// RFC 6455 §5.5.1, §7.4.1, §7.4.2, and IANA's WebSocket Close Code Number Registry
+#[test]
+fn answers_a_close_with_its_body_where_an_endpoint_sends_its_code_and_its_reason_is_utf_8() {
+    let echoed: [&[u8]; 5] = [
+        &[
+            0x03, 0xE9, b'g', b'o', b'i', b'n', b'g', b' ', b'a', b'w', b'a', b'y',
+        ],
+        &[0x03, 0xF4],
+        &[0x03, 0xF6],
+        &[0x0B, 0xB8],
+        &[0x13, 0x87, 0xC3, 0xA9],
+    ];
+    let unanswered: [&[u8]; 5] = [
+        &[0x03],
+        &[0x03, 0xEC],
+        &[0x0B, 0xB7],
+        &[0x13, 0x88],
+        &[0x03, 0xE8, 0xFF, 0xFE],
+    ];
+
+    assert_eq!(
+        echo_of(&Bytes::new()),
+        Bytes::from_static(&[0x03, 0xE8]),
+        "a close of no body answered with 1000"
+    );
+
+    for body in echoed {
+        assert_eq!(
+            echo_of(&Bytes::copy_from_slice(body)),
+            Bytes::copy_from_slice(body),
+            "{body:02x?}: echoed, its code and its reason"
+        );
+    }
+
+    for body in unanswered {
+        assert_eq!(
+            echo_of(&Bytes::copy_from_slice(body)),
+            Bytes::new(),
+            "{body:02x?}: answered with no body"
+        );
+    }
 }
 
 #[test]
@@ -219,7 +277,16 @@ fn writes_each_frame_final_and_masked_its_payload_as_given() {
             OpCode::Control(Control::Pong),
             &b"beat"[..],
         ),
-        (close_of(), OpCode::Control(Control::Close), &[][..]),
+        (
+            close_of(Bytes::new()),
+            OpCode::Control(Control::Close),
+            &[][..],
+        ),
+        (
+            close_of(normal_closure()),
+            OpCode::Control(Control::Close),
+            &[0x03, 0xE8][..],
+        ),
     ];
 
     for (written, opcode, payload) in frames {
@@ -480,4 +547,12 @@ fn fails_an_upgrade_s_answer_past_the_bounds_of_a_head() {
         )),
         "a head past its fields"
     );
+}
+
+#[test]
+fn sends_a_websocket_request_target_as_its_side_does() {
+    let address = address_of("ws://127.0.0.1:1883/a%2fb/%41[c]?token=a|b'c[d]{e}").unwrap();
+    let request = request_of(&address, KEY).unwrap();
+
+    assert!(request.starts_with("GET /a%2fb/%41[c]?token=a|b'c[d]{e} HTTP/1.1\r\n"));
 }

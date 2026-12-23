@@ -3186,6 +3186,7 @@ src/transport/client/types.ts ITransportClientConnectOptions
     timeout?: number | undefined
 src/transport/client/types.ts ITransportClientDefineOptions
   interface ITransportClientDefineOptions
+    readonly dropped: (wasClean: boolean, wasQuick: boolean) => void
     readonly report: (error: Error) => boolean
     readonly tell: <K extends TransportClientToldEvent>(event: K, params: TransportClientEventMap[K]) => boolean
 src/transport/client/types.ts ITransportClientDisconnectOptions
@@ -3287,7 +3288,7 @@ src/transport/client/types.ts IWebSocketTransportClientOptions
     binaryType?: 'arraybuffer' | 'blob' | 'nodebuffer' | undefined
     closeTimeout?: number | undefined
     heartbeat?: number | undefined
-    maxPayload?: number | undefined
+    maximumMessageBytes?: number | undefined
     maximumMessageFrames?: number | undefined
     tls?: ITlsOptions | undefined
     WebSocket?: IWebSocketConstructor | undefined
@@ -3755,7 +3756,7 @@ src/transport/server/types.ts IWebSocketTransportServerOptions
     headersTimeout?: number | undefined
     heartbeat?: number | undefined
     hosts?: readonly string[] | undefined
-    maxPayload?: number | undefined
+    maximumMessageBytes?: number | undefined
     maximumMessageFrames?: number | undefined
     maximumConnections?: number | undefined
     maximumConnectionsPerAddress?: number | undefined
@@ -3939,6 +3940,7 @@ src/transport/shared/broker-participant.ts IBrokerParticipantPort
     readonly clock: IClock
     readonly id: string
     readonly isSecure: boolean
+    readonly isAdapterUp: boolean
     readonly isDisposed: boolean
     readonly names: ReadonlySet<string>
     readonly stopped: AbortSignal
@@ -3948,6 +3950,7 @@ src/transport/shared/broker-participant.ts IBrokerParticipantPort
     linked(options?: {isStart?: boolean | undefined; signal?: AbortSignal | undefined}): Promise<void>
     open(name: string, {expiresAfter, opener}: {expiresAfter?: number | undefined; opener: Uint8Array}): Promise<BrokerPublished>
     refuse(open: IParcel, status: number): void
+    release(name: string): void
     report(error: Error): void
     reset(connection: IBrokerConnection): void
     reserve(names: readonly string[]): void
@@ -3955,7 +3958,9 @@ src/transport/shared/broker-participant.ts IBrokerParticipantPort
     want(name: string, {group, isWanted}: {group?: string | undefined; isWanted: boolean}): Promise<void>
 src/transport/shared/broker-participant.ts IBrokerServing
   interface IBrokerServing
-    offer(open: IParcel): void
+    answerHeld(): void
+    endHeld(options: {isRefused: boolean}): void
+    offer(open: IParcel, name: string): void
 src/transport/shared/broker-participant.ts MAXIMUM_ENVELOPE_PARTS_BYTES
   const MAXIMUM_ENVELOPE_PARTS_BYTES: 16778240
 src/transport/shared/broker-participant.ts MINIMUM_BODY_BYTES_PER_SECOND

@@ -5,6 +5,7 @@
 import { createEmitter } from '../../transport/shared/emitter';
 import { ProgrammerError, toError } from '../../transport/shared/errors';
 import { noop } from '../../transport/shared/noop';
+import { writtenOf } from '../../transport/shared/written-of';
 import { TRIGGER_EVENT } from './constants';
 import { DisconnectError, FailureError } from './errors';
 import type {
@@ -69,7 +70,7 @@ export const createNotification = <RequestPayload, ResponsePayload, Notification
     (!Number.isSafeInteger(notificationWindow) || notificationWindow < 1)
   ) {
     throw new ProgrammerError(
-      `a window is a whole number above 0, not ${String(notificationWindow)}`
+      `a window is a whole number above 0, not ${writtenOf(notificationWindow)}`
     );
   }
 

@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Authentication;
@@ -19,12 +20,97 @@ namespace Bead.Transport.Http.Tests;
 /// </summary>
 public sealed partial class HttpTransportClientTests
 {
+    // docs/support.md
+    [Fact]
+    public async Task Dials_a_port_that_Fetch_blocks_as_its_platform_does()
+    {
+        using var listener = BlockedPorts.Listen();
+        await using var client = new HttpTransportClient(NotListening);
+        var accepting = listener.AcceptTcpClientAsync(Cancelled).AsTask();
+        var connecting = client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = ((IPEndPoint)listener.LocalEndpoint).Port, CancellationToken = Cancelled });
+
+        // reached: its peer closes the socket at once
+        (await accepting.WaitAsync(Patience, Cancelled)).Dispose();
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+        {
+            return connecting.WaitAsync(Patience, Cancelled);
+        });
+    }
+
+    // docs/support.md
+    [Fact]
+    public async Task Dials_an_IPv4_mapped_address_as_its_platform_does()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        await using var client = new HttpTransportClient(NotListening);
+
+        listener.Start();
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() =>
+        {
+            return client.Connect(new HttpTransportClientConnectOptions { Host = "::ffff:127.0.0.1", Port = ((IPEndPoint)listener.LocalEndpoint).Port, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+        });
+
+        // ! .NET keeps an IPv6 socket to IPv6 on every platform: none it opens reaches an IPv4 node
+        Assert.IsType<SocketException>(refused.GetBaseException());
+        Assert.False(listener.Pending());
+    }
+
+    [Fact]
+    public async Task Uses_HTTP_1_1_against_a_TLS_server_that_offers_HTTP_2_too()
+    {
+        using var certificate = Pki.Serving("server");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        async Task<(SslApplicationProtocol Protocol, List<string> Requests)> Serve()
+        {
+            using var peer = await listener.AcceptTcpClientAsync(Cancelled);
+            using var secure = new SslStream(peer.GetStream());
+            await secure.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificate = certificate,
+                ApplicationProtocols = [SslApplicationProtocol.Http2, SslApplicationProtocol.Http11],
+            }, Cancelled);
+            using var reader = new StreamReader(secure, Encoding.ASCII, leaveOpen: true);
+            var requests = new List<string>();
+            for (var index = 0; index < 2; index += 1)
+            {
+                requests.Add(await reader.ReadLineAsync(Cancelled) ?? "");
+                while (!string.IsNullOrEmpty(await reader.ReadLineAsync(Cancelled)))
+                {
+                }
+                var answer = index == 0
+                    ? $"HTTP/1.1 201 Created\r\n{HttpTransport.ConnectionTokenHeader}: {Token}\r\nContent-Length: 0\r\n\r\n"
+                    : "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n";
+                await secure.WriteAsync(Encoding.ASCII.GetBytes(answer), Cancelled);
+            }
+            return (secure.NegotiatedApplicationProtocol, requests);
+        }
+        var serving = Serve();
+        await using var client = new HttpTransportClient(NotListening with { Tls = new TlsOptions { Authorities = Pki.Read("root.pem") } });
+        await client.Connect(new HttpTransportClientConnectOptions
+        {
+            Host = Host,
+            Port = ((IPEndPoint)listener.LocalEndpoint).Port,
+            Secured = true,
+            CancellationToken = Cancelled,
+        }).WaitAsync(Patience, Cancelled);
+        await client.CloseConnection().WaitAsync(Patience, Cancelled);
+        var observed = await serving.WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(default, observed.Protocol);
+        Assert.Equal(["POST /bead HTTP/1.1", "DELETE /bead HTTP/1.1"], observed.Requests);
+    }
+
     // constants
 
     private const string Host = "127.0.0.1";
 
     // a bearer credential, RFC 6750's own example, its auth-scheme included
     private const string Bearer = "Bearer mF_9.B5f-4.1JqM";
+
+    // the words of a host's refusal, which name nothing of it (spec 13.4)
+    private const string NoHost = "the host given is no host name a client dials";
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
@@ -907,8 +993,9 @@ public sealed partial class HttpTransportClientTests
     /// <summary>A transport server on a free port, and the connections it drew and closed, in order.</summary>
     private sealed class Started : IAsyncDisposable
     {
-        private Started()
+        private Started(HttpTransportServerOptions? options)
         {
+            Server = new HttpTransportServer(options);
             Server.Connection += (connectionHandle) =>
             {
                 Connections.Writer.TryWrite(connectionHandle);
@@ -919,7 +1006,7 @@ public sealed partial class HttpTransportClientTests
             };
         }
 
-        public HttpTransportServer Server { get; } = new();
+        public HttpTransportServer Server { get; }
 
         public int Port { get; private set; }
 
@@ -927,9 +1014,9 @@ public sealed partial class HttpTransportClientTests
 
         public Channel<(bool WasClean, string ConnectionHandle)> Closes { get; } = Channel.CreateUnbounded<(bool, string)>();
 
-        public static async Task<Started> Start()
+        public static async Task<Started> Start(HttpTransportServerOptions? options = null)
         {
-            var started = new Started();
+            var started = new Started(options);
 
             started.Port = (await started.Server.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port;
 
@@ -1280,6 +1367,33 @@ public sealed partial class HttpTransportClientTests
             request.RequestUri = new Uri(request.RequestUri!, location);
 
             return await base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// A handler of the tests' own that sends each request on, then builds its URI anew from its
+    /// text, as a handler that rewrites its request can: a plain <c>Uri</c>, which normalizes it.
+    /// </summary>
+    private sealed class Rebuilding(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        private int _rebuilt;
+
+        public int Rebuilt
+        {
+            get
+            {
+                return Volatile.Read(ref _rebuilt);
+            }
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+
+            request.RequestUri = new Uri(request.RequestUri!.AbsoluteUri);
+            Interlocked.Increment(ref _rebuilt);
+
+            return response;
         }
     }
 
@@ -2121,6 +2235,137 @@ public sealed partial class HttpTransportClientTests
         });
         refusals.Add(await SendRefusals.Of(client));
 
+        // * each dispose on a client of its own, a dispose being final: read as it settles, with
+        // nothing awaited between, it leaves the client closed whatever its state (spec 15.15)
+        foreach (var state in new[] { "never connected", "connecting", "reconnecting" })
+        {
+            using var held = new Fetch { IsDeleteHeld = true };
+            await using var disposed = new HttpTransportClient(NotListening with { Handler = held });
+            var closes = 0;
+            var interrupted = Task.CompletedTask;
+
+            if (state == "connecting")
+            {
+                // its POST held
+                interrupted = disposed.Connect(target with { CancellationToken = Cancelled });
+                await held.CallOf(0);
+            }
+            else if (state == "reconnecting")
+            {
+                // its attempt's POST held, after the DELETE of the connection it replaces
+                var opening = disposed.Connect(target with { CancellationToken = Cancelled });
+
+                (await held.CallOf(0)).Answer(DrawnOf(false));
+                await opening.WaitAsync(Patience, Cancelled);
+                interrupted = disposed.Reconnect();
+                await held.CallOf(2);
+            }
+
+            disposed.Close += (_, _) =>
+            {
+                Interlocked.Increment(ref closes);
+            };
+            await disposed.DisposeAsync();
+
+            Assert.Equal((state, ReadyState.Closed), (state, disposed.ReadyState));
+            refusals.Add(await SendRefusals.Of(disposed));
+
+            // what it cut short ends, failed as disposed or cancelled, and a turn past it moves nothing
+            if (state == "connecting")
+            {
+                Assert.Equal("the transport client was disposed as it connected", (await Assert.ThrowsAsync<HttpRequestException>(() =>
+                {
+                    return interrupted.WaitAsync(Patience, Cancelled);
+                })).Message);
+            }
+            else if (state == "reconnecting")
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                {
+                    return interrupted.WaitAsync(Patience, Cancelled);
+                });
+            }
+
+            await Task.Yield();
+            Assert.Equal((state, ReadyState.Closed, 0), (state, disposed.ReadyState, Volatile.Read(ref closes)));
+        }
+
+        // * a dispose during a disconnect still waiting on its DELETE cuts it short: its close told
+        // once, as it asked, before the dispose settles, the DELETE going on unaborted, and what
+        // ends it after, answered, failed or never answered, tells nothing. A quick disconnect,
+        // an exchange in flight and disposed at once, has told its own close already
+        var disconnectTimeout = Assert.IsType<TimeSpan>(typeof(HttpTransportClient).GetField("DisconnectTimeout", BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null));
+
+        foreach (var end in new[] { "answered", "failed", "unanswered", "quick" })
+        {
+            var time = new FakeTimeProvider();
+            using var held = new Fetch { IsDeleteHeld = true };
+            await using var disposed = new HttpTransportClient(NotListening with { Handler = held, Platform = time });
+            var isQuick = end == "quick";
+            var closes = new ConcurrentQueue<(bool IsClean, bool IsQuick)>();
+            var errors = new ConcurrentQueue<Exception>();
+            var opening = disposed.Connect(target with { CancellationToken = Cancelled });
+
+            (await held.CallOf(0)).Answer(DrawnOf(false));
+            await opening.WaitAsync(Patience, Cancelled);
+
+            // a quick one's exchange, left unanswered
+            var exchange = isQuick ? disposed.Send(new TransportMessage(new byte[] { 0xa1 }, false)) : Task.CompletedTask;
+
+            if (isQuick)
+            {
+                await held.CallOf(1);
+            }
+
+            disposed.Close += (isClean, isQuickClose) =>
+            {
+                closes.Enqueue((isClean, isQuickClose));
+            };
+            disposed.Error += (reason) =>
+            {
+                errors.Enqueue(reason);
+            };
+
+            var disconnecting = disposed.CloseConnection(new TransportClientDisconnectOptions { IsQuick = isQuick });
+
+            // its DELETE held, or a quick one disposed at once
+            var delete = isQuick ? null : await held.CallOf(1);
+
+            await disposed.DisposeAsync();
+
+            var settled = (State: disposed.ReadyState, Closes: closes.ToArray(), Errors: errors.Count);
+
+            delete ??= await held.CallOf(2);
+
+            Assert.Equal((end, ReadyState.Closed, 0), (end, settled.State, settled.Errors));
+            Assert.Equal([(true, isQuick)], settled.Closes);
+            Assert.False(delete.IsAborted, end);
+
+            // the disconnect cut short settles
+            await disconnecting.WaitAsync(Patience, Cancelled);
+            refusals.Add(await SendRefusals.Of(disposed));
+
+            // its DELETE's late end, then past its bound and a second beside, and the pool's turn
+            if (end is "answered" or "quick")
+            {
+                delete.Answer(new Answer { Status = 204 });
+            }
+            else if (end == "failed")
+            {
+                delete.Fail(new InvalidOperationException("executor refused"));
+            }
+
+            time.Advance(disconnectTimeout + TimeSpan.FromSeconds(1));
+            await Task.Delay(100, Cancelled);
+            await Record.ExceptionAsync(() =>
+            {
+                return exchange.WaitAsync(Patience, Cancelled);
+            });
+
+            Assert.Equal((end, ReadyState.Closed, 0), (end, disposed.ReadyState, errors.Count));
+            Assert.Equal([(true, isQuick)], closes);
+        }
+
         Assert.Equal(
             [
                 "ReadyStateException Uninitialized: the transport client is uninitialized, not open",
@@ -2130,8 +2375,74 @@ public sealed partial class HttpTransportClientTests
                 "DisconnectException: the transport client is closed, not open",
                 "DisconnectException: the transport client is reconnecting, not open",
                 "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
             ],
             refusals);
+    }
+
+    [Fact]
+    public async Task Dropping_an_open_HTTP_client_cancels_its_exchange_and_releases_its_connection()
+    {
+        using var fetch = new Fetch();
+        await using var client = new HttpTransportClient(NotListening with { Handler = fetch });
+        var told = EndOf(client);
+        var opening = client.Connect(new HttpTransportClientConnectOptions
+        {
+            Host = Host,
+            Port = 8_080,
+            CancellationToken = Cancelled,
+        });
+        (await fetch.CallOf(0)).Answer(DrawnOf(false));
+        await opening.WaitAsync(Patience, Cancelled);
+
+        var sending = client.Send(new TransportMessage(new byte[] { 1 }, false));
+        var inFlight = await fetch.CallOf(1);
+        await client.Drop().WaitAsync(Patience, Cancelled);
+        Assert.True(inFlight.IsAborted);
+        await sending.WaitAsync(Patience, Cancelled);
+
+        var delete = await fetch.CallOf(2);
+        Assert.Equal((HttpMethod.Delete, Token), (delete.Method, delete.ConnectionToken));
+        Assert.Equal(ReadyState.Closed, client.ReadyState);
+        Assert.Empty(told);
+    }
+
+    [Fact]
+    public async Task Dropping_a_disconnecting_HTTP_client_settles_it_without_reporting_close()
+    {
+        using var fetch = new Fetch { IsDeleteHeld = true };
+        await using var client = new HttpTransportClient(NotListening with { Handler = fetch });
+        var told = EndOf(client);
+        var opening = client.Connect(new HttpTransportClientConnectOptions
+        {
+            Host = Host,
+            Port = 8_080,
+            CancellationToken = Cancelled,
+        });
+        (await fetch.CallOf(0)).Answer(DrawnOf(false));
+        await opening.WaitAsync(Patience, Cancelled);
+
+        var closing = client.CloseConnection();
+        var delete = await fetch.CallOf(1);
+        Assert.Equal(HttpMethod.Delete, delete.Method);
+        Assert.False(closing.IsCompleted);
+        try
+        {
+            await client.Drop().WaitAsync(Patience, Cancelled);
+            await closing.WaitAsync(Patience, Cancelled);
+            Assert.Empty(told);
+            Assert.Equal(ReadyState.Closed, client.ReadyState);
+        }
+        finally
+        {
+            delete.Answer(new Answer { Status = 204, IsBodiless = true });
+        }
     }
 
     // spec 15.15
@@ -2298,10 +2609,35 @@ public sealed partial class HttpTransportClientTests
     public async Task Disconnects_quickly_without_waiting_on_the_server_which_is_told_all_the_same()
     {
         await using var faked = await ConnectFake(NotListening, new Fetch { IsDeleteHeld = true });
+        var again = new HttpTransportClientConnectOptions { Host = Host, Port = 8_080, CancellationToken = Cancelled };
+        Task? connecting = null;
+
+        // a listener of its close connects again, and keeps that connect
+        faked.Client.Close += (_, _) =>
+        {
+            connecting ??= faked.Client.Connect(again);
+        };
 
         await faked.Client.CloseConnection(new TransportClientDisconnectOptions { IsClean = false, IsQuick = true }).WaitAsync(Patience, Cancelled);
 
+        // * its close told last: what its listener started is not undone, and a second connect is
+        // refused by it
+        Assert.True(faked.Client.ReadyState is ReadyState.Connecting or ReadyState.Open, $"{faked.Client.ReadyState}");
+        var refused = (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return faked.Client.Connect(again);
+        })).Message;
+
+        Assert.True(refused is "the transport client is already connecting" or "the transport client is already open", refused);
         Assert.Equal((false, true), await faked.Closed());
+        Assert.NotNull(connecting);
+
+        // one POST more, which opens
+        var reopened = await faked.Fetch.CallOf(2);
+
+        Assert.Equal((HttpMethod.Post, 3), (reopened.Method, faked.Fetch.Count));
+        reopened.Answer(DrawnOf(false));
+        await connecting.WaitAsync(Patience, Cancelled);
 
         var deleted = await faked.Fetch.CallOf(1);
 
@@ -2530,6 +2866,25 @@ public sealed partial class HttpTransportClientTests
         }
 
         Assert.Empty(target.Asked);
+    }
+
+    // spec 15.40; RFC 3986 §6.2.2: its URI keeps the path as written, and a handler that builds the
+    // same URI anew, or one its build normalizes, followed nothing
+    [Fact]
+    public async Task Reads_a_handler_that_rebuilds_the_same_URI_as_following_no_redirect()
+    {
+        foreach (var pathname in new[] { "/", "bead%7epath", "A/./bead%2fpath" })
+        {
+            await using var server = new HttpTransportServer(new HttpTransportServerOptions { Pathname = pathname });
+            var port = (await server.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port;
+            using var rebuilding = new Rebuilding(new SocketsHttpHandler { AllowAutoRedirect = false });
+            await using var client = new HttpTransportClient(NotListening with { Handler = rebuilding });
+
+            await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = port, Pathname = pathname, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+
+            Assert.Equal((pathname, ReadyState.Open), (pathname, client.ReadyState));
+            Assert.True(rebuilding.Rebuilt > 0);
+        }
     }
 
     [Fact]
@@ -3310,6 +3665,25 @@ public sealed partial class HttpTransportClientTests
         await atLimit.Client.CloseConnection(new TransportClientDisconnectOptions { IsQuick = true }).WaitAsync(Patience, Cancelled);
     }
 
+    // spec 15.12: an int holds no other value that is no whole number above 0
+    [Fact]
+    public async Task Refuses_a_maximumBodyBytes_that_is_no_whole_number_above_0_as_it_is_built()
+    {
+        foreach (var value in new[] { 0, -1 })
+        {
+            var refusal = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            {
+                return new HttpTransportClient(new HttpTransportClientOptions { MaximumBodyBytes = value });
+            });
+
+            Assert.Equal(("MaximumBodyBytes", $"MaximumBodyBytes is a whole number above 0, not {value}"), (refusal.ParamName, refusal.Message.Split(" (Parameter", 2)[0]));
+        }
+
+        await using var client = new HttpTransportClient(new HttpTransportClientOptions { MaximumBodyBytes = 1 });
+
+        Assert.Equal(ReadyState.Uninitialized, client.ReadyState);
+    }
+
     // spec 15.1
     [Fact]
     public async Task Tells_an_envelope_past_maximumBodyBytes_an_answer_s_or_a_batch_s_on_error_before_its_close_naming_the_bound_and_its_value()
@@ -3623,50 +3997,214 @@ public sealed partial class HttpTransportClientTests
         Assert.True(started.Connections.Reader.Count == 0);
     }
 
+    // spec 15.40
     [Fact]
-    public async Task Sends_a_pathname_holding_a_space_percent_encoded_and_connects()
+    public async Task Sends_the_path_its_pathname_writes_octet_for_octet_in_its_POST_and_its_DELETE()
     {
-        // * the platform encodes the space as the request goes: a server on the loopback reads it
-        var listener = new TcpListener(IPAddress.Loopback, 0);
+        (string Pathname, string Target)[] cases =
+        [
+            ("bead path ", "/bead%20path%20"),
+            ("bead%41path", "/bead%41path"),
+            ("bead|path", "/bead%7Cpath"),
+            ("bead%zzpath", "/bead%zzpath"),
+            ("//bead", "//bead"),
+            ("beadé\"path", "/bead%C3%A9%22path"),
+            ("a/../bead\\x", "/bead/x"),
+            ("bead?x#y", "/bead%3Fx%23y"),
+        ];
 
-        listener.Start();
-
-        var targets = new ConcurrentQueue<string>();
-        var serving = Task.Run(async () =>
+        foreach (var (pathname, target) in cases)
         {
-            for (var index = 0; index < 2; index += 1)
-            {
-                using var socket = await listener.AcceptTcpClientAsync(Cancelled);
-                using var stream = socket.GetStream();
-                using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
-                var line = await reader.ReadLineAsync(Cancelled) ?? "";
+            // * a peer that writes down each request line, and draws a connection on its POST
+            var listener = new TcpListener(IPAddress.Loopback, 0);
 
-                targets.Enqueue(line);
-                while (!string.IsNullOrEmpty(await reader.ReadLineAsync(Cancelled)))
+            listener.Start();
+
+            var serving = Task.Run(async () =>
+            {
+                var lines = new List<string>();
+
+                for (var index = 0; index < 2; index += 1)
                 {
+                    using var socket = await listener.AcceptTcpClientAsync(Cancelled);
+                    using var stream = socket.GetStream();
+                    using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+                    var line = await reader.ReadLineAsync(Cancelled) ?? "";
+
+                    lines.Add(line);
+
+                    while (!string.IsNullOrEmpty(await reader.ReadLineAsync(Cancelled)))
+                    {
+                    }
+
+                    var answer = line.StartsWith("POST", StringComparison.Ordinal)
+                        ? $"HTTP/1.1 201 Created\r\n{HttpTransport.ConnectionTokenHeader}: {Token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        : "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(answer), Cancelled);
                 }
 
-                var answer = line.StartsWith("POST", StringComparison.Ordinal)
-                    ? $"HTTP/1.1 201 Created\r\n{HttpTransport.ConnectionTokenHeader}: {Token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    : "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                return lines;
+            }, Cancelled);
 
-                await stream.WriteAsync(Encoding.ASCII.GetBytes(answer), Cancelled);
+            try
+            {
+                await using var client = new HttpTransportClient(NotListening);
+
+                await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = ((IPEndPoint)listener.LocalEndpoint).Port, Pathname = pathname, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+                Assert.Equal((pathname, ReadyState.Open), (pathname, client.ReadyState));
+                await client.CloseConnection(new TransportClientDisconnectOptions()).WaitAsync(Patience, Cancelled);
+                Assert.Equal([$"POST {target} HTTP/1.1", $"DELETE {target} HTTP/1.1"], await serving.WaitAsync(Patience, Cancelled));
             }
-        }, Cancelled);
+            finally
+            {
+                listener.Stop();
+            }
+        }
+    }
 
-        try
+    // spec 15.40; RFC 3986 §6.2.1
+    [Fact]
+    public async Task Connects_to_a_server_given_the_same_pathname_however_it_is_written()
+    {
+        foreach (var pathname in new[] { "/bead path ", "bead%41path", "bead|path", "a/../bead", "bead?x", "//bead", "beadé{path}" })
         {
+            await using var server = new HttpTransportServer(new HttpTransportServerOptions { Pathname = pathname });
+            var port = (await server.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port;
             await using var client = new HttpTransportClient(NotListening);
 
-            await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = ((IPEndPoint)listener.LocalEndpoint).Port, Pathname = "bead path", CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
-            Assert.Equal(("POST /bead%20path HTTP/1.1", ReadyState.Open), (Assert.Single(targets), client.ReadyState));
+            await client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = port, Pathname = pathname, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            Assert.Equal((pathname, ReadyState.Open), (pathname, client.ReadyState));
             await client.CloseConnection(new TransportClientDisconnectOptions()).WaitAsync(Patience, Cancelled);
-            await serving.WaitAsync(Patience, Cancelled);
         }
-        finally
+    }
+
+    // spec 15.40, 13.4, 7.7
+    [Fact]
+    public async Task Refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_and_before_anything_moves()
+    {
+        (string Pathname, string Escaped)[] cases = [("bead\u0000path", "bead\\u0000path"), ("bead%00path", "bead%00path")];
+
+        foreach (var (pathname, escaped) in cases)
         {
-            listener.Stop();
+            using var fetch = new Fetch();
+            await using var client = new HttpTransportClient(NotListening with { Handler = fetch });
+            var refused = await Assert.ThrowsAsync<ConnectException>(() =>
+            {
+                return client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = 8_080, Pathname = pathname, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            Assert.Equal($"the pathname \"{escaped}\" writes a path that holds %00, which no Bead server takes", refused.Message);
+
+            // * as it was, and not secure, though the loopback it names is: no exchange was made
+            Assert.Equal((ReadyState.Uninitialized, false, 0), (client.ReadyState, client.IsSecure, fetch.Count));
         }
+
+        // * the host is refused first
+        using var spy = new Fetch();
+        await using var named = new HttpTransportClient(NotListening with { Handler = spy });
+        var host = await Assert.ThrowsAsync<ConnectException>(() =>
+        {
+            return named.Connect(new HttpTransportClientConnectOptions { Host = "foo.123", Port = 8_080, Pathname = "bead%00path", CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal(NoHost, host.Message);
+        Assert.Equal((ReadyState.Uninitialized, false, 0), (named.ReadyState, named.IsSecure, spy.Count));
+    }
+
+    // spec 13.4, 15.15
+    [Fact]
+    public async Task Refuses_each_connect_target_refusal_of_the_vectors_before_anything_moves_its_state_its_security_and_its_target_as_they_were()
+    {
+        foreach (var entry in ConnectTargetRefusals.All)
+        {
+            using var fetch = new Fetch();
+            await using var client = new HttpTransportClient(NotListening with { Handler = fetch });
+            var refused = await Record.ExceptionAsync(() =>
+            {
+                return client.Connect(new HttpTransportClientConnectOptions { Host = entry.Host, Port = entry.Port, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            // * read once the refusal settled: a connect that moved hands its exchange on before it does
+            Assert.True(refused is not null, entry.Name);
+            Assert.Equal(
+                (entry.Name, entry.IsPort ? typeof(ArgumentOutOfRangeException) : typeof(ConnectException), true, null, ReadyState.Uninitialized, false, 0),
+                (entry.Name, refused.GetType(), refused.Message.StartsWith(entry.Words, StringComparison.Ordinal), refused.InnerException, client.ReadyState, client.IsSecure, fetch.Count));
+
+            var reconnect = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            {
+                return client.Reconnect(new TransportClientReconnectOptions()).WaitAsync(Patience, Cancelled);
+            });
+
+            Assert.Equal((entry.Name, "the transport client was never connected"), (entry.Name, reconnect.Message));
+        }
+    }
+
+    // spec 13.4, 15.15
+    [Fact]
+    public async Task Refuses_a_secured_connect_to_a_host_no_TLS_server_name_holds_before_anything_moves_as_a_localhost()
+    {
+        using var fetch = new Fetch();
+        await using var client = new HttpTransportClient(NotListening with { Handler = fetch });
+        var refused = await Assert.ThrowsAsync<ConnectException>(() =>
+        {
+            return client.Connect(new HttpTransportClientConnectOptions { Host = "-a.localhost", Port = 8_080, Secured = true, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+        });
+
+        // * read once the refusal settled: the target is judged before anything moves
+        Assert.Equal((NoHost, null), (refused.Message, refused.InnerException));
+        Assert.Equal((ReadyState.Uninitialized, false, 0), (client.ReadyState, client.IsSecure, fetch.Count));
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Refuses_a_connect_whose_signal_has_already_ended_before_anything_moves_its_state_its_security_and_its_target_as_they_were()
+    {
+        using var fetch = new Fetch();
+        await using var client = new HttpTransportClient(NotListening with { Handler = fetch });
+        using var ended = new CancellationTokenSource();
+        await ended.CancelAsync();
+
+        Assert.False(client.IsSecure);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return client.Connect(new HttpTransportClientConnectOptions { Host = "127.0.0.1", Port = 8_080, CancellationToken = ended.Token }).WaitAsync(Patience, Cancelled);
+        });
+        var reconnect = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return client.Reconnect(new TransportClientReconnectOptions { CancellationToken = ended.Token }).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal("the transport client was never connected", reconnect.Message);
+        Assert.Equal((ReadyState.Uninitialized, false, 0), (client.ReadyState, client.IsSecure, fetch.Count));
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails()
+    {
+        (string Case, HttpTransportClientConnectOptions Given, string Refusal)[] cases =
+        [
+            ("its timeout before its port", new() { Host = "localhost", Port = 65_536, Timeout = TimeSpan.Zero }, "a connect's timeout is a number of milliseconds from 1 to 2147483647, or infinite for never, not 0"),
+            ("its port before its host", new() { Host = "x y", Port = 65_536 }, "a connect's port is a whole number from 0 to 65535, not 65536"),
+            ("its host before its path", new() { Host = "x y", Port = 8_080, Pathname = "bead%00path" }, NoHost),
+        ];
+        using var fetch = new Fetch();
+
+        foreach (var (named, given, refusal) in cases)
+        {
+            await using var client = new HttpTransportClient(NotListening with { Handler = fetch });
+            var refused = await Record.ExceptionAsync(() =>
+            {
+                return client.Connect(given with { CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+            });
+
+            // * an ArgumentException's message ends with .NET's parameter suffix
+            Assert.True(refused is not null, named);
+            Assert.Equal((named, true, ReadyState.Uninitialized), (named, refused.Message.StartsWith(refusal, StringComparison.Ordinal), client.ReadyState));
+        }
+
+        Assert.Equal(0, fetch.Count);
     }
 
     // a socket here is a POST, which draws a connection
@@ -4175,7 +4713,7 @@ public sealed partial class HttpTransportClientTests
 
     // spec 15.15
     [Fact]
-    public async Task A_dispose_disconnects_an_open_client_and_drops_one_never_opened()
+    public async Task A_dispose_disconnects_an_open_client_and_leaves_one_never_opened_closed()
     {
         await using var faked = await ConnectFake(NotListening);
         var told = EndOf(faked.Client);
@@ -4194,7 +4732,7 @@ public sealed partial class HttpTransportClientTests
 
         await never.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
 
-        Assert.Equal((ReadyState.Uninitialized, 0, 0), (never.ReadyState, Told(neverTold).Length, fetch.Count));
+        Assert.Equal((ReadyState.Closed, 0, 0), (never.ReadyState, Told(neverTold).Length, fetch.Count));
     }
 
     // spec 15.15
@@ -4235,7 +4773,7 @@ public sealed partial class HttpTransportClientTests
             Assert.Equal([HttpMethod.Post, HttpMethod.Delete], MethodsOf(faked.Fetch));
         }
 
-        // never connected: refused as disposed, not as never connected, uninitialized still
+        // never connected: refused as disposed, not as never connected, closed still
         {
             using var fetch = new Fetch();
             await using var never = new HttpTransportClient(NotListening with { Handler = fetch, Clock = time });
@@ -4250,7 +4788,7 @@ public sealed partial class HttpTransportClientTests
             {
                 return never.Connect(timed);
             });
-            Assert.Equal((ReadyState.Uninitialized, 0), (never.ReadyState, fetch.Count));
+            Assert.Equal((ReadyState.Closed, 0), (never.ReadyState, fetch.Count));
         }
     }
 

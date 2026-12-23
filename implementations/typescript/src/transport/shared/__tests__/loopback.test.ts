@@ -569,10 +569,18 @@ test.describe('loopback', () => {
     };
     const port = String(listener.port);
 
-    // a host but a localhost name goes to undici's connector unchanged
+    // a host but a localhost name goes to undici's connector unchanged, but for a final dot its
+    // server name drops (spec 13.4)
     const away = { hostname: 'example.test', port: '443', protocol: 'https:' };
+    const dotted = { hostname: 'example.test.', port: '443', protocol: 'https:' };
 
-    expect([await connectedOf(away), handed]).toEqual([null, [away]]);
+    expect([await connectedOf(away), await connectedOf(dotted), handed]).toEqual([
+      null,
+      null,
+      [away, { ...dotted, servername: 'example.test' }],
+    ]);
+    // the dotted host's out, so what follows counts from the host before it
+    handed.splice(1, 1);
 
     // * under https, the winner is the connector's socket to lay TLS over
     const secured = (await connectedOf({ hostname: PROBE, port, protocol: 'https:' })) as Socket;

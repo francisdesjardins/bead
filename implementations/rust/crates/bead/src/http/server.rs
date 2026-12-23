@@ -1,7 +1,7 @@
 //! A transport server over HTTP (spec 15.6, 15.12), as the other sides'
-//! `createHTTPTransportServer` and `HttpTransportServer` serve it, on hyper's HTTP/1.1: a connection
-//! it draws and keeps by a token, since HTTP keeps none, each exchange after its connect presenting
-//! it, each `POST` carrying one envelope.
+//! `createHTTPTransportServer` and `HttpTransportServer` serve it, on hyper: HTTP/1.1, and HTTP/2
+//! under TLS. It draws a connection and keeps it by a token, since HTTP keeps none, each exchange
+//! after its connect presenting it, each `POST` carrying one envelope.
 
 use core::fmt;
 use core::future::poll_fn;
@@ -40,14 +40,14 @@ use crate::http::wire::{
 use crate::http_policy::HttpPolicy;
 use crate::identity::procedures_taken_of;
 use crate::judgement::hosts::{
-    TakenOrigins, assert_hosts, assert_origins, credential_of, has_visible_fields,
-    is_listed_origin, is_taken_host, is_taken_origin, is_visible_target, origin_of,
-    own_authority_of,
+    TakenOrigins, assert_hosts, assert_origins, credential_of, is_listed_origin, is_taken_host,
+    is_taken_origin, origin_of, own_authority_of,
 };
 use crate::judgement::proxies::{
     ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
 };
 use crate::judgement::security::is_loopback_host;
+use crate::judgement::url_path::{pathname_of, pathname_refusal_of};
 use crate::life::Life;
 use crate::net::bounds::{
     HEADERS_TIMEOUT, MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, SendPace, SendPaceHooks,
@@ -182,7 +182,9 @@ pub struct HttpTransportServerOptions {
     pub minimum_send_bytes_per_second: Option<u64>,
     /// The origins it answers, and answers CORS to, besides its own (spec 15.12). None when none.
     pub origins: Option<Vec<String>>,
-    /// The path it answers on: [`PATHNAME`] when none.
+    /// The path it answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
+    /// setter, `|` as `%7C`. [`PATHNAME`] when none. One whose path holds `%00` is refused as
+    /// the server is built.
     pub pathname: Option<String>,
     /// Whether its connections stay off the machine's clear, as its application says of what
     /// stands in front of it (spec 13.4): by the address it listens on when none, the loopback
@@ -331,6 +333,7 @@ struct Settings {
     maximum_body_bytes: u64,
     maximum_waiting_exchanges: u64,
     minimum_body_bytes_per_second: u64,
+    // the path it answers on, as spec 15.40 writes its `pathname`
     pathname: String,
     exchange_timeout: Duration,
     inactivity_timeout: Duration,
@@ -538,6 +541,12 @@ impl fmt::Debug for HttpTransportServer {
     }
 }
 
+// the path a server answers on, as spec 15.40 writes its `pathname`; one that holds %00, which no
+// request reaches, refused
+fn written_pathname_of(pathname: &str) -> Result<String, ProgrammerError> {
+    pathname_of(pathname).ok_or_else(|| ProgrammerError::new(pathname_refusal_of(pathname)))
+}
+
 // a token drawn from the system's random source; none where it gives none
 fn draw_token() -> Option<String> {
     let mut bytes = [0_u8; TOKEN_BYTES];
@@ -573,6 +582,23 @@ fn malformed() -> Response<AnswerBody> {
     response.extensions_mut().insert(Malformed);
 
     response
+}
+
+// what HTTP answers of its own to an `Expect` it does not meet (spec 15.12; RFC 9110 §15.5.18),
+// 417 unmarked, with none of the path's fields, its connection closed; over HTTP/2 an answer whose
+// stream h2 resets `NO_ERROR` once it went, its body not ended (RFC 9113 §8.1), never a
+// `PROTOCOL_ERROR`
+fn expectation_failed() -> Response<AnswerBody> {
+    response_of(
+        417,
+        (
+            &[
+                ("connection", "close".to_owned()),
+                ("content-length", "0".to_owned()),
+            ],
+            AnswerBody::whole(None),
+        ),
+    )
 }
 
 // an exchange the server answers at once, its head ready
@@ -862,17 +888,15 @@ impl ServerInner {
         };
         let target = fields.target();
 
-        // * a field or a target past visible ASCII, a Content-Length that frames no body or whose
-        // number passes 2⁶³ − 1, or a Transfer-Encoding spec 15.12 refuses, before anything else,
-        // as HTTP answers it, its connection closed behind it
-        let is_visible = fields
-            .raw_fields()
-            .is_some_and(|raw| has_visible_fields(&raw))
-            && is_visible_target(Some(&target))
-            && fields.has_one_length()
-            && fields.has_counted_length()
-            && fields.is_transfer_encoding_framed();
-        let Some(authority) = is_visible.then(|| fields.authority(&target)).flatten() else {
+        // * a field or a target past visible ASCII, a target in none of HTTP's forms, a
+        // Content-Length that frames no body or whose number passes 2⁶³ − 1, or a Transfer-Encoding
+        // spec 15.12 refuses, before anything else, as HTTP answers it, its connection closed
+        // behind it
+        let Some(authority) = fields
+            .is_well_formed(&target)
+            .then(|| fields.authority(&target))
+            .flatten()
+        else {
             return ready(malformed());
         };
         let authority = authority.authority.map(str::to_owned);
@@ -885,6 +909,17 @@ impl ServerInner {
             has_body: fields.has_body(),
         };
         let hosts = &self.settings.hosts;
+
+        // * an `Expect` HTTP does not meet, the last of its own refusals, before the host; over
+        // HTTP/1, a body it will not read closes its socket in stages, lest a client sending it at
+        // once reset its 417 before it is read
+        if fields.is_expectation_failed() {
+            if facts.is_http1 && facts.has_body {
+                flow.linger();
+            }
+
+            return ready(expectation_failed());
+        }
 
         if !is_taken_host(authority.as_deref(), hosts) {
             return self.finished(
@@ -2433,7 +2468,7 @@ impl HttpTransportServer {
     /// IO driver; for a member given both in its policy and beside it; a duration spec 1.4 does not
     /// hold, never among them for its headers timeout, its body's grace and its send grace; a bound
     /// or a rate of 0, but the send rate; a hosts entry with a port; an origins entry that is `*`
-    /// or `null`.
+    /// or `null`; a `pathname` whose path holds `%00` (spec 15.40).
     pub fn new(options: &HttpTransportServerOptions) -> Result<Self, ProgrammerError> {
         let runtime =
             platform::socket_runtime_of(options.runtime.as_ref(), "an HTTP transport server")?;
@@ -2521,6 +2556,7 @@ impl HttpTransportServer {
 
         assert_hosts(&hosts)?;
         assert_origins(&origins)?;
+        let pathname = written_pathname_of(options.pathname.as_deref().unwrap_or(PATHNAME))?;
 
         Ok(Settings {
             headers_timeout,
@@ -2543,7 +2579,7 @@ impl HttpTransportServer {
             maximum_body_bytes,
             maximum_waiting_exchanges,
             minimum_body_bytes_per_second,
-            pathname: options.pathname.unwrap_or_else(|| PATHNAME.to_owned()),
+            pathname,
             exchange_timeout,
             inactivity_timeout,
             maximum_outbox_bytes,

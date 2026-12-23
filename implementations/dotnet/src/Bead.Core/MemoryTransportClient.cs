@@ -336,6 +336,7 @@ public sealed class MemoryTransportClient : IClientTransport
     /// cancelled first, as its token does, ending Closed with an
     /// <see cref="OperationCanceledException"/>; a connect or a reconnect after it is refused with
     /// an <see cref="ObjectDisposedException"/>; a later dispose settles with the first.
+    /// It ends Closed once it settles, whatever its state before it, one never connected among them.
     /// </summary>
     public ValueTask DisposeAsync()
     {
@@ -438,21 +439,31 @@ public sealed class MemoryTransportClient : IClientTransport
     // what it holds let go of
     private async Task Disposing()
     {
-        if (_readyState == ReadyState.Open)
+        try
         {
-            try
+            if (_readyState == ReadyState.Open)
             {
-                await CloseConnection();
+                try
+                {
+                    await CloseConnection();
 
-                return;
+                    return;
+                }
+                catch (ReadyStateException)
+                {
+                    // closed or replaced meanwhile: what is left is let go of below
+                }
             }
-            catch (ReadyStateException)
+
+            Drop();
+        }
+        finally
+        {
+            lock (_gate)
             {
-                // closed or replaced meanwhile: what is left is let go of below
+                _readyState = ReadyState.Closed;
             }
         }
-
-        Drop();
     }
 
     // a state as a message words it: "open", "closing"…
@@ -505,8 +516,6 @@ public sealed class MemoryTransportClient : IClientTransport
         }
 
         ArgumentNullException.ThrowIfNull(given);
-        ArgumentNullException.ThrowIfNull(given.Server, nameof(given));
-        AssertClient(given);
 
         // held before anything moves or is kept, so a reconnection connects again with it held
         var options = given with
@@ -517,6 +526,10 @@ public sealed class MemoryTransportClient : IClientTransport
             // a token a connect gave
             CancellationToken = CancellationToken.None,
         };
+
+        ArgumentNullException.ThrowIfNull(given.Server, nameof(given));
+        AssertClient(given);
+
         var (token, isAttempt) = call;
         var connecting = new CancellationTokenSource();
 
@@ -537,14 +550,15 @@ public sealed class MemoryTransportClient : IClientTransport
                 throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");
             }
 
-            _lastConnectOptions = options;
-
-            // honoured before anything moves, so one cancelled already leaves the state as it was
+            // honoured before anything moves, so one cancelled already leaves the state and the
+            // target as they were
             if (token.IsCancellationRequested)
             {
                 connecting.Dispose();
                 token.ThrowIfCancellationRequested();
             }
+
+            _lastConnectOptions = options;
 
             if (!isAttempt)
             {

@@ -215,6 +215,45 @@ test.describe('createWorkerTransportClient', () => {
     await client.disconnect();
   });
 
+  // spec 15.15
+  test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+    await using started = await startWorker();
+    const signal = AbortSignal.abort();
+
+    for (const [given, refusal] of [
+      // its dispose before its timeout
+      [{ signal, timeout: 0 }, 'the transport client is disposed'],
+      // its timeout before its state: a worker's connect is given nothing to reach its server
+      [
+        { signal, timeout: 0 },
+        "a connect's timeout is a number of milliseconds from 1 to 2147483647, or Infinity for never, not 0",
+      ],
+      // its state before its signal
+      [{ signal }, 'the transport client is already open'],
+    ] as const) {
+      const client = createWorkerTransportClient({ worker: started.worker });
+
+      await client.connect();
+
+      if (refusal === 'the transport client is disposed') {
+        await client[Symbol.asyncDispose]();
+      }
+
+      await expect(client.connect(given), refusal).rejects.toThrow(new ProgrammerError(refusal));
+      await client[Symbol.asyncDispose]();
+    }
+
+    // * its signal, on a client that connected before: its state and its kept target as they were
+    await using client = createWorkerTransportClient({ worker: started.worker });
+
+    await client.connect();
+    await client.disconnect();
+    await expect(client.connect({ signal })).rejects.toBeInstanceOf(CancelError);
+    expect(client.isClosed()).toBe(true);
+    await client.reconnect({ delay: 1 });
+    expect(client.isOpen()).toBe(true);
+  });
+
   test('says it carries no credential beside an envelope, and is secure, never leaving the machine, before any connect', async () => {
     await using started = await startWorker();
     const client = createWorkerTransportClient({ worker: started.worker });
@@ -645,6 +684,55 @@ test.describe('createWorkerTransportClient', () => {
     await expect(cancelled).rejects.toBeInstanceOf(CancelError);
     refusals.push(await sendRefusalOf(client));
 
+    // closed by a dispose: before any connect, as a connect is under way, during a reconnection,
+    // each read as the dispose settles, then once what it interrupted ended, with no close told
+    for (const phase of ['never connected', 'connecting', 'reconnecting'] as const) {
+      let isHolding = false;
+      const disposed = createWorkerTransportClient({
+        worker: {
+          ...started.worker,
+          postMessage: (message, transfer) => {
+            if (!isHolding) {
+              started.worker.postMessage(message, transfer);
+            }
+          },
+        },
+      });
+      let interrupted: Promise<unknown> | undefined;
+
+      if (phase === 'reconnecting') {
+        await disposed.connect();
+        isHolding = true;
+        interrupted = disposed.reconnect().catch((reason: unknown) => {
+          return reason;
+        });
+      } else if (phase === 'connecting') {
+        isHolding = true;
+        interrupted = disposed.connect().catch((reason: unknown) => {
+          return reason;
+        });
+      }
+
+      const closes: unknown[] = [];
+
+      disposed.on('close', (...given) => {
+        closes.push(given);
+      });
+      await disposed[Symbol.asyncDispose]();
+      expect.soft(disposed.isClosed(), phase).toBe(true);
+      refusals.push(await sendRefusalOf(disposed));
+
+      if (interrupted !== undefined) {
+        expect(await interrupted, phase).toBeInstanceOf(
+          phase === 'connecting' ? ConnectError : CancelError
+        );
+      }
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      expect.soft([disposed.isClosed(), closes], phase).toEqual([true, []]);
+    }
+
     expect(refusals).toEqual([
       [
         'ReadyStateError',
@@ -655,6 +743,9 @@ test.describe('createWorkerTransportClient', () => {
       'sent',
       ['DisconnectError', undefined, 'the transport client is closed, not open'],
       ['DisconnectError', undefined, 'the transport client is reconnecting, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
+      ['DisconnectError', undefined, 'the transport client is closed, not open'],
       ['DisconnectError', undefined, 'the transport client is closed, not open'],
     ]);
   });

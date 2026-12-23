@@ -90,6 +90,9 @@ public sealed class HostsAndOriginsTests
     // that ends in a colon
     private static readonly string[] LongIPv6Forms = ["0:0:0:0:0:0:0:1", "FE80::A", "::ffff:7f00:1", "0:0:0:0:0:ffff:127.0.0.1", "::1:"];
 
+    // two IPv6 addresses close to a mapped one, then two mapped ones in short
+    private static readonly string[] NearMappedForms = ["::ffff:a", "::ffff:0:192.0.2.1", "::ffff:0:a", "::ffff:0.0.0.10"];
+
     // RFC 3986's IPv4address, four dec-octet
     private static readonly string[] IPv4Addresses =
     [
@@ -158,7 +161,6 @@ public sealed class HostsAndOriginsTests
     [
         null,
         "",
-        ":8080",
         "elsewhere.test",
         "localhost.",
         "localhost.example",
@@ -192,7 +194,6 @@ public sealed class HostsAndOriginsTests
         "bead.test:65536",
         "BEAD.TEST",
         "",
-        ":8080",
         "127.0.0.1",
         "127.0.0.1:8080",
         "127.1",
@@ -211,8 +212,8 @@ public sealed class HostsAndOriginsTests
 
     // and one it does not: a space, a userinfo, a path, a port not of digits or twice, an
     // IP-literal unclosed, followed by what is no port, or of what is no IPv6 address, a zone among
-    // them, a percent-encoded octet, *+,;= in a name, an IPvFuture literal, a colon with no port, a
-    // character past ASCII
+    // them, a percent-encoded octet, *+,;= in a name, an IPvFuture literal, an empty name before a
+    // port, a colon with no port, a character past ASCII
     private static readonly string[] OtherHostValues =
     [
         "a%41.test",
@@ -226,6 +227,17 @@ public sealed class HostsAndOriginsTests
         "!$&'()*+,;=",
         "[v1.bead]",
         "[v1.fe80::a+en1]",
+        "[abcd]",
+        "[ffff]:0",
+        "[:::::]",
+        "[::1::2]",
+        "[12345::1]",
+        "[1:2:3:4:5:6:7:8:9]",
+        "[::1.2.3]",
+        "[::1.2.3.04]",
+        "[::01.2.3.4]",
+        ":8080",
+        ":0",
         "localhost:",
         "bead.test:",
         "[::1]:",
@@ -339,10 +351,12 @@ public sealed class HostsAndOriginsTests
         {
             Assert.Equal(carried, HostsAndOrigins.CredentialOf(lines));
         }
+
+        Assert.Null(HostsAndOrigins.CredentialOf([null]));
     }
 
     [Fact]
-    public void Takes_a_Host_HTTP_takes_one_line_none_in_a_request_that_needs_none_its_value_uri_host_and_an_optional_port_without_the_whitespace_around_it_and_none_of_a_percent_encoded_octet_star_plus_comma_semicolon_or_equals_in_a_name_an_IPvFuture_literal_or_a_colon_with_no_port()
+    public void Takes_a_Host_HTTP_takes_one_line_none_in_a_request_that_needs_none_its_value_uri_host_and_an_optional_port_without_the_whitespace_around_it_and_none_of_a_percent_encoded_octet_star_plus_comma_semicolon_or_equals_in_a_name_an_IPvFuture_literal_an_empty_name_before_a_port_or_a_colon_with_no_port()
     {
         foreach (var required in new[] { false, true })
         {
@@ -361,6 +375,7 @@ public sealed class HostsAndOriginsTests
         Assert.True(HostsAndOrigins.IsWellFormedHost([], false));
         Assert.False(HostsAndOrigins.IsWellFormedHost(["bead.test", "bead.test"], true));
         Assert.False(HostsAndOrigins.IsWellFormedHost(["bead.test", "elsewhere.test"], false));
+        Assert.True(HostsAndOrigins.IsWellFormedHost([null], false));
     }
 
     [Fact]
@@ -396,13 +411,13 @@ public sealed class HostsAndOriginsTests
         });
 
         // and no other: a name besides, one that holds a listed one, its Unicode form, an empty one, none
-        Assert.All(new string?[] { null, "", ":80", "sub.bead.test", "bead.test.", "bead.testx", "béad.test", "xn--a.test", ":8080", "elsewhere.test", "bead.testing" }, (host) =>
+        Assert.All(new string?[] { null, "", "sub.bead.test", "bead.test.", "bead.testx", "béad.test", "xn--a.test", "elsewhere.test", "bead.testing" }, (host) =>
         {
             Assert.False(HostsAndOrigins.IsTakenHost(host, hosts), host);
         });
 
         // every host under * alone, an empty one and none among them
-        Assert.All(new string?[] { null, "", ":80", "sub.bead.test", "bead.test.", "bead.testx", "béad.test", "xn--a.test", ":8080", "elsewhere.test", "bead.testing", "rebind.example:8080", "xn--a" }, (host) =>
+        Assert.All(new string?[] { null, "", "sub.bead.test", "bead.test.", "bead.testx", "béad.test", "xn--a.test", "elsewhere.test", "bead.testing", "rebind.example:8080", "xn--a" }, (host) =>
         {
             Assert.True(HostsAndOrigins.IsTakenHost(host, ["*"]), host);
         });
@@ -534,6 +549,9 @@ public sealed class HostsAndOriginsTests
 
         // the long forms of an IPv6 address are its own, and a mapped one is refused in any of them
         Assert.Equal([true, true, false, false, false], LongIPv6Forms.Select(HostsAndOrigins.IsIpAddress));
+
+        // an address is mapped by its 80 leading zero bits, which ::ffff:a and ::ffff:0:c000:201 lack
+        Assert.Equal([true, true, false, false], NearMappedForms.Select(HostsAndOrigins.IsIpAddress));
     }
 
     [Fact]
@@ -626,7 +644,7 @@ public sealed class HostsAndOriginsTests
             })]);
         }
 
-        // * the characters a browser sends unencoded are taken as they came, and what a target
+        // * the other visible characters a URI leaves out are taken as they came, and what a target
         // percent-encodes, %23 among it
         Assert.True(HostsAndOrigins.IsVisibleTarget($"/{Without(encodedInAPath)}"));
         Assert.True(HostsAndOrigins.IsVisibleTarget($"/bead?{Without(encodedInAQuery)}"));
@@ -790,6 +808,12 @@ public sealed class HostsAndOriginsTests
 
         Assert.Equal("127.0.0.1#", HostsAndOrigins.TargetAuthorityOf("http://127.0.0.1#/bead"));
         Assert.Equal("127.0.0.1", HostsAndOrigins.TargetAuthorityOf("http://127.0.0.1/bead?x=1"));
+
+        // no target, the Host's authority in its place, and a bracket never closed kept whole
+        Assert.Null(HostsAndOrigins.TargetAuthorityOf(null));
+        Assert.True(HostsAndOrigins.IsTakenTarget(null));
+        Assert.Equal(["127.0.0.1", "bead.test", "", null], [HostsAndOrigins.AuthorityOf([" bead.test "], "127.0.0.1"), HostsAndOrigins.AuthorityOf([" bead.test "], null), HostsAndOrigins.AuthorityOf([null], null), HostsAndOrigins.AuthorityOf([], null)]);
+        Assert.Equal(["[::1", "[::1]", "bead.test"], [HostsAndOrigins.HostPartOf("[::1"), HostsAndOrigins.HostPartOf("[::1]:80"), HostsAndOrigins.HostPartOf("bead.test:80")]);
     }
 
 }

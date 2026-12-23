@@ -3,14 +3,14 @@
     {
       "rule": "PROCEDURE_ADMISSION_TIGHTENED",
       "line": 34,
-      "column": 12
+      "column": 5
     }
   ],
   "API": [
     {
       "rule": "PROCEDURE_ADMISSION_TIGHTENED",
       "line": 34,
-      "column": 12
+      "column": 5
     }
   ]
 }

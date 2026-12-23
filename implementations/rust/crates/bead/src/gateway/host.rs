@@ -39,8 +39,7 @@ use crate::http_policy::HttpPolicy;
 use crate::identity::Procedure;
 use crate::judgement::hosts::{
     TakenOrigins, assert_hosts, assert_listening_address, assert_origins, credential_of,
-    has_visible_fields, is_listed_origin, is_taken_host, is_taken_origin, is_visible_target,
-    own_authority_of, request_target_of,
+    is_listed_origin, is_taken_host, is_taken_origin, own_authority_of, request_target_of,
 };
 use crate::judgement::proxies::{
     ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
@@ -580,6 +579,10 @@ fn served_of(routes: &[HttpRoute]) -> Result<Vec<Served>, ProgrammerError> {
 // what it is built with, each option held as the other sides hold it, a policy's members in their
 // places
 fn settings_of(given: &HttpGatewayOptions) -> Result<Settings, ProgrammerError> {
+    let limits = crate::router::types::limits_of(&given.limits.clone().unwrap_or_default())?;
+    if matches!(given.authorization, Some(GatewayAuthorization::BearerJwt)) {
+        crate::credentials::assert_limits_hold_jwt(&limits)?;
+    }
     let options = given.with_policy()?;
     let hosts = options.hosts.clone().unwrap_or_default();
     let origins = options.origins.clone().unwrap_or_default();
@@ -792,6 +795,22 @@ fn carries_content(fields: &Fields<'_>) -> bool {
         || fields.headers.contains_key("transfer-encoding")
 }
 
+// whether HTTP answers a request's `Expect` 417, the last of its own refusals, before the host
+// (10.1, step 1); over HTTP/1, a body it will not read closes its socket in stages, as `reply` does
+fn is_expectation_failed(fields: &Fields<'_>, flow: Option<&Arc<Flow>>) -> bool {
+    let is_failed = fields.is_expectation_failed();
+
+    if is_failed
+        && fields.is_http1
+        && carries_content(fields)
+        && let Some(flow) = flow
+    {
+        flow.linger();
+    }
+
+    is_failed
+}
+
 // whether an `if-none-match` holds `etag`, weakly compared, or `*` (RFC 9110 §13.1.2)
 fn matches_tag(fields: &Fields<'_>, etag: &str) -> bool {
     fields
@@ -877,6 +896,8 @@ enum Answer {
     Head { head: Head, body: HttpGatewayBody },
     // what HTTP refuses of its own: 400 unmarked, or over HTTP/2 a reset
     Malformed,
+    // what HTTP answers of its own to an `Expect` it does not meet: 417 unmarked, over HTTP/2 too
+    ExpectationFailed,
     // nothing written
     Cut,
 }
@@ -1310,21 +1331,22 @@ impl Inner {
         };
         let target = fields.target();
 
-        // 1: what HTTP refuses of its own, unmarked: a field or a target past visible ASCII, a
-        // Content-Length that frames no body or whose number passes 2⁶³ − 1, or a
-        // Transfer-Encoding spec 15.12 refuses, its connection closed behind it
-        let is_visible = fields
-            .raw_fields()
-            .is_some_and(|raw| has_visible_fields(&raw))
-            && is_visible_target(Some(&target))
-            && fields.has_one_length()
-            && fields.has_counted_length()
-            && fields.is_transfer_encoding_framed();
-        let authority = is_visible.then(|| fields.authority(&target)).flatten();
+        // 1: what HTTP refuses of its own, unmarked: a field or a target past visible ASCII, a target
+        // in none of HTTP's forms, a Content-Length that frames no body or whose number passes
+        // 2⁶³ − 1, or a Transfer-Encoding spec 15.12 refuses, its connection closed behind it
+        let authority = fields
+            .is_well_formed(&target)
+            .then(|| fields.authority(&target))
+            .flatten();
         let named = request_target_of(Some(&target));
         let (Some(authority), Some(named)) = (authority, named) else {
             return Box::pin(async { Answer::Malformed });
         };
+
+        if is_expectation_failed(&fields, flow.as_ref()) {
+            return Box::pin(async { Answer::ExpectationFailed });
+        }
+
         let authority = authority.authority.map(str::to_owned);
         let (outlet, committed) = self.outlet_of(flow.as_ref());
         let ended = CancellationToken::new();
@@ -2275,6 +2297,14 @@ impl Inner {
 
                     Ok(response)
                 }
+                Answer::ExpectationFailed => {
+                    let mut response = Response::new(AnswerBody::whole(None));
+
+                    *response.status_mut() = ::http::StatusCode::EXPECTATION_FAILED;
+                    fields_into(&mut response, &malformed_fields());
+
+                    Ok(response)
+                }
                 Answer::Cut => Err(Cut),
             }
         })
@@ -2711,9 +2741,44 @@ impl EventSink for Sink {
 // the end its router tells, or a notification's failure, held until its call settles: a drop comes
 // right behind the result, before the exchange wrote that result; the first of two ends stands
 #[derive(Default)]
-struct Ending {
-    is_settled: bool,
-    held: Option<Problem>,
+enum Ending {
+    #[default]
+    Pending,
+    Held(Problem),
+    Settled,
+    Claimed,
+}
+
+impl Ending {
+    fn end(&mut self, problem: Problem) -> Option<Problem> {
+        match self {
+            Self::Pending => {
+                *self = Self::Held(problem);
+                None
+            }
+            Self::Settled => {
+                *self = Self::Claimed;
+                Some(problem)
+            }
+            Self::Held(_) | Self::Claimed => None,
+        }
+    }
+
+    fn settle(&mut self) -> Option<Problem> {
+        // * claim the held failure before releasing the lock to write it
+        match core::mem::replace(self, Self::Claimed) {
+            Self::Pending | Self::Settled => {
+                *self = Self::Settled;
+                None
+            }
+            Self::Held(problem) => Some(problem),
+            Self::Claimed => None,
+        }
+    }
+
+    fn is_ending(&self) -> bool {
+        matches!(self, Self::Held(_) | Self::Claimed)
+    }
 }
 
 // a stream's subscription, as its client's router hears it
@@ -2736,24 +2801,16 @@ impl fmt::Debug for Subscribed {
 
 impl Subscribed {
     fn end(&self, problem: Problem) {
-        let mut ending = locked(&self.ending);
+        let ready = locked(&self.ending).end(problem);
 
-        if ending.is_settled {
-            drop(ending);
+        if let Some(problem) = ready {
             self.stream.failure(problem);
-        } else if ending.held.is_none() {
-            ending.held = Some(problem);
         }
     }
 
     // its call settled, its result handed to its stream or its failure answered: its end follows
     fn settle(&self) {
-        let held = {
-            let mut ending = locked(&self.ending);
-
-            ending.is_settled = true;
-            ending.held.take()
-        };
+        let held = locked(&self.ending).settle();
 
         if let Some(problem) = held {
             self.stream.failure(problem);
@@ -2761,7 +2818,7 @@ impl Subscribed {
     }
 
     fn is_ending(&self) -> bool {
-        locked(&self.ending).held.is_some()
+        locked(&self.ending).is_ending()
     }
 }
 
@@ -2866,7 +2923,7 @@ fn fields_into<T>(response: &mut Response<T>, fields: &[Field]) {
     }
 }
 
-// what HTTP refuses of its own, as HTTP answers it: 400, unmarked, its socket closed
+// what HTTP refuses of its own, as HTTP answers it, 400 or 417: unmarked, its socket closed
 fn malformed_fields() -> [Field; 2] {
     [
         Field::of("connection", "close".to_owned()),
@@ -3019,6 +3076,13 @@ impl HttpGateway {
                 Answer::Malformed => (
                     Head {
                         status: 400,
+                        fields: malformed_fields().into(),
+                    },
+                    HttpGatewayBody::ended(),
+                ),
+                Answer::ExpectationFailed => (
+                    Head {
+                        status: 417,
                         fields: malformed_fields().into(),
                     },
                     HttpGatewayBody::ended(),

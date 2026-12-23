@@ -103,7 +103,7 @@ export const EXAMPLES = Object.freeze({
       ['00 15', ['code 21', 'code 21'], 'record'],
       ['00', ['0 relays', '0 relais'], 'record'],
       ['01', ['APPLICATION', 'APPLICATION'], 'record'],
-      ['65 6D 70 74 79', ['detail: “empty”', 'détail : « empty »'], 'payload'],
+      ['6E 6F 74 68 …', ['detail: “nothing to echo”', 'détail : « nothing to echo »'], 'payload'],
     ],
   },
   invalid: {
@@ -786,7 +786,7 @@ export const PARTS = Object.freeze([
     name: ['The transports', 'Les transports'],
     rows: [
       "The procedures a server's transport takes, `procedures`, and a broker's per name, `proceduresByName`: a request to any other answered at step 5 as one to no resolver, `SERVICE_UNKNOWN` or `PROCEDURE_UNKNOWN`, its detail the same, before its credential, its admission and its payload, and counted under its procedure; absent every procedure, empty none; a joined transport's each transport's own, so two transports of one type, which a join does not take, are two routers",
-      "A call to a client before its transport's open, uninitialized or connecting, refused by its ready state and counted `error`; one to a connection its side no longer holds, or to a client once its transport's state is a close's, closing, closed or reconnecting, a failed connect's among them, or on a connection that closes, failed as a disconnection and counted `closed`, never as a cancel: a `ReadyStateError`, and a `DisconnectError`, never a `CancelError`, on the TypeScript side; a `ReadyStateException`, and a `DisconnectException`, never the platform's `OperationCanceledException`, on the C# side; a `CallError::ReadyState`, and a `CallError::Disconnected`, never a `CallError::Cancelled`, on the Rust side",
+      "A call to a client before its transport's open, uninitialized or connecting, refused by its ready state and counted `error`; one to a connection its side no longer holds, or to a client once its transport's state is a close's, closing, closed or reconnecting, a failed connect's and a dispose's among them, or on a connection that closes, failed as a disconnection and counted `closed`, never as a cancel: a `ReadyStateError`, and a `DisconnectError`, never a `CancelError`, on the TypeScript side; a `ReadyStateException`, and a `DisconnectException`, never the platform's `OperationCanceledException`, on the C# side; a `CallError::ReadyState`, and a `CallError::Disconnected`, never a `CallError::Cancelled`, on the Rust side",
       "The transport's credential: `Authorization` over HTTP, an upgrade's from no page over a WebSocket, and no redirect followed; what stands in front of a server, `secure`",
       'WebSocket',
       'WebSocket over TLS (`wss`)',
@@ -842,8 +842,8 @@ export const PARTS = Object.freeze([
         sides: ['TypeScript'],
         ahead: [],
         says: [
-          'On <code>node:http</code>, or mounted into a server',
-          'Sur <code>node:http</code> ou montée dans un serveur',
+          'On <code>node:http</code> or <code>node:http2</code>, or mounted into a server',
+          'Sur <code>node:http</code> ou <code>node:http2</code>, ou montée dans un serveur',
         ],
       },
       {
@@ -913,7 +913,7 @@ export const TRANSPORTS = Object.freeze([
     where: ['Where WebSocket cannot pass', 'Là où WebSocket ne passe pas'],
     name: [
       'HTTP, a long poll for what the server sends',
-      'HTTP, une longue écoute pour ce qu’envoie le serveur',
+      'HTTP, une écoute longue pour ce qu’envoie le serveur',
     ],
     rows: ['HTTP/1.1'],
     sides: ['TypeScript', 'C#', 'Rust'],

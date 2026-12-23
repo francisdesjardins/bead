@@ -3,14 +3,14 @@
     {
       "rule": "PROCEDURE_STILL_NOTIFIES",
       "line": 43,
-      "column": 12
+      "column": 5
     }
   ],
   "API": [
     {
       "rule": "PROCEDURE_STILL_NOTIFIES",
       "line": 43,
-      "column": 12
+      "column": 5
     }
   ]
 }

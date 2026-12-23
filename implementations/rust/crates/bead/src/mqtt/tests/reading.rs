@@ -106,6 +106,23 @@ async fn resets_its_socket_once_its_disconnect_cannot_leave_within_its_connect_t
 }
 
 #[tokio::test]
+async fn prints_its_url_without_its_user_information_query_or_fragment() {
+    let mut options = MqttBrokerAdapterOptions::new(
+        "mqtt://broker.example:1883/mqtt?token=sentinel#sentinel",
+        ID,
+    );
+    let shown = format!("{options:?}");
+
+    assert!(shown.contains("broker.example"));
+    assert!(!shown.contains("sentinel"));
+    options.url = "mqtt://ada:sentinel@broker.example/".to_owned();
+    let shown = format!("{options:?}");
+
+    assert!(shown.contains("(holds user information)"));
+    assert!(!shown.contains("sentinel"));
+}
+
+#[tokio::test]
 async fn prints_no_password_nor_its_provider() {
     let script = script().await;
     let options = options_of(&script);
@@ -209,6 +226,10 @@ async fn loses_its_link_on_a_second_connack_or_a_malformed_packet() {
 
 // spec 15.26
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each case of the sentence played on a link of its own, as the other sides play it"
+)]
 async fn loses_its_link_once_its_pingreq_has_no_pingresp_within_half_its_keep_alive_in_force() {
     use crate::testing::SteppingClock;
 
@@ -274,6 +295,159 @@ async fn loses_its_link_once_its_pingreq_has_no_pingresp_within_half_its_keep_al
         );
         adapter.stop().await;
         script.dispose();
+    }
+
+    // * a SUBSCRIBE and two QoS 1 PUBLISHes awaiting, one each side of it: its link told down
+    // first, then each failed in the loss's words, none in a refusal's
+    {
+        let script = script().await;
+        let clock = SteppingClock::new(crate::testing::instants::new_year());
+        let mut options = options_of(&script);
+
+        options.keep_alive = Some(Duration::from_secs(2));
+        options.clock = Some(Arc::<SteppingClock>::clone(&clock));
+
+        let adapter = adapter_of(&options);
+        let entries: Arc<Mutex<Vec<String>>> = Arc::default();
+
+        adapter.listen(Arc::new(Logging(Arc::clone(&entries))));
+
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+        let noted = |call: BoxFuture<Result<(), BrokerError>>| {
+            let entries = Arc::clone(&entries);
+
+            spawn(async move {
+                let outcome = match call.await {
+                    Ok(()) => "settled".to_owned(),
+                    Err(failed) => format!("failed: {failed}"),
+                };
+
+                entries.lock().unwrap().push(outcome);
+            })
+        };
+        let published = |payload: u8| -> BoxFuture<Result<(), BrokerError>> {
+            let publishing = adapter.publish(publication(topic(&["bead", "i", "bob"]), &[payload]));
+
+            Box::pin(async move { publishing.await.map(|_published| ()) })
+        };
+        let before = noted(published(1));
+
+        link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+
+        let subscribing = noted(adapter.subscribe(&name(), BrokerSubscription::default()));
+
+        link.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+
+        let after = noted(published(2));
+
+        link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+        until(|| clock.dues().contains(&Duration::from_secs(2))).await;
+        clock.advance(Duration::from_secs(2)).await;
+        link.next(Some(Kind::Pingreq), PATIENCE)
+            .await
+            .expect("its PINGREQ");
+        clock.advance(Duration::from_secs(1)).await;
+
+        for call in [before, subscribing, after] {
+            crate::testing::patience(Duration::from_secs(10), call)
+                .await
+                .expect("settled within ten seconds")
+                .unwrap();
+        }
+
+        let entries = entries.lock().unwrap().clone();
+
+        assert_eq!(entries.len(), 4, "its down and three failures: {entries:?}");
+        assert_eq!(
+            entries.first().map(String::as_str),
+            Some("down"),
+            "down first"
+        );
+
+        for line in entries.iter().skip(1) {
+            assert!(
+                line.starts_with("failed: ") && !line.contains("refused"),
+                "failed in the loss's words: {line}"
+            );
+        }
+
+        adapter.stop().await;
+        script.dispose();
+    }
+
+    // * a server's start on an up link, its SUBACK withheld: told down, then started, nothing
+    // reported
+    {
+        let script = script().await;
+        let clock = SteppingClock::new(crate::testing::instants::new_year());
+        let mut options = options_of(&script);
+
+        options.keep_alive = Some(Duration::from_secs(2));
+        options.clock = Some(Arc::<SteppingClock>::clone(&clock));
+
+        let participant = BrokerParticipant::new(
+            Arc::new(adapter_of(&options)),
+            &BrokerParticipantOptions {
+                heartbeat: Some(NEVER),
+                ..BrokerParticipantOptions::default()
+            },
+        )
+        .unwrap();
+        let server = participant
+            .server(&BrokerTransportServerOptions::new(["interop"]))
+            .unwrap();
+        let told = told_by(&participant);
+        let reported: Arc<Mutex<Vec<String>>> = Arc::default();
+        let hearing = Arc::clone(&reported);
+
+        participant.on_error(Arc::new(move |error: &RouterError| {
+            hearing.lock().unwrap().push(error.to_string());
+        }));
+
+        let linking = spawn(participant.start());
+        let link = script.link(PATIENCE).await.unwrap();
+
+        link.send(connack(&Connack::default()));
+        suback_of(&link, 1).await;
+        linking.await.unwrap().unwrap();
+
+        let starting = spawn(server.start());
+
+        link.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+        until(|| clock.dues().contains(&Duration::from_secs(2))).await;
+        clock.advance(Duration::from_secs(2)).await;
+        link.next(Some(Kind::Pingreq), PATIENCE)
+            .await
+            .expect("its PINGREQ");
+        clock.advance(Duration::from_secs(1)).await;
+        crate::testing::patience(Duration::from_secs(10), starting)
+            .await
+            .expect("settled within ten seconds")
+            .unwrap()
+            .expect("started");
+        assert_eq!(
+            *told.lock().unwrap(),
+            ["link up", "link down"],
+            "down, then started"
+        );
+        assert_eq!(
+            *reported.lock().unwrap(),
+            Vec::<String>::new(),
+            "nothing reported"
+        );
+        participant.dispose().await;
+        script.dispose();
+    }
+}
+
+// what an adapter tells of its link, written down beside each call's settlement
+struct Logging(Arc<Mutex<Vec<String>>>);
+
+impl BrokerListener for Logging {
+    fn on_message(&self, _message: &BrokerMessage) {}
+
+    fn on_down(&self, _down: BrokerDown) {
+        self.0.lock().unwrap().push("down".to_owned());
     }
 }
 

@@ -1,15 +1,30 @@
 name: Bench
 
-# Each side's bench against the last release, on every push to a release or hotfix branch and by
-# hand, never a gate (README.md, "Measurement"): one runner a side measures the candidate and the
-# baseline tag's checkout in turn, process by process in ABBA order, by tools/bench-release.mjs
-# --tree, so that both meet the same machine; then tools/bench-compare.mjs judges each measure at
-# the README's 25%. A regression is advisory: a warning on the run, its report in the summary and
-# the artifact, read once and judged, never chased by a rerun. Only a refused comparison or a
-# failed measure fails a job. `tools/release.mjs prepare` owes its reading to every release.
+# Each side's bench against the last release, on every push to a release or hotfix branch that
+# changes what a bench measures, and by hand, never a gate (README.md, "Measurement"): one runner a
+# side measures the candidate and the baseline tag's checkout in turn, process by process in ABBA
+# order, by tools/bench-release.mjs --tree, so that both meet the same machine; then
+# tools/bench-compare.mjs judges each measure at the README's 25%. A regression is advisory: a
+# warning on the run, its report in the summary and the artifact, read once and judged, never chased
+# by a rerun. Only a refused comparison or a failed measure fails a job. `tools/release.mjs prepare`
+# owes its reading to every release.
 on:
   push:
     branches: ['release/**', 'hotfix/**']
+    paths-ignore:
+      - '**/*.md'
+      - '**/__tests__/**'
+      - '**/tests/**'
+      - '**/tests.rs'
+      - 'docs/**'
+      - 'site/**'
+      - 'builder/**'
+      - 'examples/**'
+      - 'implementations/typescript/demo/**'
+      - 'implementations/typescript/devtools/**'
+      - 'implementations/typescript/skin/**'
+      - 'implementations/typescript/playwright*.ts'
+      - '.claude/**'
   workflow_dispatch:
     inputs:
       baseline:
@@ -102,7 +117,7 @@ jobs:
       SIDE: ${{ matrix.side }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       # The ref named — a tag, a branch or a commit's full sha, fetched as GitHub serves any of

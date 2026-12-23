@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 
 namespace Bead;
@@ -364,7 +365,7 @@ internal sealed class Relay
 
         if (replaces is not null && replaces.Destination.DestinationId != given)
         {
-            throw new ArgumentException($"a registration replaces the one of its own destination, {given}, not {replaces.Destination.DestinationId}", nameof(options));
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"a registration replaces the one of its own destination, {given}, not {replaces.Destination.DestinationId}"), nameof(options));
         }
 
         lock (_gate)
@@ -373,12 +374,12 @@ internal sealed class Relay
             // out, or replaced already, would take a destination it does not hold
             if (replaces is not null && _registrations.GetValueOrDefault(given!.Value)?.Handed != replaces)
             {
-                throw new ArgumentException($"destination {given} is not registered by the registration it replaces", nameof(options));
+                throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"destination {given} is not registered by the registration it replaces"), nameof(options));
             }
 
             if (replaces is null && given is { } taken && _registrations.ContainsKey(taken))
             {
-                throw new ArgumentException($"destination {taken} is registered already", nameof(options));
+                throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"destination {taken} is registered already"), nameof(options));
             }
 
             var destinationId = given ?? DrawDestinationId();
@@ -434,7 +435,7 @@ internal sealed class Relay
 
     private static Failure UnreachableOf(uint destinationId, string why)
     {
-        return Failure.OfProtocol(ProtocolCode.DestinationUnreachable, $"destination {destinationId} is unreachable: {why}");
+        return Failure.OfProtocol(ProtocolCode.DestinationUnreachable, string.Create(CultureInfo.InvariantCulture, $"destination {destinationId} is unreachable: {why}"));
     }
 
     // a destination not in use, from 4 random bytes; 0, which the wire refuses, is drawn again
@@ -557,7 +558,7 @@ internal sealed class Relay
 
             if (refused.Code == (ushort)ProtocolCode.CapacityExceeded)
             {
-                return Failure.OfProtocol(ProtocolCode.CapacityExceeded, $"destination {leg.DestinationId} takes no more calls at once");
+                return Failure.OfProtocol(ProtocolCode.CapacityExceeded, string.Create(CultureInfo.InvariantCulture, $"destination {leg.DestinationId} takes no more calls at once"));
             }
         }
 
@@ -566,7 +567,7 @@ internal sealed class Relay
         return leg.IsSent
             ? Failure.OfProtocol(
                 ProtocolCode.DestinationLost,
-                $"destination {leg.DestinationId} was lost once handed the request: the procedure may have run")
+                string.Create(CultureInfo.InvariantCulture, $"destination {leg.DestinationId} was lost once handed the request: the procedure may have run"))
             : UnreachableOf(leg.DestinationId, "nothing was tried");
     }
 
@@ -718,7 +719,7 @@ internal sealed class Relay
         public Failure? Admit(AdmissionRequest request)
         {
             return relay.AdmissionOf(request)
-                ?? Failure.OfProtocol(ProtocolCode.DestinationUnknown, $"no destination {destinationId} behind this relay");
+                ?? Failure.OfProtocol(ProtocolCode.DestinationUnknown, string.Create(CultureInfo.InvariantCulture, $"no destination {destinationId} behind this relay"));
         }
 
         // a router that asks no admission leaves it to the handler, as to a resolver

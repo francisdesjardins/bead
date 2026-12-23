@@ -1,5 +1,12 @@
 import { EventEmitter, once } from 'node:events';
+import { createServer as createHTTPServer, type IncomingMessage } from 'node:http';
+import {
+  connect as connectHTTP2,
+  createServer as createHTTP2Server,
+  type Http2ServerRequest,
+} from 'node:http2';
 import { connect as connectTcp } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
 import { EnvelopeKind } from '../../../router/shared/constants';
 import { createTestClock, tcpSocketsClosed, timersBy } from '../../shared/__tests__/fixtures';
@@ -16,18 +23,23 @@ import {
   WAIT_HEADER,
 } from '../http-transport-server';
 import {
+  closingOf,
   continueBody,
   countOf,
+  endClosing,
   hasBody,
   headerOf,
+  ignoreExpectations,
   inTurn,
   MAXIMUM_UNSERVED_REQUESTS,
   UNSERVED_REQUESTS_BUDGET,
   isBeadBody,
+  isExpectationFailed,
   joinedOf,
   linesOf,
   listeningOf,
   routeExpectations,
+  targetOf,
 } from '../http-server-fields';
 import type {
   IHTTPRequestLike,
@@ -52,7 +64,18 @@ import {
   requestLikeOf,
   startScripted,
   startTransport,
+  statusesOf,
 } from './http-transport-server-fixtures';
+
+// interfaces
+
+// the part of a response a bare server's route writes, over HTTP/1 or HTTP/2
+interface IRouteResponse {
+  readonly headersSent: boolean;
+  end(): unknown;
+  writeContinue(): unknown;
+  writeHead(status: number, headers?: Record<string, string>): unknown;
+}
 
 // helpers
 
@@ -344,6 +367,12 @@ test.describe('createHTTPTransportServer, its edges', () => {
       [404, HTTP_REFUSALS.PATH],
       [201, undefined],
     ]);
+    // a target HTTP refuses names no path, read alone as it is never read past that refusal
+    expect(
+      ['ftp://bead.example/bead', '/bead?after=1'].map((url) => {
+        return targetOf({ ...requestLikeOf([]), url });
+      })
+    ).toEqual([undefined, { path: '/bead' }]);
 
     // HTTP/2's authority that is no host resets its stream, nothing written
     const reset = fake.exchange({
@@ -1021,6 +1050,10 @@ test.describe('the fields a request carries', () => {
     ]);
 
     expect(headerOf(twice, 'authorization')).toBe(BEARER);
+    // a field Node keeps as an array, `set-cookie`'s, by its first line too
+    expect(headerOf({ ...twice, headers: { 'set-cookie': ['a=1', 'b=2'] } }, 'set-cookie')).toBe(
+      'a=1'
+    );
     expect(linesOf(twice, 'authorization')).toEqual([BEARER, 'Basic']);
     expect([
       joinedOf(twice, 'authorization'),
@@ -1080,6 +1113,7 @@ test.describe('the fields a request carries', () => {
     routeExpectations(server as unknown as IHTTPServerLike);
     // a server with no emit of its own, which a test's fake may be, is left as it is
     routeExpectations({ on: server.on.bind(server) } as unknown as IHTTPServerLike);
+    ignoreExpectations({ on: server.on.bind(server) });
     expect(
       [server.listenerCount('checkContinue'), server.listenerCount('checkExpectation')],
       'its listeners, a second call and a server with no emit registering none'
@@ -1170,14 +1204,21 @@ test.describe('the fields a request carries', () => {
       { isHanded: true, isOwed: true, status: 200, written: [] },
     ]);
 
-    // any other value, 417 as Node writes it when nothing listens: over HTTP/1, by its head; over
-    // HTTP/2, by its status
+    // any other value handed on as any request, owed no 100: its 417 is its transport's or its
+    // gateway's to write, and one with no body keeps its socket
     expect([
       metOn('checkExpectation', { fields: [['Expect', '200-ok']] }),
+      metOn('checkContinue', {
+        fields: [
+          ['Expect', '100-continue, foo'],
+          ['Content-Length', '8'],
+        ],
+      }),
       metOn('checkExpectation', { fields: [['Expect', '100-continue, foo']], stream: open }),
     ]).toEqual([
-      { isHanded: false, isOwed: true, status: 200, written: ['head 417', 'end'] },
-      { isHanded: false, isOwed: true, status: 417, written: ['end'] },
+      { isHanded: true, isOwed: false, status: 200, written: [] },
+      { isHanded: true, isOwed: true, status: 200, written: [] },
+      { isHanded: true, isOwed: true, status: 200, written: [] },
     ]);
 
     // an application's own listener answers the event: the request is not handed on, nor owed
@@ -1193,6 +1234,213 @@ test.describe('the fields a request carries', () => {
       written: [],
     });
     expect(own).toHaveLength(1);
+
+    // a server that counts no listeners, as a test's fake may not, is taken as heard by this one
+    // alone; a response with no writeContinue of its own is owed a 100 that writes nothing, and a
+    // request handed on with no Expect is never judged failed
+    const bare = new EventEmitter();
+    const bareHanded: object[] = [];
+
+    bare.on('request', (request: object) => {
+      bareHanded.push(request);
+    });
+    routeExpectations({
+      emit: bare.emit.bind(bare),
+      on: bare.on.bind(bare),
+    } as unknown as IHTTPServerLike);
+
+    const silent = requestLikeOf([continuing, ['Content-Length', '8']]);
+    const unexpecting = requestLikeOf([]);
+    const silentResponse = { _expect_continue: true, statusCode: 200 };
+
+    bare.emit('checkContinue', silent, silentResponse);
+    continueBody({
+      request: silent,
+      response: silentResponse as unknown as IHTTPResponseLike,
+    });
+    bare.emit('checkExpectation', unexpecting, { _expect_continue: true, statusCode: 200 });
+    expect([bareHanded, silentResponse._expect_continue]).toEqual([[silent, unexpecting], true]);
+    expect([isExpectationFailed(silent), isExpectationFailed(unexpecting)]).toEqual([false, false]);
+  });
+
+  // spec 15.12; RFC 9110 §10.1.1
+  test('routeExpectations owes a route’s 100 to its body’s first read, once whichever of the read and a writeContinue of its own comes first, sends a head the route set as it first reads, none once its answer began, and judges Expect for the requests it routes alone', async () => {
+    // how long each client withholds its body, the route's reads and writes done by then
+    const WITHHELD = 700;
+    const judged: boolean[] = [];
+    // the routes of a bare server: each reads its body to its end, then answers 200
+    const route = (request: IncomingMessage | Http2ServerRequest, response: IRouteResponse) => {
+      const answer = (): void => {
+        if (!response.headersSent) {
+          response.writeHead(200, { 'content-length': '0' });
+        }
+
+        response.end();
+      };
+
+      judged.push(isExpectationFailed(request));
+
+      if (request.url === '/head') {
+        answer();
+        request.resume();
+      } else if (request.url === '/pipe') {
+        // * its head set before the body is read, then the body given back
+        response.writeHead(200);
+        request.pipe(response as unknown as NodeJS.WritableStream);
+      } else if (request.url === '/continue-read') {
+        response.writeContinue();
+        request.on('data', noop);
+        request.on('end', answer);
+      } else {
+        request.on('data', noop);
+        request.on('end', answer);
+
+        // * once the read began: Node calls `_read` before it emits `resume`
+        if (request.url === '/read-continue') {
+          request.once('resume', () => {
+            response.writeContinue();
+          });
+        }
+      }
+    };
+    const paths = ['/read', '/read-continue', '/continue-read', '/head', '/pipe'];
+    // each status heard over HTTP/1.1, and those heard before the body went
+    const http1 = createHTTPServer(route);
+    const http2 = createHTTP2Server(route);
+
+    routeExpectations(http1);
+    routeExpectations(http2);
+    await Promise.all(
+      [http1, http2].map((server) => {
+        return new Promise<void>((resolve) => {
+          server.listen(0, host, resolve);
+        });
+      })
+    );
+
+    try {
+      const portOn = (server: { address(): unknown }): number => {
+        return (server.address() as { port: number }).port;
+      };
+      const overHTTP1 = async (path: string) => {
+        const socket = connectTcp(portOn(http1), host);
+        let text = '';
+        let isClosed = false;
+
+        socket.on('data', (chunk: Buffer) => {
+          text += chunk.toString('latin1');
+        });
+        socket.on('error', noop);
+        socket.on('close', () => {
+          isClosed = true;
+        });
+        socket.write(
+          `POST ${path} HTTP/1.1\r\nHost: ${host}\r\nExpect: 100-continue\r\nContent-Length: 2\r\n` +
+            'Connection: close\r\n\r\n'
+        );
+        await sleep(WITHHELD);
+
+        const before = statusesOf(text);
+
+        socket.write('hi');
+        await expect
+          .poll(() => {
+            return isClosed;
+          })
+          .toBe(true);
+        socket.destroy();
+
+        return [before, statusesOf(text)];
+      };
+      const session = connectHTTP2(`http://${host}:${String(portOn(http2))}`);
+
+      session.on('error', noop);
+
+      const overHTTP2 = async (path: string) => {
+        const heard: string[] = [];
+        const stream = session.request({
+          ':method': 'POST',
+          ':path': path,
+          'content-length': '2',
+          expect: '100-continue',
+        });
+
+        stream.on('continue', () => {
+          heard.push('100');
+        });
+        stream.on('response', (fields) => {
+          heard.push(String(fields[':status']));
+        });
+        stream.on('data', noop);
+        stream.on('error', noop);
+        await sleep(WITHHELD);
+
+        const before = [...heard];
+
+        stream.end('hi');
+        await once(stream, 'close');
+
+        return [before, heard];
+      };
+
+      try {
+        for (const [name, over] of [
+          ['HTTP/1.1', overHTTP1],
+          ['HTTP/2', overHTTP2],
+        ] as const) {
+          const heard: string[][][] = [];
+
+          for (const path of paths) {
+            heard.push(await over(path));
+          }
+
+          // one 100 as the body is first read, whichever comes first; none to a head the route
+          // wrote, which a read set before it sends at once
+          expect(heard, name).toEqual([
+            [['100'], ['100', '200']],
+            [['100'], ['100', '200']],
+            [['100'], ['100', '200']],
+            [['200'], ['200']],
+            [['200'], ['200']],
+          ]);
+        }
+      } finally {
+        session.close();
+      }
+
+      // a request routed whose Expect is no 100-continue alone is judged; one on a server nothing
+      // routes, which its application's own listener hears, is not
+      const unrouted = createHTTPServer(route);
+
+      unrouted.on('checkExpectation', route);
+      await new Promise<void>((resolve) => {
+        unrouted.listen(0, host, resolve);
+      });
+
+      try {
+        judged.length = 0;
+
+        for (const server of [http1, unrouted]) {
+          const socket = connectTcp(portOn(server), host);
+
+          socket.on('error', noop);
+          socket.write(
+            `POST /head HTTP/1.1\r\nHost: ${host}\r\nExpect: foo\r\nContent-Length: 0\r\n` +
+              'Connection: close\r\n\r\n'
+          );
+          socket.resume();
+          await once(socket, 'close');
+        }
+
+        expect(judged).toEqual([true, false]);
+      } finally {
+        unrouted.close();
+      }
+    } finally {
+      http1.closeAllConnections();
+      http1.close();
+      http2.close();
+    }
   });
 });
 
@@ -1236,6 +1484,29 @@ test.describe('an exchange in its turn', () => {
     waiting.emit('socket');
 
     expect(served).toEqual(['HTTP/2', 'held', 'waiting']);
+  });
+
+  // RFC 9113 §8.2.2
+  test('ends an HTTP/2 exchange that closes with no connection field, its socket left to its stream', () => {
+    const written: unknown[] = [];
+    const response = {
+      end: () => {
+        written.push('end');
+      },
+      headersSent: false,
+      writeHead: (status: number, headers: Record<string, string>) => {
+        written.push([status, headers['connection']]);
+      },
+    } as unknown as IHTTPResponseLike;
+    const exchange = {
+      request: { ...requestLikeOf([]), httpVersionMajor: 2, socket: {} },
+      response,
+    };
+    const clock = createTestClock();
+
+    expect(closingOf(exchange, { clock })).toEqual({});
+    endClosing(exchange, { status: 400 }, { clock });
+    expect(written).toEqual([[400, undefined], 'end']);
   });
 
   // spec 15.12; RFC 9112 §9.3
@@ -1306,6 +1577,8 @@ test.describe('an exchange in its turn', () => {
   test('destroys the socket whose request would take the requests unserved across sockets past UNSERVED_REQUESTS_BUDGET, and releases the count of a socket that closes', () => {
     const sockets: ReturnType<typeof pausableOf>[] = [];
     const served: number[] = [];
+    // the answers held on the first socket, which a fake hands their socket after it closed
+    const firstHeld: EventEmitter[] = [];
     let held = 0;
 
     try {
@@ -1317,7 +1590,12 @@ test.describe('an exchange in its turn', () => {
         sockets.push(each);
 
         for (let index = 0; index < MAXIMUM_UNSERVED_REQUESTS && !isRefused; index += 1) {
-          unservedOn(each.socket, noop);
+          const response = unservedOn(each.socket, noop);
+
+          if (sockets.length === 1) {
+            firstHeld.push(response);
+          }
+
           isRefused = each.state.destroys > 0;
           held += isRefused ? 0 : 1;
         }
@@ -1330,6 +1608,11 @@ test.describe('an exchange in its turn', () => {
 
       // a socket that closes releases its whole count: as many places, and none more
       sockets[0]?.socket.emit('close');
+
+      // its requests' answers that come after count nothing more off
+      for (const response of firstHeld) {
+        response.emit('socket');
+      }
 
       const next = pausableOf();
 

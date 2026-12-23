@@ -77,15 +77,18 @@ internal static class HostsAndOrigins
 
     /// <summary>
     /// Whether a string is RFC 3986's <c>IPv6address</c>, what stands between an IP-literal's
-    /// brackets: never a zone nor a prefix length, which the platform's parser takes.
+    /// brackets: never a zone nor a prefix length, nor an IPv4 tail that is no <c>IPv4address</c>,
+    /// all of which the platform's parser takes.
     /// </summary>
     public static bool IsIPv6Address(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
 
-        // ! the platform's parser takes a zone or a prefix length, which RFC 3986 does not: hex
-        // digits, colons and dots alone reach it
+        // ! the platform's parser takes a zone, a prefix length, or a zero that leads the last octet
+        // of an IPv4 tail, which RFC 3986 does not: hex digits, colons and dots alone reach it, and
+        // the tail is read by the grammar
         return text.Length > 0
+            && (!text.Contains('.', StringComparison.Ordinal) || IsIPv4Address(text[(text.LastIndexOf(':') + 1)..]))
             && text.All((character) =>
             {
                 return char.IsAsciiHexDigit(character) || character == ':' || character == '.';
@@ -112,7 +115,8 @@ internal static class HostsAndOrigins
     }
 
     // an authority read by 15.12's grammar, its host and its port apart: an IPv6 address in
-    // brackets, or a name, then a colon and one digit at least, or nothing; none when it is not of it
+    // brackets, or a name, then a colon and one digit at least, or nothing, the name not empty
+    // before a port; none when it is not of it
     private static (string Host, string? Port)? PartsOf(string authority)
     {
         string host;
@@ -148,7 +152,7 @@ internal static class HostsAndOrigins
             return (host, null);
         }
 
-        return rest[0] == ':' && rest.Length > 1 && rest[1..].All(char.IsAsciiDigit) ? (host, rest[1..]) : null;
+        return host.Length > 0 && rest[0] == ':' && rest.Length > 1 && rest[1..].All(char.IsAsciiDigit) ? (host, rest[1..]) : null;
     }
 
     // the error naming an entry of a server's option that is refused as it is built
@@ -185,9 +189,9 @@ internal static class HostsAndOrigins
     // definition
 
     /// <summary>
-    /// Whether a string is an authority of 15.12's grammar: a host — an IPv6 address in brackets, an
-    /// IPv4 address, or a name of letters, digits and <c>-._~!$&amp;'()</c>, empty among them, with
-    /// no percent-encoded octet — then a colon and one digit at least, or nothing.
+    /// Whether a string is an authority of 15.12's grammar: empty, or a host — an IPv6 address in
+    /// brackets, an IPv4 address, or a name of one letter, digit or <c>-._~!$&amp;'()</c> at least,
+    /// with no percent-encoded octet — then a colon and one digit at least, or nothing.
     /// </summary>
     public static bool IsAuthority(string text)
     {
@@ -201,8 +205,8 @@ internal static class HostsAndOrigins
     /// they came: one line at most, none only where <paramref name="isRequired"/> is false, as in an
     /// HTTP/1.0 request; its value, without the whitespace around it, an authority of 15.12's
     /// grammar, so none of a percent-encoded octet, <c>*+,;=</c> in a name, an <c>IPvFuture</c>
-    /// literal or a colon with no port. An empty value is one, and so is a name of invalid punycode,
-    /// which <see cref="IsTakenHost"/> judges.
+    /// literal, an empty name before a port or a colon with no port. An empty value is one, and so
+    /// is a name of invalid punycode, which <see cref="IsTakenHost"/> judges.
     /// </summary>
     public static bool IsWellFormedHost(IReadOnlyList<string?> lines, bool isRequired)
     {
@@ -263,10 +267,13 @@ internal static class HostsAndOrigins
     /// percent-encodes where it stands — <c>"</c>, <c>&lt;</c> or <c>&gt;</c> in a path or a
     /// query, <c>^</c>, <c>`</c>, <c>{</c> or <c>}</c> in a path, by the URL Standard's path and
     /// query percent-encode sets, which hold <c>#</c> too — make the request-line invalid (RFC 9112
-    /// §3). The other visible characters a URI leaves out, <c>\</c> and <c>|</c>, and <c>^</c>,
-    /// <c>`</c>, <c>{</c> and <c>}</c> in a query, are taken as they came, as a page's browser sends
-    /// them unencoded. A request that holds another is answered 400 unmarked, or over HTTP/2 its
-    /// stream reset, before anything else of it is judged.
+    /// §3). The other visible characters a URI leaves out, <c>\</c> and <c>|</c> in a path or a
+    /// query, and <c>^</c>, <c>`</c>, <c>{</c> and <c>}</c> in a query, are taken as they came. A
+    /// page's browser sends each of them unencoded in a query. In a path no page sends <c>\</c>,
+    /// which the URL Standard reads as <c>/</c>, and a Chromium page sends <c>|</c> as <c>%7C</c>, as
+    /// every Bead client writes it (spec 15.40). A server takes both as they came all the same. A
+    /// request that holds another is answered 400 unmarked, or over HTTP/2 its stream reset, before
+    /// anything else of it is judged.
     /// </summary>
     public static bool IsVisibleTarget(string? target)
     {
@@ -620,7 +627,7 @@ internal static class HostsAndOrigins
                 throw Refused((name, entry), "an empty host is taken under * alone");
             }
 
-            if (PartsOf(entry) is not { } parts || parts.Host.Length == 0)
+            if (PartsOf(entry) is not { } parts)
             {
                 throw Refused((name, entry), "it is no host, as a request's Host carries one, an IDN in its punycode");
             }

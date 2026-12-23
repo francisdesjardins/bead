@@ -31,6 +31,7 @@ use crate::mqtt::packets::{
 };
 use crate::net::credential::{CredentialProvider, CredentialProviderError};
 use crate::net::racing::recording;
+use crate::net::resettable::{Resettable, Resetter};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
 use crate::testing::mqtt_script::{
     Connack, Kind, MqttScript, MqttScriptOptions, Publish, Scripted, ScriptedLink, connack,
@@ -42,11 +43,72 @@ use crate::transport::{ClientListener, ReadyState, RouterClientTransport};
 
 mod fixture;
 mod reading;
-mod websocket;
+pub(super) mod websocket;
 
 const ID: &str = "ada";
 const PASSWORD: &str = "secret";
 const PATIENCE: Duration = Duration::from_secs(5);
+
+#[tokio::test]
+async fn finishes_a_publication_at_most_once_asked_in_the_turn_of_its_stop() {
+    let script = script().await;
+    let mut options = options_of(&script);
+    options.delivery = Some(BrokerDelivery::AtMostOnce);
+    let adapter = adapter_of(&options);
+    let heard = heard_of(&adapter);
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+    let pending: Vec<_> = (1..=4_u8)
+        .map(|index| adapter.publish(publication(inbox(), &[index])))
+        .collect();
+    let stopping = adapter.stop();
+    stopping.await;
+
+    for publishing in pending {
+        assert_eq!(publishing.await.unwrap(), BrokerPublished::Taken);
+    }
+    assert_eq!(
+        link.next(Some(Kind::Disconnect), PATIENCE).await.unwrap(),
+        Scripted::Disconnect { reason: 0 }
+    );
+    assert_eq!(payloads_of(&sent_of(&link)), vec![1, 2, 3, 4]);
+    assert_eq!(
+        link.kinds(),
+        vec![
+            Kind::Connect,
+            Kind::Publish,
+            Kind::Publish,
+            Kind::Publish,
+            Kind::Publish,
+            Kind::Disconnect
+        ]
+    );
+    assert!(
+        sent_of(&link)
+            .iter()
+            .all(|packet| packet.publish().unwrap().qos == 0)
+    );
+    assert!(!adapter.is_linked());
+    assert_eq!(heard.downs(), vec![]);
+}
+
+#[tokio::test]
+async fn handles_a_broker_disconnect_while_its_network_connection_stays_open() {
+    for reason in [0x00, 0x8e, 0x95] {
+        let script = script().await;
+        let adapter = adapter_of(&options_of(&script));
+        let heard = heard_of(&adapter);
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+        link.send(disconnect(reason));
+        until(|| !heard.downs().is_empty()).await;
+
+        assert!(!adapter.is_linked());
+        assert_eq!(heard.downs(), vec![down(reason == 0x8e)]);
+        assert!(heard.messages().is_empty());
+        adapter.stop().await;
+    }
+}
 
 fn topic(tokens: &[&str]) -> Vec<String> {
     tokens.iter().map(|token| (*token).to_owned()).collect()
@@ -140,7 +202,7 @@ async fn unsubacked_of(link: &ScriptedLink, stopping: BoxFuture<()>) -> Vec<Stri
 
 /// The messages and the downs an adapter tells, as they come.
 #[derive(Default)]
-struct Heard {
+pub(in crate::mqtt) struct Heard {
     messages: Mutex<Vec<BrokerMessage>>,
     downs: Mutex<Vec<BrokerDown>>,
 }
@@ -156,11 +218,11 @@ impl BrokerListener for Heard {
 }
 
 impl Heard {
-    fn messages(&self) -> Vec<BrokerMessage> {
+    pub(in crate::mqtt) fn messages(&self) -> Vec<BrokerMessage> {
         self.messages.lock().unwrap().clone()
     }
 
-    fn downs(&self) -> Vec<BrokerDown> {
+    pub(in crate::mqtt) fn downs(&self) -> Vec<BrokerDown> {
         self.downs.lock().unwrap().clone()
     }
 }
@@ -238,63 +300,416 @@ fn payloads_of(packets: &[Scripted]) -> Vec<u8> {
 // ── Its link ─────────────────────────────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn reads_a_url_client_id_query_as_its_side_does_on_a_loopback_link() {
+async fn keeps_its_participant_id_as_its_client_identifier_whatever_its_url_query_names() {
     let script = script().await;
-    let mut options = options_of(&script);
 
-    options.url = format!("{}?clientId=query-id", script.url());
+    for host in ["localhost", "127.0.0.1"] {
+        for query in ["clientId=query-id", "clientId=", "clientId=a&clientId=b"] {
+            let mut options = options_of(&script);
+
+            options.url = format!("{}?{query}", script.url().replace("127.0.0.1", host));
+            let adapter = adapter_of(&options);
+            let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+            assert_eq!(link.connect().client_identifier, ID);
+            assert_eq!(link.connect().user_name.as_deref(), Some(ID));
+            adapter.stop().await;
+            websocket::identity_over(host, &format!("{query}&token=x")).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn starts_over_a_websocket_to_the_ipv6_loopback_its_request_keeping_its_path_and_query() {
+    if TcpListener::bind("[::1]:0").await.is_err() {
+        eprintln!("no IPv6 loopback");
+        return;
+    }
+
+    websocket::identity_over("[::1]", "token=x").await;
+}
+
+#[tokio::test]
+async fn sets_aside_the_spaces_and_tabs_at_either_end_of_an_mqtt_5_url() {
+    let script = script().await;
+
+    for url in [
+        format!(" {}", script.url()),
+        format!("\t{}", script.url()),
+        format!("{} ", script.url()),
+        format!("{}\t", script.url()),
+    ] {
+        assert_eq!(
+            crate::mqtt::link::address_of(&url).unwrap().host,
+            "127.0.0.1"
+        );
+        let adapter = adapter_of(&MqttBrokerAdapterOptions::new(url, ID));
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+        assert_eq!(link.connect().client_identifier, ID);
+        assert_eq!(link.connect().user_name.as_deref(), Some(ID));
+        adapter.stop().await;
+    }
+}
+
+// The raw CONNECT, before a decoder supplies defaults for absent properties.
+async fn connect_bytes_on(socket: &mut tokio::net::TcpStream) -> Vec<u8> {
+    let mut header = [0; 2];
+
+    crate::testing::patience(PATIENCE, socket.read_exact(&mut header))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(header[0], 0x10);
+    assert!(header[1] < 128);
+    let mut body = vec![0; usize::from(header[1])];
+
+    crate::testing::patience(PATIENCE, socket.read_exact(&mut body))
+        .await
+        .unwrap()
+        .unwrap();
+
+    [header.as_slice(), body.as_slice()].concat()
+}
+
+/// `adapter` stopped, `socket`, its broker's end, read to its end and then ended, as Mosquitto does.
+async fn stopped_on(adapter: &MqttBrokerAdapter, socket: &mut tokio::net::TcpStream) {
+    let stopping = spawn(adapter.stop());
+
+    crate::testing::patience(PATIENCE, socket.read_to_end(&mut Vec::new()))
+        .await
+        .unwrap()
+        .unwrap();
+    socket.shutdown().await.unwrap();
+    crate::testing::patience(PATIENCE, stopping)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+fn assert_connect_identity(bytes: &[u8]) {
+    let at = 13 + usize::from(bytes[12]);
+    let client = &bytes[at..];
+    let length = usize::from(u16::from_be_bytes([client[0], client[1]]));
+
+    assert_eq!(&client[2..][..length], ID.as_bytes());
+    let user = &client[2..][length..];
+    let length = usize::from(u16::from_be_bytes([user[0], user[1]]));
+
+    assert_eq!(&user[2..][..length], ID.as_bytes());
+}
+
+#[tokio::test]
+async fn leaves_out_the_connect_properties_whose_value_is_0() {
+    use std::collections::BTreeMap;
+
+    use crate::testing::{hexadecimal, vectors};
+
+    let cases: Vec<serde_json::Value> = vectors::of("mqttConnect").unwrap();
+
+    for vector in cases {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let id = vector["id"].as_str().unwrap();
+        let mut options = MqttBrokerAdapterOptions::new(format!("mqtt://127.0.0.1:{port}"), id);
+
+        options.keep_alive = Some(Duration::from_secs(vector["keepAlive"].as_u64().unwrap()));
+        options.maximum_packet_size =
+            Some(u32::try_from(vector["maximumPacketSize"].as_u64().unwrap()).unwrap());
+        let adapter = adapter_of(&options);
+        let will = vector.get("will").map(|will| {
+            publication(
+                will["topic"]
+                    .as_str()
+                    .unwrap()
+                    .split('/')
+                    .map(ToOwned::to_owned)
+                    .collect(),
+                &hexadecimal::bytes_of(will["payload"].as_str().unwrap()).unwrap(),
+            )
+        });
+        let starting = adapter.start(BrokerStart {
+            will,
+            ..BrokerStart::default()
+        });
+        let (mut socket, _) = crate::testing::patience(PATIENCE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let bytes = connect_bytes_on(&mut socket).await;
+
+        socket
+            .write_all(&connack(&Connack::default()))
+            .await
+            .unwrap();
+        starting.await.unwrap();
+        assert_eq!(
+            &bytes[..2],
+            hexadecimal::bytes_of(vector["fixedHeader"].as_str().unwrap()).unwrap()
+        );
+        assert_eq!(bytes.len(), 2 + usize::from(bytes[1]));
+        assert_eq!(
+            &bytes[9..10],
+            hexadecimal::bytes_of(vector["connectFlags"].as_str().unwrap()).unwrap()
+        );
+        let mut properties = BTreeMap::new();
+        let end = 13 + usize::from(bytes[12]);
+        let mut at = 13;
+
+        while at < end {
+            let identifier = bytes[at];
+            let length = match identifier {
+                0x21 => 2,
+                0x27 => 4,
+                other => panic!("unexpected CONNECT property {other:02x}"),
+            };
+
+            assert!(
+                properties
+                    .insert(identifier, bytes[at + 1..at + 1 + length].to_vec())
+                    .is_none()
+            );
+            at += 1 + length;
+        }
+
+        assert_eq!(at, end);
+        let expected: BTreeMap<u8, Vec<u8>> = vector["properties"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(key, value)| {
+                (
+                    u8::from_str_radix(key, 16).unwrap(),
+                    hexadecimal::bytes_of(value.as_str().unwrap()).unwrap(),
+                )
+            })
+            .collect();
+
+        assert_eq!(properties, expected);
+        let after_id = end + 2 + usize::from(u16::from_be_bytes([bytes[end], bytes[end + 1]]));
+
+        assert_eq!(&bytes[end + 2..after_id], id.as_bytes());
+        if vector.get("will").is_none() {
+            assert!(vector.get("willProperties").is_none());
+            assert_eq!(
+                usize::from(u16::from_be_bytes([bytes[after_id], bytes[after_id + 1]])),
+                id.len()
+            );
+            assert_eq!(&bytes[after_id + 2..], id.as_bytes());
+        } else {
+            assert_eq!(bytes[after_id], 0);
+            assert_eq!(
+                &bytes[after_id + 1..after_id + 1 + usize::from(bytes[after_id])],
+                hexadecimal::bytes_of(vector["willProperties"].as_str().unwrap()).unwrap()
+            );
+        }
+        stopped_on(&adapter, &mut socket).await;
+    }
+}
+
+#[tokio::test]
+async fn refuses_an_mqtt_5_id_that_is_no_token() {
+    for id in [
+        String::new(),
+        "a\0b".to_owned(),
+        String::from_utf8(vec![b'a'; 65]).unwrap(),
+        String::from_utf8(vec![b'a'; 65_536]).unwrap(),
+        "a.b".to_owned(),
+        "é".to_owned(),
+        "a b".to_owned(),
+    ] {
+        assert_eq!(
+            refusal_of(&MqttBrokerAdapterOptions::new("mqtt://127.0.0.1", id)).unwrap(),
+            "an MQTT 5 adapter's id is its Client Identifier, a token of base64url's alphabet, 1 to 64 characters"
+        );
+    }
+    for id in [
+        "ada".to_owned(),
+        String::from_utf8(vec![b'a'; 64]).unwrap(),
+        "A-_0".to_owned(),
+    ] {
+        let adapter = adapter_of(&MqttBrokerAdapterOptions::new("mqtt://127.0.0.1", &id));
+
+        assert_eq!(adapter.id(), id);
+        adapter.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn refuses_an_mqtt_5_url_in_words_that_name_nothing_of_it() {
+    const WORDS: &str =
+        "an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host";
+
+    for url in [
+        "http://sentinel.example/p?token=sentinel#sentinel",
+        "unknown://sentinel.example/",
+        "sentinel.example:1883",
+        "localhost:1883",
+        "ada:pw＠sentinel.example",
+        "mqtt:127.0.0.1",
+        "mqtt:/127.0.0.1",
+        "mqtt://",
+        "ws:sentinel.example/mqtt?token=sentinel",
+        "ws:/sentinel.example/mqtt?token=sentinel",
+        "ws:///sentinel.example/mqtt",
+        r"ws:\\sentinel.example\mqtt",
+        r"ws://sentinel.example\mqtt",
+        r"ws://sentinel.example/mqtt?token=a\sentinel",
+        "mqtt://sentinel.example:0",
+        "ws://sentinel.example:0/mqtt",
+        "mqtt://sentinel.example:+1883",
+        "mqtt://sentinel.example:65536",
+        "mqtt://[::1]junk?token=sentinel",
+        "mqtt://sentinel.123/",
+    ] {
+        let error = MqttBrokerAdapter::new(&MqttBrokerAdapterOptions::new(url, ID)).unwrap_err();
+
+        assert_eq!(error.message(), WORDS, "{url}");
+        assert!(!error.message().contains("sentinel"));
+        assert!(std::error::Error::source(&error).is_none());
+    }
+
+    for url in [
+        "mqtt://sentinel.example/?token=sentinel",
+        "ws://sentinel.example/?token=sentinel",
+    ] {
+        let mut options = MqttBrokerAdapterOptions::new(url, ID);
+
+        options.tls = Some(tls::pki_client().unwrap());
+        assert_eq!(
+            refusal_of(&options).unwrap(),
+            "an adapter's tls is carried over mqtts or wss"
+        );
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:1883").await.unwrap();
+
+    for url in ["mqtt://127.0.0.1:01883", "mqtt://127.0.0.1:"] {
+        let adapter = adapter_of(&MqttBrokerAdapterOptions::new(url, ID));
+        let starting = adapter.start(BrokerStart::default());
+        let (mut socket, _) = crate::testing::patience(PATIENCE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_connect_identity(&connect_bytes_on(&mut socket).await);
+        socket
+            .write_all(&connack(&Connack::default()))
+            .await
+            .unwrap();
+        starting.await.unwrap();
+        stopped_on(&adapter, &mut socket).await;
+    }
+
+    // * mqtts that names no port dials 8883 (spec 15.26; MQTT 5.0 §4.2): its TLS ClientHello
+    // comes there
+    let secured = TcpListener::bind("127.0.0.1:8883").await.unwrap();
+    let mut options = MqttBrokerAdapterOptions::new("mqtts://127.0.0.1:", ID);
+
+    options.tls = Some(tls::pki_client().unwrap());
 
     let adapter = adapter_of(&options);
-    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+    let starting = adapter.start(BrokerStart::default());
+    let (mut socket, _) = crate::testing::patience(PATIENCE, secured.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut first = [0_u8; 1];
 
-    assert_eq!(link.connect().client_identifier, ID);
-    assert_eq!(link.connect().user_name.as_deref(), Some(ID));
+    socket.read_exact(&mut first).await.unwrap();
+    assert_eq!(first, [0x16], "a TLS handshake on 8883");
+    drop(socket);
     adapter.stop().await;
+    drop(starting);
 }
 
 #[tokio::test]
-async fn refuses_simultaneous_invalid_mqtt_options_in_its_sides_order() {
-    let mut options = MqttBrokerAdapterOptions::new("https://broker.invalid/path", "");
+async fn refuses_simultaneous_invalid_mqtt_options_in_one_order() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&asked);
+    let mut options =
+        MqttBrokerAdapterOptions::new("ftp://user@sentinel.example:0/?token=sentinel", "");
 
     options.keep_alive = Some(Duration::ZERO);
+    options.connect_timeout = Some(Duration::ZERO);
     options.maximum_packet_size = Some(0);
-    assert!(refusal_of(&options).unwrap().contains("keepAlive"));
+    let mut tls = tls::pki_client().unwrap();
+
+    tls.key = None;
+    options.tls = Some(tls);
+    options.password = Some(String::new());
+    options.password_provider = Some(provider_of(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(PASSWORD.to_owned()) })
+    }));
+    let mut rows = vec![(options.clone(), "keepAlive", false)];
+
     options.keep_alive = Some(Duration::from_secs(1));
-    assert_eq!(
-        refusal_of(&options).unwrap(),
-        "an MQTT 5 adapter's id is its Client Identifier, not \"\""
-    );
+    rows.push((options.clone(), "connectTimeout", false));
+    options.connect_timeout = Some(Duration::from_secs(1));
+    rows.push((options.clone(), "an MQTT 5 adapter's id is its Client Identifier, a token of base64url's alphabet, 1 to 64 characters", true));
     options.id = ID.to_owned();
-    assert!(refusal_of(&options).unwrap().contains("maximumPacketSize"));
-}
+    rows.push((options.clone(), "maximumPacketSize", false));
+    options.maximum_packet_size = Some(2_048);
+    rows.push((
+        options.clone(),
+        "a broker's URL holds no user information: its id is its user, and its password its own",
+        true,
+    ));
+    options.url = "mqtt://sentinel.123:0".to_owned();
+    rows.push((
+        options.clone(),
+        "an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host",
+        true,
+    ));
+    options.url = "mqtt://127.0.0.1".to_owned();
+    rows.push((
+        options.clone(),
+        "an adapter's tls is carried over mqtts or wss",
+        true,
+    ));
+    options.url = "mqtts://127.0.0.1".to_owned();
+    rows.push((
+        options.clone(),
+        "a TLS client certificate is given with its key, and a key with its certificate",
+        true,
+    ));
+    options.tls = Some(tls::pki_client().unwrap());
+    rows.push((
+        options.clone(),
+        "a link takes a password or a password provider, not both",
+        true,
+    ));
+    options.password_provider = None;
+    rows.push((
+        options.clone(),
+        "a link authenticates by its client certificate or by a password, not both",
+        true,
+    ));
+    options.tls = None;
+    rows.push((
+        options.clone(),
+        "a password is a non-empty string holding no NUL",
+        true,
+    ));
+    options.password = Some(PASSWORD.to_owned());
+    options.url = "mqtt://broker.example".to_owned();
+    rows.push((options.clone(), "a password crosses off the machine under TLS or over a leg secured elsewhere: link over mqtts or wss, or to a host on the loopback, or say its leg is secured elsewhere", true));
 
-#[tokio::test]
-async fn names_a_refused_mqtt_scheme_as_its_side_does() {
-    let options = MqttBrokerAdapterOptions::new("https://broker.invalid/path", ID);
+    for (options, expected, exact) in rows {
+        let error = refusal_of(&options).unwrap();
 
-    assert_eq!(
-        refusal_of(&options).unwrap(),
-        "an MQTT 5 adapter's url is mqtt, mqtts, ws or wss, not https://broker.invalid/path"
-    );
-}
+        if exact {
+            assert_eq!(error, expected);
+        } else {
+            assert!(error.contains(expected), "{error}");
+        }
+    }
 
-#[tokio::test]
-async fn writes_the_connect_zero_properties_as_its_side_does() {
-    let script = script().await;
-    let adapter = adapter_of(&options_of(&script));
-    let link = link_up(
-        (&adapter, &script),
-        (
-            &Connack::default(),
-            Some(publication(topic(&["bead", "d", ID]), &[7])),
-        ),
-    )
-    .await;
-    let connect = link.connect();
+    options.secured_elsewhere = Some(true);
+    let adapter = adapter_of(&options);
 
-    assert_eq!(connect.session_expiry_interval, None);
-    assert_eq!(connect.topic_alias_maximum, Some(0));
-    assert_eq!(connect.will.as_ref().unwrap().delay, Some(0));
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
     adapter.stop().await;
 }
 
@@ -328,11 +743,7 @@ async fn connects_a_link_that_keeps_no_session_its_id_its_client_identifier_its_
         "its Maximum Packet Size"
     );
     assert_eq!(connect.receive_maximum, Some(65_535), "its Receive Maximum");
-    assert_eq!(
-        connect.topic_alias_maximum,
-        Some(0),
-        "its Topic Alias Maximum"
-    );
+    assert_eq!(connect.topic_alias_maximum, None, "its Topic Alias Maximum");
     assert_eq!(connect.protocol_level, 5, "MQTT 5");
     assert_eq!(connect.user_name.as_deref(), Some(ID), "its User Name");
     assert_eq!(
@@ -362,6 +773,7 @@ async fn connects_a_link_that_keeps_no_session_its_id_its_client_identifier_its_
     // neither User Name nor Password
     let secured_options = MqttScriptOptions {
         tls: Some(tls::pki_server_config(&tls::PkiServerOptions::default()).unwrap()),
+        ..MqttScriptOptions::default()
     };
 
     let secured = MqttScript::new(&secured_options).await.unwrap();
@@ -387,6 +799,7 @@ async fn connects_a_link_that_keeps_no_session_its_id_its_client_identifier_its_
             })
             .unwrap(),
         ),
+        ..MqttScriptOptions::default()
     };
     let trusting_script = MqttScript::new(&trusting_options).await.unwrap();
     let mut trusting = MqttBrokerAdapterOptions::new(trusting_script.url(), ID);
@@ -423,7 +836,7 @@ async fn connects_a_link_that_keeps_no_session_its_id_its_client_identifier_its_
     assert!(
         refused
             .message()
-            .contains("a TLS client certificate is carried over mqtts or wss"),
+            .contains("an adapter's tls is carried over mqtts or wss"),
         "{refused}"
     );
 }
@@ -721,6 +1134,31 @@ async fn refuses_a_host_the_url_standard_fails_on_foo_123_or_x_20_localhost_befo
     }
 }
 
+// spec 13.4, 15.26: a host the parser reads outside a host name, refused in the URL's words
+#[tokio::test]
+async fn refuses_an_mqtt_5_url_whose_host_is_no_host_name_as_it_is_built_as_a_example() {
+    const WORDS: &str =
+        "an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host";
+    let past_63 = format!(
+        "{}.example",
+        core::iter::repeat_n('a', 64).collect::<String>()
+    );
+
+    for scheme in ["mqtt", "mqtts", "ws", "wss"] {
+        for host in ["-a.example", past_63.as_str()] {
+            let url = format!("{scheme}://{host}/");
+            let error = MqttBrokerAdapter::new(&MqttBrokerAdapterOptions::new(&url, ID))
+                .expect_err("a host no host name holds");
+
+            assert_eq!(error.message(), WORDS, "{url}");
+            assert!(
+                std::error::Error::source(&error).is_none(),
+                "{url}: no cause"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn fails_its_start_over_tls_where_its_brokers_certificate_chains_to_no_authority_it_trusts() {
     let secured_options = MqttScriptOptions {
@@ -731,6 +1169,7 @@ async fn fails_its_start_over_tls_where_its_brokers_certificate_chains_to_no_aut
             })
             .unwrap(),
         ),
+        ..MqttScriptOptions::default()
     };
 
     let secured = MqttScript::new(&secured_options).await.unwrap();
@@ -779,6 +1218,7 @@ async fn links_over_tls_by_a_host_its_brokers_certificate_names_and_fails_its_st
                 })
                 .unwrap(),
             ),
+            ..MqttScriptOptions::default()
         };
         let secured = MqttScript::new(&secured_options).await.unwrap();
         let port = secured.url().rsplit(':').next().unwrap().to_owned();
@@ -809,6 +1249,149 @@ async fn links_over_tls_by_a_host_its_brokers_certificate_names_and_fails_its_st
         assert!(
             secured.link(Duration::from_millis(200)).await.is_err(),
             "{other}: no link came"
+        );
+    }
+}
+
+// an adapter of `url`, trusting the PKI's root, whose resolver answers 127.0.0.1 and records each
+// name it is asked
+fn loopback_resolving(url: &str, asked: &Arc<Mutex<Vec<String>>>) -> MqttBrokerAdapter {
+    let mut options = MqttBrokerAdapterOptions::new(url, ID);
+
+    options.password = Some(PASSWORD.to_owned());
+    options.tls = Some(TlsOptions {
+        authorities: Some(tls::pki("root.pem").unwrap()),
+        ..TlsOptions::default()
+    });
+
+    MqttBrokerAdapter::resolving(
+        Some(crate::net::racing::recording_loopback(asked)),
+        &options,
+    )
+    .unwrap()
+}
+
+// a front under the leaf that names `localhost` alone, asking no client certificate
+async fn named_front_to(port: u16) -> tls::TlsFront {
+    tls::TlsFront::to(
+        port,
+        &tls::PkiServerOptions {
+            leaf: Some(tls::PkiLeaf::Named),
+            requires_certificate: Some(false),
+            ..tls::PkiServerOptions::default()
+        },
+    )
+    .await
+    .unwrap()
+}
+
+// spec 13.4, 15.39; RFC 6066 §3
+#[tokio::test]
+async fn links_over_tls_naming_its_broker_without_its_final_dot() {
+    let script = script().await;
+    let port: u16 = script.url().rsplit(':').next().unwrap().parse().unwrap();
+
+    // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback; the
+    // leaf names `localhost` alone, which the handshake checked
+    {
+        let front = named_front_to(port).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let adapter = loopback_resolving(&format!("mqtts://localhost.:{}", front.port()), &asked);
+
+        link_up((&adapter, &script), (&Connack::default(), None)).await;
+        assert_eq!(
+            (
+                adapter.is_secure(),
+                asked.lock().unwrap().clone(),
+                front.server_names(),
+                front.piped(),
+            ),
+            (
+                true,
+                vec!["localhost.".to_owned()],
+                vec!["localhost".to_owned()],
+                1,
+            ),
+            "named localhost"
+        );
+        adapter.stop().await;
+    }
+
+    // * a name the leaf does not hold refused on it, the front piping no CONNECT
+    {
+        let front = named_front_to(port).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let adapter = loopback_resolving(
+            &format!("mqtts://other.localhost.:{}", front.port()),
+            &asked,
+        );
+        let failed = adapter.start(BrokerStart::default()).await.unwrap_err();
+
+        within(front.ended(1)).await;
+        assert!(
+            tls::is_refused_for_its_name(&failed),
+            "refused for its name: {failed}"
+        );
+        assert_eq!(
+            (front.server_names(), front.piped()),
+            (vec!["other.localhost".to_owned()], 0),
+            "no CONNECT piped"
+        );
+    }
+}
+
+// spec 13.4, 15.39; RFC 6066 §3
+#[tokio::test]
+async fn links_over_a_secure_websocket_naming_its_broker_without_its_final_dot() {
+    // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback; the
+    // leaf names `localhost` alone, which the handshake checked
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let front = named_front_to(listener.local_addr().unwrap().port()).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let adapter =
+            loopback_resolving(&format!("wss://localhost.:{}/mqtt", front.port()), &asked);
+        let (host, linked) = websocket::host_of_a_link_over(listener, &adapter).await;
+
+        assert_eq!(
+            (
+                linked,
+                asked.lock().unwrap().clone(),
+                front.server_names(),
+                front.piped(),
+                host,
+            ),
+            (
+                true,
+                vec!["localhost.".to_owned()],
+                vec!["localhost".to_owned()],
+                1,
+                Some(format!("localhost.:{}", front.port())),
+            ),
+            "named localhost, its Host as read"
+        );
+    }
+
+    // * a name the leaf does not hold refused on it, the front reading no upgrade
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let front = named_front_to(listener.local_addr().unwrap().port()).await;
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let adapter = loopback_resolving(
+            &format!("wss://other.localhost.:{}/mqtt", front.port()),
+            &asked,
+        );
+        let failed = adapter.start(BrokerStart::default()).await.unwrap_err();
+
+        within(front.ended(1)).await;
+        assert!(
+            tls::is_refused_for_its_name(&failed),
+            "refused for its name: {failed}"
+        );
+        assert_eq!(
+            (front.server_names(), front.piped()),
+            (vec!["other.localhost".to_owned()], 0),
+            "no upgrade piped"
         );
     }
 }
@@ -958,7 +1541,10 @@ async fn leaves_a_will_of_its_gone_qos_1_retain_0_and_a_will_delay_interval_of_0
     .await;
     let will = link.connect().will.clone().unwrap();
 
-    assert_eq!(will.delay, Some(0), "a Will Delay Interval of 0");
+    assert_eq!(
+        will.delay, None,
+        "a Will Delay Interval of 0 by its absence"
+    );
     assert_eq!(will.qos, 1, "QoS 1");
     assert!(!will.retain, "RETAIN 0");
     assert_eq!(will.topic, "bead/d/ada", "its departure");
@@ -1436,6 +2022,441 @@ async fn fails_an_unsubscription_whose_unsuback_has_not_come_within_connect_time
         "its DISCONNECT, no will"
     );
     assert_eq!(heard.downs(), Vec::new(), "no loss told");
+}
+
+/// What a subscription past its bound fails with: its words, `{filter}` its filter.
+fn past_its_bound(filter: &str) -> String {
+    format!("the subscription of {ID} to {filter} had no SUBACK within 1000 ms, its connectTimeout")
+}
+
+/// The options of an adapter of `ID` to `script` whose connect timeout is one second.
+fn one_second_of(script: &MqttScript) -> MqttBrokerAdapterOptions {
+    let mut options = options_of(script);
+
+    options.connect_timeout = Some(Duration::from_secs(1));
+
+    options
+}
+
+/// `topic` subscribed on `link`, its SUBACK withheld: its failure past its bound, naming it, its
+/// link kept; the SUBSCRIBE and the UNSUBSCRIBE that went then.
+async fn subscribed_past_its_bound(
+    (adapter, link): (&MqttBrokerAdapter, &ScriptedLink),
+    topic: &[String],
+) -> (Scripted, Scripted) {
+    let subscribing = spawn(adapter.subscribe(topic, BrokerSubscription::default()));
+    let subscribe = link.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+    let failed = crate::testing::patience(Duration::from_secs(10), subscribing)
+        .await
+        .expect("failed within ten seconds")
+        .unwrap()
+        .unwrap_err();
+
+    assert_eq!(
+        message_of(&failed),
+        past_its_bound(&topic.join("/")),
+        "its words"
+    );
+    assert!(adapter.is_linked() && !link.is_closed(), "its link kept");
+
+    let unsubscribe = link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+
+    assert_eq!(
+        unsubscribe.filters(),
+        vec![topic.join("/")],
+        "its UNSUBSCRIBE sent then"
+    );
+
+    (subscribe, unsubscribe)
+}
+
+/// What a participant's trace tells of its link and its names, and what it and its server's
+/// transports report, a line each, in order.
+fn told_by(participant: &BrokerParticipant) -> Arc<Mutex<Vec<String>>> {
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hearing = Arc::clone(&told);
+
+    participant.on_debug(Arc::new(
+        move |event: &crate::debug::participant::ParticipantDebugEvent| {
+            let line = match event.event {
+                "link" => event.state.map(|state| format!("link {state}")),
+                "names" => event.name.as_ref().map(|name| {
+                    format!(
+                        "{name} {}",
+                        if event.is_held == Some(true) {
+                            "held"
+                        } else {
+                            "let go"
+                        }
+                    )
+                }),
+                "report" => event
+                    .report
+                    .as_ref()
+                    .map(|report| format!("report {report}")),
+                _ => None,
+            };
+
+            if let Some(line) = line {
+                hearing.lock().unwrap().push(line);
+            }
+        },
+    ));
+
+    told
+}
+
+// spec 15.27
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each case of the sentence played on a link of its own, as the other sides play it"
+)]
+async fn fails_a_subscription_whose_suback_has_not_come_within_connect_timeout_its_link_kept_lets_its_filter_go_by_an_unsubscribe_sent_then_and_holds_nothing_of_the_late_suback()
+ {
+    // * granted late: read, holding nothing; its UNSUBSCRIBE's UNSUBACK lets it go, and its stop
+    // lets go of nothing more
+    {
+        let script = script().await;
+        let adapter = adapter_of(&one_second_of(&script));
+        let heard = heard_of(&adapter);
+        let link = link_up(
+            (&adapter, &script),
+            (
+                &Connack::default(),
+                Some(publication(topic(&["bead", "d", ID]), &[1])),
+            ),
+        )
+        .await;
+        let (subscribe, unsubscribe) = subscribed_past_its_bound((&adapter, &link), &name()).await;
+
+        link.send(suback(subscribe.identifier(), 1));
+        link.send(unsuback(unsubscribe.identifier(), 0));
+        rest(Duration::from_millis(50)).await;
+
+        // * the same link takes a second subscription, its script granting it
+        let second = spawn(adapter.subscribe(&inbox(), BrokerSubscription::default()));
+
+        suback_of(&link, 1).await;
+        second.await.unwrap().unwrap();
+        assert!(adapter.is_linked() && !link.is_closed(), "granted: linked");
+        assert_eq!(heard.downs(), Vec::new(), "granted: no down");
+        assert_eq!(
+            unsubacked_of(&link, adapter.stop()).await,
+            vec!["bead/i/ada".to_owned()],
+            "granted: its stop lets the second alone go"
+        );
+        assert_eq!(
+            link.next(Some(Kind::Disconnect), PATIENCE).await.unwrap(),
+            Scripted::Disconnect { reason: 0 },
+            "granted: its DISCONNECT, no will"
+        );
+        assert_eq!(heard.downs(), Vec::new(), "granted: no loss told");
+        script.dispose();
+    }
+
+    // * refused late, 0x87: nothing more told
+    {
+        let script = script().await;
+        let adapter = adapter_of(&one_second_of(&script));
+        let heard = heard_of(&adapter);
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+        let departure = topic(&["bead", "d", "bob"]);
+        let (subscribe, unsubscribe) =
+            subscribed_past_its_bound((&adapter, &link), &departure).await;
+
+        link.send(suback(subscribe.identifier(), 0x87));
+        link.send(unsuback(unsubscribe.identifier(), 0x11));
+
+        let second = spawn(adapter.subscribe(&inbox(), BrokerSubscription::default()));
+
+        suback_of(&link, 1).await;
+        second.await.unwrap().unwrap();
+        assert!(adapter.is_linked() && !link.is_closed(), "refused: linked");
+        assert_eq!(heard.downs(), Vec::new(), "refused: no down");
+        assert_eq!(
+            unsubacked_of(&link, adapter.stop()).await,
+            vec!["bead/i/ada".to_owned()],
+            "refused: its stop lets the second alone go"
+        );
+        script.dispose();
+    }
+
+    // * asked again before the late UNSUBACK came: held, that UNSUBACK letting go only the record
+    // its own UNSUBSCRIBE named, so that its stop lets the second go
+    {
+        let script = script().await;
+        let adapter = adapter_of(&one_second_of(&script));
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+        let (subscribe, unsubscribe) = subscribed_past_its_bound((&adapter, &link), &name()).await;
+        let again = spawn(adapter.subscribe(&name(), BrokerSubscription::default()));
+        let resubscribe = link.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+
+        // * as its broker reads them: the late SUBACK, the UNSUBACK, then the second SUBACK
+        link.send(suback(subscribe.identifier(), 1));
+        link.send(unsuback(unsubscribe.identifier(), 0));
+        link.send(suback(resubscribe.identifier(), 1));
+        again.await.unwrap().unwrap();
+        rest(Duration::from_millis(50)).await;
+        assert_eq!(
+            unsubacked_of(&link, adapter.stop()).await,
+            vec!["bead/s/interop".to_owned()],
+            "again: its stop lets the second go"
+        );
+        script.dispose();
+    }
+
+    // * a participant's name whose SUBACK is withheld as it links anew: reported in those words,
+    // then up with its other name
+    {
+        let script = script().await;
+        let participant = BrokerParticipant::new(
+            Arc::new(adapter_of(&one_second_of(&script))),
+            &BrokerParticipantOptions {
+                heartbeat: Some(NEVER),
+                reconnect: Some(crate::transport::TransportClientReconnectOptions {
+                    delay: Some(crate::transport::TransportClientReconnectDelay::Fixed(
+                        Duration::ZERO,
+                    )),
+                    ..crate::transport::TransportClientReconnectOptions::default()
+                }),
+                ..BrokerParticipantOptions::default()
+            },
+        )
+        .unwrap();
+        let server = participant
+            .server(&BrokerTransportServerOptions::new(["alpha", "beta"]))
+            .unwrap();
+        let told = told_by(&participant);
+        let starting = spawn(server.start());
+        let first = script.link(PATIENCE).await.unwrap();
+
+        first.send(connack(&Connack::default()));
+
+        for _ in 0..3 {
+            suback_of(&first, 1).await;
+        }
+
+        starting.await.unwrap().unwrap();
+        first.cut();
+
+        let second = script.link(PATIENCE).await.unwrap();
+
+        second.send(connack(&Connack::default()));
+        suback_of(&second, 1).await;
+
+        // * alpha granted, beta's SUBACK withheld
+        for _ in 0..2 {
+            let subscribe = second.next(Some(Kind::Subscribe), PATIENCE).await.unwrap();
+
+            if subscribe.filters() == ["bead/s/alpha"] {
+                second.send(suback(subscribe.identifier(), 1));
+            }
+        }
+
+        let started = Instant::now();
+
+        while told.lock().unwrap().len() < 7 && started.elapsed() < Duration::from_secs(10) {
+            rest(Duration::from_millis(5)).await;
+        }
+
+        assert_eq!(
+            *told.lock().unwrap(),
+            [
+                "alpha held".to_owned(),
+                "beta held".to_owned(),
+                "link up".to_owned(),
+                "link down".to_owned(),
+                format!(
+                    "report the name beta is not served: {}",
+                    past_its_bound("bead/s/beta")
+                ),
+                "alpha held".to_owned(),
+                "link up".to_owned(),
+            ],
+            "reported, then up without it"
+        );
+        assert_eq!(
+            participant.names(),
+            std::iter::once("alpha".to_owned()).collect(),
+            "alpha alone held"
+        );
+        drop(spawn(async move {
+            while let Ok(unsubscribe) = second.next(Some(Kind::Unsubscribe), PATIENCE).await {
+                second.send(unsuback(unsubscribe.identifier(), 0));
+            }
+        }));
+        participant.stop().await;
+        script.dispose();
+    }
+
+    // * a participant's inbox whose SUBACK is withheld as it links anew: that attempt fails, its
+    // adapter's stop ending that link, DISCONNECT and all, and the next attempt links
+    {
+        let script = script().await;
+        let participant = BrokerParticipant::new(
+            Arc::new(adapter_of(&one_second_of(&script))),
+            &BrokerParticipantOptions {
+                heartbeat: Some(NEVER),
+                reconnect: Some(crate::transport::TransportClientReconnectOptions {
+                    delay: Some(crate::transport::TransportClientReconnectDelay::Fixed(
+                        Duration::ZERO,
+                    )),
+                    ..crate::transport::TransportClientReconnectOptions::default()
+                }),
+                ..BrokerParticipantOptions::default()
+            },
+        )
+        .unwrap();
+        let told = told_by(&participant);
+        let starting = spawn(participant.start());
+        let first = script.link(PATIENCE).await.unwrap();
+
+        first.send(connack(&Connack::default()));
+        suback_of(&first, 1).await;
+        starting.await.unwrap().unwrap();
+        first.cut();
+
+        let withheld = script.link(PATIENCE).await.unwrap();
+
+        withheld.send(connack(&Connack::default()));
+        withheld
+            .next(Some(Kind::Subscribe), PATIENCE)
+            .await
+            .unwrap();
+
+        // * its UNSUBSCRIBEs answered, so that its stop's DISCONNECT goes at once
+        for _ in 0..2 {
+            let unsubscribe = withheld
+                .next(Some(Kind::Unsubscribe), Duration::from_secs(10))
+                .await
+                .unwrap();
+
+            withheld.send(unsuback(unsubscribe.identifier(), 0));
+        }
+
+        assert_eq!(
+            withheld
+                .next(Some(Kind::Disconnect), Duration::from_secs(10))
+                .await
+                .unwrap(),
+            Scripted::Disconnect { reason: 0 },
+            "its adapter's stop ended that link"
+        );
+
+        let third = script.link(Duration::from_secs(10)).await.unwrap();
+
+        third.send(connack(&Connack::default()));
+        suback_of(&third, 1).await;
+        until(|| told.lock().unwrap().len() == 3).await;
+        assert_eq!(
+            *told.lock().unwrap(),
+            ["link up", "link down", "link up"],
+            "up again, nothing reported"
+        );
+        drop(spawn(async move {
+            while let Ok(unsubscribe) = third.next(Some(Kind::Unsubscribe), PATIENCE).await {
+                third.send(unsuback(unsubscribe.identifier(), 0));
+            }
+        }));
+        participant.stop().await;
+        script.dispose();
+    }
+}
+
+// spec 15.27
+#[tokio::test]
+async fn keeps_the_packet_identifier_of_a_request_its_broker_has_not_answered_out_of_every_later_request_on_its_link_and_fails_a_request_that_finds_none_free()
+ {
+    // * a SUBSCRIBE and its UNSUBSCRIBE never answered, then 65,535 QoS 1 PUBLISHes, each
+    // acknowledged at once: none takes their identifiers
+    {
+        let script = script().await;
+        let adapter = adapter_of(&one_second_of(&script));
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+        let (subscribe, unsubscribe) = subscribed_past_its_bound((&adapter, &link), &name()).await;
+        let taken = [subscribe.identifier(), unsubscribe.identifier()];
+        let mut sent = 0_usize;
+        let mut reused = Vec::new();
+
+        while sent < 65_535 {
+            let batch = (65_535 - sent).min(1_000);
+            let publishing: Vec<_> = (0..batch)
+                .map(|_| adapter.publish(publication(inbox(), &[1])))
+                .collect();
+
+            for _ in 0..batch {
+                let publish = link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
+                let identifier = publish.identifier();
+
+                if taken.contains(&identifier) {
+                    reused.push(identifier);
+                }
+
+                link.send(puback(identifier, 0));
+            }
+
+            for published in publishing {
+                published.await.unwrap();
+            }
+
+            sent += batch;
+        }
+
+        assert_eq!(reused, Vec::<u16>::new(), "no identifier taken again");
+        assert!(adapter.is_linked(), "linked");
+        link.cut();
+        adapter.stop().await;
+        script.dispose();
+    }
+
+    // * a SUBSCRIBE and 65,534 QoS 1 PUBLISHes awaiting their answer: a further subscription
+    // finds no identifier free and fails at once
+    {
+        let script = script().await;
+        let mut options = options_of(&script);
+
+        options.connect_timeout = Some(Duration::from_secs(60));
+
+        let adapter = adapter_of(&options);
+        let link = link_up(
+            (&adapter, &script),
+            (
+                &Connack {
+                    receive_maximum: Some(65_535),
+                    ..Connack::default()
+                },
+                None,
+            ),
+        )
+        .await;
+        let subscribing = adapter.subscribe(&name(), BrokerSubscription::default());
+        let publishing: Vec<_> = (0..65_534)
+            .map(|_| adapter.publish(publication(inbox(), &[1])))
+            .collect();
+        let further = crate::testing::patience(
+            Duration::from_secs(10),
+            adapter.subscribe(
+                &topic(&["bead", "s", "other"]),
+                BrokerSubscription::default(),
+            ),
+        )
+        .await
+        .expect("failed within ten seconds");
+
+        assert_eq!(
+            further.map_err(|error| message_of(&error)),
+            Err("every Packet Identifier of its link awaits an answer".to_owned()),
+            "none free"
+        );
+        assert!(adapter.is_linked() && !link.is_closed(), "its link kept");
+        drop((subscribing, publishing));
+
+        // * cut, so that its stop drains nothing its broker would never answer
+        link.cut();
+        adapter.stop().await;
+        script.dispose();
+    }
 }
 
 // spec 15.25
@@ -2538,6 +3559,53 @@ async fn lets_go_at_its_stop_of_a_filter_whose_subscribe_went_with_no_suback_yet
         link.next(Some(Kind::Disconnect), PATIENCE).await.unwrap(),
         Scripted::Disconnect { reason: 0 },
         "its DISCONNECT"
+    );
+}
+
+// spec 15.21, 15.27
+#[tokio::test]
+async fn sends_an_unsubscribe_asked_while_its_filter_s_suback_has_not_come_at_once_before_what_is_asked_after_it_and_lets_the_filter_go_on_its_unsuback()
+ {
+    let script = script().await;
+    let adapter = adapter_of(&options_of(&script));
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+    let subscribing = spawn(adapter.subscribe(&name(), group("interop")));
+    let subscribe = link.next(None, PATIENCE).await.unwrap();
+
+    // * its UNSUBSCRIBE goes at once, never behind that SUBACK, and what is asked after it behind it
+    let leaving = spawn(adapter.unsubscribe(&name()));
+    let publishing = spawn(adapter.publish(publication(topic(&["bead", "i", "bob"]), &[1])));
+    let unsubscribe = link.next(None, PATIENCE).await.unwrap();
+    let published = link.next(None, PATIENCE).await.unwrap();
+
+    assert_eq!(
+        [subscribe.kind(), unsubscribe.kind(), published.kind()],
+        [Kind::Subscribe, Kind::Unsubscribe, Kind::Publish],
+        "its SUBSCRIBE, its UNSUBSCRIBE, then its PUBLISH, before any answer"
+    );
+    assert_eq!(
+        unsubscribe.filters(),
+        vec!["$share/interop/bead/s/interop".to_owned()],
+        "the filter its SUBSCRIBE named"
+    );
+    assert!(
+        !subscribing.is_finished() && !leaving.is_finished(),
+        "neither answered yet"
+    );
+
+    // * its SUBACK resolves the subscription, its UNSUBACK the unsubscription
+    link.send(suback(subscribe.identifier(), 1));
+    subscribing.await.unwrap().unwrap();
+    link.send(unsuback(unsubscribe.identifier(), 0));
+    leaving.await.unwrap().unwrap();
+    link.send(puback(published.identifier(), 0));
+    publishing.await.unwrap().unwrap();
+
+    // * let go: its stop has no filter of it left to let go
+    assert_eq!(
+        unsubacked_of(&link, adapter.stop()).await,
+        Vec::<String>::new(),
+        "the filter let go on its UNSUBACK"
     );
 }
 
@@ -5064,7 +6132,7 @@ async fn refuses_a_password_or_its_provider_over_mqtt_or_ws_off_the_loopback_aft
         "none"
     );
 
-    // and after its host's: one no URL can name is refused in words of its own, never the secret
+    // and after its host's: one no host name holds is refused in words of its own, never the secret
     let unnamed = refusal_of(&given("mqtt://foo.123:1883", false)).unwrap();
 
     assert_ne!(unnamed, IN_THE_CLEAR, "its host refused first");
@@ -5319,4 +6387,1202 @@ async fn refuses_as_it_is_asked_a_publish_or_a_subscribe_to_a_topic_that_is_not_
         ["bead/i/ada"],
         "its subscription let go"
     );
+}
+
+// ── Its stop and its ends, a broker's side read raw (spec 15.26) ─────────────────────────────
+
+// what a broker waits in real time to see nothing come
+const QUIET: Duration = Duration::from_millis(250);
+
+// what a test waits past a settle for a down that would come late, and at most for what comes at once
+const LATE: Duration = Duration::from_millis(1_500);
+
+const MEBIBYTE: usize = 1_048_576;
+
+type Publishing = JoinHandle<Result<BrokerPublished, BrokerError>>;
+
+/// How a broker's reads of its connection ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::mqtt) enum ReadEnd {
+    /// Its client's end of writing, under TLS its `close_notify` first.
+    Fin,
+    /// Under TLS, its client's end of writing with no `close_notify`.
+    Unannounced,
+    Reset,
+}
+
+// how `read`, one read of a socket, ended it; none where it read more
+fn end_of(read: &std::io::Result<usize>) -> Option<ReadEnd> {
+    match read {
+        Ok(0) => Some(ReadEnd::Fin),
+        Ok(_) => None,
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+            Some(ReadEnd::Unannounced)
+        }
+        Err(_) => Some(ReadEnd::Reset),
+    }
+}
+
+/// The first packet of `bytes`, whole; none while it is cut short.
+fn first_packet_of(bytes: &[u8]) -> Option<&[u8]> {
+    let mut length = 0_usize;
+
+    for (byte, (shift, head)) in bytes.iter().skip(1).zip([(0, 2), (7, 3), (14, 4), (21, 5)]) {
+        length |= usize::from(byte & 0x7F) << shift;
+
+        if byte & 0x80 == 0 {
+            return bytes.get(..length.saturating_add(head));
+        }
+    }
+
+    None
+}
+
+/// The Packet Identifier of `packet`, a SUBSCRIBE or an UNSUBSCRIBE of one filter.
+fn identifier_of(packet: &[u8]) -> u16 {
+    u16::from_be_bytes([packet[2], packet[3]])
+}
+
+/// The payload of `packet`, a PUBLISH whole, its properties under 128 bytes.
+fn payload_of(packet: &[u8]) -> &[u8] {
+    assert_eq!(packet[0] >> 4, 3, "a PUBLISH, not {:02x}", packet[0]);
+
+    // its length's last byte, then what follows its fixed header
+    let last = packet[1..].iter().position(|byte| byte & 0x80 == 0);
+    let rest = &packet[1..][last.unwrap()..][1..];
+    let topic = usize::from(u16::from_be_bytes([rest[0], rest[1]]));
+    let identifier = if packet[0] & 0x06 == 0 { 0 } else { 2 };
+    let properties = &rest[2..][topic..][identifier..];
+
+    &properties[1..][usize::from(properties[0])..]
+}
+
+/// A publication of a MiB to its inbox, each byte `index`.
+fn mebibyte_of(index: u8) -> BrokerPublication {
+    BrokerPublication::new(inbox(), Bytes::from(vec![index; MEBIBYTE]))
+}
+
+/// Each of `packets` a PUBLISH of `mebibyte_of`, in their order from the first and fewer than 64,
+/// each of `taken` among them.
+fn assert_mebibytes(packets: &[Vec<u8>], taken: &[usize]) {
+    for (index, packet) in packets.iter().enumerate() {
+        let payload = payload_of(packet);
+
+        assert_eq!(payload.len(), MEBIBYTE, "whole, none but them");
+        assert_eq!(usize::from(payload[0]), index, "in their order");
+    }
+
+    assert!(packets.len() < 64, "the packets queued behind dropped");
+    assert!(
+        taken.iter().all(|index| *index < packets.len()),
+        "{taken:?} taken, {} read",
+        packets.len()
+    );
+}
+
+/// Which of `publishings` were taken, by their index, each settled.
+async fn taken_of(publishings: Vec<Publishing>) -> Vec<usize> {
+    let mut taken = Vec::new();
+
+    for (index, publishing) in publishings.into_iter().enumerate() {
+        let outcome = crate::testing::patience(PATIENCE, publishing).await;
+
+        if outcome.expect("settled").unwrap().is_ok() {
+            taken.push(index);
+        }
+    }
+
+    taken
+}
+
+/// What `publishing` failed with, its link ended.
+async fn failure_of(publishing: Publishing) -> String {
+    let outcome = crate::testing::patience(PATIENCE, publishing).await;
+
+    message_of(&outcome.expect("settled").unwrap().unwrap_err())
+}
+
+/// `stopping` settled at once.
+async fn settled(stopping: JoinHandle<()>) {
+    crate::testing::patience(LATE, stopping)
+        .await
+        .expect("its stop settled")
+        .unwrap();
+}
+
+/// A start of `adapter` refused, its stop under way.
+async fn refuses_a_start(adapter: &MqttBrokerAdapter) {
+    let refused = crate::testing::patience(PATIENCE, adapter.start(BrokerStart::default()))
+        .await
+        .unwrap()
+        .unwrap_err();
+
+    assert_eq!(message_of(&refused), "the link of ada is up already");
+}
+
+/// Packets its client cannot read, its Maximum Packet Size of 1,024 (spec 15.29): one of the
+/// reserved type 0, a PUBACK of a code under 0x80 its table does not name, a PUBLISH past its
+/// bound.
+fn unreadable_packets() -> [Vec<u8>; 3] {
+    [
+        vec![0, 0],
+        puback(1, 1),
+        publish(&Publish {
+            topic: "bead/i/ada".to_owned(),
+            payload: vec![7; 2_048],
+            ..Publish::default()
+        }),
+    ]
+}
+
+trait Duplex: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + Sync {}
+
+impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + Sync> Duplex for S {}
+
+/// What a broker read of its client: its packets whole, and how its connection ended, a last one cut
+/// short before it perhaps.
+pub(in crate::mqtt) struct PacketsRead {
+    pub(in crate::mqtt) packets: Vec<Vec<u8>>,
+    pub(in crate::mqtt) end: ReadEnd,
+}
+
+/// A broker's end of a link over TCP, in the clear or under TLS, which reads as its test asks and
+/// ends its own side only as its test does.
+pub(in crate::mqtt) struct Peer {
+    socket: Box<dyn Duplex>,
+    resetter: Resetter,
+    held: Vec<u8>,
+}
+
+impl Peer {
+    /// The next packet, whole.
+    pub(in crate::mqtt) async fn next(&mut self) -> Vec<u8> {
+        loop {
+            if let Some(packet) = self.taken() {
+                return packet;
+            }
+
+            assert_eq!(self.more().await, None, "a packet");
+        }
+    }
+
+    // the first packet of what it holds, taken off it
+    fn taken(&mut self) -> Option<Vec<u8>> {
+        let packet = first_packet_of(&self.held)?.to_vec();
+
+        self.held.drain(..packet.len());
+
+        Some(packet)
+    }
+
+    // more bytes read within the patience; its connection's end where it comes first
+    async fn more(&mut self) -> Option<ReadEnd> {
+        let mut bytes = vec![0; 262_144];
+        let read = crate::testing::patience(PATIENCE, self.socket.read(&mut bytes))
+            .await
+            .expect("bytes or an end");
+
+        self.held
+            .extend_from_slice(&bytes[..*read.as_ref().unwrap_or(&0)]);
+
+        end_of(&read)
+    }
+
+    /// What it reads to its connection's end.
+    pub(in crate::mqtt) async fn read_on(&mut self) -> PacketsRead {
+        let mut packets = Vec::new();
+
+        loop {
+            if let Some(packet) = self.taken() {
+                packets.push(packet);
+            } else if let Some(end) = self.more().await {
+                return PacketsRead { packets, end };
+            }
+        }
+    }
+
+    /// The DISCONNECT of 0x00 of its client's stop, then its end of writing.
+    async fn disconnected(&mut self) {
+        let read = self.read_on().await;
+
+        assert_eq!(read.packets, vec![vec![0xE0, 0]], "its DISCONNECT alone");
+        assert_eq!(read.end, ReadEnd::Fin, "its writing ended");
+    }
+
+    pub(in crate::mqtt) async fn write(&mut self, bytes: &[u8]) {
+        self.socket.write_all(bytes).await.unwrap();
+        self.socket.flush().await.unwrap();
+    }
+
+    async fn end(&mut self) {
+        self.socket.shutdown().await.unwrap();
+    }
+
+    /// Its connection reset.
+    fn reset(self) {
+        self.resetter.ready();
+    }
+
+    /// Its client's connection closed whole: what it writes meets a reset (RFC 9293 §3.6.1).
+    async fn assert_closed(&mut self) {
+        let started = Instant::now();
+
+        self.socket.write_all(&pingresp()).await.ok();
+        rest(QUIET).await;
+
+        while started.elapsed() < LATE {
+            let mut bytes = [0; 64];
+            let is_refused = self.socket.write_all(&pingresp()).await.is_err();
+            let read =
+                crate::testing::patience(Duration::from_millis(20), self.socket.read(&mut bytes))
+                    .await;
+
+            if is_refused || matches!(read, Ok(Err(_))) {
+                return;
+            }
+
+            rest(Duration::from_millis(20)).await;
+        }
+
+        panic!("its connection still open");
+    }
+}
+
+/// An adapter linked to a `Peer`: over TCP, or under TLS where `is_tls`, its options set by `set`.
+pub(in crate::mqtt) struct RawLink {
+    pub(in crate::mqtt) adapter: MqttBrokerAdapter,
+    pub(in crate::mqtt) heard: Arc<Heard>,
+    pub(in crate::mqtt) peer: Peer,
+}
+
+impl RawLink {
+    pub(in crate::mqtt) async fn up<F: FnOnce(&mut MqttBrokerAdapterOptions)>(
+        is_tls: bool,
+        set: F,
+    ) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut options = MqttBrokerAdapterOptions::new(
+            if is_tls {
+                format!("mqtts://localhost:{port}")
+            } else {
+                format!("mqtt://127.0.0.1:{port}")
+            },
+            ID,
+        );
+
+        options.password = Some(PASSWORD.to_owned());
+
+        if is_tls {
+            options.tls = Some(TlsOptions {
+                authorities: Some(tls::pki("root.pem").unwrap()),
+                ..TlsOptions::default()
+            });
+        }
+
+        set(&mut options);
+
+        let adapter = adapter_of(&options);
+        let heard = heard_of(&adapter);
+        let starting = adapter.start(BrokerStart::default());
+        let (socket, _) = crate::testing::patience(PATIENCE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let socket = Resettable::new(socket);
+        let resetter = socket.resetter();
+        let socket: Box<dyn Duplex> = if is_tls {
+            let config = tls::pki_server_config(&tls::PkiServerOptions {
+                requires_certificate: Some(false),
+                ..tls::PkiServerOptions::default()
+            })
+            .unwrap();
+
+            Box::new(
+                tokio_rustls::TlsAcceptor::from(config)
+                    .accept(socket)
+                    .await
+                    .unwrap(),
+            )
+        } else {
+            Box::new(socket)
+        };
+        let mut peer = Peer {
+            socket,
+            resetter,
+            held: Vec::new(),
+        };
+
+        assert_eq!(peer.next().await[0], 0x10, "a CONNECT");
+        peer.write(&connack(&Connack::default())).await;
+        crate::testing::patience(PATIENCE, starting)
+            .await
+            .unwrap()
+            .unwrap();
+
+        Self {
+            adapter,
+            heard,
+            peer,
+        }
+    }
+
+    /// Publications at most once of a MiB asked one after another, its peer reading nothing, until
+    /// one is not taken: how many were, and that one, its write under way.
+    async fn stall(&self) -> (usize, Publishing) {
+        for index in 0..64 {
+            let mut publishing = spawn(self.adapter.publish(mebibyte_of(index)));
+
+            match crate::testing::patience(QUIET, &mut publishing).await {
+                Ok(outcome) => assert_eq!(outcome.unwrap().unwrap(), BrokerPublished::Taken),
+                Err(_) => return (usize::from(index), publishing),
+            }
+        }
+
+        panic!("no write stalled");
+    }
+
+    /// Its stop asked, its DISCONNECT and its end of writing read.
+    async fn stopped(&mut self) -> JoinHandle<()> {
+        let stopping = spawn(self.adapter.stop());
+
+        self.peer.disconnected().await;
+
+        stopping
+    }
+
+    /// No down told, `LATE` past its stop's settle.
+    async fn assert_no_down(&self) {
+        assert_no_downs(core::slice::from_ref(&self.heard)).await;
+    }
+}
+
+/// No down told to any of `heard`, `LATE` past the last one's stop's settle.
+async fn assert_no_downs(heard: &[Arc<Heard>]) {
+    rest(LATE).await;
+    assert!(
+        heard.iter().all(|heard| heard.downs().is_empty()),
+        "no down for its own stop"
+    );
+}
+
+/// What a stalled peer reads once it reads again: each of the `taken` publications whole, at most
+/// one more, then `end`.
+async fn assert_taken_read(peer: &mut Peer, (taken, end): (usize, ReadEnd)) {
+    let read = peer.read_on().await;
+
+    // no DISCONNECT among them
+    assert_mebibytes(&read.packets, &(0..taken).collect::<Vec<_>>());
+    assert!(
+        read.packets.len() <= taken.saturating_add(1),
+        "nothing written behind"
+    );
+    assert_eq!(read.end, end, "its connection's end");
+}
+
+const AT_MOST_ONCE: fn(&mut MqttBrokerAdapterOptions) = |options| {
+    options.delivery = Some(BrokerDelivery::AtMostOnce);
+};
+
+/// The end of a connection closed at once, no `close_notify` under TLS.
+const fn unclean(is_tls: bool) -> ReadEnd {
+    if is_tls {
+        ReadEnd::Unannounced
+    } else {
+        ReadEnd::Fin
+    }
+}
+
+// a message of `QoS` 1 to its inbox
+fn message_to_its_inbox(identifier: u16) -> Vec<u8> {
+    publish(&Publish {
+        topic: "bead/i/ada".to_owned(),
+        identifier: Some(identifier),
+        payload: vec![7],
+        ..Publish::default()
+    })
+}
+
+#[tokio::test]
+async fn holds_its_stop_over_mqtt_over_tcp_until_its_broker_s_end_what_it_wrote_and_its_disconnect_read_whole_though_its_broker_wrote_after_its_stop()
+ {
+    for is_tls in [false, true] {
+        let mut link = RawLink::up(is_tls, AT_MOST_ONCE).await;
+
+        for index in 0..8 {
+            let asked = BrokerPublication::new(inbox(), Bytes::from(vec![index; 16_384]));
+
+            assert_eq!(
+                link.adapter.publish(asked).await.unwrap(),
+                BrokerPublished::Taken
+            );
+        }
+
+        let stopping = spawn(link.adapter.stop());
+
+        rest(QUIET).await;
+        link.peer.write(&pingresp()).await;
+        rest(QUIET).await;
+        assert!(!stopping.is_finished(), "its stop awaits its broker's end");
+
+        let mut read = link.peer.read_on().await;
+
+        assert_eq!(read.packets.pop(), Some(vec![0xE0, 0]), "its DISCONNECT");
+        assert_eq!(
+            read.packets
+                .iter()
+                .map(|packet| payload_of(packet).to_vec())
+                .collect::<Vec<_>>(),
+            (0..8).map(|index| vec![index; 16_384]).collect::<Vec<_>>(),
+            "what it wrote, whole"
+        );
+        assert_eq!(read.end, ReadEnd::Fin, "its writing ended");
+        rest(QUIET).await;
+        assert!(!stopping.is_finished(), "its stop awaits its broker's end");
+        link.peer.end().await;
+        settled(stopping).await;
+        link.assert_no_down().await;
+    }
+}
+
+#[tokio::test]
+async fn ends_its_stop_over_mqtt_over_tcp_five_seconds_after_its_disconnect_is_written_or_at_its_connect_timeout_its_broker_silent()
+ {
+    for (connect_timeout, bound) in [(30, 5), (1, 1)].map(|(connect_timeout, bound)| {
+        (
+            Duration::from_secs(connect_timeout),
+            Duration::from_secs(bound),
+        )
+    }) {
+        let clock = SteppingClock::new(crate::testing::instants::new_year());
+        let mut link = RawLink::up(false, |options| {
+            options.clock = Some(Arc::<SteppingClock>::clone(&clock));
+            options.connect_timeout = Some(connect_timeout);
+        })
+        .await;
+        let stopping = link.stopped().await;
+
+        until(|| clock.dues().contains(&bound)).await;
+        clock
+            .advance(bound.saturating_sub(Duration::from_millis(1)))
+            .await;
+        rest(QUIET).await;
+        assert!(!stopping.is_finished(), "its stop awaits its broker's end");
+        clock.advance(Duration::from_millis(1)).await;
+        settled(stopping).await;
+        link.peer.assert_closed().await;
+        link.assert_no_down().await;
+    }
+}
+
+// RFC 8446 §6.1: rustls reads an end no close_notify announced as an error of its own
+#[tokio::test]
+async fn ends_its_writing_over_mqtt_over_tls_with_its_close_notify_at_its_stop() {
+    let mut link = RawLink::up(true, |_| {}).await;
+    let stopping = link.stopped().await;
+
+    link.peer.end().await;
+    settled(stopping).await;
+}
+
+// over TCP and under TLS, a publication's write under way, its DISCONNECT asked behind it
+#[tokio::test]
+async fn ends_its_connection_over_mqtt_over_tcp_at_its_connect_timeout_where_its_disconnect_is_still_unwritten_or_at_once_where_its_link_is_lost_first()
+ {
+    let timeout = Duration::from_secs(1);
+    let clock = SteppingClock::new(crate::testing::instants::new_year());
+    let mut link = RawLink::up(false, |options| {
+        AT_MOST_ONCE(options);
+        options.clock = Some(Arc::<SteppingClock>::clone(&clock));
+        options.connect_timeout = Some(timeout);
+    })
+    .await;
+    let (_, unwritten) = link.stall().await;
+    let stopping = spawn(link.adapter.stop());
+
+    until(|| clock.dues().contains(&timeout)).await;
+    clock.advance(Duration::from_millis(999)).await;
+    rest(QUIET).await;
+    assert!(!stopping.is_finished(), "its stop awaits its DISCONNECT");
+    clock.advance(Duration::from_millis(1)).await;
+    settled(stopping).await;
+    assert_eq!(failure_of(unwritten).await, "the link of ada stopped");
+
+    let read = link.peer.read_on().await;
+
+    // * a row of docs/support.md: its reset also loses what it took and its broker had not read
+    assert_eq!(read.end, ReadEnd::Reset, "reset");
+    assert_mebibytes(&read.packets, &[]);
+
+    let mut heard = vec![link.heard];
+
+    for is_tls in [false, true] {
+        for loss in [
+            None,
+            Some(vec![0, 0]),
+            Some(puback(1, 1)),
+            Some(message_to_its_inbox(9)),
+        ] {
+            let mut link = RawLink::up(is_tls, AT_MOST_ONCE).await;
+            let (taken, unwritten) = link.stall().await;
+            let stopping = spawn(link.adapter.stop());
+
+            rest(QUIET).await;
+            assert!(!stopping.is_finished(), "its DISCONNECT unwritten");
+
+            let is_message = loss.as_ref().is_some_and(|loss| loss[0] == 0x32);
+
+            if let Some(loss) = &loss {
+                link.peer.write(loss).await;
+            }
+
+            if is_message {
+                rest(QUIET).await;
+                assert!(!stopping.is_finished(), "a message ends no stop");
+                assert!(link.heard.messages().is_empty(), "nor is it handed on");
+            }
+
+            let is_ended = is_message || loss.is_none();
+
+            if is_ended {
+                link.peer.end().await;
+            }
+
+            settled(stopping).await;
+            assert!(
+                failure_of(unwritten).await.contains("went down"),
+                "failed with its link"
+            );
+            assert_taken_read(&mut link.peer, (taken, unclean(is_tls))).await;
+
+            if !is_ended {
+                link.peer.assert_closed().await;
+            }
+
+            heard.push(link.heard);
+        }
+    }
+
+    assert_no_downs(&heard).await;
+}
+
+#[tokio::test]
+async fn drops_what_it_reads_over_mqtt_over_tcp_once_its_stop_ended_its_writing_a_packet_it_cannot_read_and_a_publication_at_least_once_among_it()
+ {
+    // a PUBLISH of a Topic Alias, its topic empty (MQTT 5.0 §3.3.2.3.4)
+    let aliased = vec![0x30, 7, 0, 0, 3, 0x23, 0, 1, 7];
+
+    let mut heard = Vec::new();
+
+    for packet in unreadable_packets().into_iter().chain([aliased]) {
+        let mut link = RawLink::up(false, |options| {
+            options.maximum_packet_size = Some(1_024);
+        })
+        .await;
+        let stopping = link.stopped().await;
+
+        link.peer.write(&packet).await;
+        rest(QUIET).await;
+        assert!(!stopping.is_finished(), "{packet:02x?}: ends nothing");
+        link.peer.end().await;
+        settled(stopping).await;
+        assert!(link.heard.messages().is_empty(), "nothing handed on");
+        heard.push(link.heard);
+    }
+
+    let mut link = RawLink::up(false, |_| {}).await;
+    let stopping = link.stopped().await;
+    let kibibyte = publish(&Publish {
+        topic: "bead/i/ada".to_owned(),
+        payload: vec![7; 1_024],
+        ..Publish::default()
+    });
+
+    link.peer.write(&message_to_its_inbox(9)).await;
+    link.peer.write(&kibibyte.repeat(1_024)).await;
+    link.peer.end().await;
+    settled(stopping).await;
+    assert!(link.heard.messages().is_empty(), "nothing handed on");
+
+    let read = link.peer.read_on().await;
+
+    assert!(read.packets.is_empty(), "no PUBACK");
+    heard.push(link.heard);
+    assert_no_downs(&heard).await;
+}
+
+#[tokio::test]
+async fn sends_no_pingreq_and_waits_on_past_its_keep_alive_over_mqtt_over_tcp_once_its_stop_asked_its_disconnect()
+ {
+    let mut link = RawLink::up(false, |options| {
+        options.keep_alive = Some(Duration::from_secs(1));
+    })
+    .await;
+    let stopping = link.stopped().await;
+
+    // * a PINGREQ due at 1 s, its PINGRESP at 1.5 s
+    rest(Duration::from_secs(3)).await;
+    assert!(!stopping.is_finished(), "its stop awaits its broker's end");
+    link.peer.end().await;
+    settled(stopping).await;
+    link.assert_no_down().await;
+}
+
+// the row of docs/support.md on what a broker reads of a link lost: its peer sends nothing behind
+#[tokio::test]
+async fn loses_its_link_at_once_at_its_broker_s_end_over_mqtt_a_write_its_broker_does_not_read_under_way()
+ {
+    for is_tls in [false, true] {
+        let mut link = RawLink::up(is_tls, |options| {
+            AT_MOST_ONCE(options);
+            options.keep_alive = Some(Duration::from_secs(60));
+        })
+        .await;
+        let (taken, unwritten) = link.stall().await;
+        let started = Instant::now();
+
+        link.peer.end().await;
+        until(|| !link.heard.downs().is_empty()).await;
+        assert!(started.elapsed() < LATE, "told at once");
+        assert!(
+            failure_of(unwritten).await.contains("went down"),
+            "failed with its link"
+        );
+        assert_taken_read(&mut link.peer, (taken, unclean(is_tls))).await;
+        rest(LATE).await;
+        assert_eq!(link.heard.downs(), vec![down(false)], "one down");
+    }
+
+    websocket::loses_its_link_at_its_broker_s_end().await;
+}
+
+/// What ends a link, sent by its peer: its end, a reset, or a packet its client cannot read, its
+/// connection left open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Loss {
+    End,
+    Reset,
+    Unreadable,
+}
+
+impl Loss {
+    const ALL: [Self; 3] = [Self::End, Self::Reset, Self::Unreadable];
+
+    /// The peer, kept open but where it reset.
+    async fn of(self, mut peer: Peer) -> Option<Peer> {
+        match self {
+            Self::End => peer.end().await,
+            Self::Unreadable => peer.write(&[0, 0]).await,
+            Self::Reset => {
+                peer.reset();
+
+                return None;
+            }
+        }
+
+        Some(peer)
+    }
+}
+
+#[tokio::test]
+async fn ends_its_mqtt_stop_at_once_where_its_link_is_lost_while_it_waits_for_a_message_to_be_settled()
+ {
+    for loss in Loss::ALL {
+        let RawLink {
+            adapter,
+            heard,
+            mut peer,
+        } = RawLink::up(false, |_| {}).await;
+
+        peer.write(&message_to_its_inbox(9)).await;
+        until(|| adapter.unsettled() == 1).await;
+
+        let stopping = spawn(adapter.stop());
+
+        rest(QUIET).await;
+        assert!(!stopping.is_finished(), "{loss:?}: its settle awaited");
+
+        let _peer = loss.of(peer).await;
+
+        settled(stopping).await;
+        assert_eq!(adapter.unsettled(), 0, "{loss:?}: none once its link ended");
+        rest(LATE).await;
+        assert!(heard.downs().is_empty(), "{loss:?}: no down for its stop");
+    }
+
+    websocket::stops_at_its_broker_s_close().await;
+}
+
+#[tokio::test]
+async fn ends_its_mqtt_stop_at_once_where_its_link_is_lost_while_it_waits_for_a_puback_what_it_awaited_failing_with_that_loss()
+ {
+    for loss in Loss::ALL {
+        let RawLink {
+            adapter,
+            heard,
+            mut peer,
+        } = RawLink::up(false, |_| {}).await;
+        let publishing = spawn(adapter.publish(publication(inbox(), &[1])));
+
+        assert_eq!(peer.next().await[0], 0x32, "a PUBLISH of QoS 1");
+
+        let stopping = spawn(adapter.stop());
+
+        rest(QUIET).await;
+        assert!(!stopping.is_finished(), "{loss:?}: its PUBACK awaited");
+
+        let _peer = loss.of(peer).await;
+
+        settled(stopping).await;
+        assert!(
+            failure_of(publishing)
+                .await
+                .starts_with("the link of ada went down: "),
+            "{loss:?}: failed with its loss"
+        );
+        rest(LATE).await;
+        assert!(heard.downs().is_empty(), "{loss:?}: no down for its stop");
+    }
+}
+
+#[tokio::test]
+async fn settles_a_stop_of_its_mqtt_link_asked_again_with_the_one_under_way_its_start_refused_meanwhile()
+ {
+    // * its DISCONNECT unwritten
+    let clock = SteppingClock::new(crate::testing::instants::new_year());
+    let link = RawLink::up(false, |options| {
+        AT_MOST_ONCE(options);
+        options.clock = Some(Arc::<SteppingClock>::clone(&clock));
+        options.connect_timeout = Some(Duration::from_secs(1));
+    })
+    .await;
+    let (_, _unwritten) = link.stall().await;
+    let stopping = spawn(link.adapter.stop());
+
+    until(|| clock.dues().contains(&Duration::from_secs(1))).await;
+    clock.advance(Duration::from_millis(500)).await;
+
+    let again = spawn(link.adapter.stop());
+
+    refuses_a_start(&link.adapter).await;
+    clock.advance(Duration::from_millis(499)).await;
+    rest(QUIET).await;
+    assert!(
+        !stopping.is_finished() && !again.is_finished(),
+        "both await its DISCONNECT"
+    );
+    clock.advance(Duration::from_millis(1)).await;
+    settled(stopping).await;
+    settled(again).await;
+    link.assert_no_down().await;
+
+    // * its DISCONNECT written, over TCP then over a WebSocket
+    let script = MqttScript::new(&MqttScriptOptions {
+        is_half_open: Some(true),
+        ..MqttScriptOptions::default()
+    })
+    .await
+    .unwrap();
+    let mut options = options_of(&script);
+
+    AT_MOST_ONCE(&mut options);
+
+    let adapter = adapter_of(&options);
+    let heard = heard_of(&adapter);
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+    let stopping = spawn(adapter.stop());
+
+    assert!(link.closed(PATIENCE).await, "its writing ended");
+    assert_eq!(link.kinds(), vec![Kind::Connect, Kind::Disconnect]);
+
+    let again = spawn(adapter.stop());
+
+    refuses_a_start(&adapter).await;
+    rest(QUIET).await;
+    assert!(
+        !stopping.is_finished() && !again.is_finished(),
+        "both await its broker's end"
+    );
+    link.end();
+    settled(stopping).await;
+    settled(again).await;
+
+    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+    let stopping = spawn(adapter.stop());
+
+    assert!(link.closed(PATIENCE).await, "its writing ended");
+    link.end();
+    settled(stopping).await;
+    rest(LATE).await;
+    assert!(heard.downs().is_empty(), "no down for its own stops");
+
+    websocket::settles_a_stop_asked_again().await;
+}
+
+/// A listener that settles each message it hears, `wait` later where given, and notes by its first
+/// byte each heard and each settled.
+struct SettledAfter {
+    wait: Option<Duration>,
+    heard: Mutex<Vec<u8>>,
+    settled: Arc<Mutex<Vec<u8>>>,
+}
+
+impl SettledAfter {
+    fn of(adapter: &MqttBrokerAdapter, wait: Option<Duration>) -> Arc<Self> {
+        let listener = Arc::new(Self {
+            wait,
+            heard: Mutex::default(),
+            settled: Arc::default(),
+        });
+
+        adapter.listen(Arc::<Self>::clone(&listener));
+
+        listener
+    }
+
+    fn heard(&self) -> Vec<u8> {
+        self.heard.lock().unwrap().clone()
+    }
+
+    fn settled(&self) -> Vec<u8> {
+        self.settled.lock().unwrap().clone()
+    }
+}
+
+impl BrokerListener for SettledAfter {
+    fn on_message(&self, message: &BrokerMessage) {
+        let first = message.payload()[0];
+
+        self.heard.lock().unwrap().push(first);
+
+        let Some(wait) = self.wait else {
+            message.settle();
+            self.settled.lock().unwrap().push(first);
+
+            return;
+        };
+        let message = message.clone();
+        let settled = Arc::clone(&self.settled);
+
+        drop(spawn(async move {
+            rest(wait).await;
+            message.settle();
+            settled.lock().unwrap().push(first);
+        }));
+    }
+}
+
+/// `adapter` holding its inbox over `link`.
+async fn inbox_held(adapter: &MqttBrokerAdapter, link: &ScriptedLink) {
+    let subscribing = spawn(adapter.subscribe(&inbox(), BrokerSubscription::default()));
+
+    suback_of(link, 1).await;
+    crate::testing::patience(PATIENCE, subscribing)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+// [MQTT-4.3.2-4], [MQTT-4.5.0-2]
+#[tokio::test]
+async fn acknowledges_each_mqtt_publication_it_handed_on_as_it_stops_before_its_disconnect_goes() {
+    for (is_message_first, wait) in [
+        (true, None),
+        (true, Some(Duration::ZERO)),
+        (false, Some(Duration::ZERO)),
+    ] {
+        let script = script().await;
+        let adapter = adapter_of(&options_of(&script));
+        let listener = SettledAfter::of(&adapter, wait);
+        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
+
+        inbox_held(&adapter, &link).await;
+
+        let stopping = spawn(adapter.stop());
+        let unsubscribe = link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+        let message = message_to_its_inbox(9);
+        let unsubacked = unsuback(unsubscribe.identifier(), 0);
+
+        link.send(if is_message_first {
+            [message, unsubacked].concat()
+        } else {
+            [unsubacked, message].concat()
+        });
+        settled(stopping).await;
+        assert!(link.closed(PATIENCE).await, "its connection's end");
+
+        let heard = listener.heard().len();
+        let mut expected = vec![Kind::Connect, Kind::Subscribe, Kind::Unsubscribe];
+
+        expected.extend((0..heard).map(|_| Kind::Puback));
+        expected.push(Kind::Disconnect);
+        assert_eq!(
+            link.kinds(),
+            expected,
+            "each PUBACK before its DISCONNECT, nothing after"
+        );
+        assert!(heard <= 1, "heard once at most");
+        assert!(heard == 1 || !is_message_first, "read ahead, handed on");
+        assert_eq!(adapter.unsettled(), 0, "none unsettled");
+    }
+}
+
+#[tokio::test]
+async fn acknowledges_each_mqtt_publication_it_heard_before_its_disconnect_where_its_broker_keeps_sending_during_its_stop()
+ {
+    let timeout = Duration::from_millis(500);
+    let clock = SteppingClock::new(crate::testing::instants::new_year());
+    let script = script().await;
+    let mut options = options_of(&script);
+
+    options.clock = Some(Arc::<SteppingClock>::clone(&clock));
+    options.connect_timeout = Some(timeout);
+
+    let adapter = adapter_of(&options);
+    let listener = SettledAfter::of(&adapter, Some(Duration::from_millis(50)));
+    let link = Arc::new(link_up((&adapter, &script), (&Connack::default(), None)).await);
+
+    inbox_held(&adapter, &link).await;
+
+    // * each of a payload and an identifier of its own, the first the one its UNSUBACK follows
+    let numbered = |number: u8| {
+        publish(&Publish {
+            topic: "bead/i/ada".to_owned(),
+            identifier: Some(u16::from(number)),
+            payload: vec![number],
+            ..Publish::default()
+        })
+    };
+    let stopping = spawn(adapter.stop());
+    let unsubscribe = link.next(Some(Kind::Unsubscribe), PATIENCE).await.unwrap();
+
+    link.send([numbered(1), unsuback(unsubscribe.identifier(), 0)].concat());
+
+    let flowing = Arc::clone(&link);
+    let flow = spawn(async move {
+        for number in 2..=200 {
+            rest(Duration::from_millis(10)).await;
+            flowing.send(numbered(number));
+        }
+    });
+
+    rest(timeout).await;
+
+    // * settled before its DISCONNECT is asked, whichever comes first: its bound, or none unsettled
+    let settled_by_then = listener.settled();
+
+    clock.advance(timeout).await;
+    link.next(Some(Kind::Disconnect), PATIENCE).await.unwrap();
+    settled(stopping).await;
+    flow.abort();
+    assert!(link.closed(PATIENCE).await, "its connection's end");
+
+    let acknowledged: Vec<u16> = link
+        .of(Kind::Puback)
+        .iter()
+        .map(Scripted::identifier)
+        .collect();
+    let heard = listener.heard();
+
+    assert_eq!(
+        link.kinds().last(),
+        Some(&Kind::Disconnect),
+        "no PUBACK behind its DISCONNECT"
+    );
+    assert_eq!(acknowledged.first(), Some(&1), "the one read ahead");
+    assert!(
+        acknowledged
+            .iter()
+            .all(|identifier| heard.iter().any(|held| u16::from(*held) == *identifier)),
+        "each PUBACK a message heard: {acknowledged:?} of {heard:?}"
+    );
+    assert!(
+        settled_by_then
+            .iter()
+            .all(|settled| acknowledged.contains(&u16::from(*settled))),
+        "each settled by then acknowledged: {settled_by_then:?}, {acknowledged:?}"
+    );
+}
+
+// Rust's own: every end that is no stop leaves what it wrote to its broker, which sends nothing
+// behind it
+#[tokio::test]
+async fn leaves_what_it_took_to_its_broker_where_its_link_over_mqtt_over_tcp_is_lost() {
+    for loss in [None, Some(Loss::Unreadable), Some(Loss::End)] {
+        let clock = SteppingClock::new(crate::testing::instants::new_year());
+        let RawLink {
+            adapter,
+            heard,
+            mut peer,
+        } = RawLink::up(false, |options| {
+            AT_MOST_ONCE(options);
+            options.clock = Some(Arc::<SteppingClock>::clone(&clock));
+            options.keep_alive = Some(Duration::from_secs(2));
+        })
+        .await;
+
+        // ! its PINGREQ read before it publishes: behind packets no one reads, the platform's
+        // buffers may leave it unwritten
+        if loss.is_none() {
+            until(|| clock.dues().contains(&Duration::from_secs(2))).await;
+            clock.advance(Duration::from_secs(2)).await;
+            assert_eq!(peer.next().await, vec![0xC0, 0], "its PINGREQ");
+            until(|| clock.dues().contains(&Duration::from_secs(1))).await;
+        }
+
+        for index in 0..8 {
+            let asked = BrokerPublication::new(inbox(), Bytes::from(vec![index; 8_192]));
+
+            assert_eq!(
+                adapter.publish(asked).await.unwrap(),
+                BrokerPublished::Taken
+            );
+        }
+
+        if let Some(loss) = loss {
+            peer = loss.of(peer).await.unwrap();
+        } else {
+            // * half its Keep Alive with no PINGRESP
+            clock.advance(Duration::from_secs(1)).await;
+        }
+
+        until(|| !heard.downs().is_empty()).await;
+        assert_eq!(heard.downs(), vec![down(false)], "{loss:?}: its link lost");
+
+        let read = peer.read_on().await;
+
+        assert_eq!(
+            read.packets
+                .iter()
+                .map(|packet| payload_of(packet)[0])
+                .collect::<Vec<_>>(),
+            (0..8).collect::<Vec<_>>(),
+            "{loss:?}: each it took read"
+        );
+        assert_eq!(read.end, ReadEnd::Fin, "{loss:?}: its end, no reset");
+    }
+}
+
+// Rust's own: no connection held behind a write its broker does not read
+#[tokio::test]
+async fn lets_its_connection_go_over_mqtt_over_tcp_where_its_link_ends_behind_a_write_its_broker_does_not_read()
+ {
+    // Windows takes a write of 32 MiB whole in the clear
+    let secured: &[bool] = if cfg!(windows) {
+        &[true]
+    } else {
+        &[false, true]
+    };
+
+    for &is_tls in secured {
+        for is_stopped in [false, true] {
+            let mut link = RawLink::up(is_tls, |options| {
+                if is_stopped {
+                    AT_MOST_ONCE(options);
+                }
+            })
+            .await;
+            let signal = CancellationToken::new();
+            let mut asked = BrokerPublication::new(inbox(), Bytes::from(vec![1; 32 * MEBIBYTE]));
+
+            asked.signal = Some(signal.clone());
+
+            let publishing = spawn(link.adapter.publish(asked));
+
+            rest(QUIET).await;
+            assert!(!publishing.is_finished(), "its write under way");
+
+            if is_stopped {
+                let stopping = spawn(link.adapter.stop());
+
+                rest(QUIET).await;
+                assert!(!stopping.is_finished(), "its DISCONNECT unwritten");
+                link.peer.end().await;
+                settled(stopping).await;
+            } else {
+                signal.cancel();
+                until(|| !link.heard.downs().is_empty()).await;
+                assert_eq!(link.heard.downs(), vec![down(false)], "its link retired");
+            }
+
+            failure_of(publishing).await;
+            rest(Duration::from_secs(1)).await;
+
+            let read = link.peer.read_on().await;
+
+            assert!(read.packets.is_empty(), "its packet never whole");
+            assert_eq!(read.end, unclean(is_tls), "its connection ended");
+        }
+    }
+}
+
+// Rust's own limit, docs/support.md, Differences: its owner ends with its last handle
+#[tokio::test]
+async fn ends_its_connection_over_mqtt_with_no_disconnect_where_its_stop_is_asked_and_every_handle_on_its_adapter_is_dropped()
+ {
+    let RawLink {
+        adapter, mut peer, ..
+    } = RawLink::up(false, |_| {}).await;
+
+    drop(adapter.stop());
+    drop(adapter);
+
+    let read = peer.read_on().await;
+
+    assert!(read.packets.is_empty(), "no DISCONNECT");
+    assert_eq!(read.end, ReadEnd::Fin, "its connection ended");
+}
+
+// ! a process started as a socket is duplicated can inherit the duplicate, which holds the connection
+// open until that process exits
+#[cfg(windows)]
+#[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "processes started beside the test's own thread, as its links open"
+)]
+async fn ends_its_connection_over_mqtt_whatever_process_is_started_as_it_opens() {
+    let is_over = CancellationToken::new();
+    // ! 2,000 processes in all, each waited for, and none once its links are over, one that panics or
+    // hangs included: with no bound they exhaust the machine
+    let starting: Vec<_> = (0..8)
+        .map(|_| {
+            let is_over = is_over.clone();
+
+            std::thread::spawn(move || {
+                for _ in 0..250 {
+                    if is_over.is_cancelled() {
+                        return;
+                    }
+
+                    std::process::Command::new("cmd")
+                        .args(["/c", "exit"])
+                        .output()
+                        .unwrap();
+                }
+            })
+        })
+        .collect();
+    let links = spawn(async {
+        let mut ends = Vec::new();
+
+        for _ in 0..200 {
+            let mut link = RawLink::up(false, |_| {}).await;
+
+            link.peer.write(&[0, 0]).await;
+            ends.push(link.peer.read_on().await.end);
+        }
+
+        ends
+    });
+    let ends = crate::testing::patience(Duration::from_secs(30), links).await;
+
+    is_over.cancel();
+
+    for thread in starting {
+        thread.join().unwrap();
+    }
+
+    assert_eq!(ends.unwrap().unwrap(), vec![ReadEnd::Fin; 200]);
 }

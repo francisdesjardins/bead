@@ -16,11 +16,22 @@ internal static class UrlHost
     // the largest an IPv4 number need be told from: past it, every address it is part of fails
     private const long Past = 1L << 40;
 
+    // the longest a host name's label is, and the name itself, its final dot left out (RFC 2181 §11)
+    private const int LongestLabel = 63;
+    private const int LongestName = 253;
+
     // what no host holds, and what no domain holds besides (URL Standard, "forbidden host code
     // point", "forbidden domain code point")
     private const string ForbiddenInAHost = "\0\t\n\r #/:<>?@[\\]^|";
 
     private static readonly IdnMapping Idna = new() { UseStd3AsciiRules = false };
+
+    // ! judged once per process: under NLS or invariant globalization IdnMapping reads otherwise than
+    // UTS #46, and a host outside ASCII is then refused, never read another way
+    private static readonly Lazy<bool> IsPlatformUts46 = new(() =>
+    {
+        return ReadsAsUts46(Idna.GetAscii);
+    });
 
     // helpers
 
@@ -55,12 +66,26 @@ internal static class UrlHost
         return Encoding.UTF8.GetString([.. decoded]);
     }
 
+    // text, its ASCII letters in lower case, as UTS #46 maps them in its first step
+    private static string AsciiLoweredOf(string text)
+    {
+        return string.Create(text.Length, text, (lowered, given) =>
+        {
+            for (var index = 0; index < given.Length; index += 1)
+            {
+                lowered[index] = char.IsAsciiLetterUpper(given[index]) ? (char)(given[index] + ('a' - 'A')) : given[index];
+            }
+        });
+    }
+
     // a domain in ASCII, as UTS #46's ToASCII gives it, its checks those the URL Standard asks when
-    // it is not strict; none when it fails. An ASCII domain with no label in xn-- is lowercased alone
-    private static string? AsciiDomainOf(string domain)
+    // it is not strict; none when it fails. An ASCII domain with no label in xn-- is lowercased alone;
+    // one outside ASCII is none where the mapping reads otherwise than UTS #46
+    private static string? AsciiDomainOf(string domain, Func<string, string>? mapping)
     {
         var labels = domain.Split('.');
-        var isPlain = Ascii.IsValid(domain) && !labels.Any((label) =>
+        var isAscii = Ascii.IsValid(domain);
+        var isPlain = isAscii && !labels.Any((label) =>
         {
             return label.StartsWith("xn--", StringComparison.OrdinalIgnoreCase);
         });
@@ -68,19 +93,17 @@ internal static class UrlHost
 
         if (isPlain)
         {
-            ascii = string.Create(domain.Length, domain, (lowered, given) =>
-            {
-                for (var index = 0; index < given.Length; index += 1)
-                {
-                    lowered[index] = char.IsAsciiLetterUpper(given[index]) ? (char)(given[index] + ('a' - 'A')) : given[index];
-                }
-            });
+            ascii = AsciiLoweredOf(domain);
+        }
+        else if (!isAscii && !(mapping is null ? IsPlatformUts46.Value : ReadsAsUts46(mapping)))
+        {
+            return null;
         }
         else
         {
             try
             {
-                ascii = Idna.GetAscii(domain);
+                ascii = AsciiLoweredOf((mapping ?? Idna.GetAscii)(domain));
             }
             catch (ArgumentException)
             {
@@ -404,13 +427,60 @@ internal static class UrlHost
         return text.Append(']').ToString();
     }
 
+    // whether text is four decimal numbers of one to three digits joined by dots, as an IPv4 address
+    // reads once parsed
+    private static bool IsDottedQuad(string text)
+    {
+        var parts = text.Split('.');
+
+        return parts.Length == 4 && parts.All((part) =>
+        {
+            return part.Length is > 0 and <= 3 && part.All(char.IsAsciiDigit);
+        });
+    }
+
     // definition
+
+    /// <summary>
+    /// Whether <paramref name="mapping"/> reads a domain as UTS #46 nontransitional does, by two
+    /// known answers that ICU, Node and Rust give: <c>faß.example</c> as <c>xn--fa-hia.example</c>,
+    /// which NLS reads as <c>fass.example</c>, and the fullwidth <c>localhost</c> as
+    /// <c>localhost</c>, which invariant globalization reads as <c>xn--mi7cdqncpe6aj</c>. A mapping
+    /// that throws on either does not.
+    /// </summary>
+    internal static bool ReadsAsUts46(Func<string, string> mapping)
+    {
+        ArgumentNullException.ThrowIfNull(mapping);
+
+        try
+        {
+            return mapping("fa\u00DF.example") == "xn--fa-hia.example"
+                && mapping("\uFF4C\uFF4F\uFF43\uFF41\uFF4C\uFF48\uFF4F\uFF53\uFF54") == "localhost";
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// The host <paramref name="input"/> is, as the URL Standard's host parser reads it for a special
     /// scheme's URL and serializes it; none where that parser fails: a host that holds a space, say.
+    /// A domain outside ASCII is read by the platform's <see cref="IdnMapping"/>, and is none where
+    /// that mapping reads otherwise than UTS #46, under NLS or invariant globalization.
     /// </summary>
     public static string? Parse(string input)
+    {
+        return Parse(input, null);
+    }
+
+    /// <summary>
+    /// As <see cref="Parse(string)"/>, a domain that is not plain ASCII mapped to ASCII by
+    /// <paramref name="mapping"/> in place of the platform's <see cref="IdnMapping"/>, and judged by
+    /// its known answers, <see cref="ReadsAsUts46"/>: the seam a test gives NLS's or invariant
+    /// globalization's answers through.
+    /// </summary>
+    internal static string? Parse(string input, Func<string, string>? mapping)
     {
         ArgumentNullException.ThrowIfNull(input);
 
@@ -419,11 +489,68 @@ internal static class UrlHost
             return input.EndsWith(']') && IPv6Of(input[1..^1]) is { } address ? SerializedOf(address) : null;
         }
 
-        if (input.Length == 0 || AsciiDomainOf(PercentDecodedOf(input)) is not { } domain)
+        if (input.Length == 0 || AsciiDomainOf(PercentDecodedOf(input), mapping) is not { } domain)
         {
             return null;
         }
 
         return EndsInANumber(domain) ? IPv4Of(domain) : domain;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="read"/>, a host as <see cref="Parse(string)"/> reads it, is a host
+    /// name, which a client holds the host it read to (spec 13.4): an IPv6 address, or labels joined
+    /// by <c>.</c>, an IPv4 address among them, with at most one final <c>.</c>. Each label is 1 to
+    /// 63 octets of ASCII letters, digits, <c>-</c> and <c>_</c>, with no <c>-</c> at either end,
+    /// and the name is at most 253 octets, its final dot left out. The ASCII part alone is checked
+    /// here: <see cref="Parse(string)"/> has already held every label in <c>xn--</c>, and every
+    /// domain outside ASCII, to <see cref="IdnMapping"/>, which refuses each label in <c>xn--</c>
+    /// that this rule refuses.
+    /// </summary>
+    public static bool IsHostName(string read)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+
+        if (read.StartsWith('['))
+        {
+            return true;
+        }
+
+        var name = read.EndsWith('.') ? read[..^1] : read;
+
+        if (name.Length is 0 or > LongestName)
+        {
+            return false;
+        }
+
+        return name.Split('.').All((label) =>
+        {
+            return label.Length is > 0 and <= LongestLabel
+                && label[0] != '-'
+                && label[^1] != '-'
+                && label.All((character) =>
+                {
+                    return char.IsAsciiLetterOrDigit(character) || character is '-' or '_';
+                });
+        });
+    }
+
+    /// <summary>
+    /// The server name a client sends under TLS and checks its server's certificate against, for
+    /// <paramref name="read"/>, a host as <see cref="Parse(string)"/> reads it or that host bare
+    /// (spec 13.4). A name loses one final <c>.</c>, which marks the DNS root's empty label
+    /// (RFC 1034 §3.1). An IP address gets none, as RFC 6066 §3 asks: a host that opens with
+    /// <c>[</c>, holds <c>:</c>, or is four dotted decimal numbers.
+    /// </summary>
+    internal static string? TlsServerNameOf(string read)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+
+        if (read.StartsWith('[') || read.Contains(':', StringComparison.Ordinal) || IsDottedQuad(read))
+        {
+            return null;
+        }
+
+        return read.EndsWith('.') ? read[..^1] : read;
     }
 }

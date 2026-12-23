@@ -35,6 +35,26 @@ const EDGES: &str = "bead.transcoding.v1.Edges";
 const INT32_VALUE_URL: &str = "type.googleapis.com/google.protobuf.Int32Value";
 const INT64_VALUE_URL: &str = "type.googleapis.com/google.protobuf.Int64Value";
 
+#[test]
+fn reports_a_gateway_body_with_two_json_faults_by_the_first_fault_its_reader_meets() {
+    for (body, reason) in [
+        ("[1e400,]", "a number past a double"),
+        ("[1e400x]", "a number past a double"),
+        ("[1e400 x]", "a number past a double"),
+        (r#"{"a":1,"a",}"#, "a member named twice"),
+        (r#"{"a":1,"a"x}"#, "a member named twice"),
+        (r#"{"\ud800",}"#, "a surrogate alone"),
+        (r#"{"\ud800"x}"#, "a surrogate alone"),
+        (r#""\ud800\x""#, "a surrogate alone"),
+    ] {
+        assert_eq!(
+            read_text(body.as_bytes()).unwrap_err().reason,
+            reason,
+            "{body}"
+        );
+    }
+}
+
 fn index_of(name: &str) -> MessageIndex {
     POOL.message_index(name)
         .unwrap_or_else(|| panic!("the pool holds {name}"))
@@ -911,6 +931,11 @@ fn refuses_a_value_its_field_s_type_holds_none_of_each_by_its_reason() {
             "{\"aliased\":2147483648}",
             "an enum number past its range",
         ),
+        (
+            EDGES,
+            "{\"aliased\":-2147483649}",
+            "an enum number past its range",
+        ),
         (EDGES, "{\"aliased\":true}", "no Aliased"),
         (
             EDGES,
@@ -992,6 +1017,26 @@ fn refuses_a_value_its_field_s_type_holds_none_of_each_by_its_reason() {
         (
             EDGES,
             "{\"at\":\"1900-02-29T00:00:00Z\"}",
+            "a Timestamp of no instant",
+        ),
+        (
+            EDGES,
+            "{\"at\":\"2026-13-01T00:00:00Z\"}",
+            "a Timestamp of no instant",
+        ),
+        (
+            EDGES,
+            "{\"at\":\"2026-01-00T00:00:00Z\"}",
+            "a Timestamp of no instant",
+        ),
+        (
+            EDGES,
+            "{\"at\":\"2026-01-01T00:60:00Z\"}",
+            "a Timestamp of no instant",
+        ),
+        (
+            EDGES,
+            "{\"at\":\"2026-01-01T00:00:60Z\"}",
             "a Timestamp of no instant",
         ),
         (

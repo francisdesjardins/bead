@@ -34,7 +34,7 @@ const SCRATCH = args.scratch || 'D:/workspace/francisdesjardins/2025/_scratch';
 const VENV = args.venv || `${SCRATCH}/venv/Scripts/python.exe`;
 const TOOLCHAIN =
   args.toolchain ||
-  `\`${SCRATCH}/venv/Scripts\` and \`${SCRATCH}/dotnet-10.0.404\` first on PATH, \`DOTNET_ROOT\` the latter, \`NO_COLOR\` unset for Node`;
+  `\`${SCRATCH}/venv/Scripts\` first on PATH; the .NET SDK \`global.json\` pins (the machine's when \`dotnet --list-sdks\` lists it, otherwise \`${SCRATCH}/dotnet-<version>\`, which \`${SCRATCH}/dotnet-install.ps1 -Version <version> -InstallDir ${SCRATCH}/dotnet-<version>\` installs, first on PATH and \`DOTNET_ROOT\` it); \`NO_COLOR\` unset for Node`;
 const SCOPE = args.scope;
 const SLUG = args.slug || 'review';
 const EFFORT = args.effort || 'xhigh';

@@ -564,6 +564,8 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
     within(disconnecting).await;
     told.push(("CLOSED", sent_in(client.send(request(1)))));
 
+    told.extend(dispose_state_cases().await);
+
     assert_eq!(
         told,
         [
@@ -584,6 +586,34 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
             ),
             (
                 "CLOSED",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "fresh",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "connecting",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "reconnecting",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "answered",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "failed",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "unanswered",
+                "disconnected: the transport client is closed, not open".to_owned()
+            ),
+            (
+                "quick",
                 "disconnected: the transport client is closed, not open".to_owned()
             ),
         ],
@@ -1220,6 +1250,15 @@ async fn a_drop_aborts_what_is_in_flight_tells_the_server_and_a_dispose_while_co
     );
 }
 
+// what a listener does as its client's close is told
+struct UponClientClose<F>(F);
+
+impl<F: Fn() + Send + Sync> ClientListener for UponClientClose<F> {
+    fn on_close(&self, _was_clean: bool, _is_quick: bool) {
+        (self.0)();
+    }
+}
+
 #[tokio::test]
 async fn disconnects_quickly_without_waiting_on_the_server_which_is_told_all_the_same() {
     let faked = connected(
@@ -1232,6 +1271,16 @@ async fn disconnects_quickly_without_waiting_on_the_server_which_is_told_all_the
     )
     .await;
 
+    let reconnecting = Arc::new(Mutex::new(None));
+    let waiting = Arc::clone(&reconnecting);
+    let owned = faked.client.clone();
+    let port = faked.fake.port;
+    let first = AtomicBool::new(true);
+    faked.client.listen(Arc::new(UponClientClose(move || {
+        if first.swap(false, Ordering::SeqCst) {
+            *locked(&waiting) = Some(owned.connect(&to(port)));
+        }
+    })));
     disconnected(
         &faked.client,
         &TransportClientDisconnectOptions {
@@ -1241,9 +1290,48 @@ async fn disconnects_quickly_without_waiting_on_the_server_which_is_told_all_the
     )
     .await;
 
+    assert!(matches!(
+        faked.client.ready_state(),
+        ReadyState::Connecting | ReadyState::Open
+    ));
     assert_eq!(faked.told.closes(), vec![(false, true)], "closed quick");
+    let refused = settled(faked.client.connect(&to(faked.fake.port)))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        [
+            "the transport client is already connecting",
+            "the transport client is already open"
+        ]
+        .contains(&refused.as_str()),
+        "{refused}"
+    );
+    // ! the DELETE and the listener's POST go out on their own: each is found by its method
+    let reopened = within(async {
+        loop {
+            if let Some(call) = faked
+                .fake
+                .calls()
+                .into_iter()
+                .skip(1)
+                .find(|call| call.method == "POST")
+            {
+                return call;
+            }
 
-    let deleted = faked.fake.call_of(1).await;
+            rest(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    reopened.answer(&drawn(false));
+    let connecting = locked(&reconnecting).take().expect("listener connects");
+    settled(connecting).await.unwrap();
+
+    let deleted = call_by(&faked.fake, "DELETE").await;
+
+    // its POST, its DELETE, and the listener's one POST
+    assert_eq!(faked.fake.count(), 3, "one more connect");
 
     assert_eq!(
         (
@@ -1253,6 +1341,8 @@ async fn disconnects_quickly_without_waiting_on_the_server_which_is_told_all_the
         ("DELETE", Some(TOKEN)),
         "the server told, its answer never waited on"
     );
+    // the listener's connection let go, as the suite's ends do
+    faked.client.inner.drop_all();
 }
 
 #[tokio::test]
@@ -1419,7 +1509,7 @@ fn drawing() -> ScriptOptions {
 }
 
 #[tokio::test]
-async fn a_dispose_disconnects_an_open_client_and_drops_one_never_opened() {
+async fn a_dispose_disconnects_an_open_client_and_leaves_one_never_opened_closed() {
     let faked = connected(fake_of(&drawing()).await, &not_listening()).await;
 
     within(faked.client.dispose()).await.expect("disposed");
@@ -1434,7 +1524,7 @@ async fn a_dispose_disconnects_an_open_client_and_drops_one_never_opened() {
     within(fresh.dispose()).await.expect("disposed");
 
     assert!(at_fresh.events().is_empty(), "nothing told");
-    assert_eq!(fresh.ready_state(), ReadyState::Uninitialized, "dropped");
+    assert_eq!(fresh.ready_state(), ReadyState::Closed, "closed");
 }
 
 #[tokio::test]
@@ -1488,7 +1578,7 @@ async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconn
         "closed still"
     );
 
-    // never connected: refused as disposed, not as never connected, uninitialized still
+    // never connected: refused as disposed, not as never connected, closed still
     let never = client_of(&not_listening());
 
     within(never.dispose()).await.expect("disposed");
@@ -1504,11 +1594,7 @@ async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconn
         is_refused_as_disposed(&settled(never.connect(&timed)).await),
         "a connect, never connected"
     );
-    assert_eq!(
-        never.ready_state(),
-        ReadyState::Uninitialized,
-        "uninitialized"
-    );
+    assert_eq!(never.ready_state(), ReadyState::Closed, "closed");
 }
 
 #[tokio::test]
@@ -1606,7 +1692,7 @@ async fn a_later_dispose_settles_with_the_first_telling_no_second_close() {
     within(second).await.expect("the second disposed, alike");
     // past its close's bound, and a second beside, on the platform's clock it was given
     platform
-        .advance(DISCONNECT_TIMEOUT + Duration::from_secs(1))
+        .advance(DISCONNECT_TIMEOUT.saturating_add(Duration::from_secs(1)))
         .await;
     platform.settle().await;
 
@@ -1617,4 +1703,141 @@ async fn a_later_dispose_settles_with_the_first_telling_no_second_close() {
     within(client.dispose()).await.expect("disposed");
     assert_eq!(told.events(), ["close true false"], "no other close");
     client.inner.drop_all();
+}
+
+async fn dispose_state_cases() -> Vec<(&'static str, String)> {
+    let mut refusals = Vec::new();
+    let mut states = Vec::new();
+    for phase in ["fresh", "connecting", "reconnecting"] {
+        let fake = fake_of(&ScriptOptions {
+            is_delete_held: true,
+            ..ScriptOptions::default()
+        })
+        .await;
+        let client = client_of(&not_listening());
+        let heard = recorded(&client);
+        if phase == "reconnecting" {
+            let opened = client.connect(&to(fake.port));
+            fake.call_of(0).await.answer(&drawn(false));
+            settled(opened).await.expect("opened");
+        }
+        let interrupted: Option<BoxFuture<Result<(), TransportError>>> = match phase {
+            "connecting" => Some(Box::pin(client.connect(&to(fake.port)))),
+            "reconnecting" => Some(
+                client
+                    .reconnect(&TransportClientReconnectOptions::default())
+                    .expect("reconnecting"),
+            ),
+            _ => None,
+        };
+        if phase == "connecting" {
+            fake.call_of(0).await;
+        }
+        if phase == "reconnecting" {
+            fake.call_of(2).await;
+        }
+        within(client.dispose()).await.expect("disposed");
+        states.push((phase, client.ready_state()));
+        refusals.push((phase, sent_in(client.send(request(1)))));
+        if let Some(interrupted) = interrupted {
+            let reason = patience(PATIENCE, interrupted)
+                .await
+                .expect("within patience")
+                .expect_err("interrupted")
+                .to_string();
+            assert!(
+                reason.contains(if phase == "connecting" {
+                    "disposed"
+                } else {
+                    "cancelled"
+                }),
+                "{phase}: {reason}"
+            );
+        }
+        crate::testing::yield_now().await;
+        states.push((phase, client.ready_state()));
+        assert!(heard.events().is_empty(), "no close after dispose");
+    }
+    assert!(
+        states.iter().all(|(_, state)| *state == ReadyState::Closed),
+        "{states:?}"
+    );
+    refusals.extend(dispose_disconnect_cases().await);
+    refusals
+}
+
+async fn dispose_disconnect_cases() -> Vec<(&'static str, String)> {
+    let mut refusals = Vec::new();
+    for ending in ["answered", "failed", "unanswered", "quick"] {
+        let platform = stepping();
+        let runtime = platform::socket_runtime_of(None, "a test's client").unwrap();
+        let on_platform: SharedClock = Arc::<SteppingClock>::clone(&platform);
+        let fake = fake_of(&ScriptOptions {
+            is_delete_held: true,
+            ..ScriptOptions::default()
+        })
+        .await;
+        let client =
+            HttpTransportClient::on_platform((runtime, on_platform), &not_listening()).unwrap();
+        let heard = recorded(&client);
+        let opened = client.connect(&to(fake.port));
+        fake.call_of(0).await.answer(&drawn(false));
+        settled(opened).await.expect("opened");
+        let sending = (ending == "quick").then(|| client.send(request(1)));
+        if sending.is_some() {
+            fake.call_of(1).await;
+        }
+        let disconnecting = client
+            .disconnect(&TransportClientDisconnectOptions {
+                is_quick: Some(ending == "quick"),
+                ..TransportClientDisconnectOptions::default()
+            })
+            .unwrap();
+        // * a quick disconnect is disposed at once; a held one once its DELETE is in flight
+        let held = if ending == "quick" {
+            None
+        } else {
+            Some(call_by(&fake, "DELETE").await)
+        };
+        within(client.dispose()).await.expect("disposed");
+        let state_at_settle = client.ready_state();
+        let told_at_settle = heard.events();
+        let delete = match held {
+            Some(delete) => delete,
+            None => call_by(&fake, "DELETE").await,
+        };
+        within(disconnecting).await;
+        // ! the fake learns of an abort from its socket, in a later turn: read past it, its bound
+        // held on the unadvanced clock, before the DELETE is answered
+        rest(Duration::from_millis(100)).await;
+        let is_aborted_by_dispose = delete.aborted.is_cancelled();
+        refusals.push((ending, sent_in(client.send(request(1)))));
+        match ending {
+            "answered" | "quick" => delete.answer(&Answer::of(204)),
+            "failed" => delete.fail(),
+            _ => {}
+        }
+        platform
+            .advance(DISCONNECT_TIMEOUT.saturating_add(Duration::from_secs(1)))
+            .await;
+        platform.settle().await;
+        drop(sending);
+        assert_eq!(state_at_settle, ReadyState::Closed, "{ending}");
+        assert_eq!(
+            told_at_settle,
+            [format!("close true {}", ending == "quick")],
+            "{ending}"
+        );
+        assert!(
+            !is_aborted_by_dispose,
+            "the DELETE not aborted by the dispose: {ending}"
+        );
+        assert_eq!(client.ready_state(), ReadyState::Closed, "{ending}");
+        assert_eq!(
+            heard.events(),
+            told_at_settle,
+            "nothing after dispose: {ending}"
+        );
+    }
+    refusals
 }

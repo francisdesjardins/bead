@@ -94,11 +94,16 @@ public sealed class Client<TTransport> : IClient
     }
 
     // its dispose's body, run once, outside its gate: what it gives settles every dispose
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Usage",
+        "VSTHRD103:Call async methods when in an async method",
+        Justification = "a reconnection it started has its token cancelled before the dispose returns; CancelAsync would cancel it later, and its transport could start an attempt after the dispose")]
     private async Task Disposing(TaskCompletionSource disposed)
     {
         try
         {
-            await _lifetime.CancelAsync();
+            // ! within the call, never posted: a reconnection it started makes no attempt after it
+            _lifetime.Cancel();
             await Router.DisposeAsync();
             await Transport.DisposeAsync();
             disposed.SetResult();

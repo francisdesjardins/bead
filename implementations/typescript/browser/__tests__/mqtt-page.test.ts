@@ -21,6 +21,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { build } from 'esbuild';
 import { createFrameRelay, unwholeOf } from '../../src/transport/shared/__tests__/frame-relay';
 import type { IMqttPageReport, IMqttPageTarget } from '../mqtt-page';
+import { createNamedFront, PAGE_SERVER_NAMES } from './named-front';
 
 // constants
 
@@ -274,6 +275,64 @@ test.describe('a page over MQTT 5, its own', () => {
         'a page chooses no TLS client certificate, its browser does',
       ]);
     } finally {
+      served.close();
+    }
+  });
+  test('refuses mqtt and mqtts in a page, naming why', async ({ page }) => {
+    const served = await servePage();
+
+    try {
+      await loaded(page, served.port);
+      const refusals = await page.evaluate(() => {
+        return (globalThis as unknown as { refuseTcp: () => string[] }).refuseTcp();
+      });
+
+      expect(refusals).toEqual([
+        'a page opens no TCP connection: its MQTT 5 broker is reached over ws or wss',
+        'a page opens no TCP connection: its MQTT 5 broker is reached over ws or wss',
+      ]);
+    } finally {
+      served.close();
+    }
+  });
+
+  // spec 13.4; docs/support.md, Differences
+  test('a page leaves the TLS server name to its browser', async ({ browser, browserName }) => {
+    const served = await servePage();
+    const front = await createNamedFront();
+    // * the leaf is under no root the browser trusts, and its check is not what this test reads
+    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+
+    try {
+      const page = await context.newPage();
+      const urls: string[] = [];
+
+      page.on('websocket', (socket) => {
+        urls.push(socket.url());
+      });
+      await loaded(page, served.port);
+
+      const authority = `localhost.:${String(front.port)}`;
+      const report = await page.evaluate(
+        (given) => {
+          const { linkOverMqtt } = globalThis as unknown as {
+            linkOverMqtt: (target: Omit<IMqttPageTarget, 'server'>) => Promise<IMqttPageReport>;
+          };
+
+          return linkOverMqtt(given);
+        },
+        { id: 'page', password: 'secret', url: `wss://${authority}/mqtt` }
+      );
+
+      expect([report, [...new Set(front.serverNames)], front.hosts, urls]).toEqual([
+        { isSecure: true },
+        [PAGE_SERVER_NAMES[browserName]],
+        [authority],
+        [`wss://${authority}/mqtt`],
+      ]);
+    } finally {
+      await context.close();
+      front.close();
       served.close();
     }
   });

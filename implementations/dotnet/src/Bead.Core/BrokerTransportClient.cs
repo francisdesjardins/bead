@@ -548,6 +548,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     /// cancelled first, as its token does, ending Closed with an
     /// <see cref="OperationCanceledException"/>; a connect or a reconnect after it is refused with
     /// an <see cref="ObjectDisposedException"/>; a later dispose settles with the first.
+    /// It ends Closed once it settles, whatever its state before it, one never connected among them.
     /// </summary>
     public ValueTask DisposeAsync()
     {
@@ -558,35 +559,45 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     // what it holds let go of
     private async Task Disposing()
     {
-        if (_readyState == ReadyState.Open)
-        {
-            try
-            {
-                await CloseConnection();
-
-                return;
-            }
-            catch (ReadyStateException)
-            {
-                // closed or replaced meanwhile: what is left is let go of below
-            }
-        }
-
-        CancellationTokenSource? connecting;
-
-        lock (_gate)
-        {
-            connecting = _connecting;
-            _connecting = null;
-        }
-
         try
         {
-            connecting?.Cancel();
+            if (_readyState == ReadyState.Open)
+            {
+                try
+                {
+                    await CloseConnection();
+
+                    return;
+                }
+                catch (ReadyStateException)
+                {
+                    // closed or replaced meanwhile: what is left is let go of below
+                }
+            }
+
+            CancellationTokenSource? connecting;
+
+            lock (_gate)
+            {
+                connecting = _connecting;
+                _connecting = null;
+            }
+
+            try
+            {
+                connecting?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // the connect ended meanwhile: there is nothing left to cancel
+            }
         }
-        catch (ObjectDisposedException)
+        finally
         {
-            // the connect ended meanwhile: there is nothing left to cancel
+            lock (_gate)
+            {
+                _readyState = ReadyState.Closed;
+            }
         }
     }
 
@@ -699,11 +710,6 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
         ArgumentNullException.ThrowIfNull(given);
 
-        if (!BrokerParcels.IsToken(given.Server))
-        {
-            throw new ArgumentException($"a server's name is a token of base64url's alphabet, 1 to 64 characters, not \"{given.Server}\"", nameof(given));
-        }
-
         var options = given with
         {
             Timeout = Clocks.AssertHeld(("a connect's timeout", nameof(BrokerTransportClientConnectOptions.Timeout)), given.Timeout),
@@ -712,6 +718,12 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             // a token a connect gave
             CancellationToken = CancellationToken.None,
         };
+
+        if (!BrokerParcels.IsToken(given.Server))
+        {
+            throw new ArgumentException($"a server's name is a token of base64url's alphabet, 1 to 64 characters, not \"{given.Server}\"", nameof(given));
+        }
+
         var (token, reconnection) = call;
         var isAttempt = reconnection is not null;
 
@@ -741,13 +753,13 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");
             }
 
-            _lastConnectOptions = options;
-
             if (token.IsCancellationRequested)
             {
                 connecting.Dispose();
                 token.ThrowIfCancellationRequested();
             }
+
+            _lastConnectOptions = options;
 
             if (!isAttempt)
             {

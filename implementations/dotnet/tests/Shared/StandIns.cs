@@ -153,7 +153,7 @@ internal static class NonEphemeralPorts
 /// <summary>
 /// A resolver that stands in for the platform's, <see cref="HappyEyeballs.PlatformResolve"/>, until
 /// disposed: it answers every name with 192.0.2.7 of TEST-NET-1 (RFC 5737), which no host answers,
-/// and records each name it is asked.
+/// or with the address it is given, and records each name it is asked.
 /// </summary>
 internal sealed class StandInResolver : IDisposable
 {
@@ -161,13 +161,18 @@ internal sealed class StandInResolver : IDisposable
     private readonly ConcurrentQueue<string> _asked = new();
 
     public StandInResolver()
+        : this(IPAddress.Parse("192.0.2.7"))
+    {
+    }
+
+    public StandInResolver(IPAddress answer)
     {
         _found = HappyEyeballs.PlatformResolve;
         HappyEyeballs.PlatformResolve = (name, _) =>
         {
             _asked.Enqueue(name);
 
-            return Task.FromResult(new[] { IPAddress.Parse("192.0.2.7") });
+            return Task.FromResult(new[] { answer });
         };
     }
 

@@ -196,6 +196,48 @@ async fn let_go<T: ?Sized + Send + Sync>(weak: &Weak<T>) -> bool {
 // what a router's owner holds, seen let go once its owner ended
 struct Held;
 
+#[tokio::test]
+async fn retains_a_router_never_disposed_and_the_resolver_its_service_manager_registers() {
+    let (kept, transport) = {
+        let scripted = super::Scripted::new();
+        let held = Arc::new(Held);
+        let kept = Arc::downgrade(&held);
+        let manager = ServiceManager::new(
+            ServiceRouter::Client(scripted.router.clone()),
+            &ServiceManagerOptions::default(),
+        )
+        .expect("a manager");
+        let command = Procedure {
+            procedure_id: 9,
+            procedure_name: "clock".to_owned(),
+            procedure_kind: Some(ProcedureKind::Command),
+            ..echo()
+        };
+        manager
+            .get_command_resolver(
+                &command,
+                RequestResolverDependencies::new(RawCodec, RawCodec),
+            )
+            .expect("a command resolver")
+            .on(Arc::new(move |_request, response: Response<RawCodec>| {
+                drop(Arc::clone(&held));
+                response.result(Bytes::new())
+            }))
+            .expect("registered");
+        scripted.settle().await;
+        (kept, Arc::downgrade(&scripted.transport))
+    };
+
+    assert!(
+        !let_go(&kept).await,
+        "the registered resolver retains its owner"
+    );
+    assert!(
+        transport.strong_count() > 0,
+        "the cycle retains its transport"
+    );
+}
+
 // decision 0044: the owner lives while its application holds a handle or its transport holds it;
 // neither, it ends, its state let go, as the other sides collect a router nothing references
 #[tokio::test]

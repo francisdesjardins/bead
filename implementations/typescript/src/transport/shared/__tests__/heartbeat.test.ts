@@ -369,6 +369,7 @@ test.describe('heartbeat', () => {
   });
 
   test('starts a fresh silence after anything heard answers its ping, then drops a ping left unanswered', async () => {
+    const clock = createTestClock();
     const heard: string[] = [];
     const heartbeat = createSilenceHeartbeat(
       100,
@@ -380,18 +381,25 @@ test.describe('heartbeat', () => {
           heard.push('ping');
         },
       },
-      { clock: PLATFORM_CLOCK }
+      { clock }
     );
 
     try {
-      await until(() => {
-        return heard.length >= 1;
-      });
+      await clock.tickAsync(99);
+      expect(heard).toEqual([]);
+      await clock.tickAsync(1);
       expect(heard).toEqual(['ping']);
+
+      await clock.tickAsync(50);
       heartbeat.heard();
-      await until(() => {
-        return heard.length >= 3;
-      });
+      await clock.tickAsync(99);
+      expect(heard).toEqual(['ping']);
+      await clock.tickAsync(1);
+      expect(heard).toEqual(['ping', 'ping']);
+
+      await clock.tickAsync(99);
+      expect(heard).toEqual(['ping', 'ping']);
+      await clock.tickAsync(1);
       expect(heard).toEqual(['ping', 'ping', 'drop']);
     } finally {
       heartbeat.stop();
@@ -421,4 +429,45 @@ test.describe('heartbeat', () => {
     await sleep(300);
     expect(heard).toEqual(['ping']);
   });
+});
+
+test('ignores timer callbacks that arrive after a heartbeat stops', () => {
+  const callbacks: (() => void)[] = [];
+  let now = 0;
+  const clock = {
+    ...createTestClock(),
+    performance: {
+      now: () => {
+        return now;
+      },
+    },
+    setTimeout: (callback: () => void) => {
+      callbacks.push(callback);
+
+      return {};
+    },
+    clearTimeout: () => {},
+  };
+  const signals: string[] = [];
+  const callbacksOfHeartbeat = {
+    drop: () => {
+      signals.push('drop');
+    },
+    ping: () => {
+      signals.push('ping');
+    },
+  };
+  const heartbeat = createHeartbeat(100, callbacksOfHeartbeat, { clock });
+  const silence = createSilenceHeartbeat(100, callbacksOfHeartbeat, { clock });
+
+  heartbeat.stop();
+  silence.stop();
+  now = 200;
+  expect(callbacks).toHaveLength(2);
+  for (const callback of callbacks) {
+    callback();
+  }
+
+  expect(signals).toEqual([]);
+  expect(callbacks).toHaveLength(2);
 });

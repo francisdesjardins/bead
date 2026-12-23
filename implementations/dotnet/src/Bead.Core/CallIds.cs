@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>
@@ -58,7 +60,7 @@ internal sealed class CallIdSequence
         {
             throw new ArgumentOutOfRangeException(
                 nameof(last),
-                $"a {side} draws its call ids from {_first} to a last of its parity, not {_last}");
+                string.Create(CultureInfo.InvariantCulture, $"a {side} draws its call ids from {_first} to a last of its parity, not {_last}"));
         }
 
         _count = ((long)_last - _first) / 2 + 1;

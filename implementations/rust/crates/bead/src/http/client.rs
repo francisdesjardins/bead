@@ -40,10 +40,10 @@ use crate::http::fields::{
 use crate::http::server::{EXCHANGE_TIMEOUT, INACTIVITY_TIMEOUT, MAXIMUM_BODY_BYTES, PATHNAME};
 use crate::http::wire::Spawner;
 use crate::judgement::items::{BareItem, parse_item};
-use crate::judgement::security::is_secure;
 use crate::life::ClientLife;
 use crate::net::bounds::hold_count;
-use crate::net::racing::{RacingOptions, Resolve, connect_racing, host_of};
+use crate::net::racing::{RacingOptions, Resolve, connect_racing};
+use crate::net::target::target_of;
 use crate::net::tls::{ClientTls, NO_TLS, TlsOptions, client_tls_of, connect_tls, http1_config_of};
 use crate::platform::{self, Handle};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
@@ -149,7 +149,9 @@ pub struct HttpTransportClientConnectOptions {
     pub host: String,
     /// The server's port.
     pub port: u16,
-    /// The path the server answers on, given a single leading slash: `/bead` when none.
+    /// The path the server answers on, written as spec 15.40 writes it: the URL Standard's
+    /// `pathname` setter, `|` as `%7C`. `/bead` when none. One whose path holds `%00` is refused
+    /// at the connect.
     pub pathname: Option<String>,
     /// Whether its exchanges go over TLS, `https`: `false` when none.
     pub secured: Option<bool>,
@@ -657,11 +659,13 @@ struct Settings {
 // a timer armed, and its wait
 type Armed = (Arc<dyn Timer>, oneshot::Receiver<()>);
 
-// a connect under way: given up once its client is disposed; its timeout, armed as it was asked
+// a connect under way: given up once its client is disposed; its timeout, armed as it was asked;
+// the URL its connect named, written before anything moved
 struct Attempt {
     given_up: CancellationToken,
     timeout: Duration,
     timer: Mutex<Option<Armed>>,
+    url: Uri,
 }
 
 // a connection its server drew: where its exchanges go, its token, and what ends them
@@ -672,6 +676,13 @@ struct Drawn {
     ended: CancellationToken,
 }
 
+// a disconnect waiting on its DELETE: the connection, the close it asked, and what settles it
+struct Disconnecting {
+    drawn: Arc<Drawn>,
+    is_clean: bool,
+    done: oneshot::Sender<()>,
+}
+
 struct ClientState {
     ready: ReadyState,
     // the options of the last connect its guard let through, without their signal
@@ -679,6 +690,7 @@ struct ClientState {
     is_attempting: bool,
     attempt: Option<Arc<Attempt>>,
     drawn: Option<Arc<Drawn>>,
+    disconnecting: Option<Disconnecting>,
     // whether the URL of the last connect is secure
     is_secure: bool,
     hold: Hold,
@@ -1262,24 +1274,8 @@ impl ClientInner {
         }
     }
 
-    // the connection drawn by a connect to `options`
-    async fn drawing(
-        &self,
-        options: &HttpTransportClientConnectOptions,
-    ) -> Result<Arc<Drawn>, TransportError> {
-        let (host, _) = host_of(&options.host)?;
-        let is_secured = options.secured.unwrap_or(false);
-        let pathname = options.pathname.as_deref().unwrap_or(PATHNAME);
-        let path = format!("/{}", pathname.trim_start_matches('/'));
-        let scheme = if is_secured { "https" } else { "http" };
-        let url = format!("{scheme}://{host}:{}{path}", options.port)
-            .parse::<Uri>()
-            .map_err(|refused| {
-                TransportError::Connect(ConnectError::caused(
-                    format!("{host} and {path} make no URL"),
-                    Arc::new(refused),
-                ))
-            })?;
+    // the connection drawn at `url`, which its connect wrote
+    async fn drawing(&self, url: Uri) -> Result<Arc<Drawn>, TransportError> {
         let mut request = Request::builder()
             .method(Method::POST)
             .uri(url.clone())
@@ -1344,9 +1340,9 @@ impl ClientInner {
         let signal = options.signal.clone().unwrap_or_default();
         let mut drawing: BoxFuture<Result<Arc<Drawn>, TransportError>> = {
             let inner = Arc::clone(&self);
-            let options = options.clone();
+            let url = attempt.url.clone();
 
-            Box::pin(async move { inner.drawing(&options).await })
+            Box::pin(async move { inner.drawing(url).await })
         };
         let mut is_settled = false;
         let outcome = {
@@ -1479,22 +1475,26 @@ impl ClientInner {
     }
 
     // gives up on the connect under way, and lets go of its connection, told by a DELETE nobody
-    // waits on: what it ends tells nothing
-    fn drop_all(&self) {
-        let (attempt, drawn) = {
+    // waits on: what it ends tells nothing; a disconnect still waiting on its DELETE is handed
+    // back, its close told by the dispose that called it, and by no one when it runs alone
+    fn dropping(&self) -> Option<Disconnecting> {
+        let (attempt, drawn, disconnecting) = {
             let mut state = locked(&self.state);
             let attempt = state.attempt.take();
             let drawn = state.drawn.take();
+            let disconnecting = state.disconnecting.take();
 
             state.hold.held.clear();
 
-            if matches!(state.ready, ReadyState::Open | ReadyState::Connecting) {
+            if disconnecting.is_some()
+                || matches!(state.ready, ReadyState::Open | ReadyState::Connecting)
+            {
                 state.ready = ReadyState::Closed;
             }
 
             drop(state);
 
-            (attempt, drawn)
+            (attempt, drawn, disconnecting)
         };
 
         if let Some(attempt) = attempt {
@@ -1506,7 +1506,18 @@ impl ClientInner {
             self.release(&drawn);
         }
 
+        if let Some(disconnecting) = &disconnecting {
+            disconnecting.drawn.ended.cancel();
+        }
         self.intake.notify_waiters();
+        disconnecting
+    }
+
+    // drops it all, alone: a disconnect it cut short settles, its close told to no one
+    fn drop_all(&self) {
+        if let Some(disconnecting) = self.dropping() {
+            disconnecting.done.send(()).ok();
+        }
     }
 }
 
@@ -1613,6 +1624,7 @@ impl HttpTransportClient {
                     is_attempting: false,
                     attempt: None,
                     drawn: None,
+                    disconnecting: None,
                     is_secure: false,
                     hold: Hold::default(),
                 }),
@@ -1624,6 +1636,11 @@ impl HttpTransportClient {
 
     /// Connects to its server, started as it is called: open once its server drew a connection,
     /// answering 201 with its token.
+    ///
+    /// It judges what it is given before anything moves, in spec 15.15's order: a timeout out of
+    /// bounds, a host no host name holds (spec 13.4), then a `pathname` whose path holds `%00`
+    /// (spec 15.40). No socket opens, and its state, its security and the target a reconnection replays
+    /// stay as they were.
     pub fn connect(&self, options: &HttpTransportClientConnectOptions) -> Connect {
         match self.start_connect(options) {
             Ok(outcome) => Connect::of(outcome),
@@ -1643,6 +1660,15 @@ impl HttpTransportClient {
             "a connect's timeout",
             options.timeout.unwrap_or(CONNECT_TIMEOUT),
         )?;
+        // * its host, then its path, refused before anything moves: its state, its security and
+        // the target a reconnection replays stay as they were (spec 13.4 and 15.40)
+        let scheme = if options.secured.unwrap_or(false) {
+            "https"
+        } else {
+            "http"
+        };
+        let pathname = options.pathname.as_deref().unwrap_or(PATHNAME);
+        let target = target_of((scheme, &options.host), (options.port, pathname))?;
         let attempt = {
             let mut state = locked(&inner.state);
 
@@ -1659,12 +1685,6 @@ impl HttpTransportClient {
                 ))));
             }
 
-            // without its signal: a reconnection brings its own
-            state.last_connect = Some(HttpTransportClientConnectOptions {
-                signal: None,
-                ..options.clone()
-            });
-
             if options
                 .signal
                 .as_ref()
@@ -1673,11 +1693,17 @@ impl HttpTransportClient {
                 return Err(TransportError::cancelled(CANCELLED));
             }
 
+            // without its signal: a reconnection brings its own
+            state.last_connect = Some(HttpTransportClientConnectOptions {
+                signal: None,
+                ..options.clone()
+            });
+
             if state.ready != ReadyState::Reconnecting {
                 state.ready = ReadyState::Connecting;
             }
 
-            state.is_secure = is_secure(options.secured.unwrap_or(false), Some(&options.host));
+            state.is_secure = options.secured.unwrap_or(false) || target.read.is_loopback;
 
             // * armed as the connect is asked, on its clock: whoever moves the clock once the
             // connect returned moves it past its timeout
@@ -1685,6 +1711,7 @@ impl HttpTransportClient {
                 given_up: CancellationToken::new(),
                 timeout,
                 timer: Mutex::new(timer_of(&inner.clock, timeout)),
+                url: target.url,
             });
 
             state.attempt = Some(Arc::clone(&attempt));
@@ -1803,6 +1830,7 @@ impl RouterClientTransport for HttpTransportClient {
         let inner = &self.inner;
         let is_clean = options.is_clean.unwrap_or(true);
         let is_quick = options.is_quick.unwrap_or(false);
+        let (done, ended) = oneshot::channel();
         let drawn = {
             let mut state = locked(&inner.state);
             let drawn = if state.ready == ReadyState::Open {
@@ -1823,6 +1851,13 @@ impl RouterClientTransport for HttpTransportClient {
             } else {
                 ReadyState::Closing
             };
+            if !is_quick {
+                state.disconnecting = Some(Disconnecting {
+                    drawn: Arc::clone(&drawn),
+                    is_clean,
+                    done,
+                });
+            }
 
             drawn
         };
@@ -1840,7 +1875,6 @@ impl RouterClientTransport for HttpTransportClient {
         let deleting = ClientInner::request_of((Method::DELETE, &drawn), (&[], None))
             .map(|request| inner.client.request(request));
         let client = Arc::clone(inner);
-        let (done, ended) = oneshot::channel();
 
         drop(platform::spawn(&inner.runtime, async move {
             // ! its bound is the platform's, as a close handshake's: it bounds the platform's own
@@ -1871,16 +1905,22 @@ impl RouterClientTransport for HttpTransportClient {
 
             drawn.ended.cancel();
 
-            {
+            let disconnecting = {
                 let mut state = locked(&client.state);
-
-                if state.ready == ReadyState::Closing {
+                let disconnecting = state
+                    .disconnecting
+                    .take_if(|record| Arc::ptr_eq(&record.drawn, &drawn));
+                if disconnecting.is_some() {
                     state.ready = ReadyState::Closed;
                 }
-            }
+                drop(state);
+                disconnecting
+            };
 
-            client.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, false));
-            done.send(()).ok();
+            if let Some(Disconnecting { is_clean, done, .. }) = disconnecting {
+                client.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, false));
+                done.send(()).ok();
+            }
         }));
 
         Ok(Box::pin(async move {
@@ -2038,9 +2078,10 @@ impl ClientTransport for HttpTransportClient {
         }))
     }
 
-    // * its connection deleted cleanly when open, as its disconnect does, telling its close, then
-    // everything let go, as its drop does; not open, let go at once: its `DELETE` waited on as
-    // its disconnect waits on it
+    // * open, its connection deleted cleanly, as its disconnect does, telling its close, then
+    // everything let go, as its drop does: its `DELETE` waited on as its disconnect waits on it;
+    // not open, let go at once, a disconnect still waiting on its server cut short, its close told
+    // before it settles
     fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
         let client = self.clone();
 
@@ -2049,7 +2090,14 @@ impl ClientTransport for HttpTransportClient {
                 &client,
                 &TransportClientDisconnectOptions::default(),
             ) else {
-                client.inner.drop_all();
+                let dropped = client.inner.dropping();
+                locked(&client.inner.state).ready = ReadyState::Closed;
+                if let Some(Disconnecting { is_clean, done, .. }) = dropped {
+                    client
+                        .inner
+                        .tell(|listener: &dyn ClientListener| listener.on_close(is_clean, false));
+                    done.send(()).ok();
+                }
 
                 return Box::pin(async { Ok(()) });
             };
@@ -2057,6 +2105,7 @@ impl ClientTransport for HttpTransportClient {
             Box::pin(async move {
                 closing.await;
                 client.inner.drop_all();
+                locked(&client.inner.state).ready = ReadyState::Closed;
 
                 Ok(())
             })

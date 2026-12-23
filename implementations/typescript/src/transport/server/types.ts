@@ -525,7 +525,8 @@ export interface IWebSocketServerConstructor {
    * closes; `closeTimeout`, the transport's, which `ws` waits on a close within, its own 1009's
    * among them, from ws 8.22; `handleProtocols`, the transport's, which selects no subprotocol
    * (spec 15.2); `maxFragments` and `maxPayload`, the transport's `maximumMessageFrames` and
-   * `maxPayload`, which its frame meter judges first where it reads the connection's socket.
+   * `maximumMessageBytes`, which its frame meter judges first where it reads the connection's
+   * socket.
    */
   new (options: {
     closeTimeout?: number | undefined;
@@ -600,11 +601,13 @@ export interface IWebSocketTransportServerOptions extends ITransportServerOption
    * The largest message a connection may send, in bytes, the spec's `maximumMessageBytes`: the
    * head of a frame whose announced length takes its message past it, a continuation's among them,
    * fails its connection with 1009 without waiting for its payload, reported on `error` naming the
-   * bound, its close unclean whatever the peer answers (spec 15.3). Defaults to {@link MAXIMUM_MESSAGE_BYTES},
+   * bound, its close unclean whatever the peer answers (spec 15.3). `ws` is given it as its
+   * `maxPayload`. A whole number from 64 to 1,073,741,823, spec 12.2's smallest and largest
+   * envelopes; any other is a {@link ProgrammerError}. Defaults to {@link MAXIMUM_MESSAGE_BYTES},
    * the default envelope's limit: a router whose `maximumEnvelopeBytes` is raised needs it raised
    * alike, as `createWebSocketServer` does.
    */
-  maxPayload?: number | undefined;
+  maximumMessageBytes?: number | undefined;
   /**
    * The frames of one message, the first and an empty one among them, control frames aside: the
    * head of the frame past them fails its connection with 1008, reported on `error` naming it, its
@@ -900,8 +903,10 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
    * itself answers `Expect` itself, the transport leaving it each event; otherwise the transport
    * takes both, and hands each request to `listener` once. A request listener hands on the response
    * it is given, the same object: the 100 owed is kept against it. A request the listener keeps for
-   * a route of the application's own gets no 100 from Node: the route writes it, by
-   * `response.writeContinue()`, before it reads the body.
+   * a route of the application's own is handed on with its `Expect` as it came. A `100-continue`
+   * alone gets its 100 as the route first reads the body, once, whether the read or the route's own
+   * `response.writeContinue()` writes it. A route that set its head before that read has its head
+   * sent then, and no 100; none comes once its answer ended.
    */
   createServer: (listener: HTTPRequestListener, options: { address: string }) => IHTTPServerLike;
   /**
@@ -916,10 +921,10 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
    * `:authority`, else its `Host` (spec 15.12). Any other, an empty one and none are refused 403
    * before anything else is read, which a page that rebinds its name to this server's address
    * cannot pass: a server a browser, a proxy that keeps `Host`, or a service reaches by a name names
-   * it here. Each entry is a host without its port, compared by the request's host on any port,
-   * ASCII case-insensitively, an IDN host in punycode. `[]`, or none, is those every server takes
-   * alone; `['*']` takes every host and makes none of their origins its own, so a page that rebinds
-   * its name passes this check and is refused by `origins`'. An entry with a port, an empty one, one
+   * it here. Over HTTP/2 an empty authority and none are reset first. Each entry is a host without
+   * its port, compared by the request's host on any port, ASCII case-insensitively, an IDN host in
+   * punycode. `[]`, or none, is those every server takes alone; `['*']` takes every host and makes
+   * none of their origins its own, so a page that rebinds its name passes this check and is refused by `origins`'. An entry with a port, an empty one, one
    * that is no host, or `*` beside another is a {@link ProgrammerError} as the server is built. A refusal is told on the wire, to an HTTP client, and by the server's
    * `refusal`. An HTTP/1.1 request without a `Host`, with two, or with an authority that is no host is answered
    * 400 before it, unmarked, as HTTP answers it (RFC 9112 §3.2); over HTTP/2, its stream is reset,
@@ -1002,7 +1007,11 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
    * other are a {@link ProgrammerError} as the server is built.
    */
   origins?: readonly string[] | undefined;
-  /** The path the transport answers on; anything else is 404. Defaults to {@link PATHNAME}. */
+  /**
+   * The path the server answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
+   * setter, `|` as `%7C`; {@link PATHNAME} by default. A request at any other path is 404, and a
+   * `pathname` whose written path holds `%00` is a {@link ProgrammerError} as the server is built.
+   */
   pathname?: string | undefined;
   /**
    * What stands in front of it, which it cannot tell (spec 13.4): `true` for TLS terminated before

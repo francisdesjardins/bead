@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Bead.Interop;
 using Microsoft.Extensions.Time.Testing;
@@ -10,6 +11,36 @@ namespace Bead.Tests;
 /// </summary>
 public sealed partial class RouterClientTests
 {
+    [Fact]
+    public void Collects_a_router_never_disposed_and_the_resolver_its_service_manager_registers()
+    {
+        var references = UnreferencedResolver();
+
+        for (var attempt = 0; attempt < 10 && references.Any((reference) => { return reference.IsAlive; }); attempt += 1)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
+
+        Assert.All(references, (reference) => { Assert.False(reference.IsAlive); });
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference[] UnreferencedResolver()
+    {
+        var transport = new ScriptedTransport();
+        var router = new RouterClient(transport);
+        var manager = new ServiceManager(router);
+        var reply = new string('x', 1);
+        RequestResolverCallback<string, string> resolver = (_, response) =>
+        {
+            return response.Answer(reply);
+        };
+        manager.GetCommandResolver(Service, new RequestResolverDependencies<string, string> { Serializer = Text })(resolver);
+        return [new WeakReference(router), new WeakReference(manager), new WeakReference(resolver)];
+    }
+
     [Fact]
     public async Task Holds_for_its_manager_the_failure_it_answered_in_a_resolver_s_place_and_none_its_resolver_answered()
     {

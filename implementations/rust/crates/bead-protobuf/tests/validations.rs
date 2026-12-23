@@ -185,17 +185,45 @@ fn play(verdict: &Verdict) -> Result<(), Failed> {
     Ok(())
 }
 
+fn message_violation_values() -> Result<(), Failed> {
+    let judge = judging_of("bead.validations.v1.Nested")?;
+
+    for (tag, path) in [(0x12, "pair"), (0x1a, "pairs[0]")] {
+        let payload = Bytes::from(vec![
+            tag, 10, 0x12, 3, b'o', b'n', b'e', 0x1a, 3, b't', b'w', b'o',
+        ]);
+        let judged = judge(&payload, &ValidateOptions::default())?;
+        let violation = judged
+            .violations
+            .iter()
+            .find(|violation| violation.rule_id == "message.oneof")
+            .ok_or("the message has no oneof violation")?;
+
+        if violation.field_path.as_deref() != Some(path) || violation.value.is_some() {
+            return Err(format!("{path}: {violation:?}").into());
+        }
+    }
+
+    Ok(())
+}
+
 fn trials() -> Result<Vec<Trial>, String> {
     let verdicts: Vec<Verdict> = validations::of("verdicts")?;
 
-    Ok(verdicts
+    let mut trials: Vec<Trial> = verdicts
         .into_iter()
         .map(|verdict| {
             let name = verdict.name.clone();
 
             Trial::test(name, move || play(&verdict)).with_kind("verdicts")
         })
-        .collect())
+        .collect();
+    trials.push(Trial::test(
+        "omits a violation value for a message and for each message in a list",
+        message_violation_values,
+    ));
+
+    Ok(trials)
 }
 
 fn main() -> ExitCode {

@@ -19,8 +19,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- the durations, the file both implementations' tests read -->
+    <!-- the durations and the conformance vectors, the files both implementations' tests read -->
     <Content Include="../../../../spec/durations.json" Link="durations.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../../spec/vectors.json" Link="vectors.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -34,6 +35,8 @@
     <Compile Include="../Shared/Addresses.cs" Link="Addresses.cs" />
     <!-- what a client transport's send gives in each state, as the TypeScript side's sendRefusalOf reads it -->
     <Compile Include="../Shared/SendRefusals.cs" Link="SendRefusals.cs" />
+    <!-- the connect targets of the conformance vectors a client refuses before anything moves -->
+    <Compile Include="../Shared/ConnectTargetRefusals.cs" Link="ConnectTargetRefusals.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -45,6 +48,7 @@
     <!-- the test PKI every side's TLS tests read (spec 15.39), and the TLS front of their twins,
          whose assembly fixture cleans the user's CA store on Windows -->
     <Content Include="../../../../spec/pki/*.pem;../../../../spec/pki/*.key" LinkBase="pki" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../Shared/BlockedPorts.cs" Link="BlockedPorts.cs" />
     <Compile Include="../Shared/Pki.cs" Link="Pki.cs" />
     <!-- what stands in for the platform's resolver and its proxy, and the listener that reads what
          reaches the loopback (spec 13.4), with the collection of the tests that set them -->

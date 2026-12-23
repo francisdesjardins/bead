@@ -42,6 +42,9 @@ internal static class MqttPackets
     /// <summary>MQTT 5.0 §2.1.2, Table 2-1: an UNSUBACK's packet type.</summary>
     public const int UnsubAck = 11;
 
+    /// <summary>MQTT 5.0 §2.1.2, Table 2-1: a DISCONNECT's packet type.</summary>
+    public const int Disconnect = 14;
+
     /// <summary>MQTT 5.0 §2.1.2: where a fixed header's first byte holds its packet type, its high four bits.</summary>
     public const int PacketTypeShift = 4;
 

@@ -10,6 +10,7 @@
 
 import { InteropClient } from '../interop/generated/interop_bead';
 import { createHTTPClient, CredentialScheme } from '../src/client/http-client';
+import { TranscodingHttpClient } from '../src/transcoding/__tests__/generated/bead_http';
 
 // interfaces
 
@@ -29,10 +30,16 @@ export interface ICrossOriginReport {
   whoami?: unknown;
 }
 
-/** Where the page calls: the server's host and its HTTP port. */
+/**
+ * Where the page calls: the server's host, its HTTP port, the `pathname` its client is given, and
+ * whether under TLS.
+ */
 export interface ICrossOriginTarget {
   host: string;
+  /** `/bead` when none. */
+  pathname?: string | undefined;
   port: number;
+  secured?: boolean | undefined;
 }
 
 // constants
@@ -127,6 +134,26 @@ const listenAcrossOrigins = async (
 };
 
 /**
+ * Connects to the server at `target`, at the path its `pathname` writes, calls `echo`, and
+ * disconnects: what `echo` answered, or why its connect failed.
+ */
+const echoAcrossOrigins = async (target: ICrossOriginTarget): Promise<ICrossOriginReport> => {
+  const client = createHTTPClient();
+
+  try {
+    await client.connect(target);
+  } catch (error) {
+    return { connectFailure: String(error) };
+  }
+
+  const echoed = await new InteropClient(client).echo({ at: target.pathname })();
+
+  await client.transport.disconnect();
+
+  return { disconnected: true, echoed };
+};
+
+/**
  * Connects to the server of the page's own origin, at the page's host and port, and disconnects:
  * why its connect failed, or that it disconnected.
  */
@@ -144,4 +171,41 @@ const connectToOwnOrigin = async (): Promise<ICrossOriginReport> => {
   return { disconnected: true };
 };
 
-Object.assign(globalThis, { callAcrossOrigins, connectToOwnOrigin, listenAcrossOrigins });
+/**
+ * Connects to the server at `target` and disconnects, then calls `json` on the gateway at `gateway`:
+ * what each came to, `done` or why it failed.
+ */
+const reachEach = async ({
+  gateway,
+  target,
+}: {
+  gateway: string;
+  target: ICrossOriginTarget;
+}): Promise<string[]> => {
+  const settled = (pending: Promise<unknown>): Promise<string> => {
+    return pending.then(
+      () => {
+        return 'done';
+      },
+      (error: unknown) => {
+        return String(error);
+      }
+    );
+  };
+  const client = createHTTPClient();
+  const connected = await settled(
+    client.connect(target).then(() => {
+      return client.transport.disconnect();
+    })
+  );
+
+  return [connected, await settled(new TranscodingHttpClient(gateway).json(null))];
+};
+
+Object.assign(globalThis, {
+  callAcrossOrigins,
+  connectToOwnOrigin,
+  echoAcrossOrigins,
+  listenAcrossOrigins,
+  reachEach,
+});

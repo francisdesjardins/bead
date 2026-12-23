@@ -9,6 +9,7 @@ import {
   areasOf,
   closureOf,
   dotnetProjectsOf,
+  GENERATORS,
   linesOf,
   LOCAL,
   modeOf,
@@ -57,6 +58,25 @@ const jobsOf = (text) => {
 const CI = jobsOf(readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8'));
 
 describe('ci.yml', () => {
+  test('the spec job runs each generator as a step of its own, in their order', () => {
+    // ! a generator on a continuation line folds into the step above it, and runs as its argument
+    const steps = CI.get('spec')
+      .body.split(/^ {6}- /m)
+      .slice(1)
+      .filter((step) => {
+        return step.includes('spec/generators/make_');
+      })
+      .map((step) => {
+        return step.trim();
+      });
+    assert.deepEqual(
+      steps,
+      GENERATORS.map((name) => {
+        return `run: python spec/generators/make_${name}.py`;
+      })
+    );
+  });
+
   test('its jobs are the areas, their parts, the scope and CI ok, each way', () => {
     assert.deepEqual(
       [...CI.keys()].sort(),
@@ -309,6 +329,7 @@ const CASES = [
   ['tools/free-port.mjs', ['commits', 'mqtt', 'builder', 'init']],
   ['tools/__tests__/free-port.test.mjs', ['commits', 'mqtt', 'builder', 'init']],
   ['tools/check-transcoding.mjs', ['commits', 'builder']],
+  ['tools/cargo-lock-align.mjs', ['commits', 'rust']],
   ['tools/check-examples.mjs', ['commits', 'examples']],
   ['tools/__tests__/check-init.test.mjs', ['commits', 'init']],
   ['tools/init-rows.json', ['commits', 'init']],
@@ -329,7 +350,7 @@ const CASES = [
     ],
   ],
   ['spec/vectors.json', AREAS],
-  ['site/__tests__/deploy.test.mjs', ['commits']],
+  ['site/__tests__/deploy.test.mjs', ['commits', 'site']],
   ['site/src/content.fr.html', ['commits', 'typescript', 'site']],
   ['implementations/typescript/tools/fuzz/package.json', ['typescript']],
   ['implementations/typescript/tools/fuzz/yarn.lock', ['commits']],

@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>
@@ -89,7 +91,7 @@ internal sealed class CredentialResolver
             {
                 throw new ArgumentOutOfRangeException(
                     nameof(credentials),
-                    $"a key set's {nameof(JwtKeySet.MaximumWaitingCalls)} is a whole number from 1 to 2³¹ − 1, not {keySet.MaximumWaitingCalls}");
+                    string.Create(CultureInfo.InvariantCulture, $"a key set's {nameof(JwtKeySet.MaximumWaitingCalls)} is a whole number from 1 to 2³¹ − 1, not {keySet.MaximumWaitingCalls}"));
             }
 
             _maximumWaitingCalls = keySet.MaximumWaitingCalls;
@@ -146,6 +148,16 @@ internal sealed class CredentialResolver
             throw new ArgumentException(
                 "the router's limits do not hold together: a side that takes or presents a JWT holds a chunk's envelope and an envelope of 1,024 bytes at least");
         }
+    }
+
+    /// <summary>
+    /// Whether a side given <paramref name="credentials"/> and <paramref name="credential"/> takes or
+    /// presents a JWT, which <see cref="AssertLimits"/> holds its limits to: keys or a key set, or a
+    /// default credential of that scheme. Decided from the options alone, before they are judged.
+    /// </summary>
+    public static bool IsJwtSide(Credentials? credentials, Credential? credential)
+    {
+        return (credentials?.TakesJwt ?? false) || credential?.Scheme == CredentialScheme.Jwt;
     }
 
     /// <summary>

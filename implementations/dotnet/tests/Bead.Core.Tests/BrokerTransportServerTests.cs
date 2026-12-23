@@ -593,17 +593,21 @@ public sealed class BrokerTransportServerTests
         Assert.Equal((ReadyState.Closed, 1L), (server.ReadyState, server.Gauges().Counts["names"]));
         Assert.Equal(["its broker refused to let bead/s/echo go: 0x80"], reported);
 
-        // * a name its broker refuses fails its start as it is refused, and is counted none; the one
-        // its broker holds still is asked nothing
+        // * at its next start, the name let go and the one its broker holds still are asked anew, a
+        // grant of the second telling nothing; a name its broker refuses fails its start as it is
+        // refused, and is counted none (spec 15.21)
         var refusing = server.Start();
 
         await BrokerPair.Until(
             () =>
             {
-                return holding.Subscribing.Count == 1;
+                return holding.Subscribing.Count == 2;
             },
-            "the name let go asked anew");
-        holding.Subscribing.Dequeue().SetException(new InvalidOperationException("its broker refused bead/s/interop"));
+            "each name asked anew");
+        var refused = holding.Subscribing.Dequeue();
+
+        holding.Subscribing.Dequeue().SetResult();
+        refused.SetException(new InvalidOperationException("its broker refused bead/s/interop"));
         Assert.Equal("its broker refused bead/s/interop", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
         {
             return refusing.WaitAsync(BrokerPair.Patience, Cancelled);
@@ -611,6 +615,10 @@ public sealed class BrokerTransportServerTests
         await participant.Scheduler.WhenIdle();
         Assert.Empty(holding.Subscribing);
         Assert.Equal(1, server.Gauges().Counts["names"]);
+        Assert.Equal(["echo"], participant.Names);
+
+        // * the failed start asked the let-go of that second name again, the first having none to ask
+        Assert.Single(holding.Unsubscribing);
         Assert.Single(reported);
 
         // its participant's stop lets go of the name its broker holds still
@@ -673,7 +681,7 @@ public sealed class BrokerTransportServerTests
                 return !reported.IsEmpty;
             },
             "its refusal reported");
-        Assert.Equal(["the name interop is not served: its broker refused its subscription, its broker refused the subscription to bead/s/interop: 0x87"], reported);
+        Assert.Equal(["the name interop is not served: its broker refused the subscription to bead/s/interop: 0x87"], reported);
         // ! the refusal is reported as its server links anew, before the participant calls its
         // link up, on another thread: wait for the link rather than read it at once
         await BrokerPair.Until(
@@ -683,6 +691,75 @@ public sealed class BrokerTransportServerTests
             },
             "its link kept");
         Assert.Equal(0, server.Gauges().Counts["names"]);
+    }
+
+    [Fact]
+    public async Task Refuses_503_each_OPEN_it_holds_when_its_stop_is_called_as_its_participant_s_link_tells_up_spec_15_21()
+    {
+        var broker = new MemoryBroker();
+        var inner = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
+        var calling = new CallingAdapter(inner);
+        await using var participant = new BrokerParticipant(calling, new BrokerParticipantOptions
+        {
+            Heartbeat = Timeout.InfiniteTimeSpan,
+            Reconnect = new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero) },
+        });
+        await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var peer = await RawPeer.Of((broker, "peer"));
+        var refusals = new ConcurrentQueue<int>();
+        Task? stopping = null;
+
+        server.Refusal += (refusal) =>
+        {
+            refusals.Enqueue(refusal.Status);
+        };
+        await server.Start();
+
+        try
+        {
+            // * an OPEN held as its participant links anew
+            calling.HoldsNames = true;
+            inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return calling.Naming == 1;
+                },
+                "its name asked anew");
+            await peer.Open(HalfOf(1));
+            await BrokerPair.Until(
+                () =>
+                {
+                    return server.Gauges().Counts["halfOpen"] == 1;
+                },
+                "its OPEN held");
+            Assert.Empty(peer.Heard);
+
+            // * its stop called as its participant's link tells up
+            participant.Debug += (debugEvent) =>
+            {
+                if (debugEvent is { Event: "link", State: "up" })
+                {
+                    Volatile.Write(ref stopping, Volatile.Read(ref stopping) ?? server.Stop());
+                }
+            };
+            Assert.True(calling.GrantName());
+            await BrokerPair.Until(
+                () =>
+                {
+                    return Volatile.Read(ref stopping) is not null;
+                },
+                "its stop called");
+            await Volatile.Read(ref stopping)!.WaitAsync(BrokerPair.Patience, Cancelled);
+            await peer.Until(1);
+            Assert.Equal([BrokerParcelKinds.Refuse], KindsOf(peer.Heard));
+            Assert.Equal(((int?)503, 503), (peer.Heard.Single().Status, refusals.Single()));
+        }
+        finally
+        {
+            calling.Unhold();
+            await peer.Adapter.Stop();
+        }
     }
 
     [Fact]
@@ -737,7 +814,9 @@ public sealed class BrokerTransportServerTests
                 return !closes.IsEmpty;
             },
             "the connection closed");
-        await participant.Scheduler.WhenIdle();
+
+        // ! its rejoin waits behind the let-go, covered by its scheduler: its idle would wait on it
+        await BrokerPair.Drained(participant.Scheduler);
         Assert.Empty(holding.Subscribing);
         holding.Unsubscribing.Dequeue().SetResult();
         await BrokerPair.Until(
@@ -754,8 +833,8 @@ public sealed class BrokerTransportServerTests
             },
             "its name served again");
 
-        // * one its broker refuses to let go is reported, and held still: nothing is asked of it once
-        // it holds fewer
+        // * one its broker refuses to let go is reported, and held still: its subscription is asked
+        // again once it holds fewer, a grant telling nothing (spec 15.18)
         await using var second = clients.Client();
 
         await second.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
@@ -780,8 +859,16 @@ public sealed class BrokerTransportServerTests
                 return closes.Count == 2;
             },
             "the connection closed");
+        await BrokerPair.Until(
+            () =>
+            {
+                return holding.Subscribing.Count == 1;
+            },
+            "its subscription asked again");
+        holding.Subscribing.Dequeue().SetResult();
         await participant.Scheduler.WhenIdle();
         Assert.Empty(holding.Subscribing);
+        Assert.Equal(1, server.Gauges().Counts["names"]);
 
         // and one its broker refuses to serve again is reported, and left unheld
         await using var third = clients.Client();
@@ -817,7 +904,7 @@ public sealed class BrokerTransportServerTests
         Assert.Equal(
             [
                 "its broker refused to let bead/s/interop go: 0x80",
-                "the name interop is not served: its broker refused its subscription, its broker refused the subscription to $share/interop/bead/s/interop: 0x87",
+                "the name interop is not served: its broker refused the subscription to $share/interop/bead/s/interop: 0x87",
             ],
             reported);
         Assert.Equal(0, server.Gauges().Counts["names"]);
@@ -915,12 +1002,17 @@ public sealed class BrokerTransportServerTests
     }
 
     // an adapter that holds each subscription and unsubscription of a server's name until the test
-    // settles it, and passes every other call on
+    // settles it, and its stop until `Stopping` settles where it is given, runs `AtLetGo` once as the
+    // first unsubscription is called, and passes every other call on
     private sealed class HoldingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     {
         public Queue<TaskCompletionSource> Subscribing { get; } = new();
 
         public Queue<TaskCompletionSource> Unsubscribing { get; } = new();
+
+        public TaskCompletionSource? Stopping { get; set; }
+
+        public Action? AtLetGo { get; set; }
 
         public event Action<BrokerMessage>? Message
         {
@@ -1020,6 +1112,10 @@ public sealed class BrokerTransportServerTests
             if (topic is [_, "s", _])
             {
                 var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var first = AtLetGo;
+
+                AtLetGo = null;
+                first?.Invoke();
 
                 lock (Unsubscribing)
                 {
@@ -1042,10 +1138,341 @@ public sealed class BrokerTransportServerTests
             return inner.MaximumPayloadBytes(topic);
         }
 
-        public Task Stop()
+        public async Task Stop()
         {
-            return inner.Stop();
+            if (Stopping is { } held)
+            {
+                await held.Task;
+            }
+
+            await inner.Stop();
         }
+    }
+
+    [Fact]
+    public async Task Asks_its_broker_for_no_name_again_once_its_stop_let_them_go_though_its_CLOSEs_bring_its_full_group_back_under_maximumConnections_spec_15_18_15_21()
+    {
+        var broker = new MemoryBroker();
+        var holding = new HoldingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        var participant = new BrokerParticipant(holding);
+        var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"], IsInGroup = true, MaximumConnections = 1 });
+        await using var clients = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }));
+        var starting = server.Start();
+
+        await Held((holding.Subscribing, 1));
+        holding.Subscribing.Dequeue().SetResult();
+        await starting.WaitAsync(BrokerPair.Patience, Cancelled);
+        await clients.Start();
+        await using var client = clients.Client();
+        await client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+
+        // * its full group's let-go answered before the stop: one still held would keep back a name
+        // asked again, and hide it
+        await Held((holding.Unsubscribing, 1));
+        holding.Unsubscribing.Dequeue().SetResult();
+        await BrokerPair.Until(
+            () =>
+            {
+                return participant.Names.Count == 0;
+            },
+            "its name let go as it is full");
+
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        holding.Stopping = held;
+
+        var stopping = participant.Stop();
+
+        await Task.Delay(Silence, Cancelled);
+
+        var during = (holding.Subscribing.Count, server.Gauges().Counts["connections"], stopping.IsCompleted);
+
+        // * its stop let go on before that is judged: held, it would hold the test's own end
+        holding.Stopping = null;
+        held.SetResult();
+        Assert.Equal((0, 0L, false), during);
+        await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
+
+        // * asked once at its next link
+        var next = participant.Start();
+
+        await Held((holding.Subscribing, 1));
+        holding.Subscribing.Dequeue().SetResult();
+        await next.WaitAsync(BrokerPair.Patience, Cancelled);
+        await Task.Delay(Silence, Cancelled);
+        Assert.Empty(holding.Subscribing);
+        Assert.Equal(["interop"], participant.Names);
+        await Disposed((holding, participant));
+    }
+
+    [Fact]
+    public async Task Fails_its_start_at_the_first_name_refused_another_s_answer_still_awaited_and_lets_go_of_each_name_granted_it_before_or_after_spec_15_21()
+    {
+        foreach (var isGrantedBefore in new[] { false, true })
+        {
+            var broker = new MemoryBroker();
+            var holding = new HoldingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+            var participant = new BrokerParticipant(holding);
+            var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop", "admin"] });
+            var told = new ConcurrentQueue<string>();
+
+            participant.Debug += (debugEvent) =>
+            {
+                if (debugEvent.Event == "names")
+                {
+                    told.Enqueue($"{debugEvent.Name} {(debugEvent.IsHeld == true ? "held" : "let go")}");
+                }
+            };
+
+            // * linked first, so that its names are told as they are held and let go
+            await participant.Start();
+
+            var starting = server.Start();
+
+            await Held((holding.Subscribing, 2));
+
+            var granted = holding.Subscribing.Dequeue();
+
+            if (isGrantedBefore)
+            {
+                granted.SetResult();
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return server.Gauges().Counts["names"] == 1;
+                    },
+                    "the first name held");
+            }
+
+            holding.Subscribing.Dequeue().SetException(new IOException(Refused));
+            Assert.Equal(Refused, (await Assert.ThrowsAsync<IOException>(() =>
+            {
+                return starting.WaitAsync(BrokerPair.Patience, Cancelled);
+            })).Message);
+
+            // * the first name's let-go asked, whether or not its broker granted it yet; a name it
+            // refused has none to ask
+            await Held((holding.Unsubscribing, 1));
+
+            if (!isGrantedBefore)
+            {
+                granted.SetResult();
+            }
+
+            await Task.Delay(Silence, Cancelled);
+            Assert.Single(holding.Unsubscribing);
+            Assert.Equal(isGrantedBefore ? ["interop"] : [], participant.Names);
+
+            holding.Unsubscribing.Dequeue().SetResult();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return participant.Names.Count == 0;
+                },
+                "the first name let go");
+            await participant.Scheduler.WhenIdle();
+            Assert.Equal(isGrantedBefore ? ["interop held", "interop let go"] : [], told);
+            Assert.Equal((0L, true), (server.Gauges().Counts["names"], participant.IsLinked));
+
+            // * its broker holds nothing for it: an OPEN to that name finds no subscriber
+            var peer = await RawPeer.Of((broker, "peer"));
+
+            Assert.Equal(BrokerPublished.NoSubscriber, await peer.Open(HalfOf(1)));
+            await peer.Adapter.Stop();
+            await Disposed((holding, participant));
+        }
+    }
+
+    [Fact]
+    public async Task Fails_a_server_s_start_at_its_name_s_refusal_as_another_server_s_name_awaits_its_answer_both_asked_at_once_spec_15_21()
+    {
+        foreach (var isLinkedBefore in new[] { false, true })
+        {
+            var holding = new HoldingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+            var participant = new BrokerParticipant(holding);
+            var orders = participant.Server(new BrokerTransportServerOptions { Names = ["orders"] });
+            var admin = participant.Server(new BrokerTransportServerOptions { Names = ["admin"] });
+
+            if (isLinkedBefore)
+            {
+                await participant.Start();
+            }
+
+            var first = orders.Start();
+            var second = admin.Start();
+
+            // * both asked before any answer
+            await Held((holding.Subscribing, 2));
+
+            var awaited = holding.Subscribing.Dequeue();
+
+            holding.Subscribing.Dequeue().SetException(new IOException(Refused));
+            Assert.Equal(Refused, (await Assert.ThrowsAsync<IOException>(() =>
+            {
+                return second.WaitAsync(BrokerPair.Patience, Cancelled);
+            })).Message);
+
+            if (isLinkedBefore)
+            {
+                // * the participant's link is up without them: the other starts once its name is granted
+                Assert.False(first.IsCompleted);
+                awaited.SetResult();
+                await first.WaitAsync(BrokerPair.Patience, Cancelled);
+                Assert.Equal(["orders"], participant.Names);
+            }
+            else
+            {
+                // * the two linked their participant by one attempt, which that refusal failed: the
+                // other fails with it, its own name unanswered (docs/support.md, "Differences")
+                Assert.Equal(Refused, (await Assert.ThrowsAsync<IOException>(() =>
+                {
+                    return first.WaitAsync(BrokerPair.Patience, Cancelled);
+                })).Message);
+                Assert.Equal((false, 0), (participant.IsLinked, participant.Names.Count));
+                awaited.SetException(new IOException("its link ended"));
+            }
+
+            await Disposed((holding, participant));
+        }
+    }
+
+    [Fact]
+    public async Task Wants_no_name_from_the_turn_its_failed_start_lets_them_go_in_though_its_participant_links_anew_right_behind_it_spec_15_21()
+    {
+        var holding = new HoldingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        var participant = new BrokerParticipant(holding);
+        var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop", "admin"] });
+
+        await participant.Start();
+
+        Task? relinked = null;
+
+        holding.AtLetGo = () =>
+        {
+            relinked = server.Relink();
+        };
+
+        var starting = server.Start();
+
+        await Held((holding.Subscribing, 2));
+
+        var granted = holding.Subscribing.Dequeue();
+
+        holding.Subscribing.Dequeue().SetException(new IOException(Refused));
+        Assert.Equal(Refused, (await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return starting.WaitAsync(BrokerPair.Patience, Cancelled);
+        })).Message);
+        granted.SetResult();
+        await Held((holding.Unsubscribing, 1));
+        holding.Unsubscribing.Dequeue().SetResult();
+        await Task.Delay(Silence, Cancelled);
+        Assert.NotNull(relinked);
+        Assert.Empty(holding.Subscribing);
+        Assert.Empty(participant.Names);
+
+        // * its next start asks them both
+        var next = server.Start();
+
+        await Held((holding.Subscribing, 2));
+
+        while (holding.Subscribing.TryDequeue(out var asked))
+        {
+            asked.SetResult();
+        }
+
+        await next.WaitAsync(BrokerPair.Patience, Cancelled);
+        await Disposed((holding, participant));
+    }
+
+    // spec 15.18
+    [Fact]
+    public async Task Refuses_503_an_OPEN_to_a_name_its_broker_granted_while_its_server_s_start_awaits_another_spec_15_18()
+    {
+        var broker = new MemoryBroker();
+        var holding = new HoldingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        var participant = new BrokerParticipant(holding);
+        var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop", "admin"] });
+        var peer = await RawPeer.Of((broker, "peer"));
+        var refusals = new ConcurrentQueue<int>();
+
+        server.Refusal += (refusal) =>
+        {
+            refusals.Enqueue(refusal.Status);
+        };
+        await participant.Start();
+
+        var starting = server.Start();
+
+        await Held((holding.Subscribing, 2));
+        holding.Subscribing.Dequeue().SetResult();
+        await BrokerPair.Until(
+            () =>
+            {
+                return participant.Names.Count == 1;
+            },
+            "the first name held");
+        await peer.Open(HalfOf(1));
+        await peer.Until(1);
+
+        var refuse = Assert.Single(peer.Heard);
+
+        Assert.Equal((BrokerParcelKinds.Refuse, (int?)503), (refuse.Kind, refuse.Status));
+        await BrokerPair.Until(
+            () =>
+            {
+                return refusals.Count == 1;
+            },
+            "the refusal told");
+        Assert.Equal((503, false), (refusals.First(), starting.IsCompleted));
+
+        // * once its start settled, the next OPEN is taken
+        holding.Subscribing.Dequeue().SetResult();
+        await starting.WaitAsync(BrokerPair.Patience, Cancelled);
+        await peer.OpenedAt(HalfOf(2), 1);
+        await peer.Adapter.Stop();
+        await Disposed((holding, participant));
+    }
+
+    private const string Refused = "its broker refused bead/s/admin: 0x87";
+
+    // what shows that nothing happens: past the 2 seconds of spec 15.12 and every platform's check
+    private static readonly TimeSpan Silence = TimeSpan.FromSeconds(3);
+
+    // until its adapter holds `Count` of what `Held` holds
+    private static Task Held((Queue<TaskCompletionSource> Held, int Count) held)
+    {
+        return BrokerPair.Until(
+            () =>
+            {
+                lock (held.Held)
+                {
+                    return held.Held.Count == held.Count;
+                }
+            },
+            string.Create(CultureInfo.InvariantCulture, $"{held.Count} held"));
+    }
+
+    // its participant disposed, each let-go its stop asks answered as it comes
+    private static async Task Disposed((HoldingAdapter Holding, BrokerParticipant Participant) ending)
+    {
+        var disposing = ending.Participant.DisposeAsync().AsTask();
+
+        await BrokerPair.Until(
+            () =>
+            {
+                lock (ending.Holding.Unsubscribing)
+                {
+                    while (ending.Holding.Unsubscribing.TryDequeue(out var held))
+                    {
+                        held.TrySetResult();
+                    }
+                }
+
+                return disposing.IsCompleted;
+            },
+            "disposed");
+        await disposing;
     }
 
     // decision 0003

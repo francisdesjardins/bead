@@ -301,6 +301,21 @@ async fn rejects_a_stop_while_starting() {
 }
 
 #[tokio::test]
+async fn reports_a_stop_failure_from_dispose_and_shares_that_failure() {
+    let life = life();
+    life.start(starting(&calls())).await.expect("started");
+    let first = life.dispose(|| Box::pin(async { Err(failed("stop failed")) }));
+    let again = life.dispose(stopping(&calls()));
+
+    for disposed in [first, again] {
+        let reason = disposed.await.expect_err("the dispose failed");
+        assert_eq!(reason.to_string(), "stop failed");
+    }
+
+    assert_eq!(life.ready_state(), ReadyState::Closed);
+}
+
+#[tokio::test]
 async fn a_transport_stop_that_throws_still_ends_closed_as_a_rejection() {
     let life = life();
 

@@ -12,7 +12,7 @@ import { ProgrammerError } from '../transport/shared/errors';
 import { isFieldValue } from '../transport/client/transport-client';
 import { PLATFORM_CLOCK } from '../transport/shared/clock';
 import { createUndiciDialer, loopbackFailureOf } from '../transport/shared/loopback';
-import { isLoopbackUrl, isSecureUrl } from '../transport/shared/secure';
+import { isHostName, isLoopbackUrl, isSecureUrl } from '../transport/shared/secure';
 import { isNode } from '../transport/shared/tls';
 import { base64Of, createJsonForm } from './json-form';
 import type { HttpPayload, IHttpRouteInit } from './routes';
@@ -269,7 +269,8 @@ export const createHTTPCaller = (
   origin: string,
   options: IHTTPCallerOptions = {}
 ): IHTTPCaller => {
-  // * a host the URL Standard's parser fails on, `foo.123` say, refused as the URL is, as it is built
+  // * a host the URL Standard's parser fails on, `foo.123` say, or one outside a host name, refused
+  // as the URL is, as it is built
   const url = URL.parse(origin);
 
   if (
@@ -278,7 +279,8 @@ export const createHTTPCaller = (
     url.username !== '' ||
     url.password !== '' ||
     url.search !== '' ||
-    url.hash !== ''
+    url.hash !== '' ||
+    !isHostName(url.hostname)
   ) {
     throw new ProgrammerError(
       'an HTTP client URL uses HTTP or HTTPS without user information, query or fragment'

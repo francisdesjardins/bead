@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { Server } from 'node:http';
 import { connect as connectTcp, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -21,6 +21,7 @@ import {
 import * as constants from '../../shared/constants';
 import { LONGEST_TIMER, PLATFORM, PLATFORM_CLOCK } from '../../shared/clock';
 import { CancelError, ConnectError } from '../../shared/errors';
+import { noop } from '../../shared/noop';
 import {
   allClosed,
   createTestClock,
@@ -223,6 +224,9 @@ test('settles a send after its connection ends without writing or holding bytes'
   const socket = createFakeSocket();
   const handle = fake.connect(socket, { server });
   (socket as { readyState: number }).readyState = 3;
+
+  // * its socket closed, its close not yet heard: the connection is still held
+  await server.send({ data: Uint8Array.of(1, 2, 3) }, handle);
   socket.hear('close', 1006);
 
   await server.send({ data: Uint8Array.of(1, 2, 3) }, handle);
@@ -1219,37 +1223,9 @@ test.describe('WebSocketTransportServer, on the wire', () => {
     expect(server.gauges().connectionHandles).toEqual(new Set());
   });
 
-  // spec 15.3
-  test('writes 1 byte for a socket’s maximumMessageBytes of 1', async () => {
-    await server.stop();
-    server = createWebSocketTransportServer({ maxPayload: 1, WebSocketServer });
-    ({ port } = await server.start({ address: host, findOpenPort: true }));
-
-    const told: string[] = [];
-    const connection = nextServerEvent(server, 'connection');
-    const closed = nextServerEvent(server, 'close');
-    const socket = await openTcp(port);
-
-    server.on('error', (error) => {
-      told.push(error.message);
-    });
-    socket.write(upgradeRequest());
-
-    const [, connectionHandle] = await connection;
-
-    socket.write(maskedFrame(0x2, new Uint8Array(2)));
-    socket.end();
-    await closed;
-
-    expect(told).toEqual([
-      `${connectionHandle} is closed with 1009: a message past its maximumMessageBytes, 1 byte`,
-    ]);
-    socket.destroy();
-  });
-
   test('fails with 1009 a message past its bound, telling one error that names maximumMessageBytes, then an unclean close, even when the peer answers 1000', async () => {
     await server.stop();
-    server = createWebSocketTransportServer({ maxPayload: 64, WebSocketServer });
+    server = createWebSocketTransportServer({ maximumMessageBytes: 64, WebSocketServer });
     ({ port } = await server.start({ address: host, findOpenPort: true }));
 
     const told: unknown[][] = [];
@@ -1305,7 +1281,11 @@ test.describe('WebSocketTransportServer, on the wire', () => {
   // spec 15.3
   test('fails with 1009 a peer that never answers, telling one error, then an unclean close once its close timeout passed', async () => {
     await server.stop();
-    server = createWebSocketTransportServer({ closeTimeout: 200, maxPayload: 64, WebSocketServer });
+    server = createWebSocketTransportServer({
+      closeTimeout: 200,
+      maximumMessageBytes: 64,
+      WebSocketServer,
+    });
     ({ port } = await server.start({ address: host, findOpenPort: true }));
 
     const told: unknown[][] = [];
@@ -1657,69 +1637,59 @@ test.describe('WebSocketTransportServer, its hosts and origins', () => {
     expect(server.clients).toHaveLength(0);
   });
 
-  // Node answers Expect itself, before the judgement; the C# and Rust sides ignore it:
-  // docs/support.md, "An Expect at a WebSocket's address"
-  test('leaves Expect to Node, which answers it before its judgement: 100 to 100-continue, then its refusal, and 417 to any other value, its connection kept alive, no refusal told', async () => {
+  // spec 15.2; RFC 9110 §10.1.1
+  test('ignores Expect at a WebSocket’s address and judges the request before its answer, with no 100 and no 417', async () => {
     await using started = await startDated({ hosts: ['bead.test'] });
     const { port, server } = started;
-    const refused = refusedWith('403 Forbidden', { refusal: 'host-refused' });
     const told: string[] = [];
-    // the head of what the server answers `request`, read on a socket a 417 leaves open
-    const headOf = async (request: string) => {
-      const socket = await openTcp(port);
-      let text = '';
-
-      socket.on('data', (chunk: Buffer) => {
-        text += chunk.toString('latin1');
-      });
-      socket.write(request);
-      await expect
-        .poll(() => {
-          return text.includes('\r\n\r\n');
-        })
-        .toBe(true);
-      socket.destroy();
-
-      return text.split('\r\n\r\n')[0]?.toLowerCase().split('\r\n');
-    };
 
     server.on('refusal', (refusal) => {
       told.push(`${String(refusal.status)} ${refusal.reason}`);
     });
 
-    // an upgrade from a host it does not take: Node's 100 first, then the judgement's refusal
-    expect(
-      await answerOf(
-        port,
-        requestOf('GET / HTTP/1.1', ['Host: elsewhere.test', 'Expect: 100-continue'])
-      )
-    ).toEqual({ isClosed: true, text: `HTTP/1.1 100 Continue\r\n\r\n${refused.text}` });
-
-    // the same upgrade, and a request from a host it takes that asks no WebSocket, each answered
-    // 417 by Node in place of 403 host-refused or 426 upgrade-required
-    for (const request of [
-      requestOf('GET / HTTP/1.1', ['Host: elsewhere.test', 'Expect: foo']),
-      requestOf('GET / HTTP/1.1', [...NO_UPGRADE, 'Expect: foo']),
-    ]) {
-      const head = await headOf(request);
-
-      expect(head?.[0], request).toBe('http/1.1 417 expectation failed');
-      expect(head, request).toContain('connection: keep-alive');
+    // an upgrade from a host it does not take, and a request from one it takes that asks no
+    // WebSocket: each its refusal, whole, marked, with no 100 before it
+    for (const value of ['foo', '100-continue']) {
       expect(
-        head?.some((line) => {
-          return line.startsWith('bead-refusal:');
-        }),
-        request
-      ).toBe(false);
+        await answerOf(
+          port,
+          requestOf('GET / HTTP/1.1', ['Host: elsewhere.test', `Expect: ${value}`])
+        ),
+        value
+      ).toEqual(refusedWith('403 Forbidden', { refusal: 'host-refused' }));
+      expect(
+        await answerOf(port, requestOf('GET / HTTP/1.1', [...NO_UPGRADE, `Expect: ${value}`])),
+        value
+      ).toEqual(
+        refusedWith('426 Upgrade Required', {
+          fields: ['upgrade: websocket'],
+          refusal: 'upgrade-required',
+        })
+      );
     }
 
-    // a refusal the judgement tells after them, so none of the 417s was told before it
-    await answerOf(port, requestOf('GET / HTTP/1.1', ['Host: elsewhere.test']));
-    await expect
-      .poll(() => {
-        return told;
-      })
-      .toEqual(['403 host-refused', '403 host-refused']);
+    // HTTP's own 400 for a host that is none, unmarked; an upgrade it takes, switched
+    const malformed = await answerOf(
+      port,
+      requestOf('GET / HTTP/1.1', ['Host: bad host', 'Expect: foo'])
+    );
+
+    expect([malformed.isClosed, malformed.text.split('\r\n')[0]]).toEqual([
+      true,
+      'HTTP/1.1 400 Bad Request',
+    ]);
+    expect(await statusLineOf(port, requestOf('GET / HTTP/1.1', ['Expect: foo']))).toBe(
+      'HTTP/1.1 101 Switching Protocols'
+    );
+
+    // * read once each answer was read and its socket ended: a refusal is told as it is written,
+    // none for the 400 or the 101
+    expect(told).toEqual([
+      '403 host-refused',
+      '426 upgrade-required',
+      '403 host-refused',
+      '426 upgrade-required',
+    ]);
   });
 
   test('takes an upgrade with no Origin, from its own origin, and from one among those it takes', async () => {
@@ -2131,13 +2101,13 @@ test.describe('WebSocketTransportServer, its handshake', () => {
 
 test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () => {
   test('hands `maxPayload` and its close timeout to the WebSocketServer, an envelope’s limit and CLOSE_TIMEOUT when not given', async () => {
-    for (const [maxPayload, expected] of [
+    for (const [maximumMessageBytes, expected] of [
       [256, 256],
       [undefined, 16_778_240],
     ] as const) {
       const fake = createFakeWebSocketServer();
       const server = createWebSocketTransportServer({
-        maxPayload,
+        maximumMessageBytes,
         WebSocketServer: fake.FakeWebSocketServer,
       });
 
@@ -2329,6 +2299,20 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
     expect(fake.instances[0]?.closeCount).toBe(1);
     expect(server.isClosed()).toBe(true);
 
+    // * its HTTP server, still binding, is closed again once it listens
+    const { server: http } = (fake.instances[0] as { options: { server: Server } }).options;
+    const close = http.close.bind(http);
+    let closes = 0;
+
+    http.close = (callback) => {
+      closes += 1;
+
+      return close(callback);
+    };
+    http.emit('listening');
+
+    expect(closes).toBe(1);
+
     const again = server.start(SCRIPTED);
 
     fake.instances[1]?.emit('listening');
@@ -2513,6 +2497,202 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
       })
     ).toEqual([handle]);
     expect(connections).toHaveLength(1);
+
+    await server.stop();
+  });
+
+  test('terminates a connection whose upgraded socket is read by more than ws’s own listener, reporting it with an empty handle', async () => {
+    const fake = createFakeWebSocketServer();
+    const server = createWebSocketTransportServer({
+      heartbeat: Infinity,
+      WebSocketServer: fake.FakeWebSocketServer,
+    });
+    const told: unknown[][] = [];
+    const starting = server.start(SCRIPTED);
+
+    fake.instances[0]?.emit('listening');
+    await starting;
+    server.on('connection', (...params) => {
+      told.push(['connection', ...params]);
+    });
+    server.on('error', (error, connectionHandle) => {
+      told.push(['error', error, connectionHandle]);
+    });
+
+    const socket = createFakeSocket();
+    const raw = {
+      listeners: () => {
+        return [noop, noop];
+      },
+      remoteAddress: '10.0.0.1',
+      remotePort: 40_000,
+    };
+
+    fake.instances[0]?.emit('connection', socket, fake.requestOf(raw));
+
+    expect(socket.wasTerminated).toBe(true);
+    expect(told).toEqual([
+      [
+        'error',
+        new ProgrammerError("an upgraded socket is read by ws's own listener alone, not by 2"),
+        '',
+      ],
+    ]);
+    expect(server.clients).toEqual([]);
+
+    await server.stop();
+  });
+
+  test('counts each read of an upgraded socket given without ws’s own listener as heard, its heartbeat’s silence restarted', async () => {
+    const platform = createTestClock();
+    const fake = createFakeWebSocketServer();
+    const server = createWebSocketTransportServer({
+      [PLATFORM]: platform,
+      heartbeat: 20,
+      WebSocketServer: fake.FakeWebSocketServer,
+    });
+    const starting = server.start(SCRIPTED);
+
+    fake.instances[0]?.emit('listening');
+    await starting;
+
+    const socket = createFakeSocket({ onPing: 'answer' });
+    // * a socket that reads, and names none of its listeners
+    const reads = new EventEmitter();
+
+    fake.connect(socket, { raw: { on: reads.on.bind(reads) }, server });
+
+    // * read 15 ms in: silent 15 ms of 20 at 30, then pinged at 35
+    await platform.tickAsync(15);
+    reads.emit('data', Uint8Array.of(1));
+    await platform.tickAsync(15);
+
+    expect(socket.pings).toBe(0);
+
+    await platform.tickAsync(5);
+
+    expect(socket.pings).toBe(1);
+
+    await server.stop();
+  });
+
+  test('tells ws’s own error of a message past maxPayload as one past maximumMessageBytes, naming its bound, then an unclean close', async () => {
+    const fake = createFakeWebSocketServer();
+    const server = createWebSocketTransportServer({
+      heartbeat: Infinity,
+      maximumMessageBytes: 64,
+      WebSocketServer: fake.FakeWebSocketServer,
+    });
+    const told: unknown[][] = [];
+    const starting = server.start(SCRIPTED);
+
+    fake.instances[0]?.emit('listening');
+    await starting;
+    server.on('error', (error, connectionHandle) => {
+      told.push(['error', error.message, error.cause, connectionHandle]);
+    });
+    server.on('close', (wasClean, connectionHandle) => {
+      told.push(['close', wasClean, connectionHandle]);
+    });
+
+    const socket = createFakeSocket();
+    const handle = fake.connect(socket, { server });
+    const tooBig = Object.assign(new RangeError('Max payload size exceeded'), {
+      code: constants.WS_TOO_BIG_CODE,
+    });
+
+    // * as `ws` fails it: its 1009 sent, then its error, then its close
+    socket.hear('error', tooBig);
+    socket.hear('close', 1009);
+
+    expect(told).toEqual([
+      [
+        'error',
+        `${handle} is closed with 1009: a message past its maximumMessageBytes, 64 bytes`,
+        tooBig,
+        handle,
+      ],
+      ['close', false, handle],
+    ]);
+
+    await server.stop();
+  });
+
+  test('refuses 400 malformed an upgrade its WebSocketServer could not read, its answer written raw and its socket destroyed once it went or failed, told with port 0 for a socket that names none', async () => {
+    const fake = createFakeWebSocketServer();
+    const server = createWebSocketTransportServer({
+      heartbeat: Infinity,
+      WebSocketServer: fake.FakeWebSocketServer,
+    });
+    const refusals: unknown[] = [];
+    const starting = server.start(SCRIPTED);
+
+    fake.instances[0]?.emit('listening');
+    await starting;
+    server.on('refusal', (refusal) => {
+      refusals.push(refusal);
+    });
+
+    // an upgrade's socket, as `ws` hands it to `wsClientError`: what it is written, its destroys
+    const upgradeSocketOf = () => {
+      const state = { destroys: 0, written: [] as string[] };
+      const socket = Object.assign(new EventEmitter(), {
+        destroy: () => {
+          state.destroys += 1;
+        },
+        end: (data: string) => {
+          state.written.push(data);
+        },
+      });
+
+      return { socket, state };
+    };
+    const finished = upgradeSocketOf();
+    const failed = upgradeSocketOf();
+
+    for (const { socket } of [finished, failed]) {
+      fake.instances[0]?.emit(
+        'wsClientError',
+        new Error('Invalid Sec-WebSocket-Key header'),
+        socket,
+        fake.requestOf({ remoteAddress: '10.0.0.1' })
+      );
+    }
+
+    finished.socket.emit('finish');
+    failed.socket.emit('error', new Error('write EPIPE'));
+
+    expect(
+      [finished, failed].map(({ state: { destroys, written } }) => {
+        return [
+          destroys,
+          written.map((answer) => {
+            return /^[^\r]*/u.exec(answer)?.[0];
+          }),
+        ];
+      })
+    ).toEqual([
+      [1, ['HTTP/1.1 400 Bad Request']],
+      [1, ['HTTP/1.1 400 Bad Request']],
+    ]);
+    expect(refusals).toEqual([
+      {
+        address: '10.0.0.1',
+        authority: undefined,
+        origin: undefined,
+        port: 0,
+        reason: 'malformed',
+        status: 400,
+      },
+      {
+        address: '10.0.0.1',
+        authority: undefined,
+        origin: undefined,
+        port: 0,
+        reason: 'malformed',
+        status: 400,
+      },
+    ]);
 
     await server.stop();
   });
@@ -4235,6 +4415,34 @@ test.describe('WebSocketTransportServer, its bounds', () => {
     }
   });
 
+  // spec 15.3
+  test('refuses a message bound outside 64 to 1073741823 as its transport is built', () => {
+    for (const [maximumMessageBytes, written] of [
+      [63, '63'],
+      [0, '0'],
+      [-1, '-1'],
+      [1_073_741_824, '1073741824'],
+      ['abc', '"abc"'],
+    ] as const) {
+      expect(() => {
+        return createWebSocketTransportServer({
+          maximumMessageBytes: maximumMessageBytes as number,
+          WebSocketServer,
+        });
+      }, written).toThrow(
+        new ProgrammerError(
+          `maximumMessageBytes is a whole number from 64 to 1073741823, not ${written}`
+        )
+      );
+    }
+
+    // its edges held
+    expect(() => {
+      createWebSocketTransportServer({ maximumMessageBytes: 64, WebSocketServer });
+      createWebSocketTransportServer({ maximumMessageBytes: 1_073_741_823, WebSocketServer });
+    }).not.toThrow();
+  });
+
   test('keeps a client that reads through a burst of answers to the calls it has it answer, each of chunkBytes', async () => {
     await using started = await startDated({ heartbeat: Infinity });
     const { port, server } = started;
@@ -4356,7 +4564,7 @@ test.describe('WebSocketTransportServer, its bounds', () => {
     using uncaught = trapUncaught();
     await using started = await startDated({
       heartbeat: Infinity,
-      maxPayload: 64,
+      maximumMessageBytes: 64,
       maximumUnsentBytes: 65_536,
       minimumSendBytesPerSecond: 0,
     });
@@ -4708,6 +4916,43 @@ test.describe('WebSocketTransportServer, the head it reads', () => {
     ]);
   });
 
+  // RFC 9112 §3.2; spec 15.12
+  test('upgrades no request whose target is in none of HTTP’s four forms', async () => {
+    await using started = await startDated({ hosts: ['bead.test'] });
+    const { port, server } = started;
+    const answers: unknown[] = [];
+
+    for (const target of [
+      'http:localhost/',
+      'localhost/',
+      '?x',
+      'localhost:80',
+      'x:y',
+      'mailto:a@b',
+      'a',
+    ]) {
+      answers.push([
+        target,
+        (await answerFromOf(port, requestOf(`GET ${target} HTTP/1.1`))).answer,
+      ]);
+    }
+
+    expect(answers).toEqual([
+      ['http:localhost/', [400, null]],
+      ['localhost/', [400, null]],
+      ['?x', [400, null]],
+      ['localhost:80', [400, null]],
+      ['x:y', [400, null]],
+      ['mailto:a@b', [400, null]],
+      ['a', [400, null]],
+    ]);
+    expect(server.clients).toHaveLength(0);
+    expect((await answerFromOf(port, requestOf('GET http://bead.test/ HTTP/1.1'))).answer).toEqual([
+      101,
+      null,
+    ]);
+  });
+
   test('refuses 400 a head HTTP does not read, a control character in its target or a value among it, and answers a version but 1.1 426 upgrade-required', async () => {
     await using started = await startDated({ hosts: ['bead.test'] });
     const { port, server } = started;
@@ -4882,7 +5127,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
   test('discards more data after a message passes its bound before the peer answers its close', async () => {
     await using started = await startDated({
       heartbeat: Infinity,
-      maxPayload: 64,
+      maximumMessageBytes: 64,
       closeTimeout: 100,
     });
     const heard = heardOf(started.server);
@@ -4913,7 +5158,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
   test('shuts its write side once its failing close went so a peer that answers and waits ends it', async () => {
     await using started = await startDated({
       heartbeat: Infinity,
-      maxPayload: 64,
+      maximumMessageBytes: 64,
       closeTimeout: Infinity,
     });
     const connection = nextServerEvent(started.server, 'connection');
@@ -5316,7 +5561,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
 
   // spec 15.3
   test('fails with 1009 at its head, without waiting for its payload, a frame that would take its message past maximumMessageBytes, a continuation among them', async () => {
-    await using started = await startDated({ heartbeat: Infinity, maxPayload: 64 });
+    await using started = await startDated({ heartbeat: Infinity, maximumMessageBytes: 64 });
     const { server } = started;
     const told = toldOf(server);
     const whole = await connectOn(started);
@@ -5357,7 +5602,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
 
   // spec 15.3
   test('hands on a message whole ahead of a frame that draws a verdict in the same read, and nothing from that frame on', async () => {
-    await using started = await startDated({ heartbeat: Infinity, maxPayload: 64 });
+    await using started = await startDated({ heartbeat: Infinity, maximumMessageBytes: 64 });
     const { server } = started;
     const heard = heardOf(server);
     const { exchange } = await connectOn(started);

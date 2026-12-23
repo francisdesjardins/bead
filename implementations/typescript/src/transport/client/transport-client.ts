@@ -3,7 +3,7 @@
 // dependencies
 
 import { assertHeld, PLATFORM_CLOCK } from '../shared/clock';
-import { type ERROR_EVENT, RECONNECT_EVENT } from '../shared/constants';
+import { CLOSE_EVENT, type ERROR_EVENT, RECONNECT_EVENT } from '../shared/constants';
 import { createEmitter, tellError } from '../shared/emitter';
 import { DisconnectError, ProgrammerError, toCancelError, toError } from '../shared/errors';
 import { createEventMethods, createReadyStateMethods } from '../shared/lifecycle';
@@ -134,7 +134,8 @@ export const isFieldValue = (value: string): boolean => {
 /**
  * The shared half of every transport client: the events, the ready state around `reconnect` and
  * `[dispose]`, and `reconnect` itself, which waits between its attempts on the clock its transport
- * runs on.
+ * runs on. A `[dispose]` that drops a disconnect still waiting on its server hands its close to
+ * `dropped`; the client's dispose tells it.
  *
  * `define` receives the client being built and the `tell` its transport calls its listeners by
  * (spec 15.1), and returns what only its transport knows — its clock, `connect`, `disconnect`,
@@ -205,7 +206,18 @@ export const createTransportClient = <
       params,
     });
   };
-  const defineOptions: ITransportClientDefineOptions = { report, tell };
+  // the close a drop hands back, kept only while the dispose runs it: a drop by itself tells none
+  let isDroppingForDispose = false;
+  let droppedClose: TransportClientEventMap[CLOSE_EVENT] | undefined;
+  const defineOptions: ITransportClientDefineOptions = {
+    dropped: (wasClean, wasQuick) => {
+      if (isDroppingForDispose) {
+        droppedClose = [wasClean, wasQuick];
+      }
+    },
+    report,
+    tell,
+  };
 
   const client: ITransportClientInternal<Socket, ConnectOptions> = {
     socket: null,
@@ -257,13 +269,13 @@ export const createTransportClient = <
         );
       }
 
-      // without its signal: a reconnection brings its own, and this one may be long aborted
-      lastConnectOptions = { ...options, signal: undefined };
-
       // an aborted signal is honoured here, so by every transport, whatever it does with the signal
       if (options.signal?.aborted) {
         return Promise.reject(toCancelError(options.signal));
       }
+
+      // without its signal: a reconnection brings its own, and this one may be long aborted
+      lastConnectOptions = { ...options, signal: undefined };
 
       return implementation.connect(options);
     },
@@ -307,10 +319,23 @@ export const createTransportClient = <
             await client.disconnect();
           }
         } finally {
-          client[dispose]();
+          isDroppingForDispose = true;
 
-          if (wasOpen) {
+          try {
+            client[dispose]();
+          } finally {
+            // * closed once its dispose settles, whatever its state before it, its drop thrown or
+            // not; then the close its drop handed back, told before it settles
             setReadyStateClosed(client);
+            isDroppingForDispose = false;
+
+            const close = droppedClose;
+
+            droppedClose = undefined;
+
+            if (close !== undefined) {
+              tell(CLOSE_EVENT, close);
+            }
           }
         }
       };

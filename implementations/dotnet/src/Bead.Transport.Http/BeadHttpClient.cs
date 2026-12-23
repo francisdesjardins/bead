@@ -9,7 +9,11 @@ public sealed record BeadHttpClientOptions
     /// </summary>
     public HttpTransportClientOptions? Transport { get; init; }
 
-    /// <summary>What its router reads, writes and holds by: whole envelopes, and no transfer (see <see cref="RouterLimits.WholeEnvelopeOf"/>).</summary>
+    /// <summary>
+    /// What its router reads, writes and holds by: whole envelopes, and no transfer (see
+    /// <see cref="RouterLimits.WholeEnvelopeOf"/>). Judged as the client is built, the JWT floor among
+    /// them, before its transport's options (spec 12.2).
+    /// </summary>
     public RouterLimits? Limits { get; init; }
     /// <summary>
     /// The credential every call presents by default, which its router keeps as its
@@ -57,7 +61,10 @@ public sealed class BeadHttpClient : IClient
     /// <summary>A client, not yet connected.</summary>
     public BeadHttpClient(BeadHttpClientOptions? options = null)
     {
-        var limits = RouterLimits.WholeEnvelopeOf(options?.Limits);
+        // * its limits judged first, the JWT floor among them, before its transport's options (spec 12.2)
+        var limits = RouterLimits.WholeEnvelopeOf(options?.Limits).Validate();
+
+        CredentialResolver.AssertLimits(limits, CredentialResolver.IsJwtSide(options?.Credentials, options?.Credential));
 
         _client = new Client<HttpTransportClient>(
             new HttpTransportClient((options?.Transport ?? new HttpTransportClientOptions()) with

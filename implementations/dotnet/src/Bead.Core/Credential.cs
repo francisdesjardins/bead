@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>
@@ -114,7 +116,7 @@ public readonly record struct Credential
         {
             throw new ArgumentOutOfRangeException(
                 nameof(scheme),
-                $"a scheme to come is from 4 to 65535, got {(ushort)scheme}");
+                string.Create(CultureInfo.InvariantCulture, $"a scheme to come is from 4 to 65535, got {(ushort)scheme}"));
         }
 
         return new Credential { Scheme = scheme, Bytes = bytes.ToArray() };

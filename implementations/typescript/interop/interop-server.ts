@@ -6,8 +6,8 @@
 // `interop-both` in a group with the C# side's: its first line on the standard output says their
 // ports and those names, as {"port":n,"httpPort":m,"gatewayPort":g,"mqtt":[…],"amqp":[…]}; it
 // serves until its standard input closes. A port given as its one
-// argument is the WebSocket server's; none, any free one. The HTTP server takes any free one. Each
-// names the origins `BEAD_INTEROP_ORIGINS` lists, separated by spaces, none when it is not set: a
+// argument is the WebSocket server's; none, any free one. The HTTP server takes any free one, and
+// its `pathname` is `BEAD_INTEROP_PATHNAME`, `/bead` when it is not set. Each names the origins `BEAD_INTEROP_ORIGINS` lists, separated by spaces, none when it is not set: a
 // page of another origin calls them so. The C# side's interop server does the same, so each side's
 // client calls the other's server. The gateway serves the Transcoding fixture and its document.
 // `serve.ts` bundles it and runs it, as Node runs no import without
@@ -34,6 +34,8 @@ const port = Number(process.argv[2] ?? 0);
 const origins = (process.env['BEAD_INTEROP_ORIGINS'] ?? '').split(' ').filter((origin) => {
   return origin !== '';
 });
+// the HTTP server's pathname, its transport's default when it is not set
+const pathname = process.env['BEAD_INTEROP_PATHNAME'];
 // the interop service's credentials, on the clock both servers run on, the platform's
 const credentials = interopCredentialsOf(PLATFORM_CLOCK);
 const server = createWebSocketServer<string>({
@@ -47,6 +49,7 @@ const httpServer = createHTTPServer<string>({
       return createServer(listener);
     },
     origins,
+    pathname,
   },
 });
 
@@ -88,8 +91,7 @@ const brokerServers = participants.flatMap((participant) => {
 
 for (const each of [server, httpServer, ...brokerServers]) {
   each.router.on('error', (error, connectionHandle) => {
-    process.stderr.write(`${connectionHandle ?? 'no connection'}: ${error.message}
-`);
+    process.stderr.write(`${connectionHandle ?? 'no connection'}: ${error.message}\n`);
   });
   offerInterop(each);
 }
@@ -110,14 +112,15 @@ const transcoding = await startTranscoding({
   maximumConnectionsPerAddress: 1,
 });
 
-process.stdout.write(`${JSON.stringify({
-  gatewayPort: transcoding.port,
-  httpPort: httpAddress.port,
-  port: address.port,
-  ...(mqttParticipant === undefined ? {} : { mqtt: ['interop-ts', 'interop-both'] }),
-  ...(amqpParticipant === undefined ? {} : { amqp: ['interop-ts', 'interop-both'] }),
-})}
-`);
+process.stdout.write(
+  `${JSON.stringify({
+    gatewayPort: transcoding.port,
+    httpPort: httpAddress.port,
+    port: address.port,
+    ...(mqttParticipant === undefined ? {} : { mqtt: ['interop-ts', 'interop-both'] }),
+    ...(amqpParticipant === undefined ? {} : { amqp: ['interop-ts', 'interop-both'] }),
+  })}\n`
+);
 
 // served until whoever started it lets go of its input
 process.stdin.on('end', () => {

@@ -126,6 +126,15 @@ impl Flow {
         paces.push(pace);
     }
 
+    // whether a pace still judges what waits for its socket
+    fn is_paced(&self) -> bool {
+        self.paces
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(SendPace::is_running)
+    }
+
     fn stop_paces(&self) {
         let paces =
             core::mem::take(&mut *self.paces.lock().unwrap_or_else(PoisonError::into_inner));
@@ -166,12 +175,12 @@ impl Drop for UnderWay {
 }
 
 // a socket whose writes its flow watches
-struct Watched {
-    socket: TcpStream,
+struct Watched<S> {
+    socket: S,
     flow: Arc<Flow>,
 }
 
-impl Watched {
+impl<S> Watched<S> {
     // what a write gave: a socket that takes nothing is blocked until it takes again
     fn watched<T>(&self, poll: Poll<io::Result<T>>) -> Poll<io::Result<T>> {
         self.flow.blocked.store(poll.is_pending(), Ordering::SeqCst);
@@ -180,7 +189,7 @@ impl Watched {
     }
 }
 
-impl AsyncRead for Watched {
+impl<S: AsyncRead + Unpin> AsyncRead for Watched<S> {
     fn poll_read(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
@@ -190,7 +199,7 @@ impl AsyncRead for Watched {
     }
 }
 
-impl AsyncWrite for Watched {
+impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
     fn poll_write(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
@@ -612,8 +621,39 @@ where
                 None => return flow.stop_paces(),
             }
         }
+        // * answering none, its last answer still to be taken
+        None if flow.is_blocked() && !flow.abort.is_cancelled() => {
+            Pin::new(&mut connection).graceful_shutdown();
+
+            Ok(())
+        }
         None => return flow.stop_paces(),
     };
+    let is_cut = outcome.as_ref().is_err_and(hyper::Error::is_user);
+
+    // ! hyper gives its end with what its socket did not take yet still in its buffer, which its own
+    // shutdown would flush: polled on until its socket took it, or the answer is lost. Its pace
+    // bounds the wait, and where none runs, its linger
+    while flow.is_blocked() && !is_cut {
+        let flushing = poll_fn(|context| {
+            let _ended = connection.poll_without_shutdown(context);
+
+            if flow.is_blocked() {
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        });
+        let Some(flushed) =
+            unless_cancelled(&flow.abort, within(&platform, (LINGER, flushing))).await
+        else {
+            return flow.stop_paces();
+        };
+
+        if flushed.is_none() && !flow.is_paced() {
+            return;
+        }
+    }
 
     flow.stop_paces();
 

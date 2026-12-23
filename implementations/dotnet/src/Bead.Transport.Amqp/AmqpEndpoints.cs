@@ -10,12 +10,16 @@ namespace Bead.Transport.Amqp;
 /// </summary>
 internal static class AmqpEndpoints
 {
+    /// <summary>What a session's failure as it began opens with, its end's reason after it.</summary>
+    public const string EndedAsItBegan = "its session ended as it began: ";
+
     /// <summary>
     /// A session begun on <paramref name="connection"/>: settles once its peer's BEGIN came, and
-    /// fails, naming why, once it ended first. Its <c>Session</c> is the library's at once, so that
-    /// what gives up on it can end it.
+    /// fails, naming why, once it ended first, its <see cref="AmqpEndpointOptions.BeforeFailing"/>
+    /// run first at its end, then its <see cref="AmqpEndpointOptions.Ended"/>. Its <c>Session</c>
+    /// is the library's at once, so that what gives up on it can end it.
     /// </summary>
-    public static (Session Session, Task Begun) Begin(Connection connection)
+    public static (Session Session, Task Begun) Begin(Connection connection, AmqpEndpointOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
 
@@ -30,7 +34,9 @@ internal static class AmqpEndpoints
 
         session.AddClosedCallback((_, error) =>
         {
-            begun.TrySetException(new IOException($"its session ended as it began: {ReasonOf(error)}"));
+            options?.BeforeFailing?.Invoke();
+            options?.Ended?.Invoke();
+            begun.TrySetException(new IOException($"{EndedAsItBegan}{ReasonOf(error)}"));
         });
 
         return (session, begun.Task);
@@ -46,13 +52,17 @@ internal static class AmqpEndpoints
         return new TaskCompletionSource<Attach>(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    /// <summary>Fails what waits for a link's ATTACH once the link ended before it came.</summary>
-    public static void FailOnEnd((Link Link, TaskCompletionSource<Attach> Attached) watched)
+    /// <summary>
+    /// Fails what waits for a link's ATTACH once the link ended before it came, its
+    /// <see cref="AmqpEndpointOptions.BeforeFailing"/> run first at its end.
+    /// </summary>
+    public static void FailOnEnd((Link Link, TaskCompletionSource<Attach> Attached) watched, AmqpEndpointOptions? options = null)
     {
         var (link, attached) = watched;
 
         link.AddClosedCallback((_, error) =>
         {
+            options?.BeforeFailing?.Invoke();
             attached.TrySetException(new IOException(ReasonOf(error)));
         });
     }
@@ -120,4 +130,23 @@ internal static class AmqpEndpoints
 
         return error.Description is { Length: > 0 } description ? $"{error.Condition}, {description}" : $"{error.Condition}";
     }
+}
+
+/// <summary>What an endpoint's end runs before it fails what waits on it, and what gives up a wait.</summary>
+internal sealed record AmqpEndpointOptions
+{
+    /// <summary>
+    /// Run on its connection's reader as the endpoint ends, before anything that waits on it fails:
+    /// where its connection was lost, its link is told lost there first (spec 15.21, 15.24).
+    /// </summary>
+    public Action? BeforeFailing { get; init; }
+
+    /// <summary>
+    /// Run once as a session ended, after <see cref="BeforeFailing"/>, so that a lost link is told
+    /// before what waits for its channel is served: its channel given back.
+    /// </summary>
+    public Action? Ended { get; init; }
+
+    /// <summary>Gives up what a call that waits awaits.</summary>
+    public CancellationToken CancellationToken { get; init; }
 }

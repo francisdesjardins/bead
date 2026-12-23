@@ -91,6 +91,8 @@ export const PARTS = Object.freeze({
   'typescript-apps': Object.freeze({ area: 'typescript', needs: ['playwright'] }),
   // the coverage of the tests' shards, merged and held to the floor
   'typescript-coverage': Object.freeze({ area: 'typescript', needs: ['playwright', 'typescript'] }),
+  // the C# side's format, code style and analyzers
+  'dotnet-format': Object.freeze({ area: 'dotnet', needs: [] }),
   // the lints by feature set, the WebAssembly one among them, and the documentation
   'rust-lints': Object.freeze({ area: 'rust', needs: [] }),
   // the tests under instrumentation, held to the floor
@@ -283,6 +285,11 @@ export const RULES = Object.freeze([
     areas: ['commits', 'builder'],
   },
   {
+    why: "every Cargo lock's alignment, which the rust job checks before cargo-deny",
+    patterns: tool('cargo-lock-align'),
+    areas: ['commits', 'rust'],
+  },
+  {
     why: 'what the examples copy',
     patterns: tool('check-examples'),
     areas: ['commits', 'examples'],
@@ -313,9 +320,9 @@ export const RULES = Object.freeze([
     areas: AREAS,
   },
   {
-    why: "the page's deploy tests, the commits job's",
+    why: "the page's deploy tests, the commits job's, and the site job's on the floor",
     patterns: ['site/__tests__/**'],
-    areas: ['commits'],
+    areas: ['commits', 'site'],
   },
   {
     why: 'the page: its layout, and its accessibility in typescript-apps, which serves it',
@@ -719,19 +726,21 @@ const A11Y = [
   '"./playground/#code"',
   '"./playground/#packages"',
 ].join(' ');
-const GENERATORS = [
+// the spec's generators, in the order ci.yml's spec job and the local run play them
+export const GENERATORS = Object.freeze([
   'vectors',
   'conversations',
   'transports',
   'clocks',
   'durations',
+  'limits',
   'debug_filters',
   'metrics',
   'codecs',
   'identities',
   'validations',
   'transcoding',
-];
+]);
 const RUST_CLIPPY_FEATURES = ['', 'websocket', 'http', 'mqtt', 'transcoding', 'gateway'];
 const DOTNET = 'implementations/dotnet';
 const TYPESCRIPT = 'implementations/typescript';

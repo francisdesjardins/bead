@@ -71,18 +71,20 @@ session alive: a session's timers count what the peer says, not that it answers.
 of its own: whether a connection is alive is its transport's to know.
 
 Each end takes a message of an envelope's limit, 16,778,240 bytes, `MAXIMUM_MESSAGE_BYTES`, unless
-its `maxPayload` says otherwise, in 16,384 frames at most, `MAXIMUM_MESSAGE_FRAMES`, unless its
+its `maximumMessageBytes` says otherwise, a whole number from 64 to 1,073,741,823, `ws` given it as
+its `maxPayload`, in 16,384 frames at most, `MAXIMUM_MESSAGE_FRAMES`, unless its
 `maximumMessageFrames` says otherwise. It fails at its head a frame whose announced length takes its
-message past `maxPayload`, with 1009, and a head RFC 6455 forbids, with 1002, but a 64-bit length
-with its top bit set, which the client fails with 1009, as `ws` reads any length past 2⁵³ − 1; a
-frame past `maximumMessageFrames`, with 1008, at its head on the server, once its payload came on
-the client, as `ws` counts it; over the global `WebSocket`, its platform's bounds apply. Each end then sends its
-close, and drains the connection, unread, until the peer's end or its `closeTimeout`, its close
-unclean whatever the peer answers, and reports it on `error`, naming the bound and its value, as it
-reports a protocol error, before its close; a client over the global `WebSocket`, whose `error`
-cannot be told from a drop, tells its close alone (spec 15.1, 15.3). The server judges each frame
-by a frame meter of its own, which reads each read of the upgrade's raw socket before `ws` does, and
-ends its writing once its close is written; the client leaves its frames to `ws`.
+message past `maximumMessageBytes`, with 1009, and a head RFC 6455 forbids, with 1002, but a 64-bit
+length with its top bit set, which the client fails with 1009, as `ws` reads any length past
+2⁵³ − 1; a frame past `maximumMessageFrames`, with 1008, at its head on the server, once its payload
+came on the client, as `ws` counts it; over the global `WebSocket`, its platform's bounds apply.
+Each end then sends its close, and drains the connection, unread, until the peer's end or its
+`closeTimeout`, its close unclean whatever the peer answers, and reports it on `error`, naming the
+bound and its value, as it reports a protocol error, before its close; a client over the global
+`WebSocket`, whose `error` cannot be told from a drop, tells its close alone (spec 15.1, 15.3). The
+server judges each frame by a frame meter of its own, which reads each read of the upgrade's raw
+socket before `ws` does, and ends its writing once its close is written; the client leaves its
+frames to `ws`.
 
 A server holds each message partway, from the first byte of its first frame's head to the last byte
 of its last frame, to a budget and a rate (spec 15.12). Every byte it reads of one is charged to
@@ -222,10 +224,18 @@ A client connects a host it judges on the loopback to the loopback itself, throu
 one connects, a connect given up ending them all, and asks no resolver. It reads a host once, as the
 WHATWG URL Standard reads a special scheme's host whatever its URL's scheme: `127.0.0.1.` and `127.1`
 connect to `127.0.0.1`, and a host the parser fails on, `foo.123` say, is refused before any socket
-opens. Its request names the host as its URL serializes it, in its `Host` and in its TLS server name. A
-connect that fails says where it went: "…; api.localhost names the loopback: connected to 127.0.0.1
-and ::1, no resolver asked". In Node, a `ws` given, the MQTT 5 adapter and the AMQP 1.0 adapter
-connect so; the MQTT 5 adapter then goes through no SOCKS proxy that `MQTTJS_SOCKS_PROXY` names.
+opens. So is a host it reads outside a host name, `-a.localhost` or `a!b.localhost` say (spec 13.4).
+A transport client reads its connect's whole target once, before anything moves: its port, a whole
+number from 0 to 65,535, and its host, which it judges, dials, names in its authority and hands on
+as it read it, `XN--LS8H.LOCALHOST` as `xn--ls8h.localhost`. Its refusals come in spec 15.15's
+order, and a refused host's words name nothing of it. Its request names the host as its URL
+serializes it in its `Host`. Over a dialer of its own, its TLS server name drops a final dot, as
+RFC 6066 §3 writes one: `localhost.` is `localhost` there. Node's global `fetch` and `WebSocket`,
+which the default WebSocket client, the HTTP client without `tls` and the caller take for a host off
+the machine, keep it. A connect that fails says where it went: "…; api.localhost names the loopback:
+connected to 127.0.0.1 and ::1, no resolver asked". In Node, a `ws` given, the MQTT 5 adapter and
+the AMQP 1.0 adapter connect so; the MQTT 5 adapter then goes through no SOCKS proxy that
+`MQTTJS_SOCKS_PROXY` names.
 With undici installed, a client's default WebSocket and `fetch`, and a gateway's caller's, connect
 so too, through undici's own `WebSocket` and `fetch` and an `Agent` of the client's. Without it,
 Node's global `fetch` and `WebSocket` resolve a localhost name as the platform does, and, under
@@ -771,7 +781,8 @@ notifies a procedure's subscribers, and sends nothing before the service is offe
 `PROCEDURE_UNKNOWN`. An admission rule is `none`; `session`, the server's `requireSession`; or a
 hook by name, `{ admits, detail }`, synchronous, refused `ACCESS_DENIED` with its detail: the
 options give every hook the procedures name, and a hook they lack, one no procedure names, or one
-that is no hook, is a `ProgrammerError` as the server side is made. A resolver answers a result, a
+that is no hook, is a `ProgrammerError` as the server side is made. Two procedures at one address, a
+service id and a procedure id, are refused the same way, before a hook is judged. A resolver answers a result, a
 failure its procedure lists, `GreeterFailures.of(name, detail)`, or a refusal of admission; a code
 its procedure does not list, which only a cast reaches, goes as written and is reported through the
 router's `error` event.
@@ -797,7 +808,8 @@ await using news = await greeter.notifications.news('subscribe', (item) => {
 The client side takes its Bead client and, after it, its options, `IServiceClientOptions`. It makes
 a requester of each procedure its server answers, `request.<name>`, and a notification of each that
 notifies, `notifications.<name>`, at the window its caller gives, unpaced by default; a request to a
-procedure that notifies opens no subscription. Its `on` answers a command, its `session` admission
+procedure that notifies opens no subscription. Two procedures at one address are refused as the
+server side refuses them, before a window is judged. Its `on` answers a command, its `session` admission
 refused with the client router's own `SESSION_REQUIRED`, detail `the call runs in no session`; a client side is given no hooks, so a
 command a hook admits is a `ProgrammerError` there. Each requester and resolver is declared once. A
 call stays curried, `request.sayHello(payload)(options)`: what the payload gives is a bound call,
@@ -868,26 +880,28 @@ reserved as long, or for its timeout when longer — so a late copy of a chunk u
 granted is dropped in silence. A notification, a failure, and the result of a call
 that opens a subscription always go in one envelope.
 
-| Limit                       | By default  | Bounds                                                                                                                                                                                                                                                                                   |
-| --------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `maximumEnvelopeBytes`      | 16,778,240  | an envelope, as it comes in and as it goes out; the WebSocket transports' `maxPayload` follows it in `createWebSocketServer` and `createWebSocketClient`, never below; built alone, a transport takes 16,778,240, `MAXIMUM_MESSAGE_BYTES`, raised by hand for a router whose envelope is |
-| `chunkBytes`                | 1,048,576   | a chunk's envelope, within its transfer, and the largest a payload goes whole in: a request or a result that comes past it, whole or an opening, is refused `ENVELOPE_TOO_LARGE`, nothing of a request held                                                                              |
-| `windowBytes`               | 4,194,304   | how far past what it received, from the start, a receiver lets its sender send                                                                                                                                                                                                           |
-| `maximumPayloadBytes`       | 16,777,216  | a payload, whole or as a transfer; a procedure's own `maximumPayloadBytes` narrows it                                                                                                                                                                                                    |
-| `bufferedBytesBudget`       | 268,435,456 | the bytes the transfers a router receives reserve together, each its whole total from its admission, in the order their openings came                                                                                                                                                    |
-| `maximumTransfers`          | 4           | the transfers a connection receives at once; 0 takes none, and sends none                                                                                                                                                                                                                |
-| `maximumChunkRuns`          | 1,024       | the runs of bytes apart a transfer received holds before it is whole                                                                                                                                                                                                                     |
-| `transferInactivityTimeout` | 30,000      | the milliseconds a transfer waits for its next chunk or credit, and a call that received one keeps its call id; half of it, how long an opening waits for the budget                                                                                                                     |
-| `maximumDetailBytes`        | 1,024       | a failure's detail                                                                                                                                                                                                                                                                       |
-| `maximumAnsweringCalls`     | 64          | the calls a connection's peer has a router answer at once — a request past them is refused `CAPACITY_EXCEEDED` before its route, its credential or its transfer — and the calls a requester has wait on a connection, one past them failed before it goes                                |
+| Limit                       | By default  | Bounds                                                                                                                                                                                                                                                                                            |
+| --------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maximumEnvelopeBytes`      | 16,778,240  | an envelope, as it comes in and as it goes out; the WebSocket transports' `maximumMessageBytes` follows it in `createWebSocketServer` and `createWebSocketClient`, never below; built alone, a transport takes 16,778,240, `MAXIMUM_MESSAGE_BYTES`, raised by hand for a router whose envelope is |
+| `chunkBytes`                | 1,048,576   | a chunk's envelope, within its transfer, and the largest a payload goes whole in: a request or a result that comes past it, whole or an opening, is refused `ENVELOPE_TOO_LARGE`, nothing of a request held                                                                                       |
+| `windowBytes`               | 4,194,304   | how far past what it received, from the start, a receiver lets its sender send                                                                                                                                                                                                                    |
+| `maximumPayloadBytes`       | 16,777,216  | a payload, whole or as a transfer; a procedure's own `maximumPayloadBytes` narrows it                                                                                                                                                                                                             |
+| `bufferedBytesBudget`       | 268,435,456 | the bytes the transfers a router receives reserve together, each its whole total from its admission, in the order their openings came                                                                                                                                                             |
+| `maximumTransfers`          | 4           | the transfers a connection receives at once; 0 takes none, and sends none                                                                                                                                                                                                                         |
+| `maximumChunkRuns`          | 1,024       | the runs of bytes apart a transfer received holds before it is whole                                                                                                                                                                                                                              |
+| `transferInactivityTimeout` | 30,000      | the milliseconds a transfer waits for its next chunk or credit, and a call that received one keeps its call id; half of it, how long an opening waits for the budget                                                                                                                              |
+| `maximumDetailBytes`        | 1,024       | a failure's detail                                                                                                                                                                                                                                                                                |
+| `maximumAnsweringCalls`     | 64          | the calls a connection's peer has a router answer at once — a request past them is refused `CAPACITY_EXCEEDED` before its route, its credential or its transfer — and the calls a requester has wait on a connection, one past them failed before it goes                                         |
 
 The limits are options of each router and each facade — `createClient(layers, { limits })`,
 `createWebSocketClient({ limits })`, `createServer(layers, { limits })`, `createWebSocketServer({ limits })` — and
-must hold together, or the router is a `ProgrammerError`: an envelope of 64 bytes at least, a chunk
-from 64 bytes to an envelope, a window of two chunks, a payload within the budget, a call at once at
-least, a timeout a timer holds; and, on a side that takes or presents a `JWT`, a chunk and an
-envelope of 1,024 bytes at least, since its header holds 1,020. Nothing announces them: both ends of
-a connection are set alike. A transport that carries transfers delimits its messages, knows the
+must each be a whole number in its range (spec 12.2) and hold together, or the router is a
+`ProgrammerError`: a chunk within an envelope, a window of two chunks, a payload within the
+budget, a timeout a timer holds; and, on a side that takes or presents a `JWT`, a chunk and an
+envelope of 1,024 bytes at least, since its header holds 1,020. A router judges them first, before
+its credentials, its pacing and its intake. A facade judges them as it is built, before its message
+bound and its transport's options, and the HTTP gateway before any option of its own, so each names
+the limit a router would. Nothing announces them: both ends of a connection are set alike. A transport that carries transfers delimits its messages, knows the
 envelope's size at both ends, delivers every chunk and credit — in any order, a copy tolerated — and
 carries both ways. WebSocket does all four. The router copies every payload it reads, so a
 transport may use its buffers again once `receive` returns.
@@ -1154,35 +1168,40 @@ A request names its authority by its target when the target is in absolute-form,
 or `https` in any ASCII case, `HTTP://` among them, then `://` (spec 15.12, RFC 3986 §3.1), its
 authority read as it came, its `Host` judged as one field line alone, which an HTTP/1.0 request may
 leave out (RFC 9112 §3.2.2); over HTTP/2, by its `:authority`, a `host` beside it ignored (RFC 9113
-§8.3.1); otherwise by its `Host`. An authority is a host and an optional port of spec 15.12's
-grammar, RFC 3986's narrowed: no userinfo, no percent-encoded octet, no `*`, `+`, `,`, `;` or `=`
-in a name, no `IPvFuture` literal, no colon without a port. An HTTP/1.1 request without a `Host`,
-and one with two `Host` fields, a target in absolute-form of another scheme or an authority that is
-none, is answered 400 as HTTP answers it, unmarked, before anything else of it is read (RFC 9112
-§3.2); over HTTP/2, its
-stream is reset, `PROTOCOL_ERROR`, nothing written (RFC 9113 §8.1.1). An empty `Host` is a host, and
-so is a name of invalid punycode. So is a request answered whose field holds a control character but
-a tab, or an octet past ASCII: RFC 9110 §5.5 calls the first invalid and keeps the second out of
-every field defined since, and Node's parser answers the first itself. So is one whose target holds
-an octet other than visible ASCII, in its path or its query, or whose path's percent-decoding holds
+§8.3.1); otherwise by its `Host`. Over HTTP/2, a request names no host if its authority is empty,
+if neither field is present, or if `host` comes in two lines without `:authority`. The transport and
+gateway reset its stream `PROTOCOL_ERROR` before judging `hosts` or answering 417 for an unmet
+`Expect`. An authority is a host and an optional port of spec 15.12's grammar, RFC 3986's narrowed:
+no userinfo, no percent-encoded
+octet, no `*`, `+`, `,`, `;` or `=` in a name, no `IPvFuture` literal, no empty name before a port,
+no colon without a port. An HTTP/1.1 request without a `Host`, and an HTTP/1.1 or HTTP/1.0 request
+with two `Host` fields, a target in absolute-form of another scheme or an authority that is none, is
+answered 400 as HTTP answers it, unmarked, before anything else of it is read (RFC 9112 §3.2); over
+HTTP/2, its stream is reset, `PROTOCOL_ERROR`, nothing written (RFC 9113 §8.1.1). Over HTTP/1, an
+empty `Host` names an empty host. A name of invalid punycode is a host. A request is refused if
+a field holds a control character other than a tab or an octet past ASCII. RFC 9110 §5.5 calls the
+first invalid and keeps the second out of every field defined since. Node's parser answers the
+first itself. So is a request whose target holds an
+octet other than visible ASCII, in its path or its query, or whose path's percent-decoding holds
 NUL, `%00`: a target holds a URI's characters (RFC 3986 §2). So is one whose target holds a `#`
 anywhere, since no form of a request-target carries a fragment (RFC 9112 §3.2), or a visible
-character a URI leaves out that a page's browser always percent-encodes where it stands — `"`,
-`<` or `>` in a path or a query, `^`, `` ` ``, `{` or `}` in a path, by the URL Standard's path and
-query percent-encode sets — which make the request-line invalid (RFC 9112 §3). Node's parser
-answers each octet other than visible ASCII itself over HTTP/1.1, and hands on a `#` and the
-characters a page's browser percent-encodes; nghttp2 resets a control character, a space or DEL in
-`:path`, and hands on a `#`, and an octet past ASCII as the character of its Latin-1 code; the
-transport answers what they hand on, through `isVisibleTarget`: 400 unmarked over HTTP/1.1, its
-stream reset `PROTOCOL_ERROR` over HTTP/2. `%00` in a query, and every other octet
-percent-encoded, `%23` among them, are taken, and so are the other visible characters a URI leaves
-out, `\` and `|`, and `^`, `` ` ``, `{` and `}` in a query, as they came, as a page's browser sends
-them unencoded (spec 15.12). So is one whose field value starts or ends with a space or a tab,
-which RFC 9113 §8.2.1 calls malformed over HTTP/2; over HTTP/1.1 the parser strips it first
-(RFC 9110 §5.5). Node's HTTP/2 parser drops a field whose value starts or ends with a space or a
-tab, and a control character's, so the request is judged without it; a server created with
-`strictFieldWhitespaceValidation: false` hands the padded value to the transport, which resets the
-stream `PROTOCOL_ERROR`, as the C# side does.
+character a URI leaves out that a page's browser always percent-encodes where it stands — `"`, `<`
+or `>` in a path or a query, `^`, `` ` ``, `{` or `}` in a path, by the URL Standard's path and
+query percent-encode sets — which make the request-line invalid (RFC 9112 §3). Node's parser answers
+each octet other than visible ASCII itself over HTTP/1.1, and hands on a `#` and the characters a
+page's browser percent-encodes; nghttp2 resets a control character, a space or DEL in `:path`, and
+hands on a `#`, and an octet past ASCII as the character of its Latin-1 code; the transport answers
+what they hand on, through `isVisibleTarget`: 400 unmarked over HTTP/1.1, its stream reset
+`PROTOCOL_ERROR` over HTTP/2. `%00` in a query, and every other octet percent-encoded, `%23` among
+them, are taken, and so are the other visible characters a URI leaves out, `\` and `|` in a path or
+a query, and `^`, `` ` ``, `{` and `}` in a query, as they came (spec 15.12). A page's browser sends
+each of them unencoded in a query; in a path no page sends `\`, and a Chromium page sends `|` as
+`%7C`, as every Bead client writes it (spec 15.40). So is one whose field value starts or ends with a space or a tab, which RFC 9113 §8.2.1
+calls malformed over HTTP/2; over HTTP/1.1 the parser strips it first (RFC 9110 §5.5). Node's HTTP/2
+parser drops a field whose value starts or ends with a space or a tab, and a control character's, so
+the request is judged without it; a server created with `strictFieldWhitespaceValidation: false`
+hands the padded value to the transport, which resets the stream `PROTOCOL_ERROR`, as the C# side
+does.
 
 Every server takes `localhost`, a name under `.localhost`, an IPv6 address in brackets and an IPv4
 address, by the request's host, its port aside: no name a browser fetches is written as an IP
@@ -1190,15 +1209,16 @@ literal, and a localhost name is answered with the loopback by the resolvers RFC
 of, so a page cannot rebind its name to any of them. `hosts` names the hosts it takes besides, each
 a host without its port, compared in any ASCII case (RFC 9110 §4.2.3) as the field carries it, an
 IDN host in the punycode a browser sends:
-`hosts: ['bead.example']` takes `bead.example` and `bead.example:8443` alike. Any other host, an
-empty one and none are refused 403 `host-refused`, whatever the request, a page that rebinds its
-name to the server's address among them. So a server reached by a name names it in `hosts`: a public
-one, one behind a proxy that keeps the `Host`, as Caddy and Traefik do by default, and a service
+`hosts: ['bead.example']` takes `bead.example` and `bead.example:8443` alike. Other hosts are
+refused 403 `host-refused`, including the name of a page that rebinds to the server's address.
+An empty or absent host gets the same refusal on HTTP/1 requests that reach this check.
+So a server reached by a name names it in `hosts`: a public one, one behind a proxy that keeps the `Host`, as Caddy and Traefik do by default, and a service
 reached by its in-cluster name, a docker-compose service's or a Kubernetes Service's; behind a proxy
-that writes its upstream's address, as nginx does by default, none is needed. `hosts: ['*']` takes
-every host and makes none of their origins the server's own: a page that rebinds its name to the
-server's address passes the host's test, and is refused by the origin's, 403 `origin-refused`, so a
-page is then taken only when `origins` names it, and an application under `*` that serves its own
+that writes its upstream's address, as nginx does by default, none is needed. At the host check,
+`hosts: ['*']` takes every host, including an empty or absent host over HTTP/1. It makes none of
+their origins the server's own. A page that rebinds its name to the server's address passes the
+host's test and is refused by the origin's, 403 `origin-refused`. A page is then taken only when
+`origins` names it, and an application under `*` that serves its own
 page names that page's host in `hosts` or its origin in `origins`. A client that is no browser and
 writes its target as its `Origin` — Python's `websocket-client` does by default — is refused alike
 under `*` by a name `hosts` does not list: list that name, or have the client write no `Origin`, as
@@ -1305,11 +1325,12 @@ exchange's query is read. The client reads a batch as it comes and hears each en
 whole, bounded alone by its envelope limit, as a socket's frames are: no batch is bounded as a
 whole, and none is declared, as HTTP/2 bounds its frames and never its streams. What a listen lost
 or cut carried past what was heard comes again to the next, so nothing is lost and nothing heard
-twice. An outbox past `maximumOutboxBytes`, two envelopes' worth, drops its connection, reported on
-`error` as it closes, naming the bound and its value; a paced subscription queues on the server what
-its client has not credited, so that never reaches the outbox. The client listens from its connect
-on, asking a `wait` of 25 seconds; a listen lost is listened again from where it was, as EventSource
-reconnects: at once, then after 1, 2, 4 seconds and on to 30, each wait drawn between half of it and
+twice. An outbox past `maximumOutboxBytes` drops its connection and reports the bound and its value
+on `error`. A standalone HTTP server transport defaults to 33,556,480 bytes. The HTTP server facade
+defaults to twice its router's configured envelope limit. An explicit transport value takes
+precedence. A paced subscription queues on the server what its client has not credited, so that
+never reaches the outbox. The client listens from its connect on, asking a `wait` of 25 seconds; a
+listen lost is listened again from where it was, as EventSource reconnects: at once, then after 1, 2, 4 seconds and on to 30, each wait drawn between half of it and
 all of it, so the clients one restart dropped come back apart. A listen that reaches the server ends
 the losses; a short outage costs nothing — the same connection, its session, its subscriptions, and
 what came meanwhile, in order. Past `inactivityTimeout` of losses — 5 minutes, the server's own —
@@ -1462,19 +1483,24 @@ routers and its listeners kept, and a RESET goes to each peer whose CLOSE its br
 Its `[Symbol.asyncDispose]()` stops it and ends it for good, its adapter's listeners and its DevTools
 announcement let go: its `start()`, or a connect, reconnect or server's start over it, made after it,
 is refused as a misuse, a `ProgrammerError`, before anything moves. A participant no longer in use is
-disposed, by `await using` or that call. A server's transport starts once its broker holds each
-name it serves, failing on one refused, and stops once it let each go, its gauge `names` counting a
-name from its subscription's acknowledgement to its release's. Where the adapter offers a message's
-life, an OPEN lives in its broker its connect's time left, and a DATA that carries a credential
-twice `heartbeat`; nothing else has a life.
+disposed, by `await using` or that call. While its link is up, a server transport waits for the
+broker to acknowledge each subscription at start and each release at stop. Its start fails at the
+first subscription refused, and lets go of each name it asked. Its stop refuses any OPEN it still
+holds with 503 `busy`. The `names` gauge counts each name from its subscription acknowledgement to
+its release acknowledgement.
+If the link is lost or the participant stops, a pending start can settle with a name still wanted
+for the next link, and a pending stop can settle without a release acknowledgement.
+
+Where the adapter offers a message's life, an OPEN lives in its broker its connect's time left,
+and a DATA that carries a credential twice `heartbeat`; nothing else has a life.
 
 #### MQTT 5
 
 `mqtt-broker-adapter`'s `createMqttBrokerAdapter` binds a participant to a broker of MQTT 5.0 (spec
 15.25 to 15.31, decision 0041), over [MQTT.js](https://github.com/mqttjs/MQTT.js), which the
-package takes as an optional peer, `mqtt@^5.16.1`: over TCP (`mqtt://`), TLS (`mqtts://`) or a
-WebSocket of subprotocol `mqtt` (`ws://`, `wss://`), in Node and in a page, whose bundler takes
-MQTT.js's browser build.
+package takes as an optional peer, `mqtt@^5.17.0`: over TCP (`mqtt://`), TLS (`mqtts://`) or a
+WebSocket of subprotocol `mqtt` (`ws://`, `wss://`) in Node, and over a WebSocket alone in a page,
+whose bundler takes MQTT.js's browser build.
 
 ```ts
 const adapter = createMqttBrokerAdapter({
@@ -1497,10 +1523,11 @@ and the adapter refuses one there; with neither, its CONNECT carries its User Na
 certificate. A password is UTF-8 text, never empty and holding no NUL. The adapter is refused as it
 is built given one that is not, a password and a provider both, or either beside a certificate; a
 password beside the authorities alone is taken. It is refused too given a `tls` over `mqtt` or
-`ws`, or one the WebSocket client would refuse. A password crosses off the machine under TLS, or
-over a leg its application says is secured elsewhere: after the refusals above and its host's, the
-adapter is refused given a password or a provider over `mqtt` or `ws` to a host off the loopback,
-unless `securedElsewhere: true` says so. That option adds no TLS. It suits TLS terminated before
+`ws`, or one the WebSocket client would refuse. The URL must name a host the adapter can read and
+hold to a host name (spec 13.4). A construction refusal names nothing of the URL. A password
+crosses off the machine under TLS, or over a leg its application says is secured elsewhere. After
+those checks, the adapter is refused given a password or a provider over `mqtt` or `ws` to a host
+off the loopback, unless `securedElsewhere: true` says so. That option adds no TLS. It suits TLS terminated before
 the broker, or a tunnel or a network that keeps what crosses it confidential, and it leaves
 `isSecure` as the URL says. A broker reached by a container's or a service's name is off the
 loopback. The broker's URL holds no user information, since the id is its user and the password
@@ -1513,18 +1540,25 @@ later answer serving nothing; what it throws fails it, its cause. Its CONNECT sa
 of 65,535, a Topic Alias Maximum of 0, its `maximumPacketSize`, 16,777,216 bytes by default, and its
 `keepAlive`, 30 s by default; its start waits `connectTimeout`, 30 s by default, for its password,
 where it asks its provider, and a CONNACK of Reason Code 0x00, Session Present 0 and a Maximum QoS
-that is not 0. Its link is up as MQTT.js reads that CONNACK, before its start settles, whatever
-comes after it: an end of its network connection right behind it is its link lost, its down told
-once, and a DISCONNECT of 0x8E its link taken over, its start succeeding all the same. Any other
-CONNACK fails its start by its own code, `CONNACK 0x86, Bad User Name or Password` say, by its
-Session Present of 1, or by its Maximum QoS of 0. A start that fails reads nothing past its CONNACK
-and sends no DISCONNECT (spec 15.26). Its will
-is the participant's GONE, QoS 1, RETAIN 0, a Will Delay Interval of 0; its stop takes no publication,
-sends what waits on its Receive Maximum and awaits each PUBACK, fails what has not gone by then, then
-sends an UNSUBSCRIBE of each filter its link asked or holds, one a packet, and awaits their UNSUBACKs,
-all within `connectTimeout` of its call, then a DISCONNECT of 0x00 within one of its own, so that
-none goes and its broker hands it nothing once it settled; a DISCONNECT of 0x8E from its
-broker is its link taken over. MQTT.js reconnects nothing, subscribes nothing again and holds nothing while down: what is asked of a link
+that is not 0. Its link is established as MQTT.js reads that CONNACK, before its start settles. A
+network connection that ends right behind it loses the link once, and its start still succeeds. Any
+other CONNACK fails its start by its own code, `CONNACK 0x86, Bad User Name or Password` say, by its
+Session Present of 1, or by its Maximum QoS of 0. A failed start sends no MQTT DISCONNECT. If its
+WebSocket is open and can still write, the adapter starts or answers the closing handshake
+(spec 15.26). Its Will is the participant's GONE, QoS 1, RETAIN 0, with a Will Delay Interval of 0.
+
+Its stop takes no new publications. It sends what it was handed and one UNSUBSCRIBE per filter, then
+awaits the UNSUBACKs and the settle of each message it handed on, all within one `connectTimeout` of
+its call. It then sends a DISCONNECT of 0x00 and closes its connection, within another
+`connectTimeout`. Over TCP it ends its writing, under TLS with its `close_notify`, and reads until
+its broker's end. Over a WebSocket it sends a close of 1000 and awaits its broker's. Either wait
+lasts five seconds from the DISCONNECT at most. A message read or settled once the DISCONNECT is
+asked is never acknowledged. A stop asked again settles with the one under way, and a start is
+refused until then (spec 15.26).
+
+In Node, a broker's WebSocket close loses the link as it is read. In a page, the browser answers the
+close and reports the connection closed. A DISCONNECT of 0x8E marks that loss as a takeover. MQTT.js
+reconnects nothing, subscribes nothing again and holds nothing while down. What is asked of a link
 that is down is refused at once. A subscription or a publication its signal gives up once what it
 asked may have gone retires its link, a publication at most once given up before its packet is
 written among them, so that nothing of it enters another link: what else its link was asked fails,
@@ -1532,26 +1566,31 @@ saying that what it was asked was given up once it may have gone. A publication 
 broker's Receive Maximum leaves unsent as its signal aborts, its link kept.
 
 A name in a group is the shared subscription `$share/<name>/bead/s/<name>`, every subscription of
-QoS 1, No Local 0, Retain As Published 0 and Retain Handling 2, held once its SUBACK grants QoS 1. A
-parcel is one PUBLISH of QoS 1, or 0 at `delivery: 'at-most-once'`, RETAIN 0, a Message Expiry
+QoS 1, No Local 0, Retain As Published 0 and Retain Handling 2, held once its SUBACK grants QoS 1.
+A subscription waits `connectTimeout` for its SUBACK: past it, it fails, its link kept, and an
+UNSUBSCRIBE of its filter goes at once, so that a SUBACK that comes later is read and holds nothing.
+A subscription let go waits as long for its UNSUBACK. A request whose answer has not come keeps its
+Packet Identifier until that answer comes or its link ends, and one that finds none free fails at
+once (spec 15.27). A parcel is one PUBLISH of QoS 1, or 0 at `delivery: 'at-most-once'`, RETAIN 0, a Message Expiry
 Interval in whole seconds rounded up where the core asks a life, and no other property; counted to
 its byte (`mqtt-packets`, spec 15.30) and refused past its CONNACK's Maximum Packet Size before it
 goes; held to its CONNACK's Receive Maximum, which MQTT.js does not keep, later ones waiting in
 their order. Its PUBACK of 0x10 is no subscriber, read on `packetreceive`, since MQTT.js's own
-callback hides it; 0x80 or more refuses it. Each message is handed on inside MQTT.js's
-`customHandleAcks`, its PUBACK sent once the core settles it, which it does as it takes it; a packet
-past its own Maximum Packet Size, read at its Remaining Length by a guard of the adapter's own on
-MQTT.js's stream, closes the link, no DISCONNECT (a row of
-[`docs/support.md`](../../docs/support.md)'s "Leveled down"). A PUBACK, a SUBACK or an UNSUBACK
-of a Reason Code under 0x80 its table does not name, or a SUBACK or an UNSUBACK of a count of codes
-other than one, awaited or not, is a packet its client cannot read, judged by that guard ahead of
-MQTT.js's parser; one of 0x80 or more its table does not name, 0x95 say, the guard hands MQTT.js
-as 0x80, and its refusal names the broker's own code. A packet MQTT.js's parser refuses, which
-MQTT.js tells as its client's `error` and leaves its stream standing, closes the network
-connection alike once its CONNACK put the link up, no DISCONNECT, its link lost and its down told
-once; and at its stop alike, its stop ended, no DISCONNECT, no down told. Its leg is secure under TLS or to the
-loopback. The deployment's half — its access control by the participant's id, its Client Identifier
-tied to what it authenticated, its queues and its receive maximum — is spec 15.31's.
+callback hides it. A code of 0x80 or more refuses it. On a live link, MQTT.js hands each message on
+through `customHandleAcks` and sends its PUBACK once the core takes it. The adapter's stream guard
+checks each packet's Remaining Length against its Maximum Packet Size (see
+[`docs/support.md`](../../docs/support.md), "Leveled down"). Before MQTT.js parses an
+acknowledgement, the guard refuses a PUBACK, SUBACK or UNSUBACK of a Reason Code under 0x80 its
+table does not name, or a SUBACK or UNSUBACK with a count of codes other than one. For an unlisted
+code of 0x80 or more, the guard gives MQTT.js 0x80 and the refusal names the broker's own code. An
+unreadable MQTT packet loses the link without an MQTT DISCONNECT. Over an open WebSocket that can
+still write, the adapter starts or answers the closing handshake while the link reports its loss.
+A stop whose DISCONNECT is unwritten settles without a down event; read once that DISCONNECT is
+written, the packet is dropped and ends nothing. Over TCP, four packets read after that DISCONNECT
+still end the stop at once: a PUBLISH with a Topic Alias, a PUBREL, a second CONNACK and an AUTH.
+Its leg is secure under TLS or to the loopback. The deployment's half — its access control by the
+participant's id, its Client Identifier tied to what it authenticated, its queues and its receive
+maximum — is spec 15.31's.
 
 `spec/transports.json`'s cases over MQTT 5 play against a Mosquitto 2.1.2 of the run's own, which the
 root's [`tools/mqtt-broker.mjs`](../../tools/mqtt-broker.mjs) starts by its digest, under a container
@@ -1559,6 +1598,16 @@ name, loopback ports and a password drawn for the run: `node ../../tools/mqtt-br
 test:mqtt` runs the cases, the adapter's link over a WebSocket and the interop over MQTT 5 against
 it. Where `BEAD_MQTT_URL` names no broker, each is skipped, saying so; `BEAD_MQTT_REQUIRED=1` fails
 it instead. The adapter's own tests play a scripted MQTT 5 peer, and need none.
+
+An MQTT 5 adapter's id is a token of base64url's alphabet, 1 to 64 characters (spec 15.16),
+and its Client Identifier whatever its URL's query names. It judges its `keepAlive`,
+`connectTimeout`, id and `maximumPacketSize`, then its URL, `tls`, authentication and password in
+the clear, in that order (spec 15.26). Its URL opens with a scheme followed by `://`, holds no
+`\`, and names an authority and a port of ASCII digits from 1 to 65,535, where one is given.
+An IPv6 literal is followed by its port or nothing. No construction refusal names anything of
+the URL or carries a parser's cause. A page refuses `mqtt` and `mqtts`: it opens no TCP connection.
+The CONNECT leaves out Session Expiry Interval, Topic Alias Maximum and Will Delay Interval,
+each 0 by its absence.
 
 #### AMQP 1.0 on RabbitMQ 4
 
@@ -1580,21 +1629,32 @@ const transport = participant.transportServer({ group: true, names: ['interop'] 
 await transport.start();
 ```
 
+An AMQP 1.0 adapter's id is a token as an MQTT 5 adapter's is. It judges `idleTimeout`,
+`connectTimeout`, `linkCredit` and `maximumMessageSize` before its id, then its URL, `tls`,
+authentication and password in the clear. Its URL takes the MQTT 5 form, including the host-name
+check and the IPv6 guard. No construction refusal names anything of the URL. A `ws` or `wss`
+scheme is refused in words that name why, before the URL's form is judged (spec 15.33).
+
 Each link is one fresh network connection, its OPEN's container-id the participant's id, its
 `hostname` `vhost:` and its `virtualHost` where one is given, its idle-time-out its `idleTimeout`,
 30 s by default, its link counted lost silent for twice it; authenticated by SASL PLAIN under its
 id, `password` as given or what `passwordProvider` hands at each link's start, or by SASL EXTERNAL
 under a TLS client certificate, `tls: { certificate, key }`, over `amqps`, never ANONYMOUS: the
 adapter is refused as it is built given neither, the authorities alone counting as neither. Its
-password is given, asked and refused as an MQTT 5
-link's is. The adapter is refused given one over `amqp` to a host off the loopback, unless
+SASL init names the host it read, without a domain's final dot or an IPv6 address's brackets,
+under PLAIN and EXTERNAL, in the clear and under TLS. Its password is given, asked and refused as
+an MQTT 5 link's is. The adapter is refused given one over `amqp` to a host off the loopback, unless
 `securedElsewhere: true` says its leg is secured elsewhere, and its URL holds no user information.
 Its start waits `connectTimeout`, 30 s by default, for its password, where it asks its
 provider, its broker's OPEN and its sessions, and its inbox's subscription as long for its
-declaration, its binding and its receiver. On it a session holds its inbox's receiver, one each name
-it serves, one sends to inboxes and one to names, each sender to the anonymous terminus; a name past
-what its broker's channel-max leaves is refused. Its inbox is a queue `<root>.i.<id>` declared
-exclusive, classic and not durable through RabbitMQ's management on that connection
+declaration, its binding and its receiver. A name's subscription waits as long for its session and
+its ATTACH's answer: past it, it fails, its link kept, and its session ends then, or once it begins,
+its receiver never given credit; a let-go of that name settles at once (spec 15.34). On it a session
+holds its inbox's receiver, one each name it serves, one sends to inboxes and one to names, each
+sender to the anonymous terminus; a name that the names it holds and asks leave no session under its
+broker's channel-max is refused at once; any other session waits for the channel that an ended one
+holds until its broker's END, within `connectTimeout`. Its inbox is a queue `<root>.i.<id>`
+declared exclusive, classic and not durable through RabbitMQ's management on that connection
 (`amqp-management`), then bound to its root's topic exchange by its name, so that it ends with the
 connection; a second link of its id is refused it while the first holds it. Its stop, within
 `connectTimeout` of its call, takes no publication, sends what waits on its senders' credit and
@@ -1619,8 +1679,9 @@ receive bound, the largest within `maximumMessageSize`, 16,777,216 bytes by defa
 no parcel. The end of its connection, of its inbox's session or of its receiver is its link lost; a
 name's receiver its broker ends is attached again once, on a session of its own, and that refused,
 or the name lost again, is its link lost; a sending session that ends refuses what it held, its link
-kept. The deployment's half — its users, its topic exchange and names' queues, its permissions, its
-queues' bounds and its heartbeat — is spec 15.38's.
+kept, and the next one is lost with its link where its sender is not attached within
+`connectTimeout`. The deployment's half — its users, its topic exchange and names' queues, its
+permissions, its queues' bounds and its heartbeat — is spec 15.38's.
 
 `spec/transports.json`'s cases over AMQP 1.0 play against a RabbitMQ 4.4.0 of the run's own, which
 the root's [`tools/amqp-broker.mjs`](../../tools/amqp-broker.mjs) starts by its digest:
@@ -1714,8 +1775,10 @@ The same `bead_http.ts` exports a client of each service, `<Service>HttpClient`,
 gateway through `fetch` (`transcoding.md` 12): `new HelloHttpClient(url, options?)` takes the
 gateway's base URL, `http` or `https` with no userinfo, query or fragment, whose path prefixes each
 route, and its options a `fetch`, a default `authorization` and `maximumBodyBytes`, 16,778,240 by
-default. Each procedure a client calls is a method, `hello.sayHello(request, options?)`, on its
-default `POST` route alone, whatever rules map it, and one that notifies is also
+default. The caller checks the base URL's host as it is built (spec 13.4). It refuses a host it
+cannot read or a reading outside a host name. Each procedure a client calls is a method,
+`hello.sayHello(request, options?)`, on its default `POST` route alone, whatever rules map it. One
+that notifies is also
 `hello.subscribeCountDown(request, options?)`, an async iterable of its result first,
 `{ kind: 'result', value }`, then each notification, `{ kind: 'notification', value }`; breaking out
 of it releases its response. A call's options take a `signal`, an `authorization` of its own and
@@ -1889,9 +1952,10 @@ into the same series, which no label tells apart. A declaration of an address it
 another name, or of a name its service holds at another address — two names one when they are equal
 once their ASCII letters are read in one case (spec 16.6) — is a `ProgrammerError` as it is made,
 never on a call, and so is one past `maximumProcedures`, the procedures each group of families names
-at most, 1,000 by default. Its router refuses first, whatever its registry, a declaration off
-section 16: an id or a revision out of its range, a procedure's name off its form, or a procedure
-whose kind the way it is declared does not take, against its kind. A call it has no declaration
+at most, 1,000 by default, a whole number from 1 to 2,147,483,647. Its router refuses first,
+whatever its registry, a declaration off section 16: an id or a revision out of its range, a
+procedure's name off its form, or a procedure whose kind the way it is declared does not take,
+against its kind. A call it has no declaration
 for — a service or a procedure unknown, a request whose header does not read, a relayed call —
 counts under `_OTHER`.
 Each series is made at 0 as its procedure is declared, so an alert reads it from its start and a

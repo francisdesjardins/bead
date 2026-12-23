@@ -113,20 +113,9 @@ that meets the Tenth Man:
   ([0004](0004-one-behaviour-in-every-language.md),
   [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md));
 - what [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)
-  keeps ahead of a request's `Expect`: every side answering 417 to an `Expect` other than
-  `100-continue` alone, over HTTP/1.1 and HTTP/2; a public gateway member that an application
-  registers on the server it mounts a gateway on; the TypeScript WebSocket server handing a request
-  that holds `Expect` to its own judgement, with no 100 and no 417, as a sentence of spec 15.2 or
-  15.12 states and a `websocket` case of `spec/transports.json` plays; and the C# server answering a
-  request whose `Content-Length` is 0, on an HTTP/2 stream left open, without reading its body;
-- **an empty host name before a port read as no host on every side**, `:8080` say: 400 unmarked
-  over HTTP/1.1 and at a WebSocket's address, the HTTP/2 stream reset `PROTOCOL_ERROR`, as the C#
-  side does. [RFC 9110 §4.2.1](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.1) and
-  [§4.2.2](https://www.rfc-editor.org/rfc/rfc9110#section-4.2.2) call such a URI invalid, and
-  [RFC 9112 §3.2](https://www.rfc-editor.org/rfc/rfc9112#section-3.2) answers a `Host` with an
-  invalid value 400. A round of its own adds its cases
-  ([0004](0004-one-behaviour-in-every-language.md), and the matrix's row "An HTTP authority whose
-  host name is empty before its port");
+  keeps ahead of a request's `Expect`: `routeExpectations` exported, which an application that
+  mounts a gateway calls on its own server; and the C# server answering a request whose
+  `Content-Length` is 0, on an HTTP/2 stream left open, without reading its body;
 - what [0004](0004-one-behaviour-in-every-language.md) keeps ahead of the header refusals'
   details: one byte after each chunk's header, a record after each failure's, and the vectors of
   the kept bit 0x01 on a request, a result and a failure failing their flag alone, so that each
@@ -185,16 +174,14 @@ that meets the Tenth Man:
   broker vouches for standing for an `ELSEWHERE`, RabbitMQ's validated `user-id` its way over
   AMQP 1.0
   ([0043](0043-over-amqp-1-0-a-participant-is-one-connection-whose-exclusive-inbox-ends-with-it-and-a-parcel-one-message-of-one-profile-each-counted-to-its-byte.md));
-  every refusal of a broker URL as it is built naming nothing of that URL; and a word that says a
-  client transport's leg is secured elsewhere, for every client transport at once;
+  and a word that says a client transport's leg is secured elsewhere, for every client transport at
+  once;
 - what
   [0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md)
   keeps ahead over MQTT 5: an Authentication Method, MQTT 5's enhanced authentication (§4.12), and
   EMQX played beside Mosquitto; **Mosquitto under TLS played**, a client certificate among it, where
-  the matrix holds its row of MQTT 5 over TLS "not tested"; one CONNECT on every side, which leaves
-  out its Session Expiry Interval, Topic Alias Maximum and Will Delay Interval, each 0 by its
-  absence; an OPEN sent again where its broker lost it; and `beadc init`'s servers serving each name
-  in a group;
+  the matrix holds its row of MQTT 5 over TLS "not tested"; an OPEN sent again where its broker lost
+  it; and `beadc init`'s servers serving each name in a group;
 - what [0033](0033-a-side-bounds-what-a-peer-holds-of-it.md) keeps ahead of the bounds a side
   keeps against a peer that holds it: a bound on the resolvers that outlive a closed connection,
   which neither Go, Kestrel nor a standard bounds, kept by the key 15.12 bounds connections by, an
@@ -278,6 +265,13 @@ that meets the Tenth Man:
   host off the machine, by a decision of its own; and a dialer of the TypeScript side's own over
   `node:http` and `node:https`, so that its HTTP client and caller connect the loopback themselves
   without undici, by a round of its own;
+- what
+  [0049](0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md)
+  keeps ahead of a path: one rule on every side for the path of a gateway caller's base URL, which
+  the C# side canonicalizes and the others keep as given, by a round of its own; and of a connect: a
+  host's IDNA reading alike on every side, a subprotocol that is no token refused before anything
+  moves, and a host's final dot left out of the TLS server name of the TypeScript HTTP client and
+  caller in Node;
 - what
   [0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)
   keeps ahead of a gateway's problems, each a round of its own: a report's context, the exchange and

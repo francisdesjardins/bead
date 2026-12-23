@@ -47,6 +47,12 @@ const IP_LITERAL = /^\[(?<literal>[^\]]*)\]$/u;
 const DEC_OCTET = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]\\d|\\d)';
 const IPV4_ADDRESS = new RegExp(`^${DEC_OCTET}(?:\\.${DEC_OCTET}){3}$`, 'u');
 
+/**
+ * An IPv4-mapped address (RFC 4291 §2.5.5.2) as the URL Standard serializes it, its IPv4 address in
+ * two hexadecimal pieces; `::ffff:a`, one piece alone, is another address.
+ */
+export const IPV4_MAPPED_PIECES = /^::ffff:(?<high>[\da-f]{1,4}):(?<low>[\da-f]{1,4})$/u;
+
 // a port of one digit at least
 const PORT = /^\d+$/u;
 
@@ -173,8 +179,9 @@ export const isIPAddress = (value: string): boolean => {
     return false;
   }
 
-  // a mapped address in any of its forms, as the URL Standard serializes each
-  return URL.parse(`http://[${value}]/`)?.hostname.startsWith('[::ffff:') === false;
+  const hostname = URL.parse(`http://[${value}]/`)?.hostname;
+
+  return hostname !== undefined && !IPV4_MAPPED_PIECES.test(hostname.slice(1, -1));
 };
 
 /**
@@ -258,9 +265,11 @@ export const hasVisibleFields = (rawHeaders: readonly string[]): boolean => {
  * `` ` ``, `{` or `}` in a path, by the URL Standard's path and query percent-encode sets, which
  * hold `#` too. Any percent-encoded octet is otherwise taken, `%01`, `%7F` and `%23` among them, and
  * `%00` in a query; and so are the other visible characters a URI leaves out, `\` and `|`, and `^`,
- * `` ` ``, `{` and `}` in a query, as a page's browser sends them unencoded. A request that holds
- * another is answered 400 unmarked, or over HTTP/2 its stream reset, before anything else of it is
- * judged (RFC 9112 §3).
+ * `` ` ``, `{` and `}` in a query, as they came. A page's browser sends each of them unencoded in a
+ * query. In a path no page sends `\`, which the URL Standard reads as `/`, and a Chromium page sends
+ * `|` as `%7C`, as every Bead client writes it (spec 15.40). A request that holds another is
+ * answered 400 unmarked, or over HTTP/2 its stream reset, before anything else of it is judged
+ * (RFC 9112 §3).
  */
 export const isVisibleTarget = (target: string | undefined): boolean => {
   if (target === undefined) {
@@ -331,14 +340,14 @@ export const originOf = (lines: readonly string[]): string | undefined => {
 };
 
 /**
- * Whether `value` is an authority of spec 15.12's grammar: a host, then an optional `:` and a port
- * of one digit at least. A percent-encoded octet, `*`, `+`, `,`, `;` or `=` in a name, an
- * `IPvFuture` literal, a zone, and a colon with no port are none.
+ * Whether `value` is an authority of spec 15.12's grammar: empty, or a host, then an optional `:`
+ * and a port of one digit at least. A percent-encoded octet, `*`, `+`, `,`, `;` or `=` in a name,
+ * an `IPvFuture` literal, a zone, an empty name before a port and a colon with no port are none.
  */
 export const isAuthority = (value: string): boolean => {
   const { host, port } = partsOf(value);
 
-  return isHost(host) && (port === undefined || PORT.test(port));
+  return isHost(host) && (port === undefined || (host !== '' && PORT.test(port)));
 };
 
 /**
@@ -354,7 +363,8 @@ export const hostPartOf = (authority: string): string => {
  * `http` or `https`, in any case (RFC 3986 §3.1), then `://` and an authority as it came (RFC 9112
  * §3.2.2), then its path, `/` when it names none; otherwise its path whole, `/` when there is none.
  * `undefined` for a target HTTP refuses: another scheme's absolute-form, or an authority that is no
- * host, a userinfo, a colon with no port and an empty one among them (RFC 9110 §4.2.1, §4.2.4).
+ * host, a userinfo, an empty name before a port, a colon with no port and an empty one among them
+ * (RFC 9110 §4.2.1, §4.2.4).
  * Read by hand, never by a URL parser, so no target throws: one that holds a `#` is read as it came,
  * and {@link isVisibleTarget} refuses it.
  */

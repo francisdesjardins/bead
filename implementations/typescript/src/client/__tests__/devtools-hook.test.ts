@@ -19,6 +19,7 @@ import {
   DEVTOOLS_HOOK_KEY,
   type IDevtoolsHook,
   type IDevtoolsSource,
+  registerToDevtools,
 } from '../devtools-hook';
 import { createHTTPClient } from '../http-client';
 import { createWorkerClient } from '../worker-client';
@@ -268,6 +269,14 @@ test.describe('announceToDevtools', () => {
     await client[Symbol.asyncDispose]();
     await client[Symbol.asyncDispose]();
     expect(withdrawn).toEqual(sources);
+
+    // * the withdrawal a registration gives is itself once, however often it is called
+    const [source] = sources as [IDevtoolsSource];
+    const withdraw = registerToDevtools(source);
+
+    withdraw();
+    withdraw();
+    expect(withdrawn).toEqual([source, source]);
   });
 
   test('announces nothing with devtools false, through createClient and each client of a transport', async () => {

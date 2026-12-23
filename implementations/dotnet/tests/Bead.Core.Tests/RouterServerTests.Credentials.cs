@@ -939,6 +939,44 @@ public sealed partial class RouterServerTests
         Assert.Equal(512, Router.Limits.ChunkBytes);
     }
 
+    // spec 12.2
+    [Fact]
+    public async Task Judges_its_limits_the_JWT_floor_included_before_its_credentials_its_pacing_and_its_intake()
+    {
+        const string Answering = "MaximumAnsweringCalls is a whole number from 1 to 2147483647, not 0";
+        const string Floor = "the router's limits do not hold together: a side that takes or presents a JWT holds a chunk's envelope and an envelope of 1,024 bytes at least";
+
+        await using var transport = new MemoryTransportServer();
+        // keys held to no audience, which its credentials refuse once its limits hold
+        var credentials = new Credentials { Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] };
+        var answering = RouterLimits.Default with { MaximumAnsweringCalls = 0 };
+        var pacing = new PacingLimits { MaximumQueuedNotifications = 0 };
+        var intake = new IntakeLimits { MaximumUntakenEnvelopes = 0 };
+
+        foreach (var (options, refusal) in new (RouterServerOptions, string)[]
+        {
+            (new RouterServerOptions { Credentials = credentials, Limits = answering }, Answering),
+            (new RouterServerOptions { Credentials = credentials, Limits = RouterLimits.Default with { ChunkBytes = 1_023, MaximumEnvelopeBytes = 1_024, WindowBytes = 2_046 } }, Floor),
+            (new RouterServerOptions { Limits = answering, Pacing = pacing }, Answering),
+            (new RouterServerOptions { Intake = intake, Limits = answering }, Answering),
+        })
+        {
+            Assert.Equal(refusal, Assert.Throws<ArgumentException>(() =>
+            {
+                return new RouterServer(transport, options);
+            }).Message);
+        }
+
+        // each of the three refused alone
+        foreach (var options in new[] { new RouterServerOptions { Credentials = credentials }, new RouterServerOptions { Pacing = pacing }, new RouterServerOptions { Intake = intake } })
+        {
+            Assert.ThrowsAny<ArgumentException>(() =>
+            {
+                return new RouterServer(transport, options);
+            });
+        }
+    }
+
     [Fact]
     public async Task Answers_an_admission_s_SESSION_REQUIRED_to_a_call_that_presented_a_credential_ACCESS_DENIED_and_to_one_that_presented_none_SESSION_REQUIRED()
     {

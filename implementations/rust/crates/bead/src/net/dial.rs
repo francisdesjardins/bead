@@ -28,7 +28,6 @@ pub(crate) enum ClientSocket {
 
 impl ClientSocket {
     /// Readies its drop: once dropped, its peer is reset rather than ended, `SO_LINGER` 0.
-    #[cfg(feature = "websocket")]
     pub(crate) fn reset_on_drop(&self) {
         let socket = match self {
             Self::Plain(socket) => socket,

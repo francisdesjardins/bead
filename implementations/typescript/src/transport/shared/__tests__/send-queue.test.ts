@@ -25,4 +25,25 @@ test('settles queued sends and releases their byte count when its socket fails',
 
   expect(queue.heldBytes).toBe(0);
   expect(sent).toEqual([Uint8Array.of(1, 2, 3)]);
+
+  // * flushed ahead of a close on a socket still open, what it holds goes at once, room or not
+  const flushing: Data[] = [];
+  const open: IQueuedSocketLike & { readyState: number } = {
+    bufferedAmount: SOCKET_MARK,
+    readyState: 1,
+    send: (data) => {
+      flushing.push(data);
+    },
+  };
+  const closing = createSendQueue(open);
+
+  closing.send(Uint8Array.of(1), 1);
+  closing.send(Uint8Array.of(2), 1);
+  closing.send(Uint8Array.of(3), 1);
+  closing.flush();
+
+  expect([flushing, closing.heldBytes]).toEqual([
+    [Uint8Array.of(1), Uint8Array.of(2), Uint8Array.of(3)],
+    0,
+  ]);
 });

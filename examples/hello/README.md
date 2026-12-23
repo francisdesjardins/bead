@@ -77,10 +77,11 @@ type a `tag:` URI of its code.
 
 `generate` writes what beadc generates from `beadc.yaml`, and `generate --check` finds nothing to
 change. In this repository, beadc runs on Node, or from an image built here, which `BEADC_IMAGE`
-gives the wrappers in place of the one they name:
+gives the wrappers in place of the one they name. Run these commands from `examples/hello`.
 
 ```sh
 # beadc on Node, from the repository: protoc and protoc-gen-buffa at their pins, then beadc
+(cd ../../builder && node .yarn/releases/yarn-4.18.1.cjs install --immutable)
 export BEADC_PROTOC="$(node ../../builder/tools/fetch-protoc.mjs)"
 export BEADC_PROTOC_GEN_BUFFA="$(node ../../builder/tools/fetch-protoc-gen-buffa.mjs)"
 node ../../builder/src/cli.ts generate
@@ -93,9 +94,13 @@ BEADC_IMAGE=beadc:local ./beadc.sh generate
 
 ```powershell
 # the same, in PowerShell 7.6
+Push-Location ../../builder
+node .yarn/releases/yarn-4.18.1.cjs install --immutable
+Pop-Location
 $env:BEADC_PROTOC = node ../../builder/tools/fetch-protoc.mjs
 $env:BEADC_PROTOC_GEN_BUFFA = node ../../builder/tools/fetch-protoc-gen-buffa.mjs
 node ../../builder/src/cli.ts generate
+node ../../builder/src/cli.ts generate --check
 
 docker build -f ../../builder/Dockerfile -t beadc:local ../..
 $env:BEADC_IMAGE = 'beadc:local'; ./beadc.ps1 generate
@@ -153,6 +158,13 @@ BUF=../typescript/node_modules/.bin/buf cargo build --locked --features external
                                                         # target/debug/hello-external: the messages its build script writes
 target/debug/hello serve                                # {"port":n,"gateway":m}, then serves until its input ends
 target/debug/hello call <port>
+```
+
+On Windows, give Cargo Yarn's `buf.cmd` shim. Run these commands from `rust/` in PowerShell.
+
+```powershell
+$env:BUF = '../typescript/node_modules/.bin/buf.cmd'
+cargo build --locked --features external
 ```
 
 Each half takes `serve`, `serve <port>` or `call <port>`, a port its digits alone, at most 65535,
@@ -215,18 +227,20 @@ connection. A name must be given to `sayHello`, since HTTP answers no `askName` 
 
 ## What a project outside this repository writes instead
 
-The example reaches each runtime from its source, as no runtime is published: the TypeScript half by
-Yarn's `portal:` protocol, the C# half by a `ProjectReference` of each assembly it uses,
-`Bead.Transcoding.Http`, its gateway's, and `Bead.Protobuf`, whose check its generated `proto`
-codecs call, among them, and the Rust half by a `path` of each crate it uses. A project of its own
-names each runtime as a package, by its name and a version: `"@francisdesjardins/bead": "<version>"`,
+The example uses the runtimes from this checkout. The TypeScript half uses Yarn's `portal:`
+protocol. The C# half uses a `ProjectReference` for each assembly it needs, including
+`Bead.Transcoding.Http` for its gateway and `Bead.Protobuf` for the check its generated `proto`
+codecs call. The Rust half uses a `path` for each crate it needs. A project outside the repository
+takes the release's files, as [the root README](../../README.md#install) says: the checked tarball, a
+folder of `.nupkg` files that its `nuget.config` names, and the Git tag. TypeScript uses
+`"@francisdesjardins/bead": "file:<path>/francisdesjardins-bead-<version>.tgz"`. C# uses
 `<PackageReference Include="FrancisDesjardins.Bead.Transport.WebSockets" Version="<version>" />`,
 `<PackageReference Include="FrancisDesjardins.Bead.Transcoding.Http" Version="<version>" />` and
-`<PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="<version>" />`;
-`bead = { package = "francisdesjardins-bead", version = "<version>", features = ["websocket", "gateway"] }`,
-`bead-protobuf = { package = "francisdesjardins-bead-protobuf", version = "<version>", features = ["transcoding"] }`, Buffa's
+`<PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="<version>" />`.
+Rust uses `bead = { package = "francisdesjardins-bead", git = "https://github.com/francisdesjardins/bead", tag = "v<version>", features = ["websocket", "gateway"] }`,
+`bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "https://github.com/francisdesjardins/bead", tag = "v<version>", features = ["transcoding"] }`, Buffa's
 `buffa` and `buffa-descriptor` at the one version its messages are generated for, `=0.9.2`, and,
-for messages its build writes, `bead-protobuf-build = { package = "francisdesjardins-bead-protobuf-build", version = "<version>" }`
+for messages its build writes, `bead-protobuf-build = { package = "francisdesjardins-bead-protobuf-build", git = "https://github.com/francisdesjardins/bead", tag = "v<version>" }`
 among its build dependencies.
 
 The Rust half mounts each output by its root, `#[path = "generated/generate/mod.rs"] pub mod generated;`,

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Threading.Channels;
 
 namespace Bead.Tests;
@@ -263,6 +264,73 @@ public sealed class BrokerTransportClientTests
         });
         refusals.Add(await SendRefusals.Of(client));
 
+        // * each dispose on a client of its own, a dispose being final: read as it settles, with
+        // nothing awaited between, it leaves the client closed whatever its state (spec 15.15)
+        foreach (var state in new[] { "never connected", "connecting", "reconnecting" })
+        {
+            var heldScheduler = new SerialScheduler();
+            var heldBroker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = heldScheduler });
+            await using var owner = new BrokerParticipant(heldBroker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }), new BrokerParticipantOptions { Scheduler = heldScheduler });
+            var (heldPeer, heldHeard) = await PeerOf(heldBroker);
+            await using var disposed = owner.Client();
+            var heldTarget = new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled };
+            var closes = 0;
+            var interrupted = Task.CompletedTask;
+
+            if (state == "connecting")
+            {
+                // its OPEN unanswered
+                interrupted = disposed.Connect(heldTarget);
+                await OpenerOf(heldHeard);
+            }
+            else if (state == "reconnecting")
+            {
+                // its attempt's OPEN unanswered
+                var opening = disposed.Connect(heldTarget);
+
+                await heldPeer.Publish(new BrokerPublication { Topic = Inbox, Payload = AcceptOf(await OpenerOf(heldHeard)) });
+                await opening.WaitAsync(BrokerPair.Patience, Cancelled);
+                interrupted = disposed.Reconnect();
+                await BrokerPair.Until(
+                    () =>
+                    {
+                        return heldHeard.Count((parcel) =>
+                        {
+                            return parcel.Kind == BrokerParcelKinds.Open;
+                        }) == 2;
+                    },
+                    "its attempt's OPEN reaches the name");
+            }
+
+            disposed.Close += (_, _) =>
+            {
+                Interlocked.Increment(ref closes);
+            };
+            await disposed.DisposeAsync();
+
+            Assert.Equal((state, ReadyState.Closed), (state, disposed.ReadyState));
+            refusals.Add(await SendRefusals.Of(disposed));
+
+            // what it cut short ends, failed as disposed or cancelled, and a turn past it moves nothing
+            if (state == "connecting")
+            {
+                await Assert.ThrowsAsync<ConnectException>(() =>
+                {
+                    return interrupted.WaitAsync(BrokerPair.Patience, Cancelled);
+                });
+            }
+            else if (state == "reconnecting")
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                {
+                    return interrupted.WaitAsync(BrokerPair.Patience, Cancelled);
+                });
+            }
+
+            await Task.Yield();
+            Assert.Equal((state, ReadyState.Closed, 0), (state, disposed.ReadyState, Volatile.Read(ref closes)));
+        }
+
         Assert.Equal(
             [
                 "ReadyStateException Uninitialized: the transport client is uninitialized, not open",
@@ -270,6 +338,9 @@ public sealed class BrokerTransportClientTests
                 "sent",
                 "DisconnectException: the transport client is closed, not open",
                 "DisconnectException: the transport client is reconnecting, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
+                "DisconnectException: the transport client is closed, not open",
                 "DisconnectException: the transport client is closed, not open",
             ],
             refusals);
@@ -592,6 +663,11 @@ public sealed class BrokerTransportClientTests
             return client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = new CancellationToken(true) });
         });
         Assert.Equal(ReadyState.Uninitialized, client.ReadyState);
+        // and its target kept nowhere: a client never connected still
+        Assert.Equal("the transport client was never connected", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return client.Reconnect();
+        })).Message);
 
         var connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
 
@@ -606,6 +682,71 @@ public sealed class BrokerTransportClientTests
         {
             return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
         });
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails()
+    {
+        await using var pair = await BrokerPair.Of();
+        var signal = new CancellationToken(true);
+        var untimed = new BrokerTransportClientConnectOptions { Server = "not a token", Timeout = TimeSpan.Zero, CancellationToken = signal };
+        var unnamed = new BrokerTransportClientConnectOptions { Server = "not a token", CancellationToken = signal };
+        var other = new BrokerTransportClientConnectOptions { Server = "other", CancellationToken = signal };
+
+        // ! a participant's dispose closes its clients: up to it, no check meets a client open
+        (BrokerTransportClientConnectOptions Given, (bool Itself, bool Participant) Disposed, string Refusal)[] checks =
+        [
+            // its dispose before its timeout
+            (untimed, (true, true), "the transport client is disposed"),
+
+            // its timeout before its server's name
+            (untimed, (false, true), "a connect's timeout is a number of milliseconds from 1 to 2147483647, or infinite for never, not 0 (Parameter 'Timeout')"),
+
+            // its server's name before its participant's dispose
+            (unnamed, (false, true), "a server's name is a token of base64url's alphabet, 1 to 64 characters, not \"not a token\" (Parameter 'given')"),
+
+            // its participant's dispose before its signal
+            (other, (false, true), "the participant ada-3 is disposed"),
+
+            // its state before its signal
+            (other, (false, false), "the transport client is already open"),
+        ];
+
+        foreach (var (index, (given, disposed, refusal)) in checks.Index())
+        {
+            await using var ada = new BrokerParticipant(pair.Broker.Adapter(new MemoryBrokerAdapterOptions { Id = string.Create(CultureInfo.InvariantCulture, $"ada-{index}") }));
+            await using var client = ada.Client();
+
+            await client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+
+            if (disposed.Itself)
+            {
+                await client.DisposeAsync();
+            }
+
+            if (disposed.Participant)
+            {
+                await ada.DisposeAsync();
+            }
+
+            Assert.Equal(refusal, (await Assert.ThrowsAnyAsync<Exception>(() =>
+            {
+                return client.Connect(given);
+            })).Message);
+        }
+
+        // * its signal, on a client that connected before: its state and its kept target as they were
+        await using var last = await pair.Connect();
+
+        await last.CloseConnection();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return last.Connect(other);
+        });
+        Assert.Equal(ReadyState.Closed, last.ReadyState);
+        await last.Reconnect(new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero), CancellationToken = Cancelled });
+        Assert.Equal(ReadyState.Open, last.ReadyState);
     }
 
     // spec 1.4
@@ -864,6 +1005,46 @@ public sealed class BrokerTransportClientTests
     }
 
     // spec 15.21
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Connects_over_its_participant_s_next_link_where_it_connects_again_as_its_link_s_loss_closes_it_whether_or_not_that_participant_reconnects_by_itself(bool reconnects)
+    {
+        var broker = new MemoryBroker();
+        await using var serving = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        await using var server = serving.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var ada = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+        var calling = new CallingAdapter(ada);
+        await using var participant = new BrokerParticipant(calling, new BrokerParticipantOptions { Reconnects = reconnects });
+        await using var client = participant.Client();
+        var again = new ConcurrentQueue<Task>();
+
+        await server.Start();
+        await client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+        client.Close += (_, _) =>
+        {
+            again.Enqueue(client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled }));
+        };
+        ada.Lose();
+        await BrokerPair.Until(
+            () =>
+            {
+                return !again.IsEmpty;
+            },
+            "closed as its link goes down");
+        await Assert.Single(again).WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.Equal(ReadyState.Open, client.ReadyState);
+
+        // * a start called now shares that link
+        await participant.Start();
+        Assert.True(participant.IsLinked);
+        Assert.Equal(2, calling.Calls.Count((call) =>
+        {
+            return call == "start";
+        }));
+    }
+
+    // spec 15.21
     [Fact]
     public async Task Retries_its_connect_when_its_adapter_refuses_its_link_s_start_as_its_participant_s_own_reconnection_does()
     {
@@ -1028,7 +1209,7 @@ public sealed class BrokerTransportClientTests
 
     // spec 15.15
     [Fact]
-    public async Task A_dispose_disconnects_an_open_client_and_drops_one_never_opened()
+    public async Task A_dispose_disconnects_an_open_client_and_leaves_one_never_opened_closed()
     {
         await using var pair = await BrokerPair.Of();
         await using var connected = await pair.Connect();
@@ -1061,7 +1242,7 @@ public sealed class BrokerTransportClientTests
         await never.DisposeAsync().AsTask().WaitAsync(BrokerPair.Patience, Cancelled);
         await pair.Scheduler.WhenIdle();
 
-        Assert.Equal((ReadyState.Uninitialized, 1), (never.ReadyState, closes.Count));
+        Assert.Equal((ReadyState.Closed, 1), (never.ReadyState, closes.Count));
     }
 
     // spec 15.15
@@ -1106,7 +1287,7 @@ public sealed class BrokerTransportClientTests
             Assert.Equal((0, 1, ReadyState.Closed), (Volatile.Read(ref reconnects), clocked.Connections, client.ReadyState));
         }
 
-        // never connected: refused as disposed, not as never connected, uninitialized still
+        // never connected: refused as disposed, not as never connected, closed still
         {
             await using var client = ada.Client();
 
@@ -1120,7 +1301,7 @@ public sealed class BrokerTransportClientTests
             {
                 return client.Connect(timed);
             });
-            Assert.Equal((ReadyState.Uninitialized, 1), (client.ReadyState, clocked.Connections));
+            Assert.Equal((ReadyState.Closed, 1), (client.ReadyState, clocked.Connections));
         }
     }
 

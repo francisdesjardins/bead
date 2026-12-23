@@ -1,23 +1,29 @@
 //! A server's transport over a broker's participant (spec 15.18 to 15.23): it serves its names,
 //! judges each OPEN that comes to them in order — a layout to come refused 426, a receive bound
-//! under 1,024 refused 400, a copy of one it holds dropped, once its stop or its participant's
-//! began 503; past `maximumConnectionsPerAddress` an OPEN takes the place of its id's oldest
-//! half-open connection, and past `maximumConnections` of the oldest it holds, refused 503 where
-//! there is none — and answers any other with an ACCEPT, its connection then half-open, holding its
-//! place and telling nothing; it tells its router the connection, drawing its handle
-//! `type=…;participant=…;ordinal=…`, once the client's first parcel naming both halves proves it
-//! reads its inbox. It forgets a half-open connection whose third leg did not come within its
-//! accept timeout, or whose place an OPEN took, the second with a RESET to its peer before that
-//! OPEN's ACCEPT. It hands its router each envelope with its peer participant's id as its address
-//! and no port, the credential its DATA carried beside it; it carries none toward its client. A
-//! connection its router paused is held by its participant, never its link (spec 15.12, 15.23).
+//! under 1,024 refused 400, a copy of a connection or an OPEN it holds dropped, one it is not open
+//! to take, its start not settled or its stop or its participant's begun, refused 503; past
+//! `maximumConnectionsPerAddress` an OPEN takes the place of its id's oldest half-open connection,
+//! and past `maximumConnections` of the oldest it holds, refused 503 where there is none — and
+//! answers any other with an ACCEPT, its connection then half-open, holding its place and telling
+//! nothing. While its participant's link is not up, it holds such an OPEN unanswered, in that place,
+//! and answers each in the order it came once that link is up. It tells its router the connection,
+//! drawing its handle `type=…;participant=…;ordinal=…`, once the client's first parcel naming both
+//! halves proves it reads its inbox. It forgets a half-open connection whose third leg did not come
+//! within its accept timeout, or whose place an OPEN took, the second with a RESET to its peer
+//! before that OPEN's ACCEPT. It hands its router each envelope with its peer participant's id as
+//! its address and no port, the credential its DATA carried beside it; it carries none toward its
+//! client. A connection its router paused is held by its participant, never its link (spec 15.12,
+//! 15.23).
 
 use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
+use core::task::Poll;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::SystemTime;
+
+use tokio::sync::oneshot;
 
 use crate::broker::adapter::{BrokerCapabilities, BrokerError, BrokerSubscription};
 use crate::broker::client::MAXIMUM_UNSENT_BYTES;
@@ -26,7 +32,8 @@ use crate::broker::parcel::{
     LAYOUT, LEAST_BOUND, Parcel, ParcelRead, is_token, kinds, refuse_reason_of,
 };
 use crate::broker::participant::{
-    BrokerParticipant, ConnectionOwner, End, Pair, ParticipantState, Peer, Setup, reported,
+    BrokerParticipant, Config, ConnectionOwner, End, Pair, ParticipantState, Peer, Setup,
+    StopRecord, reported,
 };
 use crate::broker::sequence::fits;
 use crate::clock::{Schedule, SharedClock, Timer};
@@ -69,11 +76,13 @@ pub struct BrokerTransportServerOptions {
     pub is_in_group: Option<bool>,
     /// The connections it holds at once, half-open ones among them, past which an OPEN takes the
     /// place of the oldest half-open connection, or is refused 503 where none is half-open (spec
-    /// 15.12, 15.18): [`MAXIMUM_CONNECTIONS`] when none.
+    /// 15.12, 15.18): [`MAXIMUM_CONNECTIONS`] when none. An OPEN it holds before its participant's
+    /// link is up takes a place as a half-open one, and is refused 503 once another takes it.
     pub maximum_connections: Option<u64>,
     /// The connections of one participant's id it holds at once, half-open ones among them, past
     /// which its OPEN takes the place of that id's oldest half-open connection, or is refused 503
     /// where that id holds none (spec 15.12, 15.18): [`MAXIMUM_CONNECTIONS_PER_ADDRESS`] when none.
+    /// An OPEN it holds before its participant's link is up counts as a half-open one.
     pub maximum_connections_per_address: Option<u64>,
     /// What may wait for its broker on a connection (spec 15.23), past which the connection is
     /// lost, a CLOSE of 4000: [`MAXIMUM_UNSENT_BYTES`] when none.
@@ -129,17 +138,31 @@ struct HeldConnection {
     paused: Arc<AtomicBool>,
 }
 
+// an OPEN held unanswered while its participant's link is not up, and the name it reached
+struct HeldOpen {
+    open: Parcel,
+    name: String,
+}
+
+impl HeldOpen {
+    fn is_of(&self, id: &str) -> bool {
+        self.open.id.as_deref() == Some(id)
+    }
+}
+
 struct ServerState {
     // every connection held, half-open ones among them, by its pair
     held: HashMap<Pair, HeldConnection>,
+    // ! each OPEN held before its participant's link is up, in the order it came: a half-open
+    // connection's place each, answered at that link's `up` (spec 15.18, 15.21)
+    waiting: Vec<HeldOpen>,
     // those its router was told of, by their handle
     handles: HashMap<ConnectionHandle, Pair>,
-    // the names its broker holds a subscription to, from its SUBACK to its UNSUBACK
-    subscribed: BTreeSet<String>,
-    // the names asked of its broker, from its SUBSCRIBE to its SUBACK or its refusal
-    joining: BTreeSet<String>,
     // whether it left its names while it holds its bound, served in a group
     is_full: bool,
+    // ! whether its last start failed: it wants no name from the turn that let them go, before its
+    // ready state says closed, so that a link anew between the two asks none (spec 15.21)
+    has_given_up: bool,
     accepts: u64,
     arrivals: u64,
 }
@@ -225,18 +248,24 @@ impl ServerInner {
         self.life.ready_state()
     }
 
-    // its stop's body, in its participant's turn: its names let go, then each connection closed
-    // with 1001; settled once its broker let each name go
+    /// Whether it is started: its names a link anew asks together (spec 15.21).
+    pub(crate) fn is_started(&self) -> bool {
+        matches!(self.ready(), ReadyState::Open)
+    }
+
+    // its stop's body, in its participant's turn: its names let go, each unsubscription handed at
+    // once, never behind a subscription's answer, then each connection closed with 1001; settled
+    // once its broker's word on each name came
     fn stopping(self: &Arc<Self>) -> BoxFuture<Result<(), RouterError>> {
         let server = Arc::clone(self);
         let closing = self.participant.run(move |state: &mut ParticipantState| {
+            // * each OPEN it held, its participant's link not up: refused 503 while its adapter is
+            // up, and forgotten otherwise (spec 15.18, 15.21)
+            server.end_held(state, state.config.is_adapter_up());
+
             // * all let go at once, each unsubscription before its CLOSEs in this turn, a name
-            // counted until its UNSUBACK came: its broker's word (spec 15.21)
-            let leaving: Vec<BoxFuture<()>> = server
-                .asked()
-                .into_iter()
-                .map(|name| server.leave_one(name))
-                .collect();
+            // counted until its broker's word came (spec 15.21)
+            let leaving = server.leave_all(BY_ITS_SERVER);
             let held: Vec<Pair> = locked(&server.state).held.keys().copied().collect();
 
             for pair in held {
@@ -248,13 +277,31 @@ impl ServerInner {
 
         Box::pin(async move {
             if let Ok(leaving) = closing.await {
-                for left in leaving {
-                    left.await;
-                }
+                leaving.await;
             }
 
             Ok(())
         })
+    }
+
+    // a start that failed serves nothing: each name its broker holds or was asked to hold for it let
+    // go, handed before that start fails, whose failure awaits no broker's word on them; its next
+    // start awaits it before it asks such a name again (spec 15.21)
+    async fn give_up(self: &Arc<Self>) {
+        let server = Arc::clone(self);
+
+        self.participant
+            .run(move |_state: &mut ParticipantState| {
+                locked(&server.state).has_given_up = true;
+
+                // ! its participant's stop under way lets go itself of what a link up holds, and
+                // ends the rest with the link: its adapter may be stopping already
+                if !server.participant.config().is_stopping() {
+                    drop(server.leave_all(BY_ITS_SERVER));
+                }
+            })
+            .await
+            .ok();
     }
 
     /// In its participant's turn: an OPEN, or what came to `name`, one of its names, judged in the
@@ -302,27 +349,84 @@ impl ServerInner {
 
         let id = open.id.clone().unwrap_or_default();
 
-        // ! an OPEN whose id and half name a connection held is a copy, dropped in silence
-        if locked(&self.state)
-            .held
-            .values()
-            .any(|connection| connection.peer_id == id && connection.opener == open.opener)
-        {
+        // ! an OPEN whose id and half name a connection held, or an OPEN held, is a copy, dropped
+        // in silence
+        let is_copy = {
+            let held = locked(&self.state);
+
+            held.held
+                .values()
+                .any(|connection| connection.peer_id == id && connection.opener == open.opener)
+                || held
+                    .waiting
+                    .iter()
+                    .any(|waiting| waiting.is_of(&id) && waiting.open.opener == open.opener)
+        };
+
+        if is_copy {
             return;
         }
 
-        // * its participant's stop under way: what its broker hands it as it lets its names go is
+        // * not open yet, a name its broker granted while its start awaits another; or stopping, or
+        // its participant's stop under way: what its broker hands it as it lets its names go is
         // refused, its adapter still up (spec 15.18, 15.21)
         if state.config.is_stopping()
             || self.ready() != ReadyState::Open
             || !self.place_for(state, &id)
         {
             self.refuse(state, (&open, 503));
+            self.busy(name);
+
+            return;
+        }
+
+        // * its participant's link not up: held unanswered, its place taken, and answered once that
+        // link is up (spec 15.18, 15.21)
+        if !state.config.is_linked() {
+            locked(&self.state).waiting.push(HeldOpen {
+                open,
+                name: name.to_owned(),
+            });
 
             return;
         }
 
         self.accept(state, (&open, name));
+    }
+
+    /// In its participant's turn, as its link tells `up`: each OPEN it held answered, in the order
+    /// it came, before any that comes later (spec 15.18, 15.21). Its stop called before then, from
+    /// a listener of that `up` among others, leaves them to its stop's body, which refuses them.
+    pub(crate) fn answer_held(self: &Arc<Self>, state: &mut ParticipantState) {
+        // ! read before they are taken: its stop's body, in a later turn, refuses them 503
+        if self.ready() != ReadyState::Open {
+            return;
+        }
+
+        let waiting = core::mem::take(&mut locked(&self.state).waiting);
+
+        for held in waiting {
+            self.accept(state, (&held.open, &held.name));
+        }
+    }
+
+    /// In its participant's turn, at a stop, its own or its participant's, before its link is up:
+    /// each OPEN it held refused 503 `busy` where `is_refused`, its participant's adapter up, and
+    /// forgotten otherwise; neither asks a let-go (spec 15.18, 15.21).
+    pub(crate) fn end_held(&self, state: &ParticipantState, is_refused: bool) {
+        let waiting = core::mem::take(&mut locked(&self.state).waiting);
+
+        if is_refused {
+            for held in &waiting {
+                self.refuse(state, (&held.open, 503));
+            }
+        }
+    }
+
+    /// Each OPEN it held forgotten, telling nothing, as its participant's link is taken over or its
+    /// reconnection ends: its client's connect fails in its own time (spec 15.21).
+    pub(crate) fn forget_held(&self) {
+        locked(&self.state).waiting.clear();
     }
 
     // * past a bound, the oldest half-open connection's place taken, of the OPEN's id first, then of
@@ -337,22 +441,47 @@ impl ServerInner {
         self.count_of(None) < self.maximum_connections || self.take_place(state, None)
     }
 
-    // the connections it holds, half-open ones among them, of `id` where given
+    // the connections it holds, half-open ones and OPENs held among them, of `id` where given
     fn count_of(&self, id: Option<&str>) -> u64 {
-        let count = locked(&self.state)
-            .held
-            .values()
-            .filter(|connection| id.is_none_or(|id| connection.peer_id == id))
-            .count();
+        let (connections, waiting) = {
+            let held = locked(&self.state);
 
-        u64::try_from(count).unwrap_or(u64::MAX)
+            (
+                held.held
+                    .values()
+                    .filter(|connection| id.is_none_or(|id| connection.peer_id == id))
+                    .count(),
+                held.waiting
+                    .iter()
+                    .filter(|waiting| id.is_none_or(|id| waiting.is_of(id)))
+                    .count(),
+            )
+        };
+
+        u64::try_from(connections.saturating_add(waiting)).unwrap_or(u64::MAX)
     }
 
-    // * a place taken: the oldest half-open connection, of `id` where given, by the order of their
-    // ACCEPTs, forgotten, telling nothing, and a RESET of its pair to the inbox its OPEN named,
-    // before the ACCEPT of the OPEN that takes it, so that its client learns at once (spec 15.18,
-    // after RFC 4987 §3.4); whether there was one
+    // * a place taken: the oldest OPEN held, of `id` where given, refused 503 `busy` at once, no
+    // let-go asked; otherwise the oldest half-open connection, of `id` where given, by the order of
+    // their ACCEPTs, forgotten, telling nothing, and a RESET of its pair to the inbox its OPEN
+    // named, before the ACCEPT of the OPEN that takes it; so that its client learns at once (spec
+    // 15.18, after RFC 4987 §3.4); whether there was one
     fn take_place(&self, state: &mut ParticipantState, id: Option<&str>) -> bool {
+        let waiting = {
+            let mut held = locked(&self.state);
+
+            held.waiting
+                .iter()
+                .position(|waiting| id.is_none_or(|id| waiting.is_of(id)))
+                .map(|at| held.waiting.remove(at))
+        };
+
+        if let Some(waiting) = waiting {
+            self.refuse(state, (&waiting.open, 503));
+
+            return true;
+        }
+
         let oldest = locked(&self.state)
             .held
             .iter()
@@ -399,6 +528,7 @@ impl ServerInner {
     fn accept(self: &Arc<Self>, state: &mut ParticipantState, (open, name): (&Parcel, &str)) {
         let Some(acceptor) = state.draw_half() else {
             self.refuse(state, (open, 503));
+            self.busy(name);
 
             return;
         };
@@ -475,156 +605,473 @@ impl ServerInner {
 
     /// Its names subscribed, as it starts, a name refused failing its start, and as its
     /// participant's link connects again, a name refused then reported and left unheld until its
-    /// participant's next link.
+    /// participant's next link or a rejoin.
     pub(crate) fn relink(self: &Arc<Self>) -> BoxFuture<Result<(), BrokerError>> {
-        let state = locked(&self.state);
-
-        if !matches!(self.ready(), ReadyState::Open | ReadyState::Connecting) || state.is_full {
+        if !self.wants() {
             return Box::pin(async { Ok(()) });
         }
 
-        drop(state);
         self.join()
-    }
-
-    /// Its link lost, its names held no more.
-    pub(crate) fn unlinked(&self) {
-        let mut state = locked(&self.state);
-
-        state.subscribed.clear();
-        state.joining.clear();
     }
 
     /// In its participant's turn, as it stops: each name its broker holds or was asked to hold let
     /// go, its unsubscription made as it is called, its served state kept so that its participant's
-    /// next link serves it again; settles once its broker let each go (spec 15.21).
+    /// next link serves it again; a let-go its own stop has under way joined, never asked again;
+    /// settles once its broker's word on each name came (spec 15.21).
     pub(crate) fn let_go(self: &Arc<Self>) -> BoxFuture<()> {
-        let leaving: Vec<BoxFuture<()>> = self
-            .asked()
+        self.leave_all(BY_ITS_PARTICIPANT)
+    }
+
+    // in its participant's turn: each of its names let go as `cause` says, settling once each
+    // let-go answered
+    fn leave_all(self: &Arc<Self>, cause: Leaving) -> BoxFuture<()> {
+        let names: BTreeSet<&String> = self.names.iter().collect();
+        let leaving: Vec<oneshot::Receiver<()>> = names
             .into_iter()
-            .map(|name| self.leave_one(name))
+            .map(|name| self.leave_one(name, cause))
             .collect();
 
         Box::pin(async move {
             for left in leaving {
-                left.await;
+                left.await.ok();
             }
         })
     }
 
-    // each name its broker holds, or was asked to hold and has not answered yet
-    fn asked(&self) -> Vec<String> {
-        let state = locked(&self.state);
-
-        state.subscribed.union(&state.joining).cloned().collect()
-    }
-
-    // its names subscribed, alone or in its group, all asked at once, each counted once its broker
-    // holds it; refused as it starts, its start fails, and at a link anew or a rejoin, it is
-    // reported and left unheld, the gauge saying so
-    fn join(self: &Arc<Self>) -> BoxFuture<Result<(), BrokerError>> {
-        // * one its broker holds already, its participant's link having joined it, is asked once
-        let asked: Vec<String> = {
+    // whether it wants its names held: started or starting, its start not failed, and not full at
+    // maximumConnections
+    fn wants(&self) -> bool {
+        let is_held_back = {
             let state = locked(&self.state);
 
-            self.names
-                .iter()
-                .filter(|name| !state.subscribed.contains(*name))
-                .cloned()
-                .collect()
+            state.is_full || state.has_given_up
         };
-        let joining: Vec<BoxFuture<Result<(), BrokerError>>> =
-            asked.into_iter().map(|name| self.join_one(name)).collect();
+
+        !is_held_back && matches!(self.ready(), ReadyState::Open | ReadyState::Connecting)
+    }
+
+    // its names subscribed, alone or in its group, all asked at once in its participant's turn,
+    // each counted once its broker holds it; refused as it starts, its start fails at the first,
+    // awaiting no other's answer, and at a link anew or a rejoin, it is reported and left unheld,
+    // the gauge saying so
+    fn join(self: &Arc<Self>) -> BoxFuture<Result<(), BrokerError>> {
+        let server = Arc::clone(self);
+        let asking = self.participant.run(move |_state: &mut ParticipantState| {
+            server
+                .names
+                .iter()
+                .map(|name| server.ask(name))
+                .collect::<Vec<_>>()
+        });
 
         Box::pin(async move {
-            for each in joining {
-                each.await?;
-            }
+            let asked = asking
+                .await
+                .map_err(|_gone| BrokerError::failed("the participant is gone"))?
+                .into_iter()
+                .map(|each| -> BoxFuture<Result<(), BrokerError>> {
+                    Box::pin(async move { each.await.unwrap_or(Ok(())) })
+                })
+                .collect();
 
-            Ok(())
+            first_refused(asked).await
         })
     }
 
-    // one name subscribed, counted once its broker holds it, and asked until then, so that a stop
-    // lets it go; a SUBACK that comes once its participant's stop began, or its own, holds nothing,
-    // that stop letting it go
-    fn join_one(self: &Arc<Self>, name: String) -> BoxFuture<Result<(), BrokerError>> {
-        let config = self.participant.config();
-        let record = config.current_record();
-        let subscription = BrokerSubscription {
-            group: self.is_in_group.then(|| name.clone()),
-            ..BrokerSubscription::default()
-        };
+    // * in its participant's turn: `name` subscribed where it wants it and its broker does not hold
+    // it, or holds it only as a let-go that failed left it; one asked while a subscription or a
+    // let-go of the name is under way on its link waits until both answered (spec 15.21)
+    fn ask(self: &Arc<Self>, name: &str) -> oneshot::Receiver<Result<(), BrokerError>> {
+        let (asked, answered) = oneshot::channel();
 
-        locked(&self.state).joining.insert(name.clone());
+        self.on_names(
+            |Changing {
+                 names,
+                 link,
+                 effects,
+             }| {
+                let record = names.fresh((name, link), effects);
 
-        let subscribing = config
-            .adapter
-            .subscribe(&config.name_of(&name), subscription);
-        let server = Arc::clone(self);
+                if record.subscribing.is_some() || record.leaving.is_some() {
+                    record.waiting.push(asked);
+                } else if self.wants() && (!record.is_held || record.is_residual) {
+                    self.hand_subscription(
+                        Changing {
+                            names,
+                            link,
+                            effects,
+                        },
+                        (name, vec![asked]),
+                    );
+                } else {
+                    effects.push(Effect::Answer(vec![asked], Ok(())));
+                }
+            },
+        );
 
-        Box::pin(async move {
-            let subscribed = subscribing.await;
+        answered
+    }
 
-            // ! held from its SUBACK on, in its participant's turn, where a stop reads it: asked
-            // until then
-            if subscribed.is_err() {
-                locked(&server.state).joining.remove(&name);
-            }
+    // in its participant's turn: `name` let go as `cause` says, where its broker holds it or was
+    // asked to and has not answered: at once, never behind a subscription's answer, which it
+    // meets; a let-go of the name under way on its link joined, asked of its broker once; a
+    // subscription waiting behind them cancelled (spec 15.21)
+    fn leave_one(self: &Arc<Self>, name: &str, cause: Leaving) -> oneshot::Receiver<()> {
+        let (left, answered) = oneshot::channel();
 
-            match subscribed {
-                Ok(()) => {
-                    let participant = server.participant.clone();
+        self.on_names(
+            |Changing {
+                 names,
+                 link,
+                 effects,
+             }| {
+                let record = names.fresh((name, link), effects);
+                let waiting = core::mem::take(&mut record.waiting);
 
-                    participant
-                        .run(move |state| {
-                            locked(&server.state).joining.remove(&name);
+                if !waiting.is_empty() {
+                    effects.push(Effect::Answer(waiting, Ok(())));
+                }
 
-                            let is_fenced = record.is_marked()
-                                || matches!(
-                                    server.ready(),
-                                    ReadyState::Closing | ReadyState::Closed
-                                );
+                if let Some(leaving) = &mut record.leaving {
+                    leaving.callers.push(left);
+                    leaving.is_reported |= cause.is_reported;
 
-                            if is_fenced {
-                                return;
+                    if let Some(met) = &mut record.met {
+                        met.is_participant_s |= cause.is_participant_s;
+                    }
+
+                    return;
+                }
+
+                if record.subscribing.is_some() {
+                    let met = record.met.get_or_insert_with(Met::default);
+
+                    met.let_go = None;
+                    met.is_participant_s |= cause.is_participant_s;
+                } else if !record.is_held {
+                    effects.push(Effect::Release(vec![left]));
+
+                    return;
+                }
+
+                let serial = names.serial();
+
+                names.record_of(name).leaving = Some(Let {
+                    serial,
+                    link,
+                    is_reported: cause.is_reported,
+                    callers: vec![left],
+                });
+                effects.push(Effect::Unsubscribe(name.to_owned(), serial));
+            },
+        );
+
+        answered
+    }
+
+    // a subscription of `name` handed to its adapter, for `callers`, its record holding it
+    fn hand_subscription(
+        &self,
+        Changing {
+            names,
+            link,
+            effects,
+        }: Changing<'_>,
+        (name, callers): (&str, Vec<Subscribed>),
+    ) {
+        let serial = names.serial();
+        let record = self.participant.config().current_record();
+
+        names.record_of(name).subscribing = Some(Subscribing {
+            serial,
+            link,
+            record,
+            callers,
+        });
+        effects.push(Effect::Subscribe(name.to_owned(), serial));
+    }
+
+    // in its participant's turn: what its broker said of `name`'s subscription. Held from its
+    // SUBACK on; one a let-go met holds nothing unless that let-go failed, and tells its caller it
+    // did not hold, never a failure; one its participant's stop overtook holds nothing; one its
+    // broker refused fails its start, or is reported once it started
+    fn subscribed(
+        self: &Arc<Self>,
+        (name, serial): (&str, u64),
+        subscribed: Result<(), BrokerError>,
+    ) {
+        self.on_names(
+            |Changing {
+                 names,
+                 link,
+                 effects,
+             }| {
+                let Some(record) = names.records.get_mut(name) else {
+                    return;
+                };
+                let Some(subscribing) = record
+                    .subscribing
+                    .take_if(|subscribing| subscribing.serial == serial)
+                else {
+                    return;
+                };
+
+                // ! an answer of a link its participant heard lost, or of one before its last start,
+                // changes nothing (spec 15.21)
+                if subscribing.link != link {
+                    effects.push(Effect::Answer(subscribing.callers, Ok(())));
+
+                    return;
+                }
+
+                if let Some(met) = &mut record.met {
+                    met.subscription = Some(subscribed.is_ok());
+                    effects.push(Effect::Answer(subscribing.callers, Ok(())));
+                } else {
+                    match subscribed {
+                        // * one its participant's stop met, which its adapter's stop failed: no
+                        // answer, never a refusal, and reported nothing (spec 15.21)
+                        Err(_) if subscribing.record.is_marked() => {
+                            effects.push(Effect::Answer(subscribing.callers, Ok(())));
+                        }
+                        Ok(()) => {
+                            if !subscribing.record.is_marked() {
+                                if !record.is_held {
+                                    record.is_held = true;
+                                    effects.push(Effect::Tell(name.to_owned(), true));
+                                }
+
+                                record.is_residual = false;
                             }
 
-                            locked(&server.state).subscribed.insert(name.clone());
-                            state.config.name_changed((
-                                &name,
-                                true,
-                                server.is_in_group.then_some(name.as_str()),
-                            ));
-                        })
-                        .await
-                        .ok();
+                            effects.push(Effect::Answer(subscribing.callers, Ok(())));
+                        }
+                        Err(reason) if self.ready() == ReadyState::Connecting => {
+                            effects.push(Effect::Answer(subscribing.callers, Err(reason)));
+                        }
+                        Err(reason) => {
+                            if self.ready() == ReadyState::Open {
+                                effects.push(Effect::Refused(name.to_owned(), reason));
+                            }
 
-                    Ok(())
+                            effects.push(Effect::Answer(subscribing.callers, Ok(())));
+                        }
+                    }
                 }
-                Err(reason)
-                    if server.ready() == ReadyState::Open
-                        && !server.participant.config().is_down_as_it_links() =>
-                {
-                    let error = reported(format!(
-                        "the name {name} is not served: its broker refused its subscription, {reason}"
-                    ));
 
+                record.settle_met(name, effects);
+                self.proceed(
+                    Changing {
+                        names,
+                        link,
+                        effects,
+                    },
+                    name,
+                );
+            },
+        );
+    }
+
+    // in its participant's turn: what its broker said of `name`'s let-go. Let go, it is told so
+    // where it was told held; refused or not answered within its adapter's bound, it is reported
+    // once where its cause reports it, and stays held (spec 15.21)
+    fn left(self: &Arc<Self>, (name, serial): (&str, u64), left: Result<(), BrokerError>) {
+        self.on_names(
+            |Changing {
+                 names,
+                 link,
+                 effects,
+             }| {
+                let Some(record) = names.records.get_mut(name) else {
+                    return;
+                };
+                let Some(leaving) = record.leaving.take_if(|leaving| leaving.serial == serial)
+                else {
+                    return;
+                };
+
+                // ! an answer of a link its participant heard lost changes nothing (spec 15.21)
+                if leaving.link != link {
+                    effects.push(Effect::Release(leaving.callers));
+
+                    return;
+                }
+
+                if let Some(met) = &mut record.met {
+                    met.let_go = Some(left.is_ok());
+                }
+
+                match left {
+                    Ok(()) if record.is_held => {
+                        record.is_held = false;
+                        record.is_residual = false;
+                        effects.push(Effect::Tell(name.to_owned(), false));
+                    }
+                    Ok(()) => {}
+                    Err(reason) => {
+                        // * an adapter's refusal of a misuse is never its broker's word
+                        if leaving.is_reported && !matches!(reason, BrokerError::Refused(_)) {
+                            effects.push(Effect::Report(reason));
+                        }
+
+                        record.is_residual = record.is_held;
+                    }
+                }
+
+                record.settle_met(name, effects);
+                effects.push(Effect::Release(leaving.callers));
+                self.proceed(
+                    Changing {
+                        names,
+                        link,
+                        effects,
+                    },
+                    name,
+                );
+            },
+        );
+    }
+
+    // * the subscription that waits behind `name`'s operations, once none is under way: asked
+    // where it wants the name and its broker does not hold it, or holds it only as a failed let-go
+    // left it, and otherwise settled as one that held or did not, never as a failure (spec 15.21)
+    fn proceed(
+        &self,
+        Changing {
+            names,
+            link,
+            effects,
+        }: Changing<'_>,
+        name: &str,
+    ) {
+        let record = names.record_of(name);
+
+        if record.subscribing.is_some() || record.leaving.is_some() || record.waiting.is_empty() {
+            return;
+        }
+
+        let waiting = core::mem::take(&mut record.waiting);
+        let is_asked = (!record.is_held || record.is_residual)
+            && self.wants()
+            && !self.participant.config().is_stopping();
+
+        if is_asked {
+            self.hand_subscription(
+                Changing {
+                    names,
+                    link,
+                    effects,
+                },
+                (name, waiting),
+            );
+        } else {
+            effects.push(Effect::Answer(waiting, Ok(())));
+        }
+    }
+
+    // in its participant's turn: its names' record changed under its lock, then what that asks
+    // done once the lock is let go, in order: an adapter's call, a name told, a report, a caller
+    // answered
+    fn on_names<F: FnOnce(Changing<'_>)>(self: &Arc<Self>, change: F) {
+        let config = Arc::clone(self.participant.config());
+        let link = config.link();
+        let mut effects = Vec::new();
+
+        {
+            let mut names = locked(&config.records);
+
+            change(Changing {
+                names: &mut names,
+                link,
+                effects: &mut effects,
+            });
+        }
+
+        for effect in effects {
+            self.apply(&config, effect);
+        }
+    }
+
+    // one thing its names' record asks
+    fn apply(self: &Arc<Self>, config: &Config, effect: Effect) {
+        match effect {
+            Effect::Subscribe(name, serial) => {
+                let subscription = BrokerSubscription {
+                    group: self.is_in_group.then(|| name.clone()),
+                    ..BrokerSubscription::default()
+                };
+                let subscribing = config
+                    .adapter
+                    .subscribe(&config.name_of(&name), subscription);
+                let server = Arc::clone(self);
+
+                self.participant.cover(async move {
+                    let subscribed = subscribing.await;
                     let participant = server.participant.clone();
 
-                    participant
-                        .run(move |state| {
-                            state.config.trace_report(&error, || None);
-                            server.report((&error, None));
-                        })
-                        .await
-                        .ok();
-
-                    Ok(())
-                }
-                Err(reason) => Err(reason),
+                    participant.post(move |_state: &mut ParticipantState| {
+                        server.subscribed((&name, serial), subscribed);
+                    });
+                });
             }
-        })
+            Effect::Unsubscribe(name, serial) => {
+                let leaving = config.adapter.unsubscribe(&config.name_of(&name));
+                let server = Arc::clone(self);
+
+                self.participant.cover(async move {
+                    let left = leaving.await;
+                    let participant = server.participant.clone();
+
+                    participant.post(move |_state: &mut ParticipantState| {
+                        server.left((&name, serial), left);
+                    });
+                });
+            }
+            Effect::Tell(name, is_held) => {
+                config.name_changed((&name, is_held, self.is_in_group.then_some(name.as_str())));
+            }
+            Effect::Report(reason) => config.report(&RouterError::Other(Arc::new(reason))),
+            Effect::Refused(name, reason) => {
+                // * its adapter's words alone: a refusal of its broker's, or its own bound passed
+                let error = reported(format!("the name {name} is not served: {reason}"));
+
+                config.trace_report(&error, || None);
+                self.report((&error, None));
+            }
+            Effect::Answer(callers, answer) => {
+                for caller in callers {
+                    caller.send(answer.clone()).ok();
+                }
+            }
+            Effect::Release(callers) => {
+                for caller in callers {
+                    caller.send(()).ok();
+                }
+            }
+        }
+    }
+
+    // * in its participant's turn, an OPEN to `name` refused 503: a name a failed let-go left held,
+    // which it does not want, has that let-go asked again, unless one is under way, a failure of it
+    // not reported again (spec 15.18, 15.21, after MQTT 5.0 §4.8.2)
+    fn busy(self: &Arc<Self>, name: &str) {
+        if self.wants() {
+            return;
+        }
+
+        let is_residual = {
+            let config = self.participant.config();
+            let names = locked(&config.records);
+
+            names
+                .records
+                .get(name)
+                .is_some_and(|record| record.is_held && record.is_residual)
+        };
+
+        if is_residual {
+            drop(self.leave_one(name, AGAIN));
+        }
     }
 
     // the connections its router was told of, open: never a half-open one
@@ -632,8 +1079,9 @@ impl ServerInner {
         u64::try_from(state.handles.len()).unwrap_or(u64::MAX)
     }
 
-    // * served in a group: its names left while it holds its bound of open connections, so its
-    // capacity is its broker's placement, and a flood of OPENs never lets them go (spec 15.18)
+    // * in its participant's turn, served in a group: its names left while it holds its bound of
+    // open connections, so its capacity is its broker's placement, and a flood of OPENs never lets
+    // them go (spec 15.18)
     fn leave(self: &Arc<Self>) {
         {
             let mut state = locked(&self.state);
@@ -648,64 +1096,11 @@ impl ServerInner {
             state.is_full = true;
         }
 
-        let config = Arc::clone(self.participant.config());
-
-        for name in &self.names {
-            // * counted until its UNSUBACK came
-            let leaving = config.adapter.unsubscribe(&config.name_of(name));
-            let server = Arc::clone(self);
-            let name = name.clone();
-
-            self.participant.cover(async move {
-                let left = leaving.await;
-                let posted = Arc::clone(&server);
-
-                server
-                    .participant
-                    .post(move |_state: &mut ParticipantState| posted.left((name, left)));
-            });
-        }
+        drop(self.leave_all(BY_ITS_SERVER));
     }
 
-    // a name it left, held no more once its UNSUBACK came; one its broker refused to let go
-    // reported, and held still; and one served again meanwhile, which its rejoin found still held
-    // and asked nothing of, asked anew
-    fn left(self: &Arc<Self>, (name, left): (String, Result<(), BrokerError>)) {
-        let config = Arc::clone(self.participant.config());
-
-        if let Err(reason) = left {
-            if config.is_let_go_reported(&reason) {
-                config.report(&RouterError::Other(Arc::new(reason)));
-            }
-
-            return;
-        }
-
-        // * its link lost as its participant stopped let it go of its own: told nothing
-        if config.is_lost_as_it_stops() {
-            return;
-        }
-
-        let is_asked_anew = {
-            let mut state = locked(&self.state);
-
-            state.subscribed.remove(&name);
-
-            !state.is_full && self.ready() == ReadyState::Open && config.is_linked()
-        };
-
-        config.name_changed((&name, false, self.is_in_group.then_some(name.as_str())));
-
-        if is_asked_anew {
-            let joining = self.join_one(name);
-
-            self.participant.cover(async move {
-                joining.await.ok();
-            });
-        }
-    }
-
-    // served in a group: its names served again once it holds fewer than its bound
+    // in its participant's turn, served in a group: its names served again once it holds fewer
+    // than its bound
     fn rejoin(self: &Arc<Self>) {
         let is_served = {
             let mut state = locked(&self.state);
@@ -721,53 +1116,254 @@ impl ServerInner {
         };
 
         if is_served && self.participant.is_linked() {
-            let joining = self.join();
+            for name in &self.names {
+                drop(self.ask(name));
+            }
+        }
+    }
+}
 
-            self.participant.cover(async move {
-                joining.await.ok();
-            });
+// what a name's subscription answers each of its callers
+type Subscribed = oneshot::Sender<Result<(), BrokerError>>;
+
+// why a name is let go: whether its failure is reported, and whether its participant's stop, which
+// ends its link, asked it
+#[derive(Debug, Clone, Copy)]
+struct Leaving {
+    is_reported: bool,
+    is_participant_s: bool,
+}
+
+// by its participant's stop
+const BY_ITS_PARTICIPANT: Leaving = Leaving {
+    is_reported: true,
+    is_participant_s: true,
+};
+
+// by its server's stop, or at maximumConnections
+const BY_ITS_SERVER: Leaving = Leaving {
+    is_reported: true,
+    is_participant_s: false,
+};
+
+// again, by an OPEN refused 503 to a name a failed let-go left held
+const AGAIN: Leaving = Leaving {
+    is_reported: false,
+    is_participant_s: false,
+};
+
+// a subscription under way: the link it was asked on, the stop current then, and its callers
+struct Subscribing {
+    serial: u64,
+    link: u64,
+    record: Arc<StopRecord>,
+    callers: Vec<Subscribed>,
+}
+
+// a let-go under way: the link it was asked on, whether its failure is reported, and the callers
+// that await it
+struct Let {
+    serial: u64,
+    link: u64,
+    is_reported: bool,
+    callers: Vec<oneshot::Sender<()>>,
+}
+
+// a subscription a let-go met: each one's answer once it came, whether its broker held the name
+// and whether it let it go, and whether its participant's stop asked that let-go
+#[derive(Default)]
+struct Met {
+    subscription: Option<bool>,
+    let_go: Option<bool>,
+    is_participant_s: bool,
+}
+
+/// One name's record (spec 15.21): whether its broker holds it, by its adapter's word, from the
+/// `names` event that told it held to the one that told it let go, and whether only as a let-go
+/// that failed left it; the subscription and the let-go under way, each with the link it was asked
+/// on; the subscriptions that wait behind them; and, while a let-go meets a subscription, the
+/// answers of both.
+#[derive(Default)]
+pub(crate) struct NameRecord {
+    is_held: bool,
+    is_residual: bool,
+    subscribing: Option<Subscribing>,
+    waiting: Vec<Subscribed>,
+    leaving: Option<Let>,
+    met: Option<Met>,
+}
+
+/// The record of each name its participant's server transports serve, by the name, a name being
+/// served by one of them alone: read and written in its participant's turn alone.
+#[derive(Default)]
+pub(crate) struct NameRecords {
+    records: HashMap<String, NameRecord>,
+    serials: u64,
+}
+
+impl NameRecords {
+    // the next operation's serial, which its answer names
+    const fn serial(&mut self) -> u64 {
+        self.serials = self.serials.wrapping_add(1);
+        self.serials
+    }
+
+    fn record_of(&mut self, name: &str) -> &mut NameRecord {
+        self.records.entry(name.to_owned()).or_default()
+    }
+
+    // `name`'s record, what it holds of another link than `link` ended first: its callers
+    // answered, nothing of it holding back what is asked on this one (spec 15.21)
+    fn fresh(&mut self, (name, link): (&str, u64), effects: &mut Vec<Effect>) -> &mut NameRecord {
+        let record = self.record_of(name);
+        let is_stale = record
+            .subscribing
+            .as_ref()
+            .is_some_and(|subscribing| subscribing.link != link)
+            || record
+                .leaving
+                .as_ref()
+                .is_some_and(|leaving| leaving.link != link);
+
+        if is_stale {
+            record.end(effects);
+        }
+
+        record
+    }
+}
+
+impl NameRecord {
+    // * a subscription a let-go met, once both answered: held where its broker confirmed it while
+    // that let-go failed, told after that failure's report, unless its participant's stop asked
+    // it, which ends its link (spec 15.21)
+    fn settle_met(&mut self, name: &str, effects: &mut Vec<Effect>) {
+        let Some(met) = self
+            .met
+            .take_if(|met| met.subscription.is_some() && met.let_go.is_some())
+        else {
+            return;
+        };
+
+        if met.subscription == Some(true) && met.let_go == Some(false) && !met.is_participant_s {
+            if !self.is_held {
+                self.is_held = true;
+                effects.push(Effect::Tell(name.to_owned(), true));
+            }
+
+            self.is_residual = true;
         }
     }
 
-    // one name let go as it stops, or as its participant does, its unsubscription made as it is
-    // called, counted until its UNSUBACK came; one its broker refused to let go is reported unless
-    // its link was lost meanwhile, and held still, its stop settling all the same, and one its link
-    // lost as its participant stopped told nothing (spec 15.21)
-    fn leave_one(self: &Arc<Self>, name: String) -> BoxFuture<()> {
-        let config = Arc::clone(self.participant.config());
-        let leaving = config.adapter.unsubscribe(&config.name_of(&name));
-        let server = Arc::clone(self);
+    // * what it has under way ended, as a heard loss, its participant's stop or a link anew ends
+    // it: each caller answered at once, a subscription's as one that did not hold
+    fn end(&mut self, effects: &mut Vec<Effect>) {
+        if let Some(subscribing) = self.subscribing.take() {
+            effects.push(Effect::Answer(subscribing.callers, Ok(())));
+        }
 
-        Box::pin(async move {
-            let left = leaving.await;
-            let participant = server.participant.clone();
+        if let Some(leaving) = self.leaving.take() {
+            effects.push(Effect::Release(leaving.callers));
+        }
 
-            participant
-                .run(move |state| {
-                    if let Err(reason) = left {
-                        if config.is_let_go_reported(&reason) {
-                            config.report(&RouterError::Other(Arc::new(reason)));
-                        }
+        let waiting = core::mem::take(&mut self.waiting);
 
-                        return;
-                    }
+        if !waiting.is_empty() {
+            effects.push(Effect::Answer(waiting, Ok(())));
+        }
 
-                    // * its link lost as it stopped let it go of its own: told nothing, and held
-                    // until that stop settles (debugging 13.5)
-                    if config.is_lost_as_it_stops() {
-                        return;
-                    }
+        self.met = None;
+    }
+}
 
-                    locked(&server.state).subscribed.remove(&name);
-                    state.config.name_changed((
-                        &name,
-                        false,
-                        server.is_in_group.then_some(name.as_str()),
-                    ));
-                })
-                .await
-                .ok();
-        })
+// what a change of its names works on, in its participant's turn: their record, the link its
+// participant is on, and what the change asks once the record's lock is let go
+struct Changing<'a> {
+    names: &'a mut NameRecords,
+    link: u64,
+    effects: &'a mut Vec<Effect>,
+}
+
+// what a change of its names' record asks once its lock is let go
+enum Effect {
+    Subscribe(String, u64),
+    Unsubscribe(String, u64),
+    Tell(String, bool),
+    Report(BrokerError),
+    Refused(String, BrokerError),
+    Answer(Vec<Subscribed>, Result<(), BrokerError>),
+    Release(Vec<oneshot::Sender<()>>),
+}
+
+/// Settles once each of `asked` succeeded, or at the first that fails, the others dropped: what they
+/// asked goes on. The first in their order, of those that failed by the same poll.
+pub(super) async fn first_refused(
+    mut asked: Vec<BoxFuture<Result<(), BrokerError>>>,
+) -> Result<(), BrokerError> {
+    core::future::poll_fn(move |context| {
+        let mut refused = None;
+
+        asked.retain_mut(|each| match each.as_mut().poll(context) {
+            Poll::Pending => true,
+            Poll::Ready(answered) => {
+                if let (None, Err(reason)) = (&refused, answered) {
+                    refused = Some(reason);
+                }
+
+                false
+            }
+        });
+
+        match refused {
+            Some(reason) => Poll::Ready(Err(reason)),
+            None if asked.is_empty() => Poll::Ready(Ok(())),
+            None => Poll::Pending,
+        }
+    })
+    .await
+}
+
+/// In its participant's turn: what is under way of each name ended, its link heard lost, stopped
+/// or linked anew, its callers answered; and where `is_unheld`, each name held no more, a link
+/// keeping no session (spec 15.21, 15.24).
+pub(crate) fn end_names(config: &Config, is_unheld: bool) {
+    let mut effects = Vec::new();
+
+    {
+        let mut names = locked(&config.records);
+
+        for record in names.records.values_mut() {
+            record.end(&mut effects);
+
+            if is_unheld {
+                record.is_held = false;
+                record.is_residual = false;
+            }
+        }
+    }
+
+    if is_unheld {
+        config.unhold_names();
+    }
+
+    for effect in effects {
+        match effect {
+            Effect::Answer(callers, answer) => {
+                for caller in callers {
+                    caller.send(answer.clone()).ok();
+                }
+            }
+            Effect::Release(callers) => {
+                for caller in callers {
+                    caller.send(()).ok();
+                }
+            }
+            Effect::Subscribe(..)
+            | Effect::Unsubscribe(..)
+            | Effect::Tell(..)
+            | Effect::Report(_)
+            | Effect::Refused(..) => {}
+        }
     }
 }
 
@@ -992,10 +1588,10 @@ impl BrokerTransportServer {
             life: Life::new(Box::new(move |future| covering.cover(future))),
             state: Mutex::new(ServerState {
                 held: HashMap::new(),
+                waiting: Vec::new(),
                 handles: HashMap::new(),
-                subscribed: BTreeSet::new(),
-                joining: BTreeSet::new(),
                 is_full: false,
+                has_given_up: false,
                 accepts: 0,
                 arrivals: 0,
             }),
@@ -1028,7 +1624,8 @@ impl BrokerTransportServer {
     /// A [`ProgrammerError`] once its participant is disposed, its state kept, before anything
     /// else (spec 15.21), then once it is disposed itself (decision 0003); then unless
     /// Uninitialized or Closed, a second start even while the first is under way. What its
-    /// participant's start fails with, or a name its broker refused, ending Closed.
+    /// participant's start fails with, or the first name its broker refused, no other's answer
+    /// awaited: it ends Closed, each name its broker holds or was asked to hold for it let go.
     pub fn start(&self) -> BoxFuture<Result<TransportServerAddress, RouterError>> {
         // ! its participant disposed: its application's misuse, its state kept (spec 15.21)
         if self.inner.participant.is_disposed() {
@@ -1040,16 +1637,24 @@ impl BrokerTransportServer {
         let server = Arc::clone(&self.inner);
 
         self.inner.life.start(move || {
+            locked(&server.state).has_given_up = false;
+
             let starting = server.participant.start();
             let id = server.participant.id().to_owned();
 
             Box::pin(async move {
-                match starting.await {
+                let begun = match starting.await {
                     Ok(()) => server.relink().await,
                     Err(error) => Err(error),
+                };
+
+                if begun.is_err() {
+                    server.give_up().await;
                 }
-                .map(|()| TransportServerAddress::new(id, 0))
-                .map_err(|error| RouterError::Other(Arc::new(error)))
+
+                begun
+                    .map(|()| TransportServerAddress::new(id, 0))
+                    .map_err(|error| RouterError::Other(Arc::new(error)))
             })
         })
     }
@@ -1266,7 +1871,7 @@ impl ServerTransport for BrokerTransportServer {
 
     fn gauges(&self) -> Option<Gauges> {
         let config = self.inner.participant.config();
-        let (pairs, handles, names) = {
+        let (pairs, handles, waiting) = {
             let state = locked(&self.inner.state);
 
             (
@@ -1276,14 +1881,18 @@ impl ServerTransport for BrokerTransportServer {
                     .keys()
                     .cloned()
                     .collect::<Vec<ConnectionHandle>>(),
-                state.subscribed.len(),
+                state.waiting.len(),
             )
         };
+        // * what its participant's pull lists of its names: held by its broker's word
+        let names = config.held_of(&self.inner.names);
         let counted = config.counted_of(&pairs);
+        // * an OPEN held before its participant's link is up counts as half-open (debugging 13.8)
         let half_open = counted
             .iter()
             .filter(|counters| !counters.is_open.load(Ordering::SeqCst))
-            .count();
+            .count()
+            .saturating_add(waiting);
         let mut gauges = Gauges::default();
 
         gauges.counts.insert(

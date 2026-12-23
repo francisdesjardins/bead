@@ -29,6 +29,54 @@ namespace Bead.Transport.Http.Tests;
 /// </summary>
 public sealed partial class HttpTransportServerTests : IAsyncLifetime
 {
+    // spec 15.40; RFC 3986 §6.2.1
+    [Fact]
+    public async Task Answers_at_the_path_its_pathname_writes_octet_for_octet()
+    {
+        (string Pathname, string Target, int Status, string? Refusal)[] cases =
+        [
+            ("/bead path", "/bead%20path", 201, null),
+            ("a/../bead", "/bead", 201, null),
+            ("/bead%41path", "/bead%41path", 201, null),
+            ("/bead%41path", "/beadApath", 404, HttpRefusals.Path),
+            ("bead|path", "/bead%7Cpath", 201, null),
+            ("bead|path", "/bead|path", 404, HttpRefusals.Path),
+        ];
+        var observed = new List<(string Pathname, string Target, int Status, string? Refusal)>();
+
+        foreach (var (pathname, target, _, _) in cases)
+        {
+            await Start(new HttpTransportServerOptions { Pathname = pathname });
+            using var wire = await Wire.Open(_port);
+
+            await wire.Write($"POST {target} HTTP/1.1\r\nHost: {Host}:{_port}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+
+            var head = await wire.ReadHead();
+
+            observed.Add((pathname, target, head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader)));
+        }
+
+        Assert.Equal(cases, observed);
+    }
+
+    // spec 15.40, 7.7
+    [Fact]
+    public void Refuses_as_it_is_built_a_pathname_whose_path_holds_00_naming_it_escaped()
+    {
+        (string Pathname, string Escaped)[] cases = [("bead\u0000path", "bead\\u0000path"), ("bead%00path", "bead%00path")];
+
+        foreach (var (pathname, escaped) in cases)
+        {
+            var refused = Assert.Throws<ArgumentException>(() =>
+            {
+                return new HttpTransportServer(new HttpTransportServerOptions { Pathname = pathname });
+            });
+
+            Assert.Equal("Pathname", refused.ParamName);
+            Assert.StartsWith($"the pathname \"{escaped}\" writes a path that holds %00, which no Bead server takes", refused.Message, StringComparison.Ordinal);
+        }
+    }
+
     // constants
 
     private const string Host = "127.0.0.1";
@@ -55,6 +103,9 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
     // 2⁶³ − 1, the largest Content-Length spec 15.12 counts
     private const string CountedLength = "9223372036854775807";
+
+    // what brackets hold without being RFC 3986's IPv6address
+    private static readonly string[] BracketsWithNoAddress = ["[abcd]", "[1234]", "[:::::]", "[::1::2]", "[12345::1]", "[::1.2.3]", "[::1.2.3.04]", "[ffff]:0"];
 
     // 2⁶³ − 1, then what passes it: 2⁶³ in 19 digits and in 23, 19 nines, 2⁶⁴ − 2, 2⁶⁴ − 1, 2⁶⁴
     // and 23 nines
@@ -2236,6 +2287,134 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Single(_server.Clients);
     }
 
+    // spec 15.12; RFC 9112 §3.2; RFC 3986 §3.2.2
+    [Fact]
+    public async Task Answers_400_unmarked_a_Host_whose_brackets_hold_no_IPv6_address_and_closes_its_connection_whatever_its_hosts()
+    {
+        foreach (var hosts in new[] { "*", "bead.test" })
+        {
+            await Start(new HttpTransportServerOptions { Hosts = [hosts] });
+
+            foreach (var authority in BracketsWithNoAddress)
+            {
+                using var wire = await Wire.Open(_port);
+
+                await wire.Write($"POST /bead HTTP/1.1\r\nHost: {authority}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+
+                var (head, body) = await wire.Read();
+
+                Assert.Equal((hosts, authority, 400, (string?)null, 0, ""), (hosts, authority, head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader), body.Length, StampedOf(head.Headers)));
+                Assert.True(await wire.IsClosed(), authority);
+            }
+
+            // brackets that hold one are a host
+            using var taken = await Wire.Open(_port);
+
+            await taken.Write($"POST /bead HTTP/1.1\r\nHost: [::1.2.3.4]\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+            Assert.Equal(201, (await taken.Read()).Head.Status);
+        }
+
+        Assert.Empty(_refusals);
+    }
+
+    // docs/support.md
+    [Fact]
+    public async Task Answers_over_HTTP_1_1_what_its_platform_s_parser_reads_its_own_way_as_that_platform_does()
+    {
+        await Start();
+
+        (string Line, string Authority, int Status, string? Refusal)[] heads =
+        [
+            ("POST /bead HTTP/1.1", "[::]", 400, null),
+            ("POST http://localhost:65536/bead HTTP/1.1", "localhost", 400, null),
+            ("POST http://~/bead HTTP/1.1", "localhost", 400, null),
+            ("POST * HTTP/1.1", "localhost", 405, null),
+            ("POST /bead  HTTP/1.1", "localhost", 201, null),
+            ("POST /bead HTTP/2.0", "localhost", 505, null),
+            ("POST /bead HTTP/1.2", "localhost", 505, null),
+        ];
+
+        foreach (var expected in heads)
+        {
+            using var wire = await Wire.Open(_port);
+
+            await wire.Write($"{expected.Line}\r\nHost: {expected.Authority}\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+
+            var (head, _) = await wire.Read();
+
+            Assert.Equal(expected, (expected.Line, expected.Authority, head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader)));
+        }
+    }
+
+    // docs/support.md
+    [Fact]
+    public async Task Answers_a_CONNECT_at_an_HTTP_address_as_its_platform_hands_it_on()
+    {
+        await Start();
+
+        // ! Kestrel answers 400 one in authority-form whose Host is not its target
+        (string Target, string Authority, int Status, string? Refusal)[] heads =
+        [
+            ("/bead", "localhost:80", 405, HttpRefusals.Method),
+            ("localhost:80", "localhost:80", 404, HttpRefusals.Path),
+            ("localhost:80", "localhost:81", 400, null),
+        ];
+
+        foreach (var expected in heads)
+        {
+            using var wire = await Wire.Open(_port);
+
+            await wire.Write($"CONNECT {expected.Target} HTTP/1.1\r\nHost: {expected.Authority}\r\n\r\n");
+
+            var (head, _) = await wire.Read();
+
+            Assert.Equal(expected, (expected.Target, expected.Authority, head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader)));
+        }
+
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+        Assert.Equal(new TlsAnswer(404, HttpRefusals.Path, null), await Http2Of((":method", "CONNECT"), (":authority", "localhost")));
+    }
+
+    // RFC 9112 §3.2; spec 15.12
+    [Fact]
+    public async Task Serves_no_request_whose_target_is_in_none_of_HTTP_s_four_forms()
+    {
+        await Start();
+
+        // ! Kestrel reads a name with no path as the authority-form CONNECT alone takes (RFC 9112
+        // §3.2.3), and answers it 405 naming CONNECT; the others 400, each before the transport
+        (string Target, int Status, string? Allow)[] targets =
+        [
+            ("http:localhost/", 400, null),
+            ("localhost/", 400, null),
+            ("?x", 400, null),
+            ("localhost:80", 405, "CONNECT"),
+            ("x:y", 405, "CONNECT"),
+            ("mailto:a@b", 405, "CONNECT"),
+            ("a", 405, "CONNECT"),
+        ];
+
+        async Task<Head> AnswerOf(string target)
+        {
+            using var wire = await Wire.Open(_port);
+
+            await wire.Write($"POST {target} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {HttpTransport.MediaType}\r\nContent-Length: 0\r\n\r\n");
+
+            return (await wire.Read()).Head;
+        }
+
+        foreach (var expected in targets)
+        {
+            var answer = await AnswerOf(expected.Target);
+
+            Assert.Equal((expected, ""), ((expected.Target, answer.Status, answer.Headers.GetValueOrDefault("allow")), StampedOf(answer.Headers)));
+        }
+
+        Assert.Empty(_connections);
+        Assert.Empty(_refusals);
+        Assert.Equal(201, (await AnswerOf("http://localhost/bead")).Status);
+    }
+
     // spec 15.12; RFC 9110 §8.6
     [Fact]
     public async Task Answers_400_unmarked_a_Content_Length_past_2_63_1_before_its_host_is_judged_and_closes_its_connection()
@@ -2862,6 +3041,16 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         var own = $"{Host}:{_port}";
         var bead = ("content-type", HttpTransport.MediaType);
 
+        // a host beside :authority, empty or in two lines, the second one it would refuse, ignored
+        // as any: Kestrel writes the :authority over the Host, nothing told
+        Assert.Equal(
+            [new TlsAnswer(201, null, null), new TlsAnswer(201, null, null)],
+            [
+                await Http2Of((":authority", own), ("host", ""), bead),
+                await Http2Of((":authority", own), ("host", own), ("host", "rebind.example:8080"), bead),
+            ]);
+        Assert.Empty(_refusals);
+
         // :authority names the host and the own origin, a host beside it ignored; a host alone names
         // it where :authority is absent. Without either field, the request is malformed over HTTP/2;
         // its stream resets with PROTOCOL_ERROR (RFC 9113 §§8.1.1, 8.3.1)
@@ -2901,6 +3090,56 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
                 await Http2Of((":authority", "bead.test:8443"), ("host", "rebind.example:8443"), bead, ("origin", "https://bead.test:8443")),
                 await Http2Of((":authority", "bead.test:8443"), ("host", "rebind.example:8443"), bead, ("origin", "https://rebind.example:8443")),
             ]);
+    }
+
+    // spec 15.12: the row "An empty `:authority` beside a `host`, over HTTP/2" of docs/support.md
+    [Fact]
+    public async Task Reads_over_HTTP_2_a_request_whose_empty_authority_comes_beside_a_host_by_that_host_as_Kestrel_hands_it_on()
+    {
+        var bead = ("content-type", HttpTransport.MediaType);
+
+        // ! Kestrel drops an empty :authority and hands the request on with the host beside it alone,
+        // which the transport judges as any Host; Node's HTTP/2 and h2 reset its stream
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, Hosts = ["*"] });
+        Assert.Equal(new TlsAnswer(201, null, null), await Http2Of((":authority", ""), ("host", "localhost"), bead));
+
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, Hosts = ["localhost"] });
+        Assert.Equal(
+            [new TlsAnswer(201, null, null), new TlsAnswer(403, HttpRefusals.Host, null)],
+            [
+                await Http2Of((":authority", ""), ("host", "localhost"), bead),
+                await Http2Of((":authority", ""), ("host", "elsewhere.test"), bead),
+            ]);
+
+        await Until(() =>
+        {
+            return !_refusals.IsEmpty;
+        });
+
+        Assert.Equal([(HttpRefusals.Host, "elsewhere.test")], _refusals.Select((refusal) =>
+        {
+            return (refusal.Reason, refusal.Authority);
+        }));
+    }
+
+    // spec 15.12: the row "A `host` beside HTTP/2's `:authority` that a platform resets, drops or
+    // hides" of docs/support.md
+    [Fact]
+    public async Task Serves_over_HTTP_2_a_request_whose_host_beside_its_authority_starts_or_ends_with_a_space_or_holds_a_character_past_ASCII_in_UTF_8_as_Kestrel_hides_it()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        var own = (":authority", $"{Host}:{_port}");
+        var bead = ("content-type", HttpTransport.MediaType);
+
+        // ! Kestrel writes the :authority over the Host, so the field rule never sees that host:
+        // padded, or é in UTF-8, each of its two octets one character, each served by its :authority
+        foreach (var host in (string[])[" localhost", "localhost ", Encoding.Latin1.GetString(Encoding.UTF8.GetBytes("bé.test"))])
+        {
+            Assert.Equal((host, new TlsAnswer(201, null, null)), (host, await Http2Of(own, ("host", host), bead)));
+        }
+
+        Assert.Empty(_refusals);
     }
 
     // spec 15.12: each field read as over HTTP/1.1, its lines joined, a type in one line alone
@@ -2961,44 +3200,91 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     [Fact]
     public async Task Resets_over_HTTP_2_the_stream_of_a_request_whose_authority_is_no_host_PROTOCOL_ERROR_nothing_written()
     {
-        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, Hosts = ["*"] });
-
         var bead = ("content-type", HttpTransport.MediaType);
-        var answers = new List<(string Authority, TlsAnswer Answer)>();
-        await using var sameSession = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
-        var first = true;
+        var drawn = 0;
 
-        Task<TlsAnswer> Answer(params (string Name, string Value)[] fields)
+        // whatever its hosts, * among them, a fresh server and session each
+        foreach (var hosts in new[] { new[] { "*" }, new[] { "localhost" } })
         {
-            if (first)
-            {
-                first = false;
+            await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, Hosts = hosts });
 
-                return sameSession.Ask(fields);
+            var answers = new List<(string Form, TlsAnswer Answer)>();
+            await using var sameSession = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+            var first = true;
+
+            Task<TlsAnswer> Answer(IReadOnlyList<(string Name, string Value)> fields)
+            {
+                if (first)
+                {
+                    first = false;
+
+                    return sameSession.Ask(fields);
+                }
+
+                return sameSession.AskNext(fields);
             }
 
-            return sameSession.AskNext(fields);
+            // ! Kestrel resets an authority off its own grammar and two host lines itself; the
+            // transport resets brackets that hold no IPv6 address, an empty authority and a missing
+            // one, an unmet Expect beside them among them, before its 417
+            foreach (var form in NoHostForms.All)
+            {
+                answers.Add((form.Name, await Answer([.. form.Fields, bead])));
+            }
+
+            // PROTOCOL_ERROR (RFC 9113 §7), each read once every reset came: nothing drawn or told
+            Assert.Equal(23, answers.Count);
+            Assert.All(answers, (answer) =>
+            {
+                Assert.Equal((answer.Form, new TlsAnswer(null, null, 0x1)), answer);
+            });
+            Assert.Equal(drawn, _connections.Count);
+
+            Assert.Equal(new TlsAnswer(201, null, null), await Answer([(":authority", "localhost"), bead]));
+            drawn += 1;
+            Assert.Equal(drawn, _connections.Count);
+            Assert.Empty(_refusals);
+        }
+    }
+
+    // docs/support.md
+    [Fact]
+    public async Task Answers_over_HTTP_2_what_its_platform_s_parser_reads_its_own_way_as_that_platform_does()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        var bead = ("content-type", HttpTransport.MediaType);
+        (string, string)[][] heads =
+        [
+            [(":authority", "[::]")],
+            [(":authority", "localhost"), (":scheme", "http")],
+            [(":authority", "localhost"), (":scheme", "ftp")],
+            [(":authority", "localhost"), (":scheme", "ws")],
+            [(":authority", "localhost"), (":path", "*")],
+            [(":scheme", ""), ("host", "localhost")],
+        ];
+
+        foreach (var head in heads)
+        {
+            Assert.Equal((head, new TlsAnswer(null, null, 0x1)), (head, await Http2Of([.. head, bead])));
         }
 
-        foreach (var authority in new[] { "a*b.test", "a%41.test", "a;b=c", "a+b.test", "[v1.bead]", "localhost:", "[::1]:", "bad host" })
-        {
-            answers.Add((authority, await Answer((":authority", authority), bead)));
-        }
-
-        // a host alone, where :authority is absent, judged as it would be
-        answers.Add(("host a*b.test", await Answer(("host", "a*b.test"), bead)));
-
-        answers.Add(("no authority or host", await Answer(bead)));
-
-        // PROTOCOL_ERROR (RFC 9113 §7)
-        Assert.All(answers, (answer) =>
-        {
-            Assert.Equal((answer.Authority, new TlsAnswer(null, null, 0x1)), answer);
-        });
         Assert.Empty(_connections);
+        Assert.Empty(_refusals);
+    }
 
-        Assert.Equal(new TlsAnswer(201, null, null), await Answer((":authority", "localhost"), bead));
-        Assert.Single(_connections);
+    [Fact]
+    public async Task Resets_over_HTTP_2_the_stream_of_a_request_whose_scheme_is_empty_PROTOCOL_ERROR_nothing_written()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        (string, string)[] own = [(":authority", $"127.0.0.1:{_port}"), ("content-type", HttpTransport.MediaType)];
+
+        // Kestrel resets it before the transport reads the request
+        Assert.Equal(new TlsAnswer(null, null, 0x1), await Http2Of([(":scheme", ""), .. own]));
+        Assert.Empty(_connections);
+        Assert.Empty(_refusals);
+        Assert.Equal(new TlsAnswer(201, null, null), await Http2Of(own));
     }
 
     // one request over HTTP/2, written by hand on a socket of its own: its answer, or its reset
@@ -4871,66 +5157,225 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Equal((200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 1))), (head.Status, Convert.ToHexString(body)));
     }
 
-    // spec 15.12; RFC 9110 §10.1.1; docs/support.md, the open row "An `Expect` other than
-    // `100-continue` alone"
+    // spec 15.6, 15.12; RFC 9110 §5.6.1.2, §10.1.1, §15.5.18; RFC 9113 §8.1
     [Fact]
-    public async Task Ignores_an_Expect_other_than_100_continue_alone_and_sends_100_to_two_lines_only_when_the_first_is_100_continue()
+    public async Task Answers_417_to_an_Expect_other_than_100_continue_alone_after_HTTP_s_own_refusals_and_before_its_host_serves_one_that_holds_no_member_and_over_HTTP_2_resets_its_stream_NO_ERROR_after_the_417_its_session_kept()
     {
-        // ! a bodyGracePeriod of 5 seconds given here, whatever the default: a body withheld 2
-        // seconds, past Kestrel's one-second heartbeat, stays under it, so no 408 comes first
-        await Start(new HttpTransportServerOptions { BodyGracePeriod = TimeSpan.FromSeconds(5) });
+        await Start();
         AnswersEachRequest();
 
         var (connectionToken, _) = await Connect();
-        var window = TimeSpan.FromSeconds(2);
-        var callId = 1u;
-        var came = new List<(string Expect, bool IsContinued, int Status, string Body)>();
 
-        // another value, its body with its head: served
+        // a token POST of the Expect lines given beside the Host given, its body declared and
+        // withheld: its first answer, its fields that a response on the path carries, its body's
+        // length, and whether its socket then ended
+        async Task<string> Withheld((string Expect, string Host) request)
+        {
+            using var wire = await Wire.Open(_port);
+
+            await wire.Write($"POST /bead HTTP/1.1\r\nHost: {request.Host}\r\nContent-Type: {HttpTransport.MediaType}\r\n{HttpTransport.ConnectionTokenHeader}: {connectionToken}\r\n{request.Expect}\r\nContent-Length: 12\r\n\r\n");
+
+            var (head, body) = await wire.Read();
+            string[] path = ["cache-control", "x-content-type-options", "vary", HttpTransport.RefusalHeader];
+            var stamped = path.Where(head.Headers.ContainsKey);
+
+            return $"{head.Status} connection={head.Headers.GetValueOrDefault("connection")} stamped={string.Join(",", stamped)} refusal={head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader)} body={body.Length} ended={await wire.IsClosed()}";
+        }
+
+        // ! each step on a socket of its own at once: a 417 that leaves its body unread reads on
+        // behind it until its client leaves or the linger's 2 seconds pass, then ends its socket
+        string[] expectations =
+        [
+            "Expect: 200-ok",
+            "Expect: 100-continue, foo",
+            "Expect: 100-continue\r\nExpect: foo",
+            "Expect: foo\r\nExpect: 100-continue",
+            "Expect: 100-continue\r\nExpect: 100-continue",
+            "Expect: 100-continue,",
+            "Expect: 100-continue\r\nExpect: ",
+        ];
+        var refused = await Task.WhenAll(expectations.Select((expect) =>
+        {
+            return Withheld((expect, Host));
+        }));
+
+        Assert.All(refused, (answer) =>
+        {
+            Assert.Equal("417 connection=close stamped= refusal= body=0 ended=True", answer);
+        });
+
+        // HTTP's own 400 of its authority before the 417; the 417 before its host's 403, which
+        // the lone token draws with no 100 before it
+        Assert.Equal(
+            [
+                "400 connection=close stamped= refusal= body=0 ended=True",
+                "417 connection=close stamped= refusal= body=0 ended=True",
+                $"403 connection=close stamped=cache-control,x-content-type-options,vary,{HttpTransport.RefusalHeader} refusal={HttpRefusals.Host} body=0 ended=True",
+            ],
+            await Task.WhenAll(Withheld(("Expect: foo", "a@b")), Withheld(("Expect: foo", "elsewhere.test")), Withheld(("Expect: 100-continue", "elsewhere.test"))));
+
+        // one that holds no member, its body with its head: served, as if it carried no Expect
+        var callId = 1u;
+        var served = new List<(string Expect, int Status, string Body)>();
+
+        foreach (var expect in new[] { "Expect:", "Expect: ," })
+        {
+            using var wire = await Wire.Open(_port);
+            var envelope = EnvelopeOf(EnvelopeKind.Request, callId);
+
+            await wire.Write([.. Encoding.ASCII.GetBytes(PostHead(connectionToken, $"{expect}\r\nContent-Length: {envelope.Length}")), .. envelope]);
+
+            var (head, body) = await wire.Read();
+
+            served.Add((expect, head.Status, Convert.ToHexString(body)));
+            callId += 2;
+        }
+
+        // the lone token in any case, its body withheld: 100, then its body, then its answer
         using (var wire = await Wire.Open(_port))
         {
             var envelope = EnvelopeOf(EnvelopeKind.Request, callId);
 
-            await wire.Write([.. Encoding.ASCII.GetBytes(PostHead(connectionToken, $"Expect: 200-ok\r\nContent-Length: {envelope.Length}")), .. envelope]);
+            await wire.Write(PostHead(connectionToken, $"Expect: 100-Continue\r\nContent-Length: {envelope.Length}"));
 
-            var (head, body) = await wire.Read();
-
-            came.Add(("200-ok", false, head.Status, Convert.ToHexString(body)));
-        }
-
-        // its body withheld: a 100 read where one comes, its absence awaited 2 seconds where none does
-        foreach (var (expectation, lines, isContinued) in new[]
-        {
-            ("100-continue, foo", "Expect: 100-continue, foo", false),
-            ("100-continue then foo", "Expect: 100-continue\r\nExpect: foo", true),
-            ("foo then 100-continue", "Expect: foo\r\nExpect: 100-continue", false),
-        })
-        {
-            using var wire = await Wire.Open(_port);
-
-            callId += 2;
-
-            var envelope = EnvelopeOf(EnvelopeKind.Request, callId);
-
-            await wire.Write(PostHead(connectionToken, $"{lines}\r\nContent-Length: {envelope.Length}"));
-
-            var isContinuedNow = isContinued ? (await wire.ReadHead()).Status == 100 : !await IsSilentFor(wire, window);
+            var interim = await wire.ReadHead();
 
             await wire.Write(envelope);
 
             var (head, body) = await wire.Read();
 
-            came.Add((expectation, isContinuedNow, head.Status, Convert.ToHexString(body)));
+            served.Add(($"{interim.Status} then", head.Status, Convert.ToHexString(body)));
         }
 
         Assert.Equal(
             [
-                ("200-ok", false, 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 1))),
-                ("100-continue, foo", false, 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 3))),
-                ("100-continue then foo", true, 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 5))),
-                ("foo then 100-continue", false, 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 7))),
+                ("Expect:", 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 1))),
+                ("Expect: ,", 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 3))),
+                ("100 then", 200, Convert.ToHexString(EnvelopeOf(EnvelopeKind.Result, 5))),
             ],
-            came);
+            served);
+
+        // * over HTTP/2: the 417 whole, then its stream reset NO_ERROR before its client ends it,
+        // within the linger's 2 seconds, and a connect on the same session answered
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        using var http = SecureClient();
+        using var drew = await Fetch(http, Over(PostOf(SecureUrl, (null, null)), HttpVersion.Version20));
+        await using var tls = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+        var answer = await tls.AskOpen([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, HeaderOf(drew, HttpTransport.ConnectionTokenHeader)!), ("content-length", "8"), ("expect", "foo")]);
+        var ended = await tls.EndOf(ServerBounds.Linger);
+        var next = await tls.AskNext([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType)]);
+
+        Assert.Equal((new TlsAnswer(417, null, null), new TlsEnd(true, 0), 201), (answer, ended, next.Status));
+
+        // one refusal told: the 403, marked; HTTP's own and every 417 unmarked
+        Assert.Equal([HttpRefusals.Host], _refusals.Select((refusal) =>
+        {
+            return refusal.Reason;
+        }));
+    }
+
+    // spec 15.12; RFC 9112 §9.6: a server that answers before it read a body reads on behind it
+    [Fact]
+    public async Task Reads_on_behind_a_417_to_an_Expect_whose_request_sends_a_large_body_at_once_its_client_reading_the_417()
+    {
+        await Start();
+
+        var (connectionToken, _) = await Connect();
+        var body = new byte[8_000_000];
+        var came = new List<(int Status, string? Connection, int Length, bool IsEnded)>();
+
+        for (var run = 0; run < 5; run += 1)
+        {
+            using var wire = await Wire.Open(_port);
+
+            // * its head and its whole body in one write, read as it goes: the 417 read whole, then
+            // its socket's end, a FIN or a reset once the server read on
+            var sending = wire.Write([.. Encoding.ASCII.GetBytes(PostHead(connectionToken, $"Expect: foo\r\nContent-Length: {body.Length}")), .. body]);
+            var (head, answered) = await wire.Read();
+
+            came.Add((head.Status, head.Headers.GetValueOrDefault("connection"), answered.Length, await wire.IsClosed()));
+
+            try
+            {
+                await sending;
+            }
+            catch (IOException)
+            {
+                // its socket ended under the write
+            }
+        }
+
+        Assert.Equal(Enumerable.Repeat((417, (string?)"close", 0, true), 5), came);
+    }
+
+    // spec 15.6, 15.9, 15.12; RFC 9110 §10.1.1
+    [Fact]
+    public async Task Judges_a_stop_under_way_and_a_listen_before_any_100_its_request_expects()
+    {
+        await Start();
+
+        // a request of the lone token by hand, its body declared and withheld: its first answer
+        async Task<(int Status, string? Reason)> ByHand((string Method, string ConnectionToken) request)
+        {
+            using var wire = await Wire.Open(_port);
+            var after = request.Method == "GET" ? $"{HttpTransport.AfterHeader}: 0\r\n" : "";
+
+            await wire.Write($"{request.Method} /bead HTTP/1.1\r\nHost: {Host}\r\nContent-Type: {HttpTransport.MediaType}\r\n{HttpTransport.ConnectionTokenHeader}: {request.ConnectionToken}\r\n{after}Expect: 100-continue\r\nContent-Length: 12\r\n\r\n");
+
+            var head = await wire.ReadHead();
+
+            return (head.Status, head.Headers.GetValueOrDefault(HttpTransport.RefusalHeader));
+        }
+
+        var listening = await Connect(isListening: true);
+        var silent = await Connect();
+        var listens = new[] { await ByHand(("GET", listening.ConnectionToken)), await ByHand(("GET", silent.ConnectionToken)) };
+        var others = new Dictionary<string, string> { [listening.ConnectionHandle] = silent.ConnectionToken, [silent.ConnectionHandle] = listening.ConnectionToken };
+        (int Status, string? Reason)? stopping = null;
+
+        // the stop under way, one connection's close told: a token POST on the other, which the stop
+        // has not closed yet
+        _server.Close += (_, connectionHandle) =>
+        {
+            stopping ??= ByHand(("POST", others[connectionHandle])).GetAwaiter().GetResult();
+        };
+
+        await Task.Run(_server.Stop, Cancelled).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(
+            [(400, HttpRefusals.Malformed), (409, HttpRefusals.ListenUndeclared), (404, HttpRefusals.ConnectionUnknown)],
+            [.. listens, stopping!.Value]);
+        Assert.Empty(_messages);
+    }
+
+    // spec 15.12; RFC 9113 §8.1: an answer written before its request's body ended ends its stream
+    [Fact]
+    public async Task Resets_over_HTTP_2_NO_ERROR_the_stream_of_a_body_refused_408_as_it_stops_after_its_answer_its_session_kept()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        using var http = SecureClient();
+        using var drew = await Fetch(http, Over(PostOf(SecureUrl, (null, null)), HttpVersion.Version20));
+        await using var tls = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+        var before = _time.Armed.Count;
+
+        // 4 of its 8 octets, then nothing: its rate held once its grace passed since its head
+        await tls.Withhold([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, HeaderOf(drew, HttpTransport.ConnectionTokenHeader)!), ("content-length", "8")]);
+        await tls.Send([0x01, 0x10, 0x00, 0x00], false);
+        await Until(() =>
+        {
+            return DelaysSince(before).Contains(ServerBounds.BodyGracePeriod);
+        });
+        _time.Advance(ServerBounds.BodyGracePeriod);
+
+        // * the 408 whole, then its stream reset NO_ERROR before its client ends it, and a connect on
+        // the same session answered
+        var answer = await tls.Next();
+        var ended = await tls.EndOf(ServerBounds.Linger);
+        var next = await tls.AskNext([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType)]);
+
+        Assert.Equal((new TlsAnswer(408, HttpRefusals.TooSlow, null), new TlsEnd(true, 0), 201), (answer, ended, next.Status));
     }
 
     // createHTTPTransportServer, CORS

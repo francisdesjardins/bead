@@ -248,7 +248,7 @@ internal sealed class ReceivingTransfers(ReceivingTransfersOptions options)
 
         if (opened.Total > _limits.MaximumPayloadBytes)
         {
-            return Refused(ProtocolCode.PayloadTooLarge, $"a payload is {FailureException.ByteCountOf(_limits.MaximumPayloadBytes)} at most, not {opened.Total}");
+            return Refused(ProtocolCode.PayloadTooLarge, string.Create(CultureInfo.InvariantCulture, $"a payload is {FailureException.ByteCountOf(_limits.MaximumPayloadBytes)} at most, not {opened.Total}"));
         }
 
         // * the second ceiling first: the transfers received and those whose call's resolver outlives
@@ -257,14 +257,14 @@ internal sealed class ReceivingTransfers(ReceivingTransfersOptions options)
         {
             return Refused(
                 ProtocolCode.CapacityExceeded,
-                $"the transfers a connection receives and those its resolvers outlive are {2L * _limits.MaximumTransfers} at most");
+                string.Create(CultureInfo.InvariantCulture, $"the transfers a connection receives and those its resolvers outlive are {2L * _limits.MaximumTransfers} at most"));
         }
 
         if (connection.Transfers >= _limits.MaximumTransfers)
         {
             return Refused(
                 ProtocolCode.CapacityExceeded,
-                $"the transfers a connection receives at once are {_limits.MaximumTransfers} at most");
+                string.Create(CultureInfo.InvariantCulture, $"the transfers a connection receives at once are {_limits.MaximumTransfers} at most"));
         }
 
         var (incoming, refusal) = IncomingTransfer.Open(opening, (_limits, options.PayloadBytesPerChunk, opened.Total));
@@ -278,7 +278,7 @@ internal sealed class ReceivingTransfers(ReceivingTransfersOptions options)
         // budget is bounded as a chunk is (spec 12.3)
         if (opened.OpeningBytes is { } openingBytes && opening.Length != openingBytes)
         {
-            return Refused(ProtocolCode.ChunkInvalid, $"an opening carries {FailureException.ByteCountOf(openingBytes)} of its payload, not {opening.Length}");
+            return Refused(ProtocolCode.ChunkInvalid, string.Create(CultureInfo.InvariantCulture, $"an opening carries {FailureException.ByteCountOf(openingBytes)} of its payload, not {opening.Length}"));
         }
 
         // * admitted at once only when no opening waits, on any connection, and the budget left holds
