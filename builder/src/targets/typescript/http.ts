@@ -15,6 +15,7 @@ import type { GeneratedFile, Printable } from '@bufbuild/protoplugin';
 
 import type { IBinding, IBlueprint, IServiceEntry } from '../../model/blueprint.ts';
 import { messagesOf, routesOf } from '../../model/routes.ts';
+import { deprecationOf, isMessage } from '../../model/service.ts';
 import { upperFirst } from '../names.ts';
 import type { IHttpInput } from '../target.ts';
 import { CONTRACT_DIRECTIVE, deprecatedOf, literalOf } from './templates.ts';
@@ -45,7 +46,7 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
   const { blueprint, http, runtime, messageOf } = options;
   const messages = messagesOf(blueprint);
   const payloadOf = (binding: IBinding): Printable => {
-    return binding.encoding === 'proto' && binding.message !== undefined
+    return isMessage(binding)
       ? f.importSchema(messageOf(binding.message))
       : `'${binding.encoding}'`;
   };
@@ -134,7 +135,7 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
     for (const procedure of answered) {
       f.print(
         f.jsDoc(
-          `Calls ${procedure.procedureName} on its default route.${deprecatedOf(procedure.deprecation ?? service.deprecation)}`,
+          `Calls ${procedure.procedureName} on its default route.${deprecatedOf(deprecationOf(service, procedure))}`,
           '  '
         )
       );
@@ -151,7 +152,7 @@ export const printHttp = (f: GeneratedFile, options: IHttpTemplateOptions): void
       if (procedure.notification !== undefined) {
         f.print(
           f.jsDoc(
-            `Reads the result and notifications of ${procedure.procedureName}; it never reconnects.${deprecatedOf(procedure.deprecation ?? service.deprecation)}`,
+            `Reads the result and notifications of ${procedure.procedureName}; it never reconnects.${deprecatedOf(deprecationOf(service, procedure))}`,
             '  '
           )
         );

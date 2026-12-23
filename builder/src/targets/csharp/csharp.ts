@@ -32,10 +32,10 @@ import {
 } from '../../model/blueprint.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
 import { cutOf, type TransportKind } from '../../model/selection.ts';
+import { bindsMessages, serviceModelOf } from '../../model/service.ts';
 import { csharpPathOf, protocPin } from '../../protoc.ts';
 import { csharpNamespaceOf } from '../names.ts';
 import {
-  bindsMessages,
   DEPRECATION_ID,
   headerOf,
   type IGeneratedFile,
@@ -190,11 +190,9 @@ export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
         ...services.flatMap((service) => {
           return [
             '',
-            ...printService(service, {
+            ...printService(serviceModelOf(service, cut), {
               messageOf,
               validators: validators.classes,
-              served: cut.served?.get(service.serviceName),
-              called: cut.called?.get(service.serviceName),
             }),
           ];
         }),

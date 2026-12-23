@@ -14,6 +14,7 @@
 
 import type { IBinding, IBlueprint, IServiceEntry } from '../../model/blueprint.ts';
 import { messagesOf, routesOf } from '../../model/routes.ts';
+import { deprecationOf, isMessage } from '../../model/service.ts';
 import { INDENT } from '../lines.ts';
 import { upperFirst } from '../names.ts';
 import { DEPRECATION_ID, type IHttpInput } from '../target.ts';
@@ -47,7 +48,7 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
   const { blueprint, http, messageOf } = options;
   const messages = messagesOf(blueprint);
   const payloadOf = (binding: IBinding): string => {
-    return binding.encoding === 'proto' && binding.message !== undefined
+    return isMessage(binding)
       ? `${TRANSCODING}.HttpPayload.Of(${messageOf(binding.message)}.Descriptor)`
       : `${TRANSCODING}.HttpPayload.${upperFirst(binding.encoding)}`;
   };
@@ -126,7 +127,7 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
       return [
         '',
         `    /// <summary>Calls ${procedure.procedureName} on its default HTTP route.</summary>`,
-        ...obsoleteOf(procedure.deprecation ?? service.deprecation, INDENT),
+        ...obsoleteOf(deprecationOf(service, procedure), INDENT),
         `    public global::System.Threading.Tasks.Task<${result}> ${rpc}(${request} request, ${TRANSCODING}.HttpCallOptions? options = null)`,
         '    {',
         `        return _caller.Call<${result}>(${route}, request, options);`,
@@ -136,7 +137,7 @@ export const printCSharpHttp = (options: ICSharpHttpOptions): string[] => {
           : [
               '',
               `    /// <summary>Reads the result and notifications of ${procedure.procedureName}; it never reconnects.</summary>`,
-              ...obsoleteOf(procedure.deprecation ?? service.deprecation, INDENT),
+              ...obsoleteOf(deprecationOf(service, procedure), INDENT),
               `    public global::System.Collections.Generic.IAsyncEnumerable<${TRANSCODING}.HttpEvent<${result}, ${typeOf(procedure.notification)}>> Subscribe${rpc}(${request} request, ${TRANSCODING}.HttpCallOptions? options = null)`,
               '    {',
               `        return _caller.Subscribe<${result}, ${typeOf(procedure.notification)}>(${route}, request, options);`,

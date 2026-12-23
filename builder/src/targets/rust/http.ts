@@ -23,6 +23,7 @@ import type {
   IServiceEntry,
 } from '../../model/blueprint.ts';
 import { messagesOf, routesOf } from '../../model/routes.ts';
+import { bindingsOf, deprecationOf, isMessage } from '../../model/service.ts';
 import { INDENT } from '../lines.ts';
 import type { IHttpInput } from '../target.ts';
 import { identifierOf, snakeIdentifierOf, toSnakeCase } from './names.ts';
@@ -75,19 +76,6 @@ const METHODS: Readonly<Record<HttpMethod, string>> = Object.freeze({
 });
 
 // helpers
-
-const isMessage = (binding: IBinding): binding is IBinding & { readonly message: string } => {
-  return binding.encoding === 'proto' && binding.message !== undefined;
-};
-
-// the bindings of a procedure: its request, its result, and its notification where it has one
-const bindingsOf = (procedure: IProcedureEntry): IBinding[] => {
-  return [
-    procedure.request,
-    procedure.result,
-    ...(procedure.notification === undefined ? [] : [procedure.notification]),
-  ];
-};
 
 const optionalOf = (text: string | undefined): string => {
   return text === undefined ? 'None' : `Some(${literalOf(text)}.to_owned())`;
@@ -329,7 +317,7 @@ export const printRustHttp = (options: IRustHttpOptions): string[] => {
     });
     const methods = called.flatMap((procedure) => {
       const field = snakeIdentifierOf(procedure.procedureName);
-      const procedureMark = deprecatedOf(procedure.deprecation ?? service.deprecation, INDENT);
+      const procedureMark = deprecatedOf(deprecationOf(service, procedure), INDENT);
       const request = codecValueOf(procedure.request);
       const result = codecValueOf(procedure.result);
       const parameters = `&self, request: &${request}, options: &::bead::HttpCallOptions`;

@@ -27,10 +27,10 @@ import {
 } from '../../model/blueprint.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
 import { cutOf, type TransportKind } from '../../model/selection.ts';
+import { bindingsOf, bindsMessages, isMessage, serviceModelOf } from '../../model/service.ts';
 import { beadcVersion, PROTOBUF_FLOOR, protocGenEsVersion } from '../../version.ts';
 import { lowerFirst } from '../names.ts';
 import {
-  bindsMessages,
   headerOf,
   type IGeneratedFile,
   type ITarget,
@@ -80,11 +80,11 @@ const isDeprecated = (message: DescMessage): boolean => {
 // the full names of the messages `service` binds
 const boundOf = (service: IServiceEntry): string[] => {
   return service.procedures.flatMap((procedure) => {
-    return [procedure.request, procedure.result, procedure.notification].flatMap((binding) => {
-      return binding?.encoding === 'proto' && binding.message !== undefined
-        ? [binding.message]
-        : [];
-    });
+    return bindingsOf(procedure)
+      .filter(isMessage)
+      .map((binding) => {
+        return binding.message;
+      });
   });
 };
 
@@ -177,13 +177,11 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
 
           for (const service of services) {
             const printed = printService(f, {
-              service,
+              model: serviceModelOf(service, cut),
               runtime,
               protoRuntime,
               messageOf,
               validators,
-              served: cut.served?.get(service.serviceName),
-              called: cut.called?.get(service.serviceName),
             });
 
             commandResolvers ||= printed.commandResolvers;

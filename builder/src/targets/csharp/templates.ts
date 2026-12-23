@@ -25,6 +25,7 @@ import type {
   IProcedureEntry,
   IServiceEntry,
 } from '../../model/blueprint.ts';
+import { deprecationOf, type IServiceModel, isMessage } from '../../model/service.ts';
 import { INDENT, statementOf } from '../lines.ts';
 import { csharpNameOfFailure, upperFirst } from '../names.ts';
 import { DEPRECATION_ID, deprecationTextOf } from '../target.ts';
@@ -37,10 +38,6 @@ export interface ICSharpTemplateOptions {
   readonly messageOf: (fullName: string) => string;
   /** The class of rules of each message a request's rules reach, by its full name. */
   readonly validators: ReadonlyMap<string, string>;
-  /** The procedures its server class holds, by their names; none, no server class. */
-  readonly served: ReadonlySet<string> | undefined;
-  /** The procedures its client class holds, by their names; none, no client class. */
-  readonly called: ReadonlySet<string> | undefined;
 }
 
 // a member of a record or a holder: its documentation's lines, then its declaration
@@ -161,7 +158,7 @@ export const bindingTypeOf = (
   messageOf: (fullName: string) => string
 ): ((binding: IBinding) => string) => {
   return (binding) => {
-    return binding.encoding === 'proto' && binding.message !== undefined
+    return isMessage(binding)
       ? messageOf(binding.message)
       : NATIVE[binding.encoding as keyof typeof NATIVE][0];
   };
@@ -245,11 +242,12 @@ const initializerOf = (
 // definition
 
 /**
- * Prints `service` as lines of C#, in the file's namespace: its server class and the records it
- * holds over the procedures `options.served` names, its client class and its own over those
- * `options.called` names, each side left out where it names none (decision 0048).
+ * Prints `model`'s service as lines of C#, in the file's namespace: its server class and its records
+ * over the procedures its server holds, its client class and its own over those its client holds,
+ * each side left out where it holds none (decision 0048).
  */
-export const printService = (service: IServiceEntry, options: ICSharpTemplateOptions): string[] => {
+export const printService = (model: IServiceModel, options: ICSharpTemplateOptions): string[] => {
+  const { service, server: servedSide, client: calledSide } = model;
   const name = service.serviceName;
   const shown = `<c>${service.proto?.fullName ?? name}</c>`;
   const procedures = `${name}Procedures`;
@@ -259,62 +257,19 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
       return [failure.failureName, failure] as const;
     })
   );
-  // * each side's pick: none where it is not written; `All` where it holds the service whole, an
-  // internal list beside it otherwise, which its class is built over
-  const pickOf = (
-    names: ReadonlySet<string> | undefined,
-    pick: string
-  ): { readonly held: readonly IProcedureEntry[]; readonly of: string } | undefined => {
-    if (names === undefined || names.size === 0) {
-      return undefined;
-    }
-
-    const held = service.procedures.filter((procedure) => {
-      return names.has(procedure.procedureName);
-    });
-
-    return { held, of: held.length === service.procedures.length ? 'All' : pick };
-  };
-  const servedPick = pickOf(options.served, 'Served');
-  const calledPick = pickOf(options.called, 'Called');
-  const served = servedPick?.held ?? [];
-  const called = calledPick?.held ?? [];
-  const servedOf = servedPick?.of ?? 'All';
-  const calledOf = calledPick?.of ?? 'All';
-  const answered = called.filter((procedure) => {
-    return procedure.procedureKind !== 'command';
-  });
-  // a procedure's own deprecation, or its service's, which a blueprint written by hand may give alone
-  const deprecationOf = (procedure: IProcedureEntry): IDeprecation | undefined => {
-    return procedure.deprecation ?? service.deprecation;
-  };
+  // * the list each side's class is built over: `All` where it holds the service whole, an internal
+  // one beside it otherwise
+  const servedOf = servedSide?.whole === false ? 'Served' : 'All';
+  const calledOf = calledSide?.whole === false ? 'Called' : 'All';
+  const hooks = servedSide?.hooks ?? [];
+  const hookNames = hooks
+    .map((hook) => {
+      return hook.name;
+    })
+    .join(', ');
   // * every type the file declares for a deprecated service is marked, as protoc's C# generator
   // marks a deprecated message's nested types through it
   const serviceMark = obsoleteOf(service.deprecation, '');
-  const commands = served.filter((procedure) => {
-    return procedure.procedureKind === 'command';
-  });
-  const notifying = served.filter((procedure) => {
-    return procedure.procedureKind === 'notifies';
-  });
-  const notified = called.filter((procedure) => {
-    return procedure.procedureKind === 'notifies';
-  });
-  // what each record of resolvers holds: the server's requests and procedures that notify, and the
-  // client's commands
-  const resolved = served.filter((procedure) => {
-    return procedure.procedureKind !== 'command';
-  });
-  const answeredCommands = called.filter((procedure) => {
-    return procedure.procedureKind === 'command';
-  });
-  const hooks = [
-    ...new Set(
-      served.flatMap((procedure) => {
-        return typeof procedure.admission === 'object' ? [procedure.admission.hook] : [];
-      })
-    ),
-  ].sort();
   const typeOf = bindingTypeOf(options.messageOf);
   const notifiedOf = (procedure: IProcedureEntry): string => {
     return typeOf(procedure.notification ?? procedure.result);
@@ -376,7 +331,7 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
           doc: [
             `${INDENT}/// <summary>The resolver of <c>${procedure.procedureName}</c>${procedure.procedureKind === 'notifies' ? ', which notifies' : ''}.</summary>`,
           ],
-          declaration: `public required ${callbackOf(procedure)} ${upperFirst(procedure.procedureName)} ${accessorsOf(deprecationOf(procedure))}`,
+          declaration: `public required ${callbackOf(procedure)} ${upperFirst(procedure.procedureName)} ${accessorsOf(deprecationOf(service, procedure))}`,
         };
       })
     );
@@ -490,7 +445,7 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
         },
         INDENT
       ),
-      ...obsoleteOf(deprecationOf(procedure), INDENT),
+      ...obsoleteOf(deprecationOf(service, procedure), INDENT),
       `${INDENT}public static ${descriptorOf(procedure)} ${upperFirst(procedure.procedureName)} { get; } = new(`,
       `${INDENT}${INDENT}${procedureOf(procedure, service)},`,
       `${INDENT}${INDENT}new ${bindings}`,
@@ -515,15 +470,20 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
       return `${INDENT}${INDENT}${upperFirst(procedure.procedureName)},`;
     }),
     `${INDENT}];`,
-    ...[servedPick, calledPick].flatMap((pick) => {
-      return pick === undefined || pick.of === 'All'
+    ...(
+      [
+        [servedSide, servedOf, 'server'],
+        [calledSide, calledOf, 'client'],
+      ] as const
+    ).flatMap(([side, list, shownSide]) => {
+      return side?.whole !== false
         ? []
         : [
             '',
-            `${INDENT}/// <summary>The procedures its ${pick === servedPick ? 'server' : 'client'} side holds, in their ids' order: what that side is built over.</summary>`,
-            `${INDENT}internal static global::System.Collections.Generic.IReadOnlyList<global::Bead.IServiceProcedure<${procedures}>> ${pick.of} { get; } =`,
+            `${INDENT}/// <summary>The procedures its ${shownSide} side holds, in their ids' order: what that side is built over.</summary>`,
+            `${INDENT}internal static global::System.Collections.Generic.IReadOnlyList<global::Bead.IServiceProcedure<${procedures}>> ${list} { get; } =`,
             `${INDENT}[`,
-            ...pick.held.map((procedure) => {
+            ...side.held.map((procedure) => {
               return `${INDENT}${INDENT}${upperFirst(procedure.procedureName)},`;
             }),
             `${INDENT}];`,
@@ -599,7 +559,7 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
   );
 
   // * the records the layer's options take, typed by the service, and the classes its sides hold
-  if (servedPick !== undefined) {
+  if (servedSide !== undefined) {
     classOf(
       {
         type: `${name}Admissions`,
@@ -610,15 +570,12 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
         record: {
           entry: 'global::Bead.AdmissionHook',
           names: hooks.map((hook) => {
-            return [hook, upperFirst(hook)] as const;
+            return [hook.name, upperFirst(hook.name)] as const;
           }),
         },
       },
       hooks.map((hook) => {
-        const admitted = served
-          .filter((procedure) => {
-            return typeof procedure.admission === 'object' && procedure.admission.hook === hook;
-          })
+        const admitted = hook.admitted
           .map((procedure) => {
             return `<c>${procedure.procedureName}</c>`;
           })
@@ -626,9 +583,9 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
 
         return {
           doc: [
-            `${INDENT}/// <summary>The hook <c>${hook}</c>, which admits a call to ${admitted}.</summary>`,
+            `${INDENT}/// <summary>The hook <c>${hook.name}</c>, which admits a call to ${admitted}.</summary>`,
           ],
-          declaration: `public required global::Bead.AdmissionHook ${upperFirst(hook)} { get; init; }`,
+          declaration: `public required global::Bead.AdmissionHook ${upperFirst(hook.name)} { get; init; }`,
         };
       })
     );
@@ -637,10 +594,10 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
         type: `${name}Commands`,
         doc: `The requester of each command of ${shown}, its server's, by its rpc's name.`,
       },
-      commands.map((procedure) => {
+      servedSide.commands.map((procedure) => {
         return {
           doc: requesterDocOf(procedure, INDENT),
-          declaration: `public required ${requesterOf(procedure)} ${upperFirst(procedure.procedureName)} ${accessorsOf(deprecationOf(procedure))}`,
+          declaration: `public required ${requesterOf(procedure)} ${upperFirst(procedure.procedureName)} ${accessorsOf(deprecationOf(service, procedure))}`,
         };
       })
     );
@@ -649,38 +606,38 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
         type: `${name}Notifiers`,
         doc: `What notifies the subscribers of each procedure of ${shown} that notifies.`,
       },
-      notifying.map((procedure) => {
+      servedSide.notifying.map((procedure) => {
         return {
           doc: [
             `${INDENT}/// <summary>Notifies the subscribers of <c>${procedure.procedureName}</c>.</summary>`,
           ],
-          declaration: `public required global::Bead.Notifier<${notifiedOf(procedure)}> ${upperFirst(procedure.procedureName)} ${accessorsOf(deprecationOf(procedure))}`,
+          declaration: `public required global::Bead.Notifier<${notifiedOf(procedure)}> ${upperFirst(procedure.procedureName)} ${accessorsOf(deprecationOf(service, procedure))}`,
         };
       })
     );
     resolversOf(`${name}Resolvers`, {
       doc: `Each procedure's resolver the server side of ${shown} answers, by its rpc's name: every one is required.`,
-      held: resolved,
+      held: servedSide.answered,
     });
   }
 
-  if (calledPick !== undefined) {
+  if (calledSide !== undefined) {
     classOf(
       {
         type: `${name}Windows`,
         doc: `The window each procedure of ${shown} that notifies is asked for; none, unpaced.`,
         record: {
           entry: 'int?',
-          names: notified.map((procedure) => {
+          names: calledSide.notifying.map((procedure) => {
             return [procedure.procedureName, upperFirst(procedure.procedureName)] as const;
           }),
         },
       },
-      notified.map((procedure) => {
+      calledSide.notifying.map((procedure) => {
         return {
           doc: [
             `${INDENT}/// <summary>The window of <c>${procedure.procedureName}</c>, a whole number above 0.</summary>`,
-            ...obsoleteOf(deprecationOf(procedure), INDENT),
+            ...obsoleteOf(deprecationOf(service, procedure), INDENT),
           ],
           declaration: `public int? ${upperFirst(procedure.procedureName)} { get; init; }`,
         };
@@ -691,22 +648,22 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
         type: `${name}Notifications`,
         doc: `The notification of each procedure of ${shown} that notifies.`,
       },
-      notified.map((procedure) => {
+      calledSide.notifying.map((procedure) => {
         return {
           doc: [
             `${INDENT}/// <summary>The notification of <c>${procedure.procedureName}</c>.</summary>`,
           ],
-          declaration: `public required global::Bead.INotification<${typeOf(procedure.request)}, ${notifiedOf(procedure)}> ${upperFirst(procedure.procedureName)} ${accessorsOf(deprecationOf(procedure))}`,
+          declaration: `public required global::Bead.INotification<${typeOf(procedure.request)}, ${notifiedOf(procedure)}> ${upperFirst(procedure.procedureName)} ${accessorsOf(deprecationOf(service, procedure))}`,
         };
       })
     );
     resolversOf(`${name}CommandResolvers`, {
       doc: `Each command's resolver a client side of ${shown} answers, by its rpc's name: every one is required.`,
-      held: answeredCommands,
+      held: calledSide.commands,
     });
   }
 
-  if (servedPick !== undefined) {
+  if (servedSide !== undefined) {
     // * the server: the layer's members, its options the layer's, typed by the service
     const server = `${name}Server`;
     const layer = `global::Bead.ServiceServer<${procedures}, TData>`;
@@ -714,7 +671,7 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
     const holders = [
       ...statementOf('Command = ', {
         value: initializerOf(`${name}Commands`, {
-          members: commands.map((procedure) => {
+          members: servedSide.commands.map((procedure) => {
             const rpc = upperFirst(procedure.procedureName);
 
             return [rpc, `_service.CommandOf(${procedures}.${rpc})`] as const;
@@ -725,7 +682,7 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
       }),
       ...statementOf('Notify = ', {
         value: initializerOf(`${name}Notifiers`, {
-          members: notifying.map((procedure) => {
+          members: servedSide.notifying.map((procedure) => {
             const rpc = upperFirst(procedure.procedureName);
 
             return [rpc, `_service.NotifierOf(${procedures}.${rpc})`] as const;
@@ -749,7 +706,7 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
 
     if (hooks.length > 0) {
       lines.push(
-        `${INDENT}/// <summary>The server side of ${shown}, given the layer's options, its hooks among them, required since a procedure names one: ${hooks.join(', ')}.</summary>`,
+        `${INDENT}/// <summary>The server side of ${shown}, given the layer's options, its hooks among them, required since a procedure names one: ${hookNames}.</summary>`,
         `${INDENT}public ${server}(${serverOptions} options)`,
         `${INDENT}{`,
         `${INDENT}${INDENT}_service = new(${procedures}.${servedOf}, options);`,
@@ -819,7 +776,7 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
     );
   }
 
-  if (calledPick !== undefined) {
+  if (calledSide !== undefined) {
     // * the client: a requester of each procedure its server answers, by its rpc's name
     const client = `${name}Client`;
 
@@ -835,14 +792,14 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
       `${INDENT}public ${client}(global::Bead.IClient client, global::Bead.ServiceClientOptions<${procedures}>? options = null)`,
       `${INDENT}{`,
       `${INDENT}${INDENT}_service = new(${procedures}.${calledOf}, client, options);`,
-      ...answered.map((procedure) => {
+      ...calledSide.answered.map((procedure) => {
         const rpc = upperFirst(procedure.procedureName);
 
         return `${INDENT}${INDENT}${rpc} = _service.RequesterOf(${procedures}.${rpc});`;
       }),
       ...statementOf('Notifications = ', {
         value: initializerOf(`${name}Notifications`, {
-          members: notified.map((procedure) => {
+          members: calledSide.notifying.map((procedure) => {
             const rpc = upperFirst(procedure.procedureName);
 
             return [rpc, `_service.NotificationOf(${procedures}.${rpc})`] as const;
@@ -854,11 +811,11 @@ export const printService = (service: IServiceEntry, options: ICSharpTemplateOpt
       `${INDENT}}`
     );
 
-    for (const procedure of answered) {
+    for (const procedure of calledSide.answered) {
       lines.push(
         '',
         ...requesterDocOf(procedure, INDENT),
-        ...obsoleteOf(deprecationOf(procedure), INDENT),
+        ...obsoleteOf(deprecationOf(service, procedure), INDENT),
         `${INDENT}public ${requesterOf(procedure)} ${upperFirst(procedure.procedureName)} { get; }`
       );
     }

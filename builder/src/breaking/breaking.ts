@@ -22,6 +22,7 @@ import { diagnosticOf, hasError, type IDiagnostic, InputError } from '../diagnos
 import type { IBlueprint, IServiceEntry } from '../model/blueprint.ts';
 import { areOneName } from '../model/identity.ts';
 import { DEFAULT_PREFIX } from '../model/routes.ts';
+import { bindsMessages } from '../model/service.ts';
 import { displayOf, pathOnDisk } from '../roots.ts';
 import {
   Category,
@@ -199,16 +200,6 @@ const runs = (name: RuleName, category: Category): boolean => {
     rule.category === Category.WIRE ||
     rule.category === HTTP_CATEGORY
   );
-};
-
-const bindsProto = (blueprint: IBlueprint): boolean => {
-  return blueprint.services.some((service) => {
-    return service.procedures.some((procedure) => {
-      return [procedure.request, procedure.result, procedure.notification].some((binding) => {
-        return binding?.encoding === 'proto';
-      });
-    });
-  });
 };
 
 // the shapes `subject` takes, none when it is off the grammar: each id from 1 to 65535, a run's
@@ -579,8 +570,7 @@ export const breaking = (source: Source, options: IBreakingOptions): IBreaking =
   } else if (
     fromProto ||
     earlier.fromProto ||
-    bindsProto(current) ||
-    bindsProto(earlier.blueprint)
+    [...current.services, ...earlier.blueprint.services].some(bindsMessages)
   ) {
     const why =
       earlier.skipped === undefined

@@ -37,10 +37,10 @@ import {
 import { rustGatewayRefusalsOf } from '../../model/check-rust.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
 import { cutOf, type TransportKind } from '../../model/selection.ts';
+import { bindsMessages, serviceModelOf } from '../../model/service.ts';
 import { INDENT } from '../lines.ts';
 import { pascalOfSnake } from '../names.ts';
 import {
-  bindsMessages,
   headerOf,
   type IGeneratedFile,
   type ITarget,
@@ -386,11 +386,9 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
         ...services.flatMap((service, at) => {
           return [
             ...(at === 0 ? [] : ['']),
-            ...printService(service, {
+            ...printService(serviceModelOf(service, cut), {
               messageOf,
               validators: validators.functions,
-              served: cut.served?.get(service.serviceName),
-              called: cut.called?.get(service.serviceName),
             }),
           ];
         }),
