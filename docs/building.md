@@ -52,8 +52,9 @@ With `CI=true`, a restore that would change a `packages.lock.json` fails. The co
 ## Rust
 
 In `implementations/rust`. `rust-toolchain.toml` pins Rust 1.99.1, and rustup installs it with the
-components and the browser target the checks use. On Windows you also need the MSVC build tools. The core
-is pure Rust, but the sockets' TLS is aws-lc-rs, which a C compiler builds.
+components and the browser target the checks use. On Windows you also need the MSVC build tools, or the GNU
+host with MinGW-w64's `dlltool` on the `PATH`. The core is pure Rust, but the sockets' TLS is aws-lc-rs, which
+a C compiler builds.
 
 ```sh
 cd implementations/rust
@@ -79,13 +80,15 @@ cargo deny --manifest-path ../../examples/hello/rust/Cargo.toml --locked check
 ```
 
 The list is long because clippy runs on each feature alone. The last clippy run checks that the core
-compiles for a browser's target. It is compiled there and never run.
+compiles for a browser's target. It is compiled there and never run. `cargo deny` allows one version of each
+dependency, and `node ../../tools/cargo-lock-align.mjs` rewrites a lock that holds two where one serves. CI
+runs it with `--check`.
 
-Warnings are errors and `unsafe` is forbidden
+Warnings are errors, which `CARGO_BUILD_WARNINGS=warn` lifts for one run, and `unsafe` is forbidden
 ([0044](decisions/0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)). The
 tests of `bead-house` hold the house rules no lint covers, such as the parameter rule and each crate's
 public surface, listed under `crates/bead-house/surfaces/`. `BEAD_HOUSE_WRITE=1` writes those lists again.
-The [Rust README](../implementations/rust/README.md) describes the crates and the modules.
+The [Rust README](../implementations/rust/README.md) describes the crates and how to use them.
 
 ## The builder
 
