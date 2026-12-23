@@ -11,7 +11,7 @@ use core::time::Duration;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 use http_body::Body;
@@ -44,6 +44,7 @@ use crate::judgement::hosts::{
 use crate::judgement::proxies::{
     ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
 };
+use crate::lock::locked;
 use crate::memory::{
     MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
     MemoryTransportServer,
@@ -109,10 +110,6 @@ const METHOD_ORDER: [&str; 6] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"
 
 // how long a browser keeps a preflight's answer, in seconds, as the transport's
 const PREFLIGHT_MAX_AGE: &str = "7200";
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// What a call presents of a request's `authorization` (transcoding 2.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -1166,6 +1166,32 @@ async fn refuses_a_connect_or_a_reconnect_once_its_participant_is_disposed_its_s
     pair.stop().await;
 }
 
+// spec 15.21, 1.4
+#[tokio::test]
+async fn refuses_a_reconnect_for_its_participant_disposed_before_a_fixed_delay_out_of_bounds_or_a_signal_cancelled()
+ {
+    let pair = BrokerPair::of(&BrokerPairOptions::default()).await;
+    let client = pair.connect().await;
+    let cancelled = CancellationToken::new();
+
+    cancelled.cancel();
+    drop(pair.client_participant.dispose());
+    assert_eq!(
+        client
+            .reconnect(&TransportClientReconnectOptions {
+                delay: Some(TransportClientReconnectDelay::Fixed(NEVER)),
+                signal: Some(cancelled),
+                ..TransportClientReconnectOptions::default()
+            })
+            .map(drop)
+            .expect_err("refused")
+            .to_string(),
+        "the participant client is disposed",
+        "its words"
+    );
+    pair.stop().await;
+}
+
 // spec 15.15, 1.4: each connect breaks one check and every one after it, and is refused in that
 // check's words, moving nothing; a dispose made and not awaited leaves its state open meanwhile
 #[tokio::test]
@@ -1873,6 +1899,89 @@ async fn a_dispose_cancels_a_reconnection_under_way_which_reopens_no_connection(
     assert_eq!(locked(&pair.told.opened).len(), opened, "no connection");
     assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
     pair.stop().await;
+}
+
+#[tokio::test]
+async fn cancels_a_reconnection_before_its_first_attempt_when_its_start_listener_cancels() {
+    struct Cancelling(CancellationToken);
+
+    impl ClientListener for Cancelling {
+        fn on_reconnect(&self) {
+            self.0.cancel();
+        }
+    }
+
+    let pair = BrokerPair::of(&BrokerPairOptions::default()).await;
+    let client = pair.connect().await;
+    let told = Arc::new(ClientTold::default());
+    let signal = CancellationToken::new();
+
+    client.listen(Arc::new(AtClient(Arc::clone(&told))));
+    client.listen(Arc::new(Cancelling(signal.clone())));
+
+    let cancelled = client
+        .reconnect(&TransportClientReconnectOptions {
+            maximum_attempts: Some(1),
+            signal: Some(signal),
+            ..TransportClientReconnectOptions::default()
+        })
+        .expect("a reconnection")
+        .await;
+
+    settle().await;
+    assert_eq!(
+        cancel_of(&cancelled).map(|(message, _)| message).as_deref(),
+        Some("the reconnection was cancelled"),
+        "cancelled: {cancelled:?}"
+    );
+    assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
+    assert_eq!(locked(&pair.told.opened).len(), 1, "no attempt");
+    assert_eq!(*locked(&told.reconnects), 1, "its start told");
+    assert!(locked(&told.closes).is_empty(), "no close told");
+    pair.stop().await;
+}
+
+// ! the dispose comes in the turn its wait ends, before the watch of its signal ran: the attempt
+// its wait wakes finds a client closed (spec 15.15)
+#[tokio::test]
+async fn a_dispose_made_as_the_wait_of_a_reconnection_ends_reopens_no_connection() {
+    let clock = SteppingClock::new(SystemTime::UNIX_EPOCH);
+    let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
+    let broker = broker();
+    let ada = participant_of(
+        &adapter_of(&broker, "ada"),
+        &BrokerParticipantOptions {
+            clock: Some(Arc::clone(&shared)),
+            ..BrokerParticipantOptions::default()
+        },
+    );
+    let client = ada
+        .client(&BrokerTransportClientOptions::default())
+        .expect("a client");
+
+    // its first attempt refused: nothing serves the name yet
+    client
+        .connect(&BrokerTransportClientConnectOptions::new("interop"))
+        .await
+        .expect_err("nothing serves it");
+
+    let (tapped, options) = tapping();
+    let reconnection = client.reconnect(&options).expect("a reconnection");
+
+    until(|| locked(&tapped).len() == 1, "waiting").await;
+
+    let (_peer, heard) = peer_of(&broker, ("acceptor", &[&["bead", "s", "interop"]])).await;
+
+    clock.tick(Duration::from_secs(60));
+
+    let disposed = client.dispose();
+
+    assert!(reconnection.await.is_err(), "its reconnection failed");
+    disposed.await.expect("disposed");
+    settle().await;
+    assert!(heard.parcels().is_empty(), "no OPEN went");
+    assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
+    ada.stop().await;
 }
 
 // its close hands its CLOSE to its participant and waits on nothing (spec 15.21): the second comes

@@ -519,3 +519,137 @@ async fn makes_five_attempts_a_second_apart_when_told_nothing() {
     taps.try_recv().expect_err("no tap after the last attempt");
     client.inner.drop_all();
 }
+
+#[tokio::test]
+async fn refuses_to_reconnect_while_a_connect_is_under_way_and_that_connect_still_opens() {
+    let server = hearing(None).await;
+    let client = client();
+    let connecting = client.connect(&to(server.port));
+    let refused = client
+        .reconnect(&TransportClientReconnectOptions::default())
+        .map(drop);
+
+    assert!(
+        matches!(&refused, Err(TransportError::Refused(error)) if error.message() == "the transport client cannot reconnect while connecting"),
+        "{refused:?}"
+    );
+    settled(connecting).await.unwrap();
+    assert_eq!(client.ready_state(), ReadyState::Open);
+    client.inner.drop_all();
+}
+
+// spec 1.4
+#[tokio::test]
+async fn refuses_a_fixed_delay_out_of_bounds_as_reconnect_is_called_nothing_changed() {
+    let server = hearing(None).await;
+    let connected = client();
+    let told = recorded(&connected);
+    let cancelled = CancellationToken::new();
+
+    cancelled.cancel();
+    settled(connected.connect(&to(server.port))).await.unwrap();
+
+    // * refused as it is called: after its state's guards, before its signal
+    for (delay, written) in [
+        (Duration::from_micros(400), "0.4 milliseconds"),
+        (
+            Duration::from_millis(2_147_483_648),
+            "2147483648 milliseconds",
+        ),
+        (NEVER, "Duration::MAX"),
+    ] {
+        let refused = connected
+            .reconnect(&TransportClientReconnectOptions {
+                signal: Some(cancelled.clone()),
+                ..reconnecting_by((delay, 5))
+            })
+            .map(drop);
+
+        assert!(
+            matches!(&refused, Err(TransportError::Refused(error)) if error.message() == format!(
+                "a delay is 0 for at once, or a duration of whole milliseconds from 1 to 2147483647, not {written}"
+            )),
+            "{refused:?}"
+        );
+    }
+
+    // nothing changed: open, no connection drawn, no reconnect told and no close
+    assert_eq!(connected.ready_state(), ReadyState::Open);
+    assert_eq!(server.accepted.load(Ordering::SeqCst), 1);
+    assert_eq!(told.told.lock().unwrap().reconnects, 0);
+    assert_eq!(told.closes(), []);
+
+    // its state's guards first: a client never connected says so
+    let refused = client().reconnect(&reconnecting_by((NEVER, 5))).map(drop);
+
+    assert!(
+        matches!(&refused, Err(TransportError::Refused(error)) if error.message() == "the transport client was never connected"),
+        "{refused:?}"
+    );
+    connected.inner.drop_all();
+}
+
+#[tokio::test]
+async fn says_the_connect_was_cancelled_by_a_token_cancelled_before_it_or_while_it_is_under_way() {
+    let mut server = holding().await;
+    let client = client();
+    let signal = CancellationToken::new();
+    let connecting = client.connect(&WebSocketTransportClientConnectOptions {
+        signal: Some(signal.clone()),
+        ..to(server.port)
+    });
+    let _held = server.next().await;
+
+    signal.cancel();
+
+    let under_way = settled(connecting).await;
+    let before = settled(client.connect(&WebSocketTransportClientConnectOptions {
+        signal: Some(signal),
+        ..to(server.port)
+    }))
+    .await;
+
+    for outcome in [under_way, before] {
+        assert!(
+            matches!(&outcome, Err(TransportError::Cancelled { message, .. }) if message == "the connect was cancelled"),
+            "{outcome:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cancels_a_reconnection_before_its_first_attempt_when_its_start_listener_cancels() {
+    struct Cancelling(CancellationToken);
+
+    impl ClientListener for Cancelling {
+        fn on_reconnect(&self) {
+            self.0.cancel();
+        }
+    }
+
+    let server = hearing(None).await;
+    let client = client();
+    let told = recorded(&client);
+    let signal = CancellationToken::new();
+
+    settled(client.connect(&to(server.port))).await.unwrap();
+    client.listen(Arc::new(Cancelling(signal.clone())));
+
+    let cancelled = reconnected(
+        &client,
+        &TransportClientReconnectOptions {
+            signal: Some(signal),
+            ..reconnecting_by((Duration::ZERO, 1))
+        },
+    )
+    .await;
+
+    assert!(
+        matches!(&cancelled, Err(TransportError::Cancelled { message, .. }) if message == "the reconnection was cancelled"),
+        "{cancelled:?}"
+    );
+    assert_eq!(client.ready_state(), ReadyState::Closed);
+    assert_eq!(server.accepted.load(Ordering::SeqCst), 1, "no attempt");
+    assert_eq!(told.told.lock().unwrap().reconnects, 1, "its start told");
+    assert_eq!(told.closes(), [], "no close told");
+}

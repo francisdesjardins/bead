@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::SystemTime;
 
 use bytes::{Bytes, BytesMut};
@@ -49,6 +49,7 @@ use crate::judgement::proxies::{
 use crate::judgement::security::is_loopback_host;
 use crate::judgement::url_path::{pathname_of, pathname_refusal_of};
 use crate::life::Life;
+use crate::lock::locked;
 use crate::net::bounds::{
     HEADERS_TIMEOUT, MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE_PERIOD, SendPace, SendPaceHooks,
     SendPaceOptions, dropped_of, hold_count, late_of,
@@ -112,10 +113,6 @@ const HEAD_DELAY: Duration = Duration::from_millis(40);
 // session's
 const TOKEN_BYTES: usize = 16;
 const TOKEN_LENGTH: usize = 22;
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// How an HTTP transport server is built (spec 15.6, 15.12).
 #[derive(Debug, Clone, Default)]

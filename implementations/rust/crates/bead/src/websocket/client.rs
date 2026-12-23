@@ -11,7 +11,7 @@ use core::task::{Context, Poll};
 use core::time::Duration;
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 use http::header::{AUTHORIZATION, SEC_WEBSOCKET_EXTENSIONS, SEC_WEBSOCKET_PROTOCOL};
@@ -24,24 +24,27 @@ use tungstenite::client::IntoClientRequest;
 use tungstenite::error::Error as WsError;
 
 use crate::HEARTBEAT;
-use crate::clock::{Schedule, SharedClock, SystemClock, Timer};
-use crate::duration::{NEVER, hold};
+use crate::clock::{SharedClock, SystemClock};
+use crate::duration::hold;
 use crate::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportError};
 use crate::failure::byte_count_of;
 use crate::judgement::connect_target::ConnectTarget;
 use crate::life::ClientLife;
+use crate::lock::locked;
 use crate::net::bounds::hold_count;
 use crate::net::credential::{CredentialProvider, CredentialProviderError};
 use crate::net::dial::{ClientSocket, dial};
 use crate::net::racing::{RacingOptions, Resolve};
 use crate::net::target::{Target, target_of};
+use crate::net::timing::{Armed, timer_of};
 use crate::net::tls::{ClientTls, NO_TLS, TlsOptions, client_tls_of, http1_config_of};
 use crate::platform::{self, Handle};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
 use crate::transport::{
-    ClientListener, ClientTransport, Connect, Listeners, RECONNECTION_CANCELLED, ReadyState,
-    RouterClientTransport, Sent, TransportClientDisconnectOptions, TransportClientReconnectOptions,
-    attempting, caught, caught_future, hold_reconnection, is_field_value, refused_unless_open,
+    CONNECT_CANCELLED as CANCELLED, CONNECT_DISPOSED as DISPOSED, ClientListener, ClientTransport,
+    Connect, Listeners, ReadyState, RouterClientTransport, Sent, TransportClientDisconnectOptions,
+    TransportClientReconnectOptions, admit_attempts, caught, caught_future, is_field_value,
+    reconnecting, refused_unless_open, report_client, tell_client,
 };
 use crate::websocket::connection::{
     CLOSE_TIMEOUT, Commands, Connection, ConnectionBounds, ConnectionHooks, Ended, Failed,
@@ -50,6 +53,14 @@ use crate::websocket::connection::{
 use crate::websocket::heartbeat::{Heartbeat, HeartbeatHooks, Reads, hold_heartbeat};
 use crate::websocket::meter::{FrameMeterOptions, Meter, Metering};
 use crate::websocket_frame::{GOING_AWAY, NORMAL_CLOSURE};
+
+// its tests name these
+#[cfg(test)]
+use crate::clock::{Schedule, Timer};
+#[cfg(test)]
+use crate::duration::NEVER;
+#[cfg(test)]
+use crate::transport::RECONNECTION_CANCELLED;
 
 #[cfg(test)]
 mod tests;
@@ -61,22 +72,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 // the path a connect asks for when it names none
 const PATHNAME: &str = "/";
 
-// what a connect given up by its client's dispose says
-const DISPOSED: &str = "the transport client was disposed as it connected";
-
-// what a connect its signal gave up says
-const CANCELLED: &str = "the connect was cancelled";
-
 // the field that marks a refusal of a transport's own (spec 15.6)
 const REFUSAL_HEADER: &str = "bead-refusal";
 
 // what a credential that no field can carry is refused with
 const NO_FIELD_VALUE: &str =
     "a credential holds visible ASCII, spaces and tabs alone, none first or last";
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// How a WebSocket transport client holds its connection.
 #[derive(Debug, Clone, Default)]
@@ -131,7 +132,8 @@ pub struct WebSocketTransportClientConnectOptions {
     pub pathname: Option<String>,
     /// Whether the connection is over TLS: `false` when none.
     pub secured: Option<bool>,
-    /// How long it waits for its server: 30 seconds when none; [`NEVER`] waits without end.
+    /// How long it waits for its server: 30 seconds when none; [`NEVER`](crate::NEVER)
+    /// waits without end.
     pub timeout: Option<Duration>,
     /// What gives the connect up: one cancelled already refuses it before anything moves. Its own
     /// connect's alone: a reconnection replays the rest of these options, never this signal.
@@ -217,9 +219,6 @@ struct Settings {
     maximum_message_frames: u64,
     tls: ClientTls,
 }
-
-// a timer armed, and its wait
-type Armed = (Arc<dyn Timer>, oneshot::Receiver<()>);
 
 // a connect under way: given up once its client is disposed; its timeout, armed as it was asked;
 // the target its connect named, written before anything moved
@@ -423,54 +422,13 @@ fn failure_of(failed: &Failed) -> RouterError {
     RouterError::Other(Arc::new(io::Error::other(message)))
 }
 
-/// A timer of `timeout` on `clock`, its wait to poll: none for [`NEVER`], nor where the clock arms
-/// none.
-fn timer_of(clock: &SharedClock, timeout: Duration) -> Option<Armed> {
-    if timeout == NEVER {
-        return None;
-    }
-
-    let (woken, wait) = oneshot::channel::<()>();
-    let mut woken = Some(woken);
-
-    clock
-        .arm(
-            Schedule::Once(timeout),
-            Box::new(move || {
-                if let Some(woken) = woken.take() {
-                    woken.send(()).ok();
-                }
-            }),
-        )
-        .ok()
-        .map(|timer| (timer, wait))
-}
-
 impl ClientInner {
     fn tell<C: Fn(&dyn ClientListener)>(&self, call: C) {
-        let listeners = self.listeners.all();
-
-        self.listeners.each((
-            |listener: &(dyn ClientListener + 'static)| call(listener),
-            |error: RouterError| {
-                for heard in &listeners {
-                    // ! a listener of errors that panics would loop: its panic is dropped
-                    // (spec 15.1)
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        heard.on_error(&error);
-                    }))
-                    .ok();
-                }
-            },
-        ));
+        tell_client(&self.listeners, call);
     }
 
     fn report(&self, error: &RouterError) {
-        for listener in self.listeners.all() {
-            // ! a listener of errors that panics is dropped, as its throw goes to no one
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener.on_error(error)))
-                .ok();
-        }
+        report_client(&self.listeners, error);
     }
 
     // the TLS a secured connect speaks: the one given, of its `tls`, or the platform's, built once
@@ -1067,10 +1025,7 @@ impl WebSocketTransportClient {
     /// provider is asked, and its state, its security and the target a reconnection replays stay
     /// as they were.
     pub fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect {
-        match self.start_connect(options) {
-            Ok(outcome) => Connect::of(outcome),
-            Err(error) => Connect::refused(error),
-        }
+        Connect::started(self.start_connect(options))
     }
 
     fn start_connect(
@@ -1102,26 +1057,9 @@ impl WebSocketTransportClient {
         let attempt = {
             let mut state = locked(&inner.state);
 
-            // ! again under its lock: what a connect let through after its dispose opens, nothing
-            // would let go of
-            inner.life.admit(state.is_attempting)?;
-
-            if !state.is_attempting
-                && !matches!(state.ready, ReadyState::Uninitialized | ReadyState::Closed)
-            {
-                return Err(TransportError::Refused(ProgrammerError::new(format!(
-                    "the transport client is already {}",
-                    state.ready.said()
-                ))));
-            }
-
-            if options
-                .signal
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled)
-            {
-                return Err(TransportError::cancelled(CANCELLED));
-            }
+            inner
+                .life
+                .admit_connect((state.ready, state.is_attempting), options.signal.as_ref())?;
 
             // without its signal: a reconnection brings its own
             state.last_connect = Some(WebSocketTransportClientConnectOptions {
@@ -1157,41 +1095,26 @@ impl WebSocketTransportClient {
         Ok(outcome)
     }
 
-    async fn reconnecting(
+    // an attempt of its reconnection: a connect to its target, under the reconnection's signal
+    fn attempt(
         &self,
-        (target, options): (
-            WebSocketTransportClientConnectOptions,
-            TransportClientReconnectOptions,
+        (target, signal): (
+            &WebSocketTransportClientConnectOptions,
+            Option<CancellationToken>,
         ),
-    ) -> Result<(), TransportError> {
-        let inner = &self.inner;
+    ) -> Connect {
+        let state = &self.inner.state;
 
-        attempting((&inner.clock, &options), |signal| {
-            locked(&inner.state).is_attempting = true;
+        locked(state).is_attempting = true;
 
-            let connecting = self.connect(&WebSocketTransportClientConnectOptions {
-                signal,
-                ..target.clone()
-            });
+        let connecting = self.connect(&WebSocketTransportClientConnectOptions {
+            signal,
+            ..target.clone()
+        });
 
-            locked(&inner.state).is_attempting = false;
+        locked(state).is_attempting = false;
 
-            connecting
-        })
-        .await?;
-
-        // the last attempt opened as its signal was cancelled: what it opened goes with it
-        if options
-            .signal
-            .as_ref()
-            .is_some_and(CancellationToken::is_cancelled)
-        {
-            drop(self.disconnect(&TransportClientDisconnectOptions::default()));
-
-            return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
-        }
-
-        Ok(())
+        connecting
     }
 }
 
@@ -1379,40 +1302,11 @@ impl ClientTransport for WebSocketTransportClient {
         let (target, replaced) = {
             let mut state = locked(&inner.state);
 
-            if inner.life.is_disposed() {
-                return Err(ClientLife::refused());
-            }
+            let target = inner
+                .life
+                .admit_reconnect((state.ready, state.last_connect.as_ref()))?;
 
-            if state.ready == ReadyState::Reconnecting {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client is already reconnecting",
-                )));
-            }
-
-            let Some(target) = state.last_connect.clone() else {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client was never connected",
-                )));
-            };
-
-            if matches!(state.ready, ReadyState::Connecting | ReadyState::Closing) {
-                return Err(TransportError::Refused(ProgrammerError::new(format!(
-                    "the transport client cannot reconnect while {}",
-                    state.ready.said()
-                ))));
-            }
-
-            // * a fixed delay out of bounds refused as it is given, before anything moves
-            hold_reconnection(options)?;
-
-            // before the drop below, so a signal cancelled already leaves an open connection alone
-            if options
-                .signal
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled)
-            {
-                return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
-            }
+            admit_attempts(options)?;
 
             // taken out as it turns to reconnecting, so its end, however soon, tells nothing
             let replaced = state.current.take();
@@ -1431,32 +1325,19 @@ impl ClientTransport for WebSocketTransportClient {
             released(&replaced);
         }
 
-        let (reply, outcome) = oneshot::channel();
-        let client = self.clone();
-        // * its own signal joined with its dispose, which ends it as that signal does
-        let signal = inner.life.signal_of(options.signal.as_ref());
-        let options = TransportClientReconnectOptions {
-            signal: Some(signal.clone()),
-            ..options.clone()
-        };
+        let (client, closing) = (self.clone(), Arc::clone(inner));
 
-        drop(platform::spawn(&inner.runtime, async move {
-            // ! cancelled as it ends, which lets its life forget it
-            let _ended = signal.drop_guard();
-            let reconnected = client.reconnecting((target, options)).await;
-
-            if reconnected.is_err() {
-                locked(&client.inner.state).ready = ReadyState::Closed;
-            }
-
-            reply.send(reconnected).ok();
-        }));
-
-        Ok(Box::pin(async move {
-            outcome
+        Ok(inner.life.reconnect(
+            (options, move || {
+                locked(&closing.state).ready = ReadyState::Closed;
+            }),
+            move |options| async move {
+                reconnecting((&client, &options), |signal| {
+                    client.attempt((&target, signal))
+                })
                 .await
-                .unwrap_or_else(|_dropped| Err(TransportError::cancelled(RECONNECTION_CANCELLED)))
-        }))
+            },
+        ))
     }
 
     // * open, its connection closed cleanly, as its disconnect does, telling its close, then

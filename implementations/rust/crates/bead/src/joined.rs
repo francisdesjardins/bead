@@ -13,11 +13,12 @@
 
 use core::fmt;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use crate::clock::SharedClock;
 use crate::errors::ProgrammerError;
 use crate::failure::ProcedureAddress;
+use crate::lock::locked;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 use crate::transport::{Listeners, Sent, ServerListener, ServerTransport, TransportServerRefusal};
 
@@ -26,10 +27,6 @@ mod tests;
 
 // what every handle begins with, its type then a semicolon (spec 15.1)
 const TYPE_PREFIX: &str = "type=";
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 struct JoinedInner {
     transports: Vec<Arc<dyn ServerTransport>>,

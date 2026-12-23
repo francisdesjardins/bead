@@ -17,7 +17,7 @@ use core::task::{Context, Poll};
 use core::time::Duration;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use futures_util::{Sink, Stream};
@@ -32,6 +32,7 @@ use tungstenite::protocol::{Message, Role, WebSocketConfig};
 use crate::clock::{Schedule, SharedClock, Timer};
 use crate::duration::NEVER;
 use crate::failure::byte_count_of;
+use crate::lock::locked;
 use crate::net::bounds::{SendPace, SendPaceHooks, SendPaceOptions};
 use crate::websocket::budget::{Outside, Partway};
 use crate::websocket::meter::{Meter, MeterVerdict, Verdict};
@@ -55,10 +56,6 @@ const REWRITTEN: &str = "Protocol violation";
 
 // what a failed connection reads at once of its socket, and drops
 const DRAINED_BYTES: usize = 16_384;
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// A socket a connection runs over: one it can drop at once, with no closing handshake, its peer
 /// reset (RFC 6455 §7.1.7).

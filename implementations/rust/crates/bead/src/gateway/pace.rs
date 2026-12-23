@@ -9,7 +9,7 @@
 use core::fmt;
 use core::task::Waker;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 use tokio::sync::oneshot;
@@ -17,6 +17,7 @@ use tokio::sync::oneshot;
 use crate::clock::SharedClock;
 use crate::failure::byte_count_of;
 use crate::http::wire::Flow;
+use crate::lock::locked;
 use crate::net::bounds::{SendPace, SendPaceHooks, SendPaceOptions};
 use crate::router::types::{BoxFuture, RouterError};
 
@@ -28,10 +29,6 @@ pub(crate) const SLICE_BYTES: usize = 65_536;
 
 /// What hears what a response's writing reports: a drop past a bound, in its words.
 pub(crate) type Report = Arc<dyn Fn(RouterError) + Send + Sync>;
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// A response's head: its status and its fields, in their order.
 #[derive(Debug, Clone, PartialEq, Eq)]

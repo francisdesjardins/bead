@@ -419,17 +419,10 @@ impl Inner {
     }
 
     fn deprecated(&self, procedure: &Procedure) {
-        let listeners = self.deprecated.all();
-
-        for listener in listeners {
-            let called =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(procedure)));
-
-            if let Err(panicked) = called {
-                self.port
-                    .report(&crate::transport::panic_error(&*panicked), None);
-            }
-        }
+        self.deprecated.each((
+            |listener: &(dyn Fn(&Procedure) + Send + Sync + 'static)| listener(procedure),
+            |error: RouterError| self.port.report(&error, None),
+        ));
     }
 }
 
@@ -1447,8 +1440,7 @@ where
                 );
             }
 
-            let answered = requested.await;
-            let outcome = match answered {
+            let outcome = match requested.await {
                 Err(reason) => {
                     // a connection that let it go unanswered is closed, when the call or the
                     // manager says so
@@ -1460,76 +1452,47 @@ where
                         close(handle);
                     }
 
-                    if let Some(step) = &traced {
-                        manager.trace(
-                            procedure,
-                            Step {
-                                call_id,
-                                direction: DebugDirection::Rx,
-                                error: Some(Arc::new(reason.clone())),
-                                is_answered: true,
-                                rx: traced_failure_of(&reason),
-                                ..step.clone()
-                            },
-                        );
-                    }
-
                     Err(reason)
                 }
-                Ok(result) => {
-                    // * a codec's panic fails the call as its refusal does (spec 17.2, item 2)
-                    match decoded(&shared.dependencies.result, &result.payload)
-                        .unwrap_or_else(|panicked| Err(refusal_saying(&panicked)))
-                    {
-                        // an answer that does not decode fails here, with the result's header
-                        Err(refused) => {
-                            let failure = Failure::protocol(
-                                ProtocolCode::PAYLOAD_UNDECODABLE,
-                                manager.port.side(),
-                            )
-                            // ! a detail of the side's own words: its codec's reason, in spec 17.2's
-                            // words; the rest in its cause
-                            .saying(refused.reason().to_owned())
-                            .about(&EnvelopeHeader::Result(result.header.clone()))
-                            .of_call(Some(procedure.address()), destination_id)
-                            .caused_by(Arc::new(refused));
-                            let reason = CallError::Failure(failure);
+                // * a codec's panic fails the call as its refusal does (spec 17.2, item 2)
+                Ok(result) => decoded(&shared.dependencies.result, &result.payload)
+                    .unwrap_or_else(|panicked| Err(refusal_saying(&panicked)))
+                    // an answer that does not decode fails here, with the result's header
+                    .map_err(|refused| {
+                        let failure = Failure::protocol(
+                            ProtocolCode::PAYLOAD_UNDECODABLE,
+                            manager.port.side(),
+                        )
+                        // ! a detail of the side's own words: its codec's reason, in spec 17.2's
+                        // words; the rest in its cause
+                        .saying(refused.reason().to_owned())
+                        .about(&EnvelopeHeader::Result(result.header.clone()))
+                        .of_call(Some(procedure.address()), destination_id)
+                        .caused_by(Arc::new(refused));
 
-                            if let Some(step) = &traced {
-                                manager.trace(
-                                    procedure,
-                                    Step {
-                                        call_id,
-                                        direction: DebugDirection::Rx,
-                                        error: Some(Arc::new(reason.clone())),
-                                        is_answered: true,
-                                        rx: traced_failure_of(&reason),
-                                        ..step.clone()
-                                    },
-                                );
-                            }
-
-                            Err(reason)
-                        }
-                        Ok(value) => {
-                            if let Some(step) = &traced {
-                                manager.trace(
-                                    procedure,
-                                    Step {
-                                        call_id,
-                                        direction: DebugDirection::Rx,
-                                        is_answered: true,
-                                        rx: Some(Arc::new(value.clone())),
-                                        ..step.clone()
-                                    },
-                                );
-                            }
-
-                            Ok((result.header.call_id, value))
-                        }
-                    }
-                }
+                        CallError::Failure(failure)
+                    })
+                    .map(|value| (result.header.call_id, value)),
             };
+
+            if let Some(step) = &traced {
+                let (error, rx): (Option<TracedError>, Option<Traced>) = match &outcome {
+                    Ok((_, value)) => (None, Some(Arc::new(value.clone()))),
+                    Err(reason) => (Some(Arc::new(reason.clone())), traced_failure_of(reason)),
+                };
+
+                manager.trace(
+                    procedure,
+                    Step {
+                        call_id,
+                        direction: DebugDirection::Rx,
+                        error,
+                        is_answered: true,
+                        rx,
+                        ..step.clone()
+                    },
+                );
+            }
 
             drop(reply.send(outcome));
         }));

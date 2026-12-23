@@ -18,12 +18,13 @@ use core::task::{Context, Poll};
 use core::time::Duration;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use tokio::sync::{mpsc, oneshot};
 
 use crate::clock::{Clock, Schedule, SharedClock, Timer};
 use crate::errors::{Disposed, ProgrammerError};
+use crate::lock::locked;
 use crate::platform::{self, Handle, JoinHandle};
 
 #[cfg(test)]
@@ -51,10 +52,6 @@ pub(crate) trait Owned: Send + 'static {
 
 // each owner's own number, which tells one from another in a debug view
 static OWNERS: AtomicUsize = AtomicUsize::new(1);
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 struct Shared<S> {
     id: usize,

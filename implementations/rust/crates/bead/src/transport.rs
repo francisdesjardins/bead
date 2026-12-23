@@ -676,6 +676,36 @@ pub(crate) fn tell_server<C: Fn(&dyn ServerListener)>(
     ));
 }
 
+/// Tells each of a transport client's `listeners` within a guard, as [`tell_server`] tells a
+/// server's: what one panics is reported to every listener's `on_error`.
+pub(crate) fn tell_client<C: Fn(&dyn ClientListener)>(
+    listeners: &Listeners<dyn ClientListener>,
+    call: C,
+) {
+    let heard = listeners.all();
+
+    listeners.each((
+        |listener: &(dyn ClientListener + 'static)| call(listener),
+        |error: RouterError| {
+            for listener in &heard {
+                report_to((&**listener, &error));
+            }
+        },
+    ));
+}
+
+/// Reports `error` to each of a transport client's `listeners`.
+pub(crate) fn report_client(listeners: &Listeners<dyn ClientListener>, error: &RouterError) {
+    for listener in listeners.all() {
+        report_to((&*listener, error));
+    }
+}
+
+fn report_to((listener, error): (&dyn ClientListener, &RouterError)) {
+    // ! a listener of errors that panics would loop: its panic is dropped (spec 15.1)
+    catch_unwind(AssertUnwindSafe(|| listener.on_error(error))).ok();
+}
+
 /// What the application's code panicked with, as an error a side reports: what panicked, and its
 /// message.
 #[derive(Debug, Clone)]
@@ -771,6 +801,12 @@ pub(crate) fn panicked_of(
 /// What a reconnection that its signal cancelled says.
 pub(crate) const RECONNECTION_CANCELLED: &str = "the reconnection was cancelled";
 
+/// What a connect that its signal gave up on says.
+pub(crate) const CONNECT_CANCELLED: &str = "the connect was cancelled";
+
+/// What a connect that its client's dispose gave up on says.
+pub(crate) const CONNECT_DISPOSED: &str = "the transport client was disposed as it connected";
+
 /// A connect's outcome, to wait for: it started when it was made.
 #[must_use = "the connect started already; its future only waits for its outcome"]
 #[derive(Debug)]
@@ -780,20 +816,16 @@ pub struct Connect {
 }
 
 impl Connect {
-    /// A connect under way, whose outcome `outcome` gives.
-    pub(crate) const fn of(outcome: oneshot::Receiver<Result<(), TransportError>>) -> Self {
-        Self {
-            outcome: Some(outcome),
-            refused: None,
-        }
-    }
+    /// A connect under way, whose outcome `started` gives, or one refused as it was made.
+    pub(crate) fn started(
+        started: Result<oneshot::Receiver<Result<(), TransportError>>, TransportError>,
+    ) -> Self {
+        let (outcome, refused) = match started {
+            Ok(outcome) => (Some(outcome), None),
+            Err(error) => (None, Some(error)),
+        };
 
-    /// A connect refused as it was made.
-    pub(crate) const fn refused(error: TransportError) -> Self {
-        Self {
-            outcome: None,
-            refused: Some(error),
-        }
+        Self { outcome, refused }
     }
 }
 
@@ -813,9 +845,7 @@ impl Future for Connect {
 
         Pin::new(outcome).poll(context).map(|outcome| {
             outcome.unwrap_or_else(|_dropped| {
-                Err(TransportError::Connect(ConnectError::new(
-                    "the transport client was disposed as it connected",
-                )))
+                Err(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED)))
             })
         })
     }
@@ -836,6 +866,28 @@ pub(crate) fn hold_reconnection(
         }
         Some(TransportClientReconnectDelay::Resolver(_)) | None => Ok(()),
     }
+}
+
+/// Holds what a reconnection's `options` give before anything moves: its delay, as
+/// [`hold_reconnection`] does, then its signal, cancelled already.
+///
+/// # Errors
+///
+/// What refuses it, the first that does.
+pub(crate) fn admit_attempts(
+    options: &TransportClientReconnectOptions,
+) -> Result<(), TransportError> {
+    hold_reconnection(options)?;
+
+    if options
+        .signal
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
+    }
+
+    Ok(())
 }
 
 /// Whether `first` settles before `second`.
@@ -1000,4 +1052,34 @@ where
             return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
         }
     }
+}
+
+/// The attempts of `client`'s reconnection, as [`attempting`] makes them, each made by `attempt`.
+/// One that opened as its signal was cancelled is disconnected, and the reconnection cancelled.
+///
+/// # Errors
+///
+/// As [`attempting`].
+pub(crate) async fn reconnecting<T, A, F>(
+    (client, options): (&T, &TransportClientReconnectOptions),
+    attempt: A,
+) -> Result<(), TransportError>
+where
+    T: RouterClientTransport,
+    A: FnMut(Option<CancellationToken>) -> F,
+    F: Future<Output = Result<(), TransportError>>,
+{
+    attempting((&client.clock(), options), attempt).await?;
+
+    if options
+        .signal
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        drop(client.disconnect(&TransportClientDisconnectOptions::default()));
+
+        return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
+    }
+
+    Ok(())
 }

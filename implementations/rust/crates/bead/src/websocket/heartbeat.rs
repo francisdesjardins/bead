@@ -13,20 +13,17 @@
 use core::fmt;
 use core::time::Duration;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 
 use crate::clock::{Schedule, SharedClock, Timer};
 use crate::duration::{LONGEST_TIMER, NEVER, hold};
 use crate::errors::ProgrammerError;
+use crate::lock::locked;
 
 #[cfg(test)]
 mod tests;
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// `heartbeat` held: a duration a timer holds, whole milliseconds, or [`NEVER`] for none; zero, or
 /// past the longest timer, is a [`ProgrammerError`].

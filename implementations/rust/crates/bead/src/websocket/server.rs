@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::SystemTime;
 
 use bytes::Bytes;
@@ -36,6 +36,7 @@ use crate::judgement::proxies::{
 };
 use crate::judgement::security::is_loopback_host;
 use crate::life::Life;
+use crate::lock::locked;
 use crate::net::bounds::{
     HEADERS_TIMEOUT, MAXIMUM_MESSAGE_FRAMES, MESSAGE_BYTES_BUDGET, MINIMUM_SEND_BYTES_PER_SECOND,
     SEND_GRACE_PERIOD, SendPaceOptions, dropped_of, hold_count,
@@ -71,10 +72,6 @@ pub const TRANSPORT_WEBSOCKET: &str = "WS";
 
 // what a head is read by at once
 const READ_BYTES: usize = 4_096;
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// How a WebSocket transport server is built (spec 15.2, 15.12).
 #[derive(Debug, Clone, Default)]

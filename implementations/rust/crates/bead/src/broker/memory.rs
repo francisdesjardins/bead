@@ -13,7 +13,7 @@ use core::fmt;
 use core::future::ready;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::SystemTime;
 
 use tokio::runtime::Handle;
@@ -27,16 +27,13 @@ use crate::broker::parcel::{LARGEST_BOUND, is_of_tokens};
 use crate::clock::{SharedClock, SystemClock};
 use crate::errors::ProgrammerError;
 use crate::failure::byte_count_of;
+use crate::lock::locked;
 use crate::owner::{Owner, WeakOwner};
 use crate::router::types::BoxFuture;
 use crate::transport::Listeners;
 
 /// The type an in-memory broker's connections' handles name.
 pub const TRANSPORT_BROKER: &str = "BROKER";
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// How an in-memory broker is built.
 #[derive(Debug, Clone, Default)]

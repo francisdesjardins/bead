@@ -387,3 +387,35 @@ async fn a_trigger_settles_as_every_callback_did_the_tasks_they_returned_too() {
 async fn a_trigger_settles_as_every_callback_did_the_promises_they_returned_too() {
     a_trigger_settles_as_every_callback_did_the_tasks_they_returned_too_scenario().await;
 }
+
+#[tokio::test]
+async fn a_dropped_listener_s_panic_is_reported_and_later_listeners_hear_the_drop() {
+    let fixture = ClientFixture::new();
+    let reported = Arc::new(Mutex::new(Vec::new()));
+    let reporting = Arc::clone(&reported);
+    let dropped = Arc::new(Mutex::new(Vec::new()));
+    let hearing = Arc::clone(&dropped);
+
+    fixture.router.on_error(Arc::new(move |error| {
+        locked(&reporting).push(error.to_string());
+    }));
+    fixture
+        .manager
+        .on_dropped(Arc::new(|_, _| panic!("a dropped listener panics")));
+    fixture.manager.on_dropped(Arc::new(move |procedure, _| {
+        locked(&hearing).push(procedure.clone());
+    }));
+
+    let notification = notification(&fixture);
+    let _registration =
+        subscribed(&fixture, (&notification, callback(&Heard::default(), ""))).await;
+
+    fixture.transport.close_connection();
+    fixture.clock.settle().await;
+    assert_eq!(*locked(&dropped), [procedure()]);
+    assert_eq!(
+        *locked(&reported),
+        ["a listener panicked: a dropped listener panics"]
+    );
+    fixture.router.dispose().await;
+}
