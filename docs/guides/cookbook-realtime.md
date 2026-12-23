@@ -1,24 +1,22 @@
 # Real-time recipes
 
-Recipes for the questions a team meets once [the getting-started project](getting-started.md)
-runs: who may call, what happens when a connection drops, how to watch the server, and how to see
-a page's calls. Each builds on `StationService` and its C# server over WebSocket, at Bead 0.19.0.
+These recipes pick up where [the getting-started project](getting-started.md) ends: who may call, what
+happens when a connection drops, how to watch the server, and how to see a page's calls. They build on its
+`StationService` and its C# server over WebSocket, with Bead 0.19.0.
 
-> **How a team takes Bead.** Each release attaches the TypeScript tarball and the C# packages to
-> its GitHub Release, with SHA-256 sums and build provenance, and the Rust crates are taken by the
-> release's Git tag ([Install](../../README.md#install)). No package goes to npm, NuGet or
-> crates.io: their publication is ahead. beadc's image of the release comes from ghcr.io, verified
-> and pinned by its digest. [The getting-started guide](getting-started.md) takes all of them for
-> 0.19.0.
+> Bead's libraries come from its GitHub release and `beadc` from GitHub's container registry. Nothing is
+> on npm, NuGet or crates.io yet ([Installing Bead](installing.md)). The [support matrix](../support.md)
+> says what each side has.
 
 ## Authenticate calls with a JWT and admission hooks
 
-Bead authenticates a **call**, not a connection: a request presents a credential, the server
-verifies it, and the call runs in the session it resolves to. A `JWT` travels in the request's own
-envelope. The scheme `ELSEWHERE` stands for the credential the transport carries beside the envelope,
-such as the `Authorization` a client outside a browser writes on its WebSocket upgrade. A `JWT` is
-verified as an access token of RFC 9068's profile, by keys the server is given, each with its
-issuer and its one algorithm, `ES256` or `HS256`, for the audience the server names.
+In Bead each call presents its credential, and the server verifies it and finds the session it belongs to.
+The connection itself has no identity. A `JWT` travels in the request's own envelope. It is verified as an
+access token of RFC 9068's profile, for the audience the server names, by keys you give the server. Each key
+has its issuer and one algorithm, `ES256` or `HS256`.
+
+A client outside a browser can also write an `Authorization` header on its WebSocket upgrade. The scheme
+`ELSEWHERE` stands for a credential that comes that way.
 
 **The server verifies.** `ServerOptions.Credentials` holds the keys and the audience. This
 compiles against the 0.19.0 packages, beside the getting-started project's `MetricsRegistry`:
@@ -42,8 +40,8 @@ compiles against the 0.19.0 packages, beside the getting-started project's `Metr
     }
 ```
 
-A credential that does not hold, another token or an expired `JWT`, is refused `SESSION_REQUIRED`;
-a request presenting a scheme the server was given nothing for is refused `CREDENTIAL_UNSUPPORTED`.
+A `JWT` that is expired or does not verify is refused `SESSION_REQUIRED`. A scheme the server was not set up
+for is refused `CREDENTIAL_UNSUPPORTED`.
 
 **The `.proto` says who is admitted.** Admission is `none`, `session` (a call in a session), or a
 `hook` by name, set on the file, the service or the procedure, the nearest winning. Here is
@@ -152,21 +150,22 @@ A connection's life, on the client:
   anew: the application subscribes again, and reads the state anew.
 - **A command resolver stays.** What `station.on('promptOperator', …)` registered answers on the
   new connection too.
-- **A peer gone without a word** is dropped within four heartbeats at most by an end that pings.
-  That end pings a connection silent for a heartbeat, 30 s by default. It drops the connection once
-  the pong echoing that ping has not come within another heartbeat. Each step may come up to one
-  heartbeat late, as its platform's timer runs
-  ([the specification](../../spec/spec.md#websocket), 15.3). The C# server pings. A client on the
-  global `WebSocket` cannot ping, in a page or in Node; it answers the server's pings by itself, so
-  the server's heartbeat covers it.
-- **The server closes a connection that breaks its bounds.** A message past `MaximumMessageBytes`
-  closes its connection with 1009, and one past `MaximumMessageFrames`, 16,384 by default, closes it
-  with 1008. A message slower than `MinimumBodyBytesPerSecond`, 240 by default, once
-  `BodyGracePeriod`, 5 seconds by default, has passed, closes it with 1008 too. The messages still
-  arriving are charged to `MessageBytesBudget`, 256 MiB across the connections by default. Past it,
-  the server closes as few connections as bring the sum back under it, with 1013: the one whose
-  message holds the most first and, between equals, the one whose message began first. It reports
-  each close through `server.Transport.Error`, naming the bound and its value.
+- **A peer gone without a word** is noticed by heartbeats. An end that pings does so when the connection has
+  been silent for 30 s, and drops it when no answer comes within another 30 s. Timers may run late, so allow
+  four heartbeats at most ([the specification](../../spec/spec.md#websocket), 15.3). The C# server pings. A
+  client on the global `WebSocket`, in a page or in Node, cannot ping, but it answers the server's.
+- **The server closes a connection that breaks its bounds**, and reports it through
+  `server.Transport.Error` with the bound and its value:
+
+  | Bound                                                        | Default                                      | Close code |
+  | ------------------------------------------------------------ | -------------------------------------------- | ---------- |
+  | `MaximumMessageBytes`, a message's size                      | 16,778,240 bytes                             | 1009       |
+  | `MaximumMessageFrames`, its frames                           | 16,384                                       | 1008       |
+  | `MinimumBodyBytesPerSecond`, its pace                        | 240, once `BodyGracePeriod`, 5 s, has passed | 1008       |
+  | `MessageBytesBudget`, what all connections are still sending | 256 MiB                                      | 1013       |
+
+  Past the budget, it closes as few connections as it can, the one whose message holds the most first. Between
+  equals, it closes the one whose message began first.
 
 On both sides, the bound on a message is 16,778,240 bytes by default, and a whole number from 64 to
 1,073,741,823. A TypeScript client takes it as its transport's option `maximumMessageBytes`, for use
