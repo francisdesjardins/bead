@@ -263,9 +263,10 @@ reasons that applies, before any of its own and before its registry's:
 | `off its form`     | a procedure's name that is no `procedure-name` (16.4)                                                                                                       |
 | `against its kind` | a procedure whose kind its way of declaring does not take ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)) |
 
-A declaration refused declares nothing. The refusal is a `ProgrammerError` on the TypeScript side
-and an `ArgumentException` on the C# side, whose sentences are each side's own, and on the Rust
-side a `ProgrammerError` whose reason is its code, an `IdentityRefusal`; a C side reports a code.
+A declaration refused declares nothing. The refusal is a misuse in
+[0047](0047-every-side-shows-one-public-surface.md)'s table, an argument's. Its sentences are each
+side's own on the TypeScript and C# sides. On the Rust side its reason is a code, an
+`IdentityRefusal`; a C side reports a code.
 The check is one function of the procedure alone, which holds nothing.
 
 **The service manager checks first where it refuses first.** A requester, a notification or a
@@ -276,10 +277,9 @@ among it
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)),
 and, on the TypeScript and Rust sides, a refusal that is not an admission's, which the C# side
 refuses as the admission is built, before any maker, a difference the support matrix keeps. The
-side's refusal and a notification's keep their own type, about the manager's state, a
-`ProgrammerError` on the TypeScript and Rust sides and an `InvalidOperationException` on the C#
-side, and come before the router's reasons of state and its registry's. The router checks 16.10's
-three again for whoever calls it directly.
+side's refusal and a notification's are about the manager's state in that same table, and come
+before the router's reasons of state and its registry's. The router checks 16.10's three again for
+whoever calls it directly.
 
 **A side that keeps no names.** A constrained profile built without the trace and the metrics
 (debugging 1.2) refuses `out of its range` alone; its names are a blueprint's, which `beadc check`
