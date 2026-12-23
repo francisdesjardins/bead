@@ -2,11 +2,12 @@
 //! a call, each envelope a router sends or takes, and the filter that keeps some of them.
 
 use core::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use crate::constants::{CredentialScheme, EnvelopeKind};
 use crate::envelope::{Credential, EnvelopeHeader, FailureHeader, RequestHeader, ResultHeader};
 use crate::errors::{ProgrammerError, Refusal};
+use crate::lock::locked;
 use crate::router::types::ConnectionHandle;
 
 #[cfg(test)]
@@ -546,7 +547,7 @@ impl FilterKeeper {
     // the filter compiled now: a function asked again, its filter compiled again when it gives
     // another that holds, the last that held kept otherwise
     fn now(&self) -> Compiled {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = locked(&self.kept);
 
         if let DebugFilterSource::Function(function) = &self.source
             && let Ok(next) = function()

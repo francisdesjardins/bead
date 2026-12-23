@@ -9,7 +9,7 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 use tokio::runtime::Handle;
@@ -29,6 +29,7 @@ use crate::envelope::{
 use crate::errors::{CallError, ProgrammerError};
 use crate::failure::{Failure, ProcedureAddress};
 use crate::identity::{DeclarationWay, Procedure, check_declaration, check_procedure_kind};
+use crate::lock::locked;
 use crate::managers::notification::{
     NotificationKey, NotificationManager, PacingLimitsOptions, PacingOutcome, SubscribingCall,
     pacing_limits_of,
@@ -580,11 +581,7 @@ impl ServerState {
     // the series a subscription of `procedure` counts into, as it subscribes
     fn series_of_procedure(&self, procedure: ProcedureAddress) -> Option<NotificationSeries> {
         self.core.metrics.as_ref()?;
-        self.notifyings
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&procedure)
-            .cloned()
+        locked(&self.notifyings).get(&procedure).cloned()
     }
 }
 
@@ -1241,11 +1238,7 @@ fn subscribe(state: &mut ServerState, dispatch: &Arc<Dispatch>) -> Result<u32, C
         service_id: header.service_id,
         procedure_id: header.procedure_id,
     };
-    let session = dispatch
-        .session
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let session = locked(&dispatch.session).clone();
     let (end, identifier) = subscribing_of(session.as_deref());
     let call = SubscribingCall {
         call_id: header.call_id,
@@ -1892,20 +1885,12 @@ impl RouterServer {
 
     #[cfg(test)]
     pub(crate) fn observe_requester(&self, probe: crate::testing::scripted::RequesterProbe) {
-        *self
-            .shared
-            .requester_probe
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(probe);
+        *locked(&self.shared.requester_probe) = Some(probe);
     }
 
     #[cfg(test)]
     fn requester_probe(&self) -> Option<crate::testing::scripted::RequesterProbe> {
-        self.shared
-            .requester_probe
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        locked(&self.shared.requester_probe).clone()
     }
 
     // marks it disposed at once, before what it holds is let go in a later turn (spec 9.0)
@@ -2022,11 +2007,7 @@ impl RouterServer {
         )?;
 
         if let Some(notifying) = series.and_then(|series| series.notifying) {
-            self.shared
-                .notifyings
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(procedure.address(), notifying);
+            locked(&self.shared.notifyings).insert(procedure.address(), notifying);
         }
 
         Ok(())

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { TRAFFIC } from '../../__tests__/traffic';
-import { LOG_FORMAT, LOG_VERSION, logOf, readLog } from '../log';
+import { LOG_FORMAT, logOf, readLog } from '../log';
 
 // helpers
 
@@ -20,7 +20,7 @@ test.describe('logOf and readLog', () => {
       format: LOG_FORMAT,
       protocols: [1],
       savedAt: '2026-10-13T12:00:00.000Z',
-      version: LOG_VERSION,
+      version: 1,
     });
     expect(readLog(JSON.stringify(log))).toEqual(JSON.parse(JSON.stringify(log)));
   });

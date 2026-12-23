@@ -401,26 +401,6 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         return FrameOf((0x81, Encoding.UTF8.GetBytes(text)));
     }
 
-    // the status of the next close the server sends, the frames before it passed
-    private static async Task<int> CloseCodeOf(NetworkStream stream)
-    {
-        while (true)
-        {
-            var head = new byte[2];
-
-            await stream.ReadExactlyAsync(head, Cancelled).AsTask().WaitAsync(Patience, Cancelled);
-
-            var payload = new byte[head[1] & 0x7F];
-
-            await stream.ReadExactlyAsync(payload, Cancelled).AsTask().WaitAsync(Patience, Cancelled);
-
-            if ((head[0] & 0x0F) == 0x8)
-            {
-                return (payload[0] << 8) | payload[1];
-            }
-        }
-    }
-
     // the status of the close the server sends, the first frame it sends
     private static async Task<int> FirstCloseCodeOf(NetworkStream stream)
     {

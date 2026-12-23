@@ -36,9 +36,6 @@ export interface ILog {
 /** What names a log among the JSON documents a person may pick. */
 export const LOG_FORMAT = 'bead-devtools-log';
 
-/** The version of the log's shape, which a change to it moves. */
-export const LOG_VERSION = 1;
-
 // helpers
 
 const isRecord = (value: unknown): value is ActivityRecord => {

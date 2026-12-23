@@ -36,8 +36,6 @@ public sealed partial class JsonForm
     // range, and is never built: an exponent alone builds no number of its own
     private const int Magnitude = 40;
 
-    private const string Protobuf = "google.protobuf.";
-
     // the well-known types whose JSON is a form of their own, which an Any holds under `value` (5.4, item 6)
     private static readonly HashSet<string> OwnForms = new(StringComparer.Ordinal)
     {

@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use core::task::{Context, Poll};
 use core::time::Duration;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use tokio::sync::oneshot;
@@ -22,6 +22,7 @@ use crate::errors::{
     ConnectError, ProgrammerError, ReadyStateError, ReconnectError, TransportError,
 };
 use crate::failure::ProcedureAddress;
+use crate::lock::locked;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 
 #[cfg(test)]
@@ -592,38 +593,27 @@ impl<T> fmt::Debug for Listened<T> {
 impl<T: Clone> Listened<T> {
     /// Whether nobody listens, without copying the listener list.
     pub(crate) fn is_empty(&self) -> bool {
-        self.listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_empty()
+        locked(&self.listeners).is_empty()
     }
 
     /// Hears from now on, under the id it gives.
     pub(crate) fn add(&self, listener: T) -> ListenerId {
         let id = ListenerId(LISTENER_IDS.fetch_add(1, Ordering::Relaxed));
 
-        self.listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((id, listener));
+        locked(&self.listeners).push((id, listener));
 
         id
     }
 
     /// Takes off the listener `id` names, if it listens here.
     pub(crate) fn off(&self, id: ListenerId) {
-        self.listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(held, _)| *held != id);
+        locked(&self.listeners).retain(|(held, _)| *held != id);
     }
 
     /// Each listener, in the order they came: a copy, so one added or taken off meanwhile changes
     /// the next telling, not this one.
     pub(crate) fn all(&self) -> Vec<T> {
-        self.listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        locked(&self.listeners)
             .iter()
             .map(|(_, listener)| listener.clone())
             .collect()
@@ -636,10 +626,7 @@ pub(crate) type Listeners<L> = Listened<Arc<L>>;
 impl<L: ?Sized> Listened<Arc<L>> {
     /// Takes `listener` off, as the one given: a transport's `unlisten`.
     pub(crate) fn remove(&self, listener: &Arc<L>) {
-        self.listeners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(_, held)| !Arc::ptr_eq(held, listener));
+        locked(&self.listeners).retain(|(_, held)| !Arc::ptr_eq(held, listener));
     }
 
     /// Calls each listener within a guard: what one panics is given to `on_error`, and the

@@ -90,13 +90,14 @@ pub type SharedClock = Arc<dyn Clock>;
 )]
 mod native {
     use core::time::Duration;
-    use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+    use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Instant, SystemTime};
 
     use tokio::task::AbortHandle;
 
     use super::{Clock, Schedule, SystemClockOptions, Timer, TimerCallback};
     use crate::errors::ProgrammerError;
+    use crate::lock::locked;
     use crate::platform::{self, Handle};
 
     // the process's one monotonic origin, which every platform's clock reads from
@@ -153,11 +154,7 @@ mod native {
 
     impl Timer for SystemTimer {
         fn cancel(&self) {
-            let task = self
-                .task
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take();
+            let task = locked(&self.task).take();
 
             if let Some(task) = task {
                 task.abort();

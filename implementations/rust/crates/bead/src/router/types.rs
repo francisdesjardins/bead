@@ -7,7 +7,7 @@ use core::pin::Pin;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use serde_json::Value;
@@ -19,6 +19,7 @@ use crate::envelope::{FailureRecord, MAXIMUM_DETAIL_BYTES, MAXIMUM_ENVELOPE_BYTE
 use crate::errors::{CallError, ProgrammerError, ReadyStateError};
 use crate::failure::{Failure, ProcedureAddress, byte_count_of};
 use crate::identity::Procedure;
+use crate::lock::locked;
 use crate::managers::notification::NotificationKey;
 use crate::metrics::ProcedureSeries;
 use crate::router::client::NotificationLike;
@@ -483,7 +484,7 @@ impl Signal {
     /// Aborts it, saying why: the first reason stands.
     pub fn abort(&self, reason: SignalReason) {
         {
-            let mut held = self.reason.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut held = locked(&self.reason);
 
             if held.is_none() {
                 *held = Some(reason);
@@ -502,10 +503,7 @@ impl Signal {
     /// Why it was aborted.
     #[must_use]
     pub fn reason(&self) -> Option<SignalReason> {
-        self.reason
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        locked(&self.reason).clone()
     }
 
     /// The token it cancels.
