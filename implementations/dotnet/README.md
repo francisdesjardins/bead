@@ -122,7 +122,8 @@ upgrade, or the call fails before it goes. A server reads no credential from an 
 
 A client takes `Tls`, a `TlsOptions`, among its transport's options: `Authorities`, `Certificate` and `Key`,
 each PEM text. The authorities replace the platform's roots, and the certificate and its key authenticate the
-client. A broker's adapter takes the same, with one limit: on Linux it presents the certificate without its
+client. A connect without `Secured = true` stays in the clear and leaves `Tls` unused. A broker's adapter takes
+the same options with a TLS URL, under one limit: on Linux it presents the certificate without its
 intermediates, and on Windows it needs them in the user's `CA` store
 ([support matrix](../../docs/support.md#differences)).
 
@@ -147,8 +148,8 @@ await server.Transport.Start(new TransportServerStartOptions { Port = port });
 ```
 
 `CloseOnCommandTimeout` closes a connection whose client leaves a command unanswered. The type parameter is
-what a session keeps. `HttpServer<TData>` is the same server over HTTP. `port` is 80
-unless you give one, and `FindOpenPort = true` takes any free port. `Start` returns the address.
+what a session keeps. `HttpServer<TData>` is the same server over HTTP. `Port` is 80 unless you give one, and
+`FindOpenPort = true` takes any free port. `Start` returns the address.
 
 The router's `Error` tells what went wrong in a call, an exception your resolver throws included, of which the
 client learns only `PROCEDURE_FAILED`. The transport's tells what went wrong on a connection:
@@ -164,8 +165,9 @@ server.Transport.Error += (reason, connectionHandle) =>
 };
 ```
 
-A listener that throws is reported on `Error`, and the next one is still called. An `async` lambda given to
-an event is `async void`, and an exception it lets out ends the process, so catch inside it. The analyzer
+When a listener of the transport throws, `Error` tells it, and the next listener is still called. What a
+listener of `Error` itself throws is dropped. An `async` lambda given to an event is `async void`, and an
+exception it lets out ends the process, so catch inside it. The analyzer
 [VSTHRD101](https://microsoft.github.io/vs-threading/analyzers/VSTHRD101.html), in
 `Microsoft.VisualStudio.Threading.Analyzers`, finds such a listener when you build.
 
@@ -213,8 +215,8 @@ Do not count a proxy you list. A client that can reach the server without going 
 write its own address there, so list the proxies instead if yours is reachable that way
 ([0030](../../docs/decisions/0030-a-server-believes-x-forwarded-for-from-the-proxies-it-names-and-counts.md)).
 
-`Refusal` tells each request the transport refuses, with what to add to `Hosts` or `Origins`, and never a
-credential:
+`Refusal` tells each request the transport refuses by a rule of Bead's, with what to add to `Hosts` or
+`Origins`, and never a credential. A malformed request that HTTP itself refuses, with a bare 400, is not told:
 
 ```csharp
 server.Transport.Refusal += (refusal) =>
@@ -300,7 +302,7 @@ The server checks a message's protovalidate rules before the resolver runs, and 
 sends.
 
 `hello.Notifications.CountDown.Register(payload, callback)()` subscribes, and the registration's
-`Unregister()` takes the callback away. With a window, as in the client above, the server sends the next
+`Unregister()` takes the callback away. With a window of 1, as in the client above, the server sends the next
 notification once your callback's task has completed. Without one, callbacks start in order and can overlap.
 [The specification, section 11](../../spec/spec.md#11-subscriptions-and-pacing) says what a paced queue keeps.
 
@@ -353,7 +355,8 @@ servers are those two over their own.
 Both ends of a WebSocket ping a connection that has been silent for `Heartbeat`, 30 seconds by default, and
 drop it when no answer comes within another. HTTP is for the networks that let no WebSocket through. Each
 envelope goes in a request of its own, and the client keeps one more open, a listen, through which the server
-sends its notifications and commands. `IsListening = false` on the client turns that off.
+sends its notifications and commands. `IsListening = false` on the client turns that off: its subscriptions
+are then refused, and a command to it fails.
 
 Each server over WebSocket or HTTP is a Kestrel application of its own, on its own port. One port for both
 takes a proxy in front.
@@ -388,8 +391,9 @@ await client.Connect(new BrokerTransportClientConnectOptions { Server = "interop
 ```
 
 With `IsInGroup = true`, the broker places each new connection on one of the servers that share the name. The
-connection then stays between its two ends. `Connect` fails with a `ConnectException` when no server has the
-name.
+connection then stays between its two ends. `Connect` fails with a `ConnectException` when the broker says that
+no server has the name. When it does not say so, as when a RabbitMQ queue holds the request, `Connect` ends with
+a `TimeoutException`, after 10 seconds by default.
 
 When the link is lost, every connection of the participant closes, and the participant links itself again. It
 tries without end unless `Reconnect` bounds it, or stays down with `Reconnects = false`. When another link
@@ -469,9 +473,11 @@ The gateway takes the hosts, origins, proxies and bounds an HTTP server takes. B
 `HttpPolicy.Of` and give the result to both as `Policy`.
 
 To answer on your own ASP.NET Core application, map it with `endpoints.MapBeadGateway(gateway)` in place of
-`Start`. It is the application's fallback, and answers 404 to a path that is not its own. A middleware that
-reads the body before it must buffer it with `EnableBuffering`, or the call is answered 500. Mounting the
-WebSocket or HTTP server in an application of yours is ahead.
+`Start`. It is the application's fallback, and answers 404 to a path that is not its own. It never sees a path
+whose last segment has a dot, `/openapi.json` among them. To answer those too, map it with
+`endpoints.MapFallback("{*path}", gateway.Answer)` instead. A middleware that reads the body before the
+gateway must buffer it with `EnableBuffering`, or the call is answered 500. Mounting the WebSocket or HTTP
+server in an application of yours is ahead.
 
 The generated `<Service>HttpClient` calls a gateway through `HttpClient`, on the default routes. Each procedure
 is a method, and one that notifies has a `Subscribe…` method that you read with `await foreach`. It throws the
@@ -494,16 +500,16 @@ Prometheus.
 
 `Bead.slnx` holds every project but the benches and the two conformance testees.
 
-| Folder                                                     | What it holds                                                                                                                                     |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/Bead.Core`                                            | The codec, the routers, the services, the sessions, the relay, the memory transport and a broker's core, with no framework                        |
-| `src/Bead.Protobuf`                                        | The codec of a protobuf message and the validators beadc's code calls, over Google.Protobuf                                                       |
-| `src/Bead.Transport.WebSockets`, `src/Bead.Transport.Http` | A client and a server each, the server on Kestrel                                                                                                 |
-| `src/Bead.Transport.Mqtt`, `src/Bead.Transport.Amqp`       | A broker's adapter each, over MQTTnet and AMQPNetLite                                                                                             |
-| `src/Bead.Transcoding`, `src/Bead.Transcoding.Http`        | The mapping between HTTP, JSON and a call, then the gateway on Kestrel                                                                            |
-| `interop/`                                                 | The service every side serves alike, and its server, which the other sides call                                                                   |
-| `tests/`                                                   | The tests of each project, in the project of its name, the builder's C# output compiled as a consumer would, and what several test projects share |
-| `tools/`                                                   | The house analyzer, the benches, the fuzz targets and the two testees                                                                             |
+| Folder                                                     | What it holds                                                                                                                            |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/Bead.Core`                                            | The codec, the routers, the services, the sessions, the relay, the memory transport and a broker's core, with no framework               |
+| `src/Bead.Protobuf`                                        | The codec of a protobuf message and the validators beadc's code calls, over Google.Protobuf                                              |
+| `src/Bead.Transport.WebSockets`, `src/Bead.Transport.Http` | A client and a server each, the server on Kestrel                                                                                        |
+| `src/Bead.Transport.Mqtt`, `src/Bead.Transport.Amqp`       | A broker's adapter each, over MQTTnet and AMQPNetLite                                                                                    |
+| `src/Bead.Transcoding`, `src/Bead.Transcoding.Http`        | The mapping between HTTP, JSON and a call, then the gateway on Kestrel                                                                   |
+| `interop/`                                                 | The service every side serves alike, and its server, which the other sides call                                                          |
+| `tests/`                                                   | The tests of the projects and of the interop, the builder's C# output compiled as a consumer would, and what several test projects share |
+| `tools/`                                                   | The house analyzer, the benches, the fuzz targets and the two testees                                                                    |
 
 A transport that needs a framework or a library has a project of its own.
 [Decision 0007](../../docs/decisions/0007-csharp-interfaces-blocks-two-parameters-no-warning.md) has the rules
@@ -513,7 +519,9 @@ A router's state is touched by one task at a time, on a scheduler of its own, as
 Resolvers and notification callbacks never run there, so one that blocks stalls no router.
 
 A stack runs on one clock, a `TimeProvider` given to the transport as `Clock`, which every other layer reads. A
-test gives a `FakeTimeProvider`. The analyzer refuses the platform's own clock in `src`.
+test gives a `FakeTimeProvider`. What bounds the platform's socket, a heartbeat or a close, stays on the real
+clock ([0011](../../docs/decisions/0011-every-side-takes-its-time-from-a-clock-it-is-given.md)). An analyzer
+refuses the platform's clock in `src`, but where a stack starts.
 
 Most types carry the name of their TypeScript module in PascalCase, so
 [Following a call](../typescript/README.md#following-a-call) reads the same here.
