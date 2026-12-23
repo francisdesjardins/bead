@@ -5076,6 +5076,15 @@ fn asked_of(calling: &Calling, call: &str) -> usize {
         .count()
 }
 
+// how many times `calling` was asked a subscription to a server's name, whichever it is
+fn asked_of_names(calling: &Calling) -> usize {
+    calling
+        .calls()
+        .iter()
+        .filter(|asked| asked.starts_with("subscribe bead/s/"))
+        .count()
+}
+
 const SUBSCRIBE_NAME: &str = "subscribe bead/s/interop";
 const UNSUBSCRIBE_NAME: &str = "unsubscribe bead/s/interop";
 const LET_GO_REFUSED: &str = "its broker refused to let bead/s/interop go: 0x80";
@@ -5301,6 +5310,11 @@ async fn serves_at_its_next_start_a_name_its_stop_could_not_let_go_asking_its_br
             );
             assert!(starting.await.expect("joined").is_err(), "its start failed");
             assert_eq!(participant.names(), interop(), "held still");
+            assert_eq!(
+                calling.unsubscribing(),
+                1,
+                "its let-go asked again as its start fails"
+            );
             let_go_and_dispose(&participant, &calling).await;
 
             continue;
@@ -5350,6 +5364,173 @@ async fn serves_at_its_next_start_a_name_its_stop_could_not_let_go_asking_its_br
         client_participant.dispose().await;
         let_go_and_dispose(&participant, &calling).await;
     }
+}
+
+// spec 15.21: the name its broker granted let go of as that start fails, over a link up; a link that
+// start itself started ends with it
+#[tokio::test]
+async fn asks_no_name_of_a_server_whose_start_failed_as_its_participant_links_anew_and_serves_them_all_at_its_next_start()
+ {
+    for is_linked_first in [true, false] {
+        let broker = broker();
+        let calling = Arc::new(Calling {
+            holds_names: true,
+            ..Calling::of(adapter_of(&broker, "server"))
+        });
+        let participant = BrokerParticipant::new(
+            Arc::<Calling>::clone(&calling),
+            &BrokerParticipantOptions::default(),
+        )
+        .expect("a participant");
+        let server = participant
+            .server(&BrokerTransportServerOptions::new(["interop", "echo"]))
+            .expect("a server");
+
+        if is_linked_first {
+            participant.start().await.expect("linked");
+        }
+
+        let failing = crate::testing::spawn(server.start());
+
+        until(|| calling.naming() == 2, "each name asked").await;
+        assert!(calling.grant_name(), "the first granted");
+        until(|| gauge_of(&server, "names") == Some(1), "the first held").await;
+        assert!(
+            calling.refuse_name(BrokerError::failed("its broker refused bead/s/echo: 0x87")),
+            "the second refused"
+        );
+        assert!(failing.await.expect("joined").is_err(), "its start failed");
+        until(|| participant.names().is_empty(), "none held").await;
+        assert_eq!(
+            participant.is_linked(),
+            is_linked_first,
+            "its participant's link kept where that start did not start it"
+        );
+
+        // * its participant linked anew: it asks none
+        participant.stop().await;
+
+        let asked = asked_of_names(&calling);
+
+        participant.start().await.expect("linked anew");
+        crate::testing::rest(Duration::from_secs(3)).await;
+        assert_eq!(asked_of_names(&calling), asked, "no name asked");
+
+        // * its own next start: every one
+        let starting = crate::testing::spawn(server.start());
+
+        until(|| calling.naming() == 2, "each name asked again").await;
+        assert!(calling.grant_name() && calling.grant_name(), "granted");
+        starting.await.expect("joined").expect("started");
+        assert_eq!(asked_of_names(&calling), asked + 2, "each asked once");
+        assert_eq!(gauge_of(&server, "names"), Some(2), "each held");
+        participant.dispose().await;
+    }
+}
+
+// spec 15.21: a link that a server's start started, ended as that start fails
+#[tokio::test]
+async fn holds_no_name_of_a_link_that_a_server_s_refused_start_ended() {
+    let broker = broker();
+    let calling = Arc::new(Calling {
+        holds_names: true,
+        ..Calling::of(adapter_of(&broker, "server"))
+    });
+    let participant = BrokerParticipant::new(
+        Arc::<Calling>::clone(&calling),
+        &BrokerParticipantOptions::default(),
+    )
+    .expect("a participant");
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["interop", "echo"]))
+        .expect("a server");
+    let steps = stepping(&participant);
+    let reported = reporting(&participant);
+    let failing = crate::testing::spawn(server.start());
+
+    until(|| calling.naming() == 2, "each name asked").await;
+    assert!(calling.grant_name(), "the first granted");
+    until(|| gauge_of(&server, "names") == Some(1), "the first held").await;
+
+    let before = calling.calls().len();
+
+    assert!(
+        calling.refuse_name(BrokerError::failed("its broker refused bead/s/echo: 0x87")),
+        "the second refused"
+    );
+    assert_eq!(
+        failing
+            .await
+            .expect("joined")
+            .map_err(|error| error.to_string())
+            .expect_err("refused"),
+        "its broker refused bead/s/echo: 0x87",
+        "its start fails with that refusal"
+    );
+    assert!(!participant.is_linked(), "the link it started ended");
+    assert_eq!(gauge_of(&server, "names"), Some(0), "none counted");
+    assert!(participant.names().is_empty(), "none held");
+    crate::testing::rest(Duration::from_secs(3)).await;
+    assert_eq!(
+        calls_since(&calling, before),
+        ["stop"],
+        "no unsubscription asked of an adapter already stopped"
+    );
+    assert!(locked(&steps).is_empty(), "no name told held nor let go");
+    assert!(locked(&reported).is_empty(), "nothing reported");
+    participant.dispose().await;
+}
+
+// spec 15.21: its participant's stop called as it links lets go of no name, that stop ending the
+// link; the failure that stop gives the server's start asks no more of the adapter
+#[tokio::test]
+async fn lets_go_of_no_name_as_a_server_s_start_fails_by_its_participant_s_stop_that_stop_ending_the_link()
+ {
+    let broker = broker();
+    let calling = Arc::new(Calling {
+        holds_names: true,
+        holds_stops: true,
+        ..Calling::of(adapter_of(&broker, "server"))
+    });
+    let participant = BrokerParticipant::new(
+        Arc::<Calling>::clone(&calling),
+        &BrokerParticipantOptions::default(),
+    )
+    .expect("a participant");
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["interop", "echo"]))
+        .expect("a server");
+    let reported = reporting(&participant);
+    let failing = crate::testing::spawn(server.start());
+
+    until(|| calling.naming() == 2, "each name asked").await;
+    assert!(calling.grant_name(), "the first granted");
+    until(|| gauge_of(&server, "names") == Some(1), "the first held").await;
+
+    let before = calling.calls().len();
+    let stopping = crate::testing::spawn(participant.stop());
+
+    until(|| calling.stopping() == 1, "its adapter's stop called").await;
+    assert!(calling.grant_name(), "the second answered as it stops");
+    assert_eq!(
+        failing
+            .await
+            .expect("joined")
+            .map_err(|error| error.to_string())
+            .expect_err("stopped"),
+        "the participant server stopped as it started",
+        "its start fails with that stop"
+    );
+    crate::testing::rest(Duration::from_secs(3)).await;
+    assert_eq!(
+        calls_since(&calling, before),
+        ["stop"],
+        "no unsubscription asked"
+    );
+    assert!(calling.release_stop(), "its adapter's stop released");
+    stopping.await.expect("joined");
+    assert_eq!(gauge_of(&server, "names"), Some(0), "none counted");
+    assert!(locked(&reported).is_empty(), "nothing reported");
 }
 
 // spec 15.21

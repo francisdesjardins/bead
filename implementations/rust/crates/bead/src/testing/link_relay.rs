@@ -17,6 +17,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::net::resettable::{Resettable, Resetter};
 use crate::testing::{Instant, rest, spawn};
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -31,9 +32,11 @@ pub struct LinkRelayOptions {
     pub delay: Option<Duration>,
 }
 
+type Relayed = Resettable<TcpStream>;
+
 // one network connection through it: both its sockets, which a cut resets, and its pipes
 struct Pair {
-    resetters: Vec<socket2::Socket>,
+    resetters: [Resetter; 2],
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -57,7 +60,7 @@ impl core::fmt::Debug for LinkRelay {
 type Held = (Instant, Option<Vec<u8>>);
 
 // what comes on `from`, held its delay, written to `to` in its order, an end behind it
-async fn pipe((mut from, mut to): (ReadHalf<TcpStream>, WriteHalf<TcpStream>), delay: Duration) {
+async fn pipe((mut from, mut to): (ReadHalf<Relayed>, WriteHalf<Relayed>), delay: Duration) {
     let (held, mut queue) = mpsc::unbounded_channel::<Held>();
     let writing = spawn(async move {
         while let Some((at, chunk)) = queue.recv().await {
@@ -96,10 +99,6 @@ async fn pipe((mut from, mut to): (ReadHalf<TcpStream>, WriteHalf<TcpStream>), d
     writing.await.ok();
 }
 
-fn resetter_of(socket: &TcpStream) -> Option<socket2::Socket> {
-    socket2::SockRef::from(socket).try_clone().ok()
-}
-
 impl LinkRelay {
     /// A relay to the broker at `host` and `port`, listening on 127.0.0.1, each chunk held
     /// `options`' delay each way where one is given.
@@ -119,10 +118,8 @@ impl LinkRelay {
                 let Ok(far) = TcpStream::connect((broker.0.as_str(), broker.1)).await else {
                     continue;
                 };
-                let resetters = [resetter_of(&near), resetter_of(&far)]
-                    .into_iter()
-                    .flatten()
-                    .collect();
+                let (near, far) = (Resettable::new(near), Resettable::new(far));
+                let resetters = [near.resetter(), far.resetter()];
                 let (near_reading, near_writing) = tokio::io::split(near);
                 let (far_reading, far_writing) = tokio::io::split(far);
                 let tasks = vec![
@@ -153,7 +150,7 @@ impl LinkRelay {
 
         for pair in pairs {
             for resetter in &pair.resetters {
-                resetter.set_linger(Some(Duration::ZERO)).ok();
+                resetter.ready();
             }
 
             for task in &pair.tasks {

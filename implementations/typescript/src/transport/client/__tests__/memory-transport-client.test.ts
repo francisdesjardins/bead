@@ -1121,6 +1121,69 @@ test.describe('createMemoryTransportClient', () => {
   });
 });
 
+// spec 15.15
+test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+  const server = createMemoryTransportServer();
+  const other = createMemoryTransportServer();
+  const signal = AbortSignal.abort();
+  const none = undefined as unknown as IMemoryTransportServerLike;
+
+  await Promise.all([server.start(), other.start()]);
+
+  for (const [given, refusal] of [
+    // its dispose before its timeout
+    [
+      { address: 'a b', port: 65_536, server: none, signal, timeout: 0 },
+      'the transport client is disposed',
+    ],
+    // its timeout before its server
+    [
+      { address: 'a b', port: 65_536, server: none, signal, timeout: 0 },
+      "a connect's timeout is a number of milliseconds from 1 to 2147483647, or Infinity for never, not 0",
+    ],
+    // its server before its address
+    [
+      { address: 'a b', port: 65_536, server: none, signal },
+      "an in-memory connect's server is an in-memory transport server",
+    ],
+    // its address before its port
+    [
+      { address: 'a b', port: 65_536, server: other, signal },
+      "an in-memory connect's address is visible ASCII but ';', at least one character",
+    ],
+    // its port before its state
+    [
+      { port: 65_536, server: other, signal },
+      "an in-memory connect's port is a whole number from 0 to 65535",
+    ],
+    // its state before its signal
+    [{ server: other, signal }, 'the transport client is already open'],
+  ] as const) {
+    const client = createMemoryTransportClient();
+
+    await client.connect({ server });
+
+    if (refusal === 'the transport client is disposed') {
+      await client[Symbol.asyncDispose]();
+    }
+
+    await expect(client.connect(given), refusal).rejects.toThrow(new ProgrammerError(refusal));
+    await client[Symbol.asyncDispose]();
+  }
+
+  // * its signal, on a client that connected before: its state and its kept target as they were
+  await using client = createMemoryTransportClient();
+
+  await client.connect({ server });
+  await client.disconnect();
+  await turn();
+  await expect(client.connect({ server: other, signal })).rejects.toBeInstanceOf(CancelError);
+  expect(client.isClosed()).toBe(true);
+  await client.reconnect({ delay: 1 });
+  expect([server.clients.length, other.clients.length]).toEqual([1, 0]);
+  await Promise.all([server.stop(), other.stop()]);
+});
+
 test('refuses a second reconnection leaving the first alone', async () => {
   const clock = createTestClock();
   await using server = createMemoryTransportServer();

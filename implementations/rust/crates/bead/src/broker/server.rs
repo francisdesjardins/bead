@@ -1,21 +1,23 @@
 //! A server's transport over a broker's participant (spec 15.18 to 15.23): it serves its names,
 //! judges each OPEN that comes to them in order — a layout to come refused 426, a receive bound
-//! under 1,024 refused 400, a copy of a connection or an OPEN it holds dropped, once its stop or
-//! its participant's began 503; past `maximumConnectionsPerAddress` an OPEN takes the place of its
-//! id's oldest half-open connection, and past `maximumConnections` of the oldest it holds, refused
-//! 503 where there is none — and answers any other with an ACCEPT, its connection then half-open,
-//! holding its place and telling nothing. While its participant's link is not up, it holds such an
-//! OPEN unanswered, in that place, and answers each in the order it came once that link is up. It
-//! tells its router the connection, drawing its handle
-//! `type=…;participant=…;ordinal=…`, once the client's first parcel naming both halves proves it
-//! reads its inbox. It forgets a half-open connection whose third leg did not come within its
-//! accept timeout, or whose place an OPEN took, the second with a RESET to its peer before that
-//! OPEN's ACCEPT. It hands its router each envelope with its peer participant's id as its address
-//! and no port, the credential its DATA carried beside it; it carries none toward its client. A
-//! connection its router paused is held by its participant, never its link (spec 15.12, 15.23).
+//! under 1,024 refused 400, a copy of a connection or an OPEN it holds dropped, one it is not open
+//! to take, its start not settled or its stop or its participant's begun, refused 503; past
+//! `maximumConnectionsPerAddress` an OPEN takes the place of its id's oldest half-open connection,
+//! and past `maximumConnections` of the oldest it holds, refused 503 where there is none — and
+//! answers any other with an ACCEPT, its connection then half-open, holding its place and telling
+//! nothing. While its participant's link is not up, it holds such an OPEN unanswered, in that place,
+//! and answers each in the order it came once that link is up. It tells its router the connection,
+//! drawing its handle `type=…;participant=…;ordinal=…`, once the client's first parcel naming both
+//! halves proves it reads its inbox. It forgets a half-open connection whose third leg did not come
+//! within its accept timeout, or whose place an OPEN took, the second with a RESET to its peer
+//! before that OPEN's ACCEPT. It hands its router each envelope with its peer participant's id as
+//! its address and no port, the credential its DATA carried beside it; it carries none toward its
+//! client. A connection its router paused is held by its participant, never its link (spec 15.12,
+//! 15.23).
 
 use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
+use core::task::Poll;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -158,6 +160,9 @@ struct ServerState {
     handles: HashMap<ConnectionHandle, Pair>,
     // whether it left its names while it holds its bound, served in a group
     is_full: bool,
+    // ! whether its last start failed: it wants no name from the turn that let them go, before its
+    // ready state says closed, so that a link anew between the two asks none (spec 15.21)
+    has_given_up: bool,
     accepts: u64,
     arrivals: u64,
 }
@@ -279,6 +284,26 @@ impl ServerInner {
         })
     }
 
+    // a start that failed serves nothing: each name its broker holds or was asked to hold for it let
+    // go, handed before that start fails, whose failure awaits no broker's word on them; its next
+    // start awaits it before it asks such a name again (spec 15.21)
+    async fn give_up(self: &Arc<Self>) {
+        let server = Arc::clone(self);
+
+        self.participant
+            .run(move |_state: &mut ParticipantState| {
+                locked(&server.state).has_given_up = true;
+
+                // ! its participant's stop under way lets go itself of what a link up holds, and
+                // ends the rest with the link: its adapter may be stopping already
+                if !server.participant.config().is_stopping() {
+                    drop(server.leave_all(BY_ITS_SERVER));
+                }
+            })
+            .await
+            .ok();
+    }
+
     /// In its participant's turn: an OPEN, or what came to `name`, one of its names, judged in the
     /// order spec 15.18 states; no parcel, or an OPEN that does not read, dropped and reported.
     pub(crate) fn take_open(
@@ -342,7 +367,8 @@ impl ServerInner {
             return;
         }
 
-        // * its participant's stop under way: what its broker hands it as it lets its names go is
+        // * not open yet, a name its broker granted while its start awaits another; or stopping, or
+        // its participant's stop under way: what its broker hands it as it lets its names go is
         // refused, its adapter still up (spec 15.18, 15.21)
         if state.config.is_stopping()
             || self.ready() != ReadyState::Open
@@ -581,13 +607,10 @@ impl ServerInner {
     /// participant's link connects again, a name refused then reported and left unheld until its
     /// participant's next link or a rejoin.
     pub(crate) fn relink(self: &Arc<Self>) -> BoxFuture<Result<(), BrokerError>> {
-        let state = locked(&self.state);
-
-        if !matches!(self.ready(), ReadyState::Open | ReadyState::Connecting) || state.is_full {
+        if !self.wants() {
             return Box::pin(async { Ok(()) });
         }
 
-        drop(state);
         self.join()
     }
 
@@ -615,15 +638,22 @@ impl ServerInner {
         })
     }
 
-    // whether it wants its names held: started or starting, and not full at maximumConnections
+    // whether it wants its names held: started or starting, its start not failed, and not full at
+    // maximumConnections
     fn wants(&self) -> bool {
-        matches!(self.ready(), ReadyState::Open | ReadyState::Connecting)
-            && !locked(&self.state).is_full
+        let is_held_back = {
+            let state = locked(&self.state);
+
+            state.is_full || state.has_given_up
+        };
+
+        !is_held_back && matches!(self.ready(), ReadyState::Open | ReadyState::Connecting)
     }
 
     // its names subscribed, alone or in its group, all asked at once in its participant's turn,
-    // each counted once its broker holds it; refused as it starts, its start fails, and at a link
-    // anew or a rejoin, it is reported and left unheld, the gauge saying so
+    // each counted once its broker holds it; refused as it starts, its start fails at the first,
+    // awaiting no other's answer, and at a link anew or a rejoin, it is reported and left unheld,
+    // the gauge saying so
     fn join(self: &Arc<Self>) -> BoxFuture<Result<(), BrokerError>> {
         let server = Arc::clone(self);
         let asking = self.participant.run(move |_state: &mut ParticipantState| {
@@ -637,13 +667,14 @@ impl ServerInner {
         Box::pin(async move {
             let asked = asking
                 .await
-                .map_err(|_gone| BrokerError::failed("the participant is gone"))?;
+                .map_err(|_gone| BrokerError::failed("the participant is gone"))?
+                .into_iter()
+                .map(|each| -> BoxFuture<Result<(), BrokerError>> {
+                    Box::pin(async move { each.await.unwrap_or(Ok(())) })
+                })
+                .collect();
 
-            for each in asked {
-                each.await.unwrap_or(Ok(()))?;
-            }
-
-            Ok(())
+            first_refused(asked).await
         })
     }
 
@@ -1263,6 +1294,34 @@ enum Effect {
     Release(Vec<oneshot::Sender<()>>),
 }
 
+/// Settles once each of `asked` succeeded, or at the first that fails, the others dropped: what they
+/// asked goes on. The first in their order, of those that failed by the same poll.
+pub(super) async fn first_refused(
+    mut asked: Vec<BoxFuture<Result<(), BrokerError>>>,
+) -> Result<(), BrokerError> {
+    core::future::poll_fn(move |context| {
+        let mut refused = None;
+
+        asked.retain_mut(|each| match each.as_mut().poll(context) {
+            Poll::Pending => true,
+            Poll::Ready(answered) => {
+                if let (None, Err(reason)) = (&refused, answered) {
+                    refused = Some(reason);
+                }
+
+                false
+            }
+        });
+
+        match refused {
+            Some(reason) => Poll::Ready(Err(reason)),
+            None if asked.is_empty() => Poll::Ready(Ok(())),
+            None => Poll::Pending,
+        }
+    })
+    .await
+}
+
 /// In its participant's turn: what is under way of each name ended, its link heard lost, stopped
 /// or linked anew, its callers answered; and where `is_unheld`, each name held no more, a link
 /// keeping no session (spec 15.21, 15.24).
@@ -1531,6 +1590,7 @@ impl BrokerTransportServer {
                 waiting: Vec::new(),
                 handles: HashMap::new(),
                 is_full: false,
+                has_given_up: false,
                 accepts: 0,
                 arrivals: 0,
             }),
@@ -1563,7 +1623,8 @@ impl BrokerTransportServer {
     /// A [`ProgrammerError`] once its participant is disposed, its state kept, before anything
     /// else (spec 15.21), then once it is disposed itself (decision 0003); then unless
     /// Uninitialized or Closed, a second start even while the first is under way. What its
-    /// participant's start fails with, or a name its broker refused, ending Closed.
+    /// participant's start fails with, or the first name its broker refused, no other's answer
+    /// awaited: it ends Closed, each name its broker holds or was asked to hold for it let go.
     pub fn start(&self) -> BoxFuture<Result<TransportServerAddress, RouterError>> {
         // ! its participant disposed: its application's misuse, its state kept (spec 15.21)
         if self.inner.participant.is_disposed() {
@@ -1575,16 +1636,24 @@ impl BrokerTransportServer {
         let server = Arc::clone(&self.inner);
 
         self.inner.life.start(move || {
+            locked(&server.state).has_given_up = false;
+
             let starting = server.participant.start();
             let id = server.participant.id().to_owned();
 
             Box::pin(async move {
-                match starting.await {
+                let begun = match starting.await {
                     Ok(()) => server.relink().await,
                     Err(error) => Err(error),
+                };
+
+                if begun.is_err() {
+                    server.give_up().await;
                 }
-                .map(|()| TransportServerAddress::new(id, 0))
-                .map_err(|error| RouterError::Other(Arc::new(error)))
+
+                begun
+                    .map(|()| TransportServerAddress::new(id, 0))
+                    .map_err(|error| RouterError::Other(Arc::new(error)))
             })
         })
     }

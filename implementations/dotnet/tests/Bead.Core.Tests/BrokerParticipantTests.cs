@@ -3803,6 +3803,12 @@ public sealed class BrokerParticipantTests
                 Assert.Equal(asked + 1, CallsOf(pair.Calling, NameSubscribed));
                 Assert.Equal(["interop"], pair.Participant.Names);
                 Assert.Empty(steps.Skip(mark));
+
+                // * the failed start asks that let-go again, and the name goes
+                Assert.Equal(1, pair.Calling.Unsubscribing);
+                await LetGoSettled((pair, null));
+                Assert.Equal(["let-go"], steps.Skip(mark));
+                Assert.Empty(pair.Participant.Names);
                 await Released(pair);
 
                 continue;
@@ -3843,6 +3849,89 @@ public sealed class BrokerParticipantTests
             Assert.Equal(0, pair.Server.Gauges().Counts["names"]);
             await Released(pair);
         }
+    }
+
+    [Fact]
+    public async Task Asks_no_name_of_a_server_whose_start_failed_as_its_participant_links_anew_and_serves_them_all_at_its_next_start_spec_15_21()
+    {
+        foreach (var isLinkedBefore in new[] { true, false })
+        {
+            var calling = new CallingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" })) { HoldsNames = true };
+            await using var participant = new BrokerParticipant(calling);
+            var server = participant.Server(new BrokerTransportServerOptions { Names = ["orders", "admin"] });
+
+            if (isLinkedBefore)
+            {
+                await participant.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+            }
+
+            await RefusedAtItsSecondName((calling, server));
+
+            // * its next link asks none of that server's names
+            var asked = NamesAsked(calling).Length;
+
+            calling.HoldsNames = false;
+            await participant.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+            await participant.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+            await Task.Delay(Silence, Cancelled);
+            Assert.Equal((asked, 0), (NamesAsked(calling).Length, participant.Names.Count));
+
+            // * its next start asks them all, and holds them
+            await server.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal(["subscribe bead/s/admin", "subscribe bead/s/orders"], NamesAsked(calling).Skip(asked).Order(StringComparer.Ordinal));
+            Assert.Equal(["admin", "orders"], participant.Names.Order(StringComparer.Ordinal));
+            Assert.Equal(2, server.Gauges().Counts["names"]);
+        }
+    }
+
+    [Fact]
+    public async Task Holds_no_name_of_a_link_that_a_server_s_refused_start_ended_spec_15_21()
+    {
+        var calling = new CallingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" })) { HoldsNames = true };
+        await using var participant = new BrokerParticipant(calling);
+        var server = participant.Server(new BrokerTransportServerOptions { Names = ["orders", "admin"] });
+
+        // * a first name granted, a second refused, its participant linked by that start: its link ends
+        await RefusedAtItsSecondName((calling, server));
+        await Task.Delay(Silence, Cancelled);
+        Assert.Equal((false, 0, 0L), (participant.IsLinked, participant.Names.Count, server.Gauges().Counts["names"]));
+
+        // * its adapter stopped, no unsubscription is asked of it
+        Assert.Equal("stop", calling.Calls.Last());
+        Assert.DoesNotContain(calling.Calls, (call) =>
+        {
+            return call.StartsWith("unsubscribe", StringComparison.Ordinal);
+        });
+    }
+
+    // what shows that nothing happens: past the 2 seconds of spec 15.12 and every platform's check
+    private static readonly TimeSpan Silence = TimeSpan.FromSeconds(3);
+
+    // a server's start, its first name granted and held, its second refused, which fails it
+    private static async Task RefusedAtItsSecondName((CallingAdapter Calling, BrokerTransportServer Server) refused)
+    {
+        const string Why = "its broker refused bead/s/admin: 0x87";
+        var (calling, server) = refused;
+        var starting = server.Start();
+
+        await BrokerPair.Until(
+            () =>
+            {
+                return calling.Naming == 2;
+            },
+            "each name asked");
+        Assert.True(calling.GrantName());
+        await BrokerPair.Until(
+            () =>
+            {
+                return server.Gauges().Counts["names"] == 1;
+            },
+            "the first name held");
+        Assert.True(calling.RefuseName(new IOException(Why)));
+        Assert.Equal(Why, (await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return starting.WaitAsync(BrokerPair.Patience, Cancelled);
+        })).Message);
     }
 
     [Fact]

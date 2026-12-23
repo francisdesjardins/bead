@@ -34,6 +34,11 @@ export interface IAcknowledgementRefusal {
 }
 
 export interface IPacketGuardOptions {
+  /**
+   * Whether `push` answers `true` once tripped, so that its stream is read on to its end, each byte
+   * still dropped: `false` unless told.
+   */
+  isReadOn?: (() => boolean) | undefined;
   /** The largest packet it lets through, in bytes: its participant's own Maximum Packet Size. */
   maximumPacketSize: number;
   /** Told each refusal its table does not name, before its packet is handed on. */
@@ -223,7 +228,7 @@ const stepOf = (
  * `push(null)`, always passes.
  */
 export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOptions): void => {
-  const { maximumPacketSize, onRefusal, onTripped } = options;
+  const { isReadOn, maximumPacketSize, onRefusal, onTripped } = options;
   const push = stream.push.bind(stream);
   // * MQTT 5.0 §2.1.4: a first byte, then a Remaining Length of one to four bytes (§1.5.5), then
   // that many bytes
@@ -244,8 +249,9 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
       return push(null);
     }
 
+    // ! `false` stops the socket's reads: a link that is stopping would never read its broker's end
     if (isTripped) {
-      return false;
+      return isReadOn?.() === true;
     }
 
     if (!isJudging) {
@@ -264,7 +270,7 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
 
       onTripped(reason);
 
-      return false;
+      return isReadOn?.() === true;
     };
 
     while (at < chunk.length) {

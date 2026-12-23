@@ -150,8 +150,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A broker participant that links anew asks every name of its started servers' transports together
   once its broker holds its inbox, in the order the transports were made, and tells `up` once each
   has settled. The C# and Rust sides waited for each server in turn, and the TypeScript side asked
-  them in the order the servers first started. On the C# and Rust sides a server whose start is
-  under way still has its names asked one server at a time, now before the others'. Once it tells
+  them in the order the servers first started. On the C# and Rust sides the servers whose start is
+  under way have their names asked together, before the others'. Once it tells
   `up` and its servers' transports have answered the OPENs they held, the participant resets each
   peer whose CLOSE its broker did not take as it stopped. The TypeScript side reset them before
   `up`, so a peer read that RESET before its new connection's ACCEPT (spec 15.21).
@@ -221,6 +221,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the procedure held, and its exception's `ParamName` is `procedures`, the constructors' parameter.
   The refusal reads one list: two client sides' requests are not compared, nor two service servers'
   commands. A service beadc generates never holds two procedures at one address.
+- The Rust test kit's scripted MQTT broker, `bead::testing`'s `MqttScript`, ends its side once it
+  reads its client's end, as Mosquitto does; `MqttScriptOptions::is_half_open` keeps that side open.
 
 ### Fixed
 
@@ -299,8 +301,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side over MQTT 5, a request awaiting its answer keeps its Packet Identifier
   until that answer comes or the link ends, and a request that finds none free fails. MQTT.js gave
   the identifier again 65,535 requests later (spec 15.27).
-- On the TypeScript side over AMQP 1.0, a session its adapter ended counts against its broker's
-  channel-max until that broker's END comes, so no session begins past channel-max (spec 15.34).
+- Over AMQP 1.0, each session counts against its broker's channel-max until that broker's END comes,
+  and none begins past it. A name, or a sending session, whose channel an ended session still
+  holds waits for it, within `connectTimeout`. On the TypeScript side a server restarted with many
+  names lost its participant's link, and a link under a channel-max of 3 did not start. On the C#
+  side such a name was refused, and a link that its broker's channel-max leaves under four
+  sessions now fails its start: it linked, and its stop could not ask its inbox's deletion (spec
+  15.33, 15.34).
+- Over AMQP 1.0, a link whose next sending session has no sender attached within `connectTimeout` is
+  lost, and its participant links anew. Where a broker gave no answer to that session's BEGIN or
+  ATTACH, the link stayed up with nothing sent and nothing reported (spec 15.34).
+- On the C# side over AMQP 1.0, the session of a sender its broker detached is ended. It held its
+  channel until its link ended, so that enough publications to a missing exchange, at most once,
+  left no session to publish on (spec 15.33).
+- A server's start that fails over a broker lets go of the names it was granted. On every side the
+  server kept them and refused their OPENs 503 beside the members that serve, and on the
+  TypeScript side each new link asked for them again (spec 15.21).
+- On the C# and Rust sides, a server's start that links its participant fails at its own name's
+  refusal, whatever another server's name still awaits. On the Rust side a start also fails at its
+  first refusal, where it waited for the names before it (spec 15.21).
+- On the TypeScript side, a stopping participant served in a full group no longer asks its broker
+  for its name again as its connections close. An OPEN placed there was refused, or timed out
+  (spec 15.21).
+- Every transport client judges its timeout before its target. The C# clients in memory and over a
+  broker and the Rust client over a broker read their target first (spec 15.15).
 - On the C# and Rust sides, the `departures` gauge counts the peers whose departure its broker
   holds, as its documentation says; it counted those asked (debugging 13.8).
 - On the Rust side, a participant's gauges give the `unsentBytes` and `largestUnsentBytes` ceilings
@@ -326,11 +350,49 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   beside the close. 15.40 writes a lone surrogate as U+FFFD first, and gives `|` its reason: a
   Chromium page writes it `%7C`. No side changes.
 - An MQTT 5 link over a WebSocket now closes as RFC 6455 asks, on every side. It sends one close of
-  1000 at every end it makes, after its DISCONNECT at its stop, and answers a close its broker
-  sends with the same code and reason. That close loses the link as it is read. The connection then
-  awaits its broker's close and the end of TCP for at most 5 seconds, and only the stop waits for
-  it. The C# side sent no close and answered none, the TypeScript side in Node sent none when a
-  link failed, and the Rust side answered with a close of no body and waited for nothing.
+  1000 at every end it makes, after its DISCONNECT at its stop, and answers a close its broker sends
+  with the same code and reason. That close loses the link as it is read. The connection then awaits
+  its broker's close and the end of TCP for at most 5 seconds, and only the stop waits for it. The
+  frame under way goes whole before that close, within the same 5 seconds, and from the link's loss
+  no other packet is started, so a packet never begun fails with the link. The C# side sent no close
+  and answered none, nor any while a frame waited on its socket, the TypeScript side in Node sent
+  none when a link failed, and the Rust side answered with a close of no body, waited for nothing,
+  and reset where a publication at most once was given up, or where its broker ended the connection
+  with no close, which lost what its broker had not read.
+- An MQTT 5 adapter's stop waits, within its first `connectTimeout`, for the settle of each message
+  it handed on, and sends each PUBACK before its DISCONNECT, on every side. The Rust side sent no
+  PUBACK for a message read with the stop's last UNSUBACK. The C# side could drop a message read
+  before that UNSUBACK, or write a PUBACK after its DISCONNECT. A message settled after the
+  DISCONNECT is asked stays counted as unsettled until the link ends, and `isLinked` reads false
+  from the stop's call on the C# and Rust sides too. A message left unsettled at the TypeScript stop
+  no longer holds its reads until its DISCONNECT's `connectTimeout`, and a link lost before a stop's
+  DISCONNECT is written ends that stop at once, a write its broker does not read under way or not,
+  where each side could wait out its bound; the C# side still waits where a ping came first over a
+  WebSocket. The TypeScript side also tells its link down as its broker ends the connection behind
+  such a write, where it waited for its Keep Alive. A stop asked again while one is under way
+  settles with it on every side, a C# dispose too: the C# side cut the first one short, no
+  DISCONNECT sent, and the TypeScript side settled the second at once. The TypeScript side refuses a
+  start until its stop settles, as the others do. The C# side's Keep Alive no longer ends a stop
+  that asked its DISCONNECT, where its broker's Server Keep Alive is the shorter.
+- An MQTT 5 stop over TCP ends its writing once its DISCONNECT is written and reads on to its
+  broker's end, handing nothing on, for at most 5 seconds and within its DISCONNECT's
+  `connectTimeout`, on every side. A close that left bytes unread was a reset, which could drop the
+  stop's last publications and its DISCONNECT, so its broker published its will. The C# and Rust
+  stops closed at once. The TypeScript stop waited up to its `connectTimeout`, and stopped reading
+  where its broker sent a publication at least once after its DISCONNECT. The Rust side no longer
+  resets such a link lost on its Keep Alive, on a packet it cannot read or on its broker's end,
+  writes nothing it queued once its link is lost, and lets go at once of a connection its broker
+  does not read. The TypeScript side turns Nagle's algorithm off on its link's socket, as the others
+  do. A C# publication cut short by its link's loss fails with that loss's `IOException`, once the
+  down is told, where a failed write threw MQTTnet's own exception. A C# link whose write failed,
+  with nothing it reads telling its end, is lost after one `ConnectTimeout`, where it stayed up.
+- The C# MQTT 5 adapter leaves its socket buffers and its linger to the system. At MQTTnet's 8 KiB,
+  a link over TCP carried about 1.4 MB/s over the loopback on Linux.
+- On Windows, the Rust side's MQTT 5 link keeps no second handle on its socket. A process started as
+  the link connected could inherit that handle, and the connection then stayed open until the
+  process exited.
+- A one-file Node bundle that holds MQTT.js links over `ws` and `wss` with no package beside it: the
+  TypeScript side holds its close on the socket MQTT.js makes, and loads no `ws` of its own.
 - A client leaves a host's final dot out of its TLS server name over every dialer it owns, and
   checks its server's certificate against that name (spec 13.4, 15.39; RFC 6066 §3). `localhost.`
   is named `localhost` there, while its dial, its judgement and its request's `Host` keep the dot.

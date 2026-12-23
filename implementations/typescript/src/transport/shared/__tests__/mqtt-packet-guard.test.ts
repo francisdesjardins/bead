@@ -31,7 +31,8 @@ const pastOf = (size: number, bound: number): string => {
 
 /** A stream whose `push` records each chunk as it is handed, and what its guard told: why it tripped, and each refusal. */
 const guardedOf = (
-  maximumPacketSize: number
+  maximumPacketSize: number,
+  options?: { isReadOn?: (() => boolean) | undefined }
 ): IGuardedStream & {
   pushed: (Uint8Array | null)[];
   refusals: IAcknowledgementRefusal[];
@@ -52,6 +53,7 @@ const guardedOf = (
   };
 
   guardPackets(stream, {
+    isReadOn: options?.isReadOn,
     maximumPacketSize,
     onRefusal: (refusal) => {
       refusals.push(refusal);
@@ -62,6 +64,10 @@ const guardedOf = (
   });
 
   return stream;
+};
+
+const isReadOn = (): boolean => {
+  return true;
 };
 
 /** The bytes `chunks` hand on, joined. */
@@ -112,6 +118,14 @@ test.describe('guardPackets', () => {
     expect(past.push(Uint8Array.from(ANNOUNCING_1000))).toBe(false);
     expect(past.pushed).toEqual([]);
     expect(past.tripped).toEqual([pastOf(1_000, 999)]);
+
+    // its link stopping: read on, every byte dropped all the same
+    const stopping = guardedOf(999, { isReadOn });
+
+    expect(stopping.push(Uint8Array.from(ANNOUNCING_1000))).toBe(true);
+    expect(stopping.push(Uint8Array.from([...PINGRESP, ...ANNOUNCING_1000]))).toBe(true);
+    expect(stopping.pushed).toEqual([]);
+    expect(stopping.tripped).toEqual([pastOf(1_000, 999)]);
 
     // within 1,000, its body awaited, then the next packet judged
     const within = guardedOf(1_000);
@@ -327,6 +341,14 @@ test.describe('guardPackets', () => {
       whole.push(Uint8Array.from(PINGRESP));
       expect(whole.pushed).toHaveLength(1);
       expect(whole.refusals).toEqual([]);
+
+      // the same, its link stopping: read on, every byte dropped all the same
+      const stopping = guardedOf(1_100, { isReadOn });
+
+      expect(stopping.push(Uint8Array.from([...PINGRESP, ...bytes, 0x30, 0x00]))).toBe(true);
+      expect(stopping.push(Uint8Array.from([...PINGRESP, ...bytes]))).toBe(true);
+      expect(bytesOf(stopping.pushed), reason).toEqual([[...PINGRESP]]);
+      expect(stopping.tripped).toEqual([reason]);
 
       // a byte a read: the bytes before the one that trips handed on, none from it
       const split = guardedOf(1_100);
