@@ -546,6 +546,18 @@ interface IBrokerUrlReading {
   path?: string;
 }
 
+// * Nagle's algorithm off on a link's own socket, so that a small packet waits on no acknowledgement
+// of the one before; MQTT.js's SOCKS stream is no socket, and is left as it is
+const withoutNagle = (stream: IStream): void => {
+  const { Socket } = builtinOf('node:net') as {
+    Socket: new () => { setNoDelay(isOn: boolean): void };
+  };
+
+  if (stream instanceof Socket) {
+    stream.setNoDelay(true);
+  }
+};
+
 /** The port an `mqtt` or `mqtts` URL names, or its scheme's own. */
 const mqttPortOf = (parsed: URL): number => {
   return parsed.port === '' ? (parsed.protocol === 'mqtts:' ? 8883 : 1883) : Number(parsed.port);
@@ -1842,6 +1854,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           }
         });
         client.connect();
+
+        if (isTcp) {
+          withoutNagle(client.stream);
+        }
+
         // MQTT.js forwards only selected stream errors to its client.
         client.stream.on('error', (error: Error) => {
           lastError = error;
