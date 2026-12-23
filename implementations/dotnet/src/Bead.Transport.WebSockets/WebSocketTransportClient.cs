@@ -1074,7 +1074,7 @@ public sealed class WebSocketTransportClient : IClientTransport
                 linked.Token.ThrowIfCancellationRequested();
                 using var upgrading = gate.Upgrading(InvokerOf());
                 var opening = socket.ConnectAsync(uri, upgrading, linked.Token);
-                _ = opening.ContinueWith((completed) => { _ = completed.Exception; }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                LateFailures.Observe(opening);
                 await opening.WaitAsync(linked.Token);
             }
             catch (OperationCanceledException reason) when (timeout is { IsCancellationRequested: true } && !token.IsCancellationRequested)

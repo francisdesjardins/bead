@@ -129,14 +129,7 @@ internal static class BrokerPasswords
     {
         var called = Calling(call);
 
-        _ = called.ContinueWith(
-            (ended) =>
-            {
-                _ = ended.Exception;
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
+        LateFailures.Observe(called);
 
         return called;
     }

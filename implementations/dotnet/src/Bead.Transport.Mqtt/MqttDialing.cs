@@ -707,7 +707,7 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
                 // wait alone the token ends, or a stop would outlast its bound
                 var sending = Connected.SendAsync(KeptOf(segment), WebSocketMessageType.Binary, isEndOfPacket && left == 0, CancellationToken.None).AsTask();
 
-                Observe(sending);
+                LateFailures.Observe(sending);
                 await sending.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
         }
@@ -926,22 +926,9 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
         // MQTTnet cancels its reads before its disconnect, which would then send no close
         var receiving = _receiving = Connected.ReceiveAsync(buffer, CancellationToken.None).AsTask();
 
-        Observe(receiving);
+        LateFailures.Observe(receiving);
 
         return receiving;
-    }
-
-    // a task whose failure is observed though nothing may await it any more
-    private static void Observe(Task task)
-    {
-        _ = task.ContinueWith(
-            (failed) =>
-            {
-                _ = failed.Exception;
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
     }
 }
 

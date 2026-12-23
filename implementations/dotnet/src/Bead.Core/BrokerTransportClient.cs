@@ -918,14 +918,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
             // ! its word observed on every exit: one that fails once its answer settled the connect
             // is a late failure, dropped
-            _ = published.ContinueWith(
-                static (done) =>
-                {
-                    _ = done.Exception;
-                },
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+            LateFailures.Observe(published);
 
             return Task.FromResult(new OpenPublication
             {

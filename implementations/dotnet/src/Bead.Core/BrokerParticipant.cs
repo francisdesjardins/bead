@@ -1251,7 +1251,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
             {
                 var subscribing = _adapter.Subscribe(topic);
 
-                Quietly(subscribing);
+                // its failure is the link's to find: its loss tells it
+                LateFailures.Observe(subscribing);
 
                 // * held once its broker said so, in its turn
                 _ = subscribing.ContinueWith(
@@ -1269,7 +1270,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
         else if (_departures.Remove(peerId))
         {
-            Quietly(_adapter.Unsubscribe(topic));
+            LateFailures.Observe(_adapter.Unsubscribe(topic));
         }
     }
 
@@ -1558,7 +1559,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
             return;
         }
 
-        Quietly(answer);
+        LateFailures.Observe(answer);
     }
 
     // in its turn: a let-go's answer. Granted, a name held is told let go; refused, reported once and
@@ -1863,19 +1864,6 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
     }
 
-    // a task whose failure is the link's to find: its loss tells it
-    private static void Quietly(Task task)
-    {
-        _ = task.ContinueWith(
-            (failed) =>
-            {
-                _ = failed.Exception;
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
-    }
-
     // in its turn: its link connected, a new incarnation, its inbox and its names subscribed before
     // anything goes, then its up told, each OPEN its server's transports held answered, and each
     // peer whose CLOSE its broker did not take as it last stopped reset; the stop `record` names,
@@ -2000,7 +1988,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
         // failure observed
         foreach (var each in starting)
         {
-            Quietly(each);
+            LateFailures.Observe(each);
         }
 
         while (starting.Count > 0)
@@ -2238,7 +2226,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
         _live = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         failed.TrySetException(reason);
-        Quietly(failed.Task);
+        LateFailures.Observe(failed.Task);
     }
 
     // in its turn: each OPEN its server's transports hold until its link is up, refused 503 where
