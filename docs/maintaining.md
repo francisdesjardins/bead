@@ -363,8 +363,10 @@ By hand, on the design's feature branch:
    CHANGELOG's `[Unreleased]` and the counts of `spec/README.md`'s table. Then `python spec/check.py`, the format,
    the links and the versions.
 2. Each side, in its own folder, with its tests. A test on one side has its twin on the others,
-   named by the same sentence: `Underscored_sentence` in C#, `snake_case_sentence` in Rust. Run
-   the tests of what changes while working, then the side's checks and its whole suite.
+   named by the same sentence: `Underscored_sentence` in C#, `snake_case_sentence` in Rust. A part of
+   the core, the manager or the HTTP server has its tests in the file named after it: those that go
+   through the owner under the owner's describe, the others under the part's own. Run the tests of
+   what changes while working, then the side's checks and its whole suite.
 3. The integration: the generators again, with nothing more moving; every command
    `node tools/ci-scope.mjs --local` prints, in the order above, each side's coverage held to its
    floor and the brokers' suites among them; the interop both ways.
@@ -576,6 +578,19 @@ A few pins move by hand, and `dependabot.yml` names each with its reason: beadc'
 `typescript` alias of the example, Google.Protobuf with protobuf's Python library, the conformance runner
 and protoc, the Rust toolchain, and a .NET major. Such an update lands like any change, on a
 `feature/deps-…` branch with one `build(deps): …` commit each.
+
+`builder/` and `implementations/typescript` share their tools and `@bufbuild/protobuf`, at the same versions:
+an upgrade moves both `package.json` and both lockfiles in one change. A new protoc moves
+`builder/protoc.json` whole, its version, its Google.Protobuf and its sums, and the C# goldens are written
+again. A new Buffa moves `builder/protoc-gen-buffa.json` and the Rust workspace's requirement together, and
+the Rust goldens.
+
+### A breaking change to a contract
+
+CI runs `beadc breaking` on the interop's blueprint and on `examples/hello`, against the last release. A
+change that is meant to break gets its waiver on that line of `ci.yml`, `--except <RULE>@<subject>`, for its
+one subject. The release that carries the change takes the waiver out. If a branch behind that release fails
+on such a waiver, merge `develop` into it.
 
 ### Platform drift
 

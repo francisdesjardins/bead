@@ -210,7 +210,7 @@ its client's own address where a proxy's was expected, in a told refusal and in 
 low, the proxy's, which `largestAddressConnections` near its ceiling warns of. The
 [TypeScript](../../implementations/typescript/README.md),
 [C#](../../implementations/dotnet/README.md) and
-[Rust](../../implementations/rust/README.md#listening-and-proxies) sides' READMEs show the list first
+[Rust](../../implementations/rust/README.md#hosts-origins-and-proxies) sides' READMEs show the list first
 and the count for the router.
 
 **A bound keyed by address counts the users of one NAT as one and an IPv6 network's addresses as

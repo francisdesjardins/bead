@@ -379,7 +379,7 @@ listening on every interface without saying it meets a refused or reset connecti
 never a Bead refusal, since no socket opens: the
 [TypeScript](../../implementations/typescript/README.md),
 [C#](../../implementations/dotnet/README.md) and
-[Rust](../../implementations/rust/README.md#listening-and-proxies) sides' READMEs say it where they
+[Rust](../../implementations/rust/README.md#where-it-listens) sides' READMEs say it where they
 say how to start a server.
 
 **A server on its defaults is secure by 13.4**, so a command of its own that presents a `JWT` goes;
