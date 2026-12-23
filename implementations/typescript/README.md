@@ -1547,11 +1547,16 @@ Session Present of 1, or by its Maximum QoS of 0. A start that fails reads nothi
 and sends no DISCONNECT (spec 15.26). Its will
 is the participant's GONE, QoS 1, RETAIN 0, a Will Delay Interval of 0; its stop takes no publication,
 sends what waits on its Receive Maximum and awaits each PUBACK, fails what has not gone by then, then
-sends an UNSUBSCRIBE of each filter its link asked or holds, one a packet, and awaits their UNSUBACKs,
-all within `connectTimeout` of its call, then a DISCONNECT of 0x00 within one of its own, so that
-none goes and its broker hands it nothing once it settled; a DISCONNECT of 0x8E from its
-broker is its link taken over. MQTT.js reconnects nothing, subscribes nothing again and holds nothing while down: what is asked of a link
-that is down is refused at once. A subscription or a publication its signal gives up once what it
+sends an UNSUBSCRIBE of each filter its link asked or holds, one a packet, awaits their UNSUBACKs and
+the settle of each message it handed on, all within `connectTimeout` of its call, then sends a
+DISCONNECT of 0x00 and closes its connection within one of its own. Over TCP it ends its writing,
+under TLS with its `close_notify`, and reads until its broker's end, 5 seconds from its DISCONNECT at
+most; over a WebSocket it closes with 1000 and awaits its broker's close as long. Its stop settles
+within two `connectTimeout`s of its call; a message read or settled once its DISCONNECT is asked is
+never acknowledged (spec 15.26). A stop asked again settles with the one under way, and a start is
+refused until then. A DISCONNECT of 0x8E from its broker is its link taken over. MQTT.js reconnects
+nothing, subscribes nothing again and holds nothing while down: what is asked of a link that is down
+is refused at once. A subscription or a publication its signal gives up once what it
 asked may have gone retires its link, a publication at most once given up before its packet is
 written among them, so that nothing of it enters another link: what else its link was asked fails,
 saying that what it was asked was given up once it may have gone. A publication that waits on its
@@ -1579,7 +1584,8 @@ MQTT.js's parser; one of 0x80 or more its table does not name, 0x95 say, the gua
 as 0x80, and its refusal names the broker's own code. A packet MQTT.js's parser refuses, which
 MQTT.js tells as its client's `error` and leaves its stream standing, closes the network
 connection alike once its CONNACK put the link up, no DISCONNECT, its link lost and its down told
-once; and at its stop alike, its stop ended, no DISCONNECT, no down told. Its leg is secure under TLS or to the
+once; and at its stop alike while its DISCONNECT is unwritten, its stop ended, no DISCONNECT, no down
+told; read once that is written, the packet is dropped and ends nothing. Its leg is secure under TLS or to the
 loopback. The deployment's half — its access control by the participant's id, its Client Identifier
 tied to what it authenticated, its queues and its receive maximum — is spec 15.31's.
 
