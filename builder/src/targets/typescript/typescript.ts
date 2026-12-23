@@ -28,6 +28,7 @@ import {
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
 import { cutOf, type TransportKind } from '../../model/selection.ts';
 import { bindingsOf, bindsMessages, isMessage, serviceModelOf } from '../../model/service.ts';
+import { wiringModelOf } from '../../model/wiring.ts';
 import { beadcVersion, PROTOBUF_FLOOR, protocGenEsVersion } from '../../version.ts';
 import { lowerFirst } from '../names.ts';
 import {
@@ -213,10 +214,7 @@ export const typescriptTarget: ITarget<ITypeScriptOptions> = Object.freeze({
         // * an output with wiring: createWiring, over the services and the procedures served
         if (cut.wiring !== undefined && blueprint.services.length > 0) {
           printWiring(schema.generateFile(WIRING_FILE), {
-            services: blueprint.services,
-            served: cut.served,
-            called: cut.called,
-            wiring: cut.wiring,
+            model: wiringModelOf(cut, cut.wiring),
             runtime,
             servedModule: `./${SERVED_FILE.replace(/\.ts$/u, '.js')}`,
             httpModule: `./${HTTP_FILE.replace(/\.ts$/u, '.js')}`,

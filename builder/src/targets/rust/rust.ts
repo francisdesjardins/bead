@@ -38,6 +38,7 @@ import { rustGatewayRefusalsOf } from '../../model/check-rust.ts';
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
 import { cutOf, type TransportKind } from '../../model/selection.ts';
 import { bindsMessages, serviceModelOf } from '../../model/service.ts';
+import { wiringModelOf } from '../../model/wiring.ts';
 import { INDENT } from '../lines.ts';
 import { pascalOfSnake } from '../names.ts';
 import {
@@ -464,10 +465,7 @@ export const rustTarget: ITarget<IRustOptions> = Object.freeze({
             {
               name: WIRING_FILE,
               content: `${headerOf(blueprint, { source })}${printRustWiring({
-                services: blueprint.services,
-                served: cut.served,
-                called: cut.called,
-                wiring: cut.wiring,
+                model: wiringModelOf(cut, cut.wiring),
                 moduleOf: (service) => {
                   const packageName = packageOf(service, packages);
 

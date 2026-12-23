@@ -33,6 +33,7 @@ import {
 import { judgedMessagesOf, plansOf } from '../../model/rules.ts';
 import { cutOf, type TransportKind } from '../../model/selection.ts';
 import { bindsMessages, serviceModelOf } from '../../model/service.ts';
+import { wiringModelOf } from '../../model/wiring.ts';
 import { csharpPathOf, protocPin } from '../../protoc.ts';
 import { csharpNamespaceOf } from '../names.ts';
 import {
@@ -249,10 +250,7 @@ export const csharpTarget: ITarget<ICSharpOptions> = Object.freeze({
                 source: sourceNameOf(input.sources, first.proto?.file),
                 marker: GENERATED_MARKER,
               })}${printCSharpWiring({
-                services: blueprint.services,
-                served: cut.served,
-                called: cut.called,
-                wiring: cut.wiring,
+                model: wiringModelOf(cut, cut.wiring),
                 namespace: firstFile.namespace,
                 namespaceOf: namespaceOfService,
               }).join('\n')}`,

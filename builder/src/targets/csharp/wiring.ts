@@ -19,13 +19,9 @@
 // dependencies
 
 import type { IServiceEntry } from '../../model/blueprint.ts';
-import {
-  type BrokerKind,
-  type IWiredTransport,
-  type IWiringCut,
-  isBrokerKind,
-  wiringPlanOf,
-} from '../../model/selection.ts';
+import { type BrokerKind, isBrokerKind, type SocketKind } from '../../model/selection.ts';
+import type { IServiceModel } from '../../model/service.ts';
+import type { IWiringModel } from '../../model/wiring.ts';
 import { INDENT } from '../lines.ts';
 import {
   csharpClientMemberOf,
@@ -39,14 +35,8 @@ import { DEPRECATION_ID } from '../target.ts';
 
 /** What the wiring is printed with. */
 export interface ICSharpWiringOptions {
-  /** The services the output holds, in the blueprint's order. */
-  readonly services: readonly IServiceEntry[];
-  /** The procedures each service's server class holds, by its name; none, no server. */
-  readonly served: ReadonlyMap<string, ReadonlySet<string>> | undefined;
-  /** The procedures each service's client class holds, by its name; none, no client. */
-  readonly called: ReadonlyMap<string, ReadonlySet<string>> | undefined;
-  /** The transports it makes. */
-  readonly wiring: IWiringCut;
+  /** What it makes. */
+  readonly model: IWiringModel;
   /** The namespace it is written in, the first service's. */
   readonly namespace: string;
   /** The namespace of each service's classes. */
@@ -54,14 +44,9 @@ export interface ICSharpWiringOptions {
 }
 
 // a service as the wiring holds it: its name, and what each side of it holds
-interface IWired {
-  readonly service: IServiceEntry;
+interface IWired extends IServiceModel {
   readonly name: string;
   readonly qualified: (suffix: string) => string;
-  readonly served: boolean;
-  readonly resolved: readonly string[];
-  readonly called: boolean;
-  readonly commands: readonly string[];
 }
 
 // a member of a sealed class: its summary, and its declaration
@@ -105,7 +90,7 @@ const SERVER_OPTIONS_OVER_HTTP =
 // what C# adds, its options holding a clock it cannot leave out
 const SERVER_OPTIONS_CLOCK = "A clock given must be its transports'.";
 
-const SOCKETS: Readonly<Record<'websocket' | 'http', ISocketKind>> = Object.freeze({
+const SOCKETS: Readonly<Record<SocketKind, ISocketKind>> = Object.freeze({
   websocket: {
     name: 'WebSocket',
     server: `${WEB_SOCKETS}.WebSocketTransportServer`,
@@ -122,17 +107,15 @@ const SOCKETS: Readonly<Record<'websocket' | 'http', ISocketKind>> = Object.free
   },
 });
 
-// each broker kind: its name in prose, its records' name and its adapter
-const BROKERS: Readonly<
-  Record<BrokerKind, { readonly name: string; readonly type: string; readonly adapter: string }>
-> = Object.freeze({
-  mqtt: { name: 'MQTT 5', type: 'Mqtt', adapter: 'global::Bead.Transport.Mqtt.MqttBrokerAdapter' },
-  amqp: {
-    name: 'AMQP 1.0',
-    type: 'Amqp',
-    adapter: 'global::Bead.Transport.Amqp.AmqpBrokerAdapter',
-  },
-});
+// each broker kind: its records' name and its adapter
+const BROKERS: Readonly<Record<BrokerKind, { readonly type: string; readonly adapter: string }>> =
+  Object.freeze({
+    mqtt: { type: 'Mqtt', adapter: 'global::Bead.Transport.Mqtt.MqttBrokerAdapter' },
+    amqp: {
+      type: 'Amqp',
+      adapter: 'global::Bead.Transport.Amqp.AmqpBrokerAdapter',
+    },
+  });
 
 // helpers
 
@@ -143,33 +126,16 @@ const typeOf = (name: string): string => {
 
 // the services the output holds, each with what its sides hold
 const wiredOf = (options: ICSharpWiringOptions): readonly IWired[] => {
-  return options.services.map((service) => {
-    const served = options.served?.get(service.serviceName);
-    const called = options.called?.get(service.serviceName);
+  return options.model.services.map((each) => {
+    const { service } = each;
     const namespace = options.namespaceOf(service);
-    const of = (names: ReadonlySet<string> | undefined, command: boolean): string[] => {
-      return service.procedures
-        .filter((procedure) => {
-          return (
-            names?.has(procedure.procedureName) === true &&
-            (procedure.procedureKind === 'command') === command
-          );
-        })
-        .map((procedure) => {
-          return upperFirst(procedure.procedureName);
-        });
-    };
 
     return {
-      service,
+      ...each,
       name: service.serviceName,
       qualified: (suffix) => {
         return `global::${namespace === '' ? '' : `${namespace}.`}${service.serviceName}${suffix}`;
       },
-      served: served !== undefined && served.size > 0,
-      resolved: of(served, false),
-      called: called !== undefined && called.size > 0,
-      commands: of(called, true),
     };
   });
 };
@@ -196,10 +162,6 @@ const classOf = (
   ];
 };
 
-const socketOf = (transport: IWiredTransport): ISocketKind => {
-  return SOCKETS[transport.kind === 'http' ? 'http' : 'websocket'];
-};
-
 // a local of the constructor's, by a key: its first letter lowered
 const localOf = (key: string): string => {
   return csharpIdentifierOf(`${key.slice(0, 1).toLowerCase()}${key.slice(1)}Service`);
@@ -209,33 +171,21 @@ const localOf = (key: string): string => {
 
 /** Prints `BeadWiring.cs` as lines of C#, after its header: its records, the wiring and the contract. */
 export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
-  const { wiring } = options;
+  const { model } = options;
+  const {
+    serving,
+    calling,
+    listening,
+    serverTransports: servers,
+    clientTransports: clients,
+  } = model;
   const wired = wiredOf(options);
-  const plan = wiringPlanOf(wiring);
-  const servers = wiring.server ?? [];
-  const clients = wiring.client ?? [];
-  const serving = wiring.server !== undefined;
-  const servedOverHttp = servers.some((transport) => {
-    return transport.kind === 'http';
-  });
-  const calling = wiring.client !== undefined;
-  const listening = plan.sockets.length > 0 || plan.gateway;
   const data = serving ? '<TData>' : '';
   const names = wired
     .map(({ name }) => {
       return `<c>${name}</c>`;
     })
     .join(', ');
-  const brokerServerOf = (kind: BrokerKind): boolean => {
-    return plan.brokerServers.some((broker) => {
-      return broker.kind === kind;
-    });
-  };
-  const brokerClientOf = (kind: BrokerKind): boolean => {
-    return plan.brokerClients.some((broker) => {
-      return broker.kind === kind;
-    });
-  };
   const lines: string[] = [
     '#nullable enable',
     // ! as each service's file: a deprecated procedure's resolver is read off its record here
@@ -257,7 +207,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
               {
                 summary: [
                   SERVER_OPTIONS,
-                  ...(servedOverHttp ? [SERVER_OPTIONS_OVER_HTTP] : []),
+                  ...(model.serverSocketKinds.includes('http') ? [SERVER_OPTIONS_OVER_HTTP] : []),
                   SERVER_OPTIONS_CLOCK,
                 ].join(' '),
                 declaration: 'public global::Bead.ServerOptions? Server { get; init; }',
@@ -286,7 +236,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     )
   );
 
-  for (const { name, qualified, served, resolved, called, commands } of wired) {
+  for (const { name, qualified, server, client } of wired) {
     lines.push(
       ...classOf(
         {
@@ -295,13 +245,13 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           data: serving,
         },
         [
-          ...(served && serving
+          ...(server !== undefined
             ? [
                 {
                   summary: "Its server class's options, its hooks among them.",
                   declaration: `public required global::Bead.ServiceServerOptions<${qualified('Procedures')}> Server { get; init; }`,
                 },
-                ...(resolved.length === 0
+                ...(server.answered.length === 0
                   ? []
                   : [
                       {
@@ -311,9 +261,9 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
                     ]),
               ]
             : []),
-          ...(called && calling
+          ...(client !== undefined
             ? [
-                ...(commands.length === 0
+                ...(client.commands.length === 0
                   ? []
                   : [
                       {
@@ -355,7 +305,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
               },
             ]
           : []),
-        ...(plan.brokers.length > 0
+        ...(model.brokers.length > 0
           ? [
               {
                 summary: "Each broker kind's links, one a side: what its keys share.",
@@ -363,7 +313,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
               },
             ]
           : []),
-        ...(plan.gateway
+        ...(model.gateway
           ? [
               {
                 summary:
@@ -388,21 +338,13 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
               }
             : {
                 summary: `The ${transport.kind} transport <c>${transport.key}</c>.`,
-                declaration: `public required ${typeOf(`${socketOf(transport).name}Server`)} ${upperFirst(transport.key)} { get; init; }`,
+                declaration: `public required ${typeOf(`${SOCKETS[transport.kind].name}Server`)} ${upperFirst(transport.key)} { get; init; }`,
               };
         })
       )
     );
 
-    for (const kind of ['websocket', 'http'] as const) {
-      if (
-        !plan.sockets.some((transport) => {
-          return transport.kind === kind;
-        })
-      ) {
-        continue;
-      }
-
+    for (const kind of model.serverSocketKinds) {
       const socket = SOCKETS[kind];
 
       lines.push(
@@ -426,7 +368,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       );
     }
 
-    if (plan.brokerServers.length > 0) {
+    if (model.brokerServers.length > 0) {
       lines.push(
         ...classOf(
           {
@@ -451,21 +393,13 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         clients.map((transport) => {
           return {
             summary: `The ${transport.kind} client <c>${transport.key}</c>.`,
-            declaration: `public required ${typeOf(isBrokerKind(transport.kind) ? 'BrokerClient' : `${socketOf(transport).name}Client`)} ${upperFirst(transport.key)} { get; init; }`,
+            declaration: `public required ${typeOf(isBrokerKind(transport.kind) ? 'BrokerClient' : `${SOCKETS[transport.kind].name}Client`)} ${upperFirst(transport.key)} { get; init; }`,
           };
         })
       )
     );
 
-    for (const kind of ['websocket', 'http'] as const) {
-      if (
-        !clients.some((transport) => {
-          return transport.kind === kind;
-        })
-      ) {
-        continue;
-      }
-
+    for (const kind of model.clientSocketKinds) {
       const socket = SOCKETS[kind];
 
       lines.push(
@@ -488,7 +422,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       );
     }
 
-    if (plan.brokerClients.length > 0) {
+    if (model.brokerClients.length > 0) {
       lines.push(
         ...classOf(
           {
@@ -517,27 +451,27 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     }
   }
 
-  if (plan.brokers.length > 0) {
+  if (model.brokers.length > 0) {
     lines.push(
       ...classOf(
         { type: typeOf('Brokers'), summary: "Each broker kind's links." },
-        plan.brokers.map((kind) => {
+        model.brokers.map(({ kind, name }) => {
           return {
-            summary: `${BROKERS[kind].name}'s links.`,
+            summary: `${name}'s links.`,
             declaration: `public required ${typeOf(BROKERS[kind].type)} ${BROKERS[kind].type} { get; init; }`,
           };
         })
       )
     );
 
-    for (const kind of plan.brokers) {
-      const { name, type, adapter } = BROKERS[kind];
+    for (const { kind, name, server, client } of model.brokers) {
+      const { type, adapter } = BROKERS[kind];
 
       lines.push(
         ...classOf(
           { type: typeOf(type), summary: `${name}'s links, one a side, each one participant.` },
           [
-            ...(brokerServerOf(kind)
+            ...(server
               ? [
                   {
                     summary: `The server's link: one transport, each ${kind} key one of its names.`,
@@ -545,7 +479,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
                   },
                 ]
               : []),
-            ...(brokerClientOf(kind)
+            ...(client
               ? [
                   {
                     summary: `The client's link: a client over it for each ${kind} key.`,
@@ -568,7 +502,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         },
       ];
 
-      if (brokerServerOf(kind)) {
+      if (server) {
         lines.push(
           ...classOf(
             { type: typeOf(`${type}Server`), summary: `The server's link to an ${name} broker.` },
@@ -584,7 +518,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         );
       }
 
-      if (brokerClientOf(kind)) {
+      if (client) {
         lines.push(
           ...classOf(
             { type: typeOf(`${type}Client`), summary: `The client's link to an ${name} broker.` },
@@ -595,7 +529,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     }
   }
 
-  if (plan.gateway) {
+  if (model.gateway) {
     lines.push(
       ...classOf(
         { type: typeOf('Gateway'), summary: 'The gateway: its options, and where it listens.' },
@@ -620,12 +554,12 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       ...classOf(
         {
           type: typeOf('Addresses'),
-          summary: plan.gateway
+          summary: model.gateway
             ? 'The address each listener listens at: each server transport by its key, and the gateway.'
             : 'The address each listener listens at: each server transport by its key.',
         },
         [
-          ...(plan.sockets.length > 0
+          ...(model.sockets.length > 0
             ? [
                 {
                   summary: "The server's transports', by their keys.",
@@ -633,7 +567,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
                 },
               ]
             : []),
-          ...(plan.gateway
+          ...(model.gateway
             ? [
                 {
                   summary: "The gateway's.",
@@ -646,14 +580,14 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       )
     );
 
-    if (plan.sockets.length > 0) {
+    if (model.sockets.length > 0) {
       lines.push(
         ...classOf(
           {
             type: typeOf('ServerAddresses'),
             summary: 'The address each server transport listens at, by its key.',
           },
-          plan.sockets.map((transport) => {
+          model.sockets.map((transport) => {
             return {
               summary: `Where <c>${transport.key}</c> listens.`,
               declaration: `public required global::Bead.TransportServerAddress ${upperFirst(transport.key)} { get; init; }`,
@@ -673,8 +607,8 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           data: true,
         },
         wired
-          .filter(({ served }) => {
-            return served;
+          .filter(({ server }) => {
+            return server !== undefined;
           })
           .map(({ name, qualified }) => {
             return {
@@ -686,28 +620,28 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     );
   }
 
-  if (plan.brokers.length > 0) {
+  if (model.brokers.length > 0) {
     lines.push(
       ...classOf(
         {
           type: typeOf('Participants'),
           summary: "Each broker kind's participants, a side each: their reports.",
         },
-        plan.brokers.map((kind) => {
+        model.brokers.map(({ kind, name }) => {
           return {
-            summary: `${BROKERS[kind].name}'s.`,
+            summary: `${name}'s.`,
             declaration: `public required ${typeOf(`${BROKERS[kind].type}Participants`)} ${BROKERS[kind].type} { get; init; }`,
           };
         })
       ),
-      ...plan.brokers.flatMap((kind) => {
+      ...model.brokers.flatMap(({ kind, name, server, client }) => {
         return classOf(
           {
             type: typeOf(`${BROKERS[kind].type}Participants`),
-            summary: `${BROKERS[kind].name}'s participants, one a side it holds.`,
+            summary: `${name}'s participants, one a side it holds.`,
           },
           [
-            ...(brokerServerOf(kind)
+            ...(server
               ? [
                   {
                     summary: "The server's.",
@@ -716,7 +650,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
                   },
                 ]
               : []),
-            ...(brokerClientOf(kind)
+            ...(client
               ? [
                   {
                     summary: "The client's.",
@@ -765,12 +699,12 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
               : [
                   {
                     summary: 'The client.',
-                    declaration: `public required ${socketOf(transport).client} Client { get; init; }`,
+                    declaration: `public required ${SOCKETS[transport.kind].client} Client { get; init; }`,
                   },
                 ]),
             ...wired
-              .filter(({ called }) => {
-                return called;
+              .filter(({ client }) => {
+                return client !== undefined;
               })
               .map(({ name, qualified }) => {
                 return {
@@ -795,11 +729,11 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     '_options = options;',
   ];
 
-  for (const transport of plan.sockets) {
+  for (const transport of model.sockets) {
     const key = upperFirst(transport.key);
 
     constructor.push(
-      `_${transport.key}Transport = new ${socketOf(transport).server}(options.Transports.Server.${key}.Transport with { Procedures = ServedProcedures.${key} });`
+      `_${transport.key}Transport = new ${SOCKETS[transport.kind].server}(options.Transports.Server.${key}.Transport with { Procedures = ServedProcedures.${key} });`
     );
   }
 
@@ -810,12 +744,12 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     return `var ${kind}${side}Participant = new global::Bead.BrokerParticipant(new ${BROKERS[kind].adapter}(${links}.Adapter), ${links}.Participant);`;
   };
 
-  for (const { kind, keys } of plan.brokerServers) {
+  for (const { kind, keys } of model.brokerServers) {
     const type = BROKERS[kind].type;
 
     constructor.push(
       '',
-      ...(kind === plan.brokerServers[0]?.kind
+      ...(kind === model.brokerServers[0]?.kind
         ? [
             '// * one participant and one transport a broker kind, each of its keys one of its names',
           ]
@@ -843,27 +777,27 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     );
   }
 
-  if (plan.gateway) {
+  if (model.gateway) {
     constructor.push('_memory = new global::Bead.MemoryTransportServer();');
   }
 
   if (serving) {
     const joined = [
-      ...plan.sockets.map((transport) => {
+      ...model.sockets.map((transport) => {
         return `_${transport.key}Transport`;
       }),
-      ...plan.brokerServers.map(({ kind }) => {
+      ...model.brokerServers.map(({ kind }) => {
         return `_${kind}BrokerTransport`;
       }),
-      ...(plan.gateway ? ['_memory'] : []),
+      ...(model.gateway ? ['_memory'] : []),
     ];
 
     constructor.push(
       `Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([${joined.join(', ')}]), options.Server);`
     );
 
-    for (const { name, qualified, served, resolved } of wired) {
-      if (!served) {
+    for (const { name, qualified, server } of wired) {
+      if (server === undefined) {
         continue;
       }
 
@@ -874,13 +808,15 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         `var ${local} = new ${qualified('Server')}<TData>(options.Services.${name}.Server);`
       );
 
-      if (resolved.length > 0) {
+      if (server.answered.length > 0) {
         constructor.push(
           `var ${local}Resolvers = options.Services.${name}.Resolvers(${local});`,
           '',
           '// * one line a procedure: the compiler holds the record whole',
-          ...resolved.map((procedure) => {
-            return `${local}.On(${qualified('Procedures')}.${procedure}, ${local}Resolvers.${procedure});`;
+          ...server.answered.map((procedure) => {
+            const member = upperFirst(procedure.procedureName);
+
+            return `${local}.On(${qualified('Procedures')}.${member}, ${local}Resolvers.${member});`;
           })
         );
       }
@@ -893,8 +829,8 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       `Services = new ${typeOf('Servers')}<TData>`,
       '{',
       ...wired
-        .filter(({ served }) => {
-          return served;
+        .filter(({ server }) => {
+          return server !== undefined;
         })
         .map(({ name }) => {
           return `${INDENT}${name} = ${localOf(name)},`;
@@ -903,7 +839,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     );
   }
 
-  if (plan.gateway) {
+  if (model.gateway) {
     constructor.push(
       '',
       `var gatewayOptions = new ${GATEWAY}.HttpGatewayOptions`,
@@ -921,24 +857,24 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     );
   }
 
-  if (plan.brokerClients.length > 0) {
+  if (model.brokerClients.length > 0) {
     constructor.push(
       '',
-      ...plan.brokerClients.map(({ kind }) => {
+      ...model.brokerClients.map(({ kind }) => {
         return participantOf(kind, 'Client');
       })
     );
   }
 
-  if (plan.brokers.length > 0) {
+  if (model.brokers.length > 0) {
     constructor.push(
       '',
       `Participants = new ${typeOf('Participants')}`,
       '{',
-      ...plan.brokers.map((kind) => {
+      ...model.brokers.map(({ kind, server, client }) => {
         const sides = [
-          ...(brokerServerOf(kind) ? [`Server = ${kind}ServerParticipant`] : []),
-          ...(brokerClientOf(kind) ? [`Client = ${kind}ClientParticipant`] : []),
+          ...(server ? [`Server = ${kind}ServerParticipant`] : []),
+          ...(client ? [`Client = ${kind}ClientParticipant`] : []),
         ];
 
         return `${INDENT}${BROKERS[kind].type} = new ${typeOf(`${BROKERS[kind].type}Participants`)} { ${sides.join(', ')} },`;
@@ -954,11 +890,11 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       '',
       isBrokerKind(transport.kind)
         ? `var ${transport.key}Client = new global::Bead.Client<global::Bead.BrokerTransportClient>(${transport.kind}ClientParticipant.Client(options.Transports.Client.${key}.Transport), options.Transports.Client.${key}.Client);`
-        : `var ${transport.key}Client = new ${socketOf(transport).client}(options.Transports.Client.${key}.Client);`
+        : `var ${transport.key}Client = new ${SOCKETS[transport.kind].client}(options.Transports.Client.${key}.Client);`
     );
 
-    for (const { name, qualified, called, commands } of wired) {
-      if (!called) {
+    for (const { name, qualified, client } of wired) {
+      if (client === undefined) {
         continue;
       }
 
@@ -968,12 +904,14 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         `var ${held} = new ${qualified('Client')}(${transport.key}Client, options.Services.${name}.Client);`
       );
 
-      if (commands.length > 0) {
+      if (client.commands.length > 0) {
         constructor.push(
           `var ${held}Commands = options.Services.${name}.Commands(${held});`,
           '',
-          ...commands.map((procedure) => {
-            return `${held}.On(${qualified('Procedures')}.${procedure}, ${held}Commands.${procedure});`;
+          ...client.commands.map((procedure) => {
+            const member = upperFirst(procedure.procedureName);
+
+            return `${held}.On(${qualified('Procedures')}.${member}, ${held}Commands.${member});`;
           })
         );
       }
@@ -994,8 +932,8 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
             : []),
           `${INDENT}${INDENT}Client = ${transport.key}Client,`,
           ...wired
-            .filter(({ called }) => {
-              return called;
+            .filter(({ client }) => {
+              return client !== undefined;
             })
             .map(({ name }) => {
               return `${INDENT}${INDENT}${csharpClientMemberOf(name)} = ${transport.key}${name}Service,`;
@@ -1010,13 +948,13 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
   // * the start, in its order: each transport that listens in key order, each broker kind's one
   // transport, the in-memory one and the gateway over it, then each client in key order
   const start: string[] = [
-    ...plan.sockets.map((transport) => {
+    ...model.sockets.map((transport) => {
       return `var ${transport.key} = await _${transport.key}Transport.Start(_options.Transports.Server.${upperFirst(transport.key)}.Start);`;
     }),
-    ...plan.brokerServers.map(({ kind }) => {
+    ...model.brokerServers.map(({ kind }) => {
       return `await _${kind}BrokerTransport.Start();`;
     }),
-    ...(plan.gateway
+    ...(model.gateway
       ? [
           'await _memory.Start();',
           'var gatewayAddress = await Gateway.Start(_options.Transports.Gateway.Start);',
@@ -1034,16 +972,16 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           '',
           `return new ${typeOf('Addresses')}`,
           '{',
-          ...(plan.sockets.length > 0
+          ...(model.sockets.length > 0
             ? [
-                `${INDENT}Server = new ${typeOf('ServerAddresses')} { ${plan.sockets
+                `${INDENT}Server = new ${typeOf('ServerAddresses')} { ${model.sockets
                   .map((transport) => {
                     return `${upperFirst(transport.key)} = ${transport.key}`;
                   })
                   .join(', ')} },`,
               ]
             : []),
-          ...(plan.gateway ? [`${INDENT}Gateway = gatewayAddress,`] : []),
+          ...(model.gateway ? [`${INDENT}Gateway = gatewayAddress,`] : []),
           '};',
         ]
       : []),
@@ -1055,12 +993,12 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     ...[...clients].reverse().map((transport) => {
       return `Clients.${upperFirst(transport.key)}.Client`;
     }),
-    ...[...plan.brokerClients].reverse().map(({ kind }) => {
+    ...[...model.brokerClients].reverse().map(({ kind }) => {
       return `Participants.${BROKERS[kind].type}.Client`;
     }),
-    ...(plan.gateway ? ['Gateway'] : []),
+    ...(model.gateway ? ['Gateway'] : []),
     ...(serving ? ['Server'] : []),
-    ...[...plan.brokerServers].reverse().map(({ kind }) => {
+    ...[...model.brokerServers].reverse().map(({ kind }) => {
       return `Participants.${BROKERS[kind].type}.Server`;
     }),
   ];
@@ -1072,13 +1010,13 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     `public sealed class ${wiringType} : global::System.IAsyncDisposable`,
     '{',
     `${INDENT}private readonly ${typeOf('Options')}${data} _options;`,
-    ...plan.sockets.map((transport) => {
-      return `${INDENT}private readonly ${socketOf(transport).server} _${transport.key}Transport;`;
+    ...model.sockets.map((transport) => {
+      return `${INDENT}private readonly ${SOCKETS[transport.kind].server} _${transport.key}Transport;`;
     }),
-    ...plan.brokerServers.map(({ kind }) => {
+    ...model.brokerServers.map(({ kind }) => {
       return `${INDENT}private readonly global::Bead.BrokerTransportServer _${kind}BrokerTransport;`;
     }),
-    ...(plan.gateway
+    ...(model.gateway
       ? [`${INDENT}private readonly global::Bead.MemoryTransportServer _memory;`]
       : []),
     '',
@@ -1097,14 +1035,14 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           `${INDENT}public ${typeOf('Servers')}<TData> Services { get; }`,
         ]
       : []),
-    ...(plan.gateway
+    ...(model.gateway
       ? [
           '',
           `${INDENT}/// <summary>The gateway, over the in-memory transport.</summary>`,
           `${INDENT}public ${GATEWAY}.HttpGateway Gateway { get; }`,
         ]
       : []),
-    ...(plan.brokers.length > 0
+    ...(model.brokers.length > 0
       ? [
           '',
           `${INDENT}/// <summary>Each broker kind's participants.</summary>`,
