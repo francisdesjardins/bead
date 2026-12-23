@@ -34,7 +34,7 @@ interface IPasswordAskOptions {
 
 /** An adapter's starts, one at a time, each ended by a stop that meets it. */
 export interface ILinkStarts {
-  /** Its starts and its stops so far, each its own, so that a stop ends the start it meets. */
+  /** Its stops so far: a start that reads another count than it began with was stopped. */
   readonly count: number;
   /** The start of `ask` over, before it settles or as it does: the next one may begin. */
   end(ask: AbortController): void;
