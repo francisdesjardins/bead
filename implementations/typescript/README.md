@@ -1498,7 +1498,7 @@ and a DATA that carries a credential twice `heartbeat`; nothing else has a life.
 
 `mqtt-broker-adapter`'s `createMqttBrokerAdapter` binds a participant to a broker of MQTT 5.0 (spec
 15.25 to 15.31, decision 0041), over [MQTT.js](https://github.com/mqttjs/MQTT.js), which the
-package takes as an optional peer, `mqtt@^5.17.0`: over TCP (`mqtt://`), TLS (`mqtts://`) or a
+package takes as an optional peer, `mqtt@^5.18.0`: over TCP (`mqtt://`), TLS (`mqtts://`) or a
 WebSocket of subprotocol `mqtt` (`ws://`, `wss://`) in Node, and over a WebSocket alone in a page,
 whose bundler takes MQTT.js's browser build.
 
