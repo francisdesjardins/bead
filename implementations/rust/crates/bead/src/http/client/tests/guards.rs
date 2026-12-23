@@ -616,3 +616,71 @@ async fn throws_a_reconnect_exception_from_what_its_connect_threw_when_the_serve
     );
     assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
 }
+
+#[tokio::test]
+async fn says_the_connect_was_cancelled_by_a_token_cancelled_before_it_or_while_it_is_under_way() {
+    let fake = fake().await;
+    let client = client_of(&not_listening());
+    let signal = CancellationToken::new();
+    let to_fake = HttpTransportClientConnectOptions {
+        signal: Some(signal.clone()),
+        ..to(fake.port)
+    };
+    let connecting = client.connect(&to_fake);
+
+    drop(fake.call_of(0).await);
+    signal.cancel();
+
+    let under_way = settled(connecting).await;
+    let before = settled(client.connect(&to_fake)).await;
+
+    for outcome in [under_way, before] {
+        assert!(
+            matches!(&outcome, Err(TransportError::Cancelled { message, .. }) if message == "the connect was cancelled"),
+            "{outcome:?}"
+        );
+    }
+
+    assert_eq!(fake.count(), 1, "the second made no call");
+}
+
+#[tokio::test]
+async fn cancels_a_reconnection_before_its_first_attempt_when_its_start_listener_cancels() {
+    struct Cancelling(CancellationToken);
+
+    impl ClientListener for Cancelling {
+        fn on_reconnect(&self) {
+            self.0.cancel();
+        }
+    }
+
+    let server = started(&HttpTransportServerOptions::default()).await;
+    let client = client_of(&not_listening());
+    let told = recorded(&client);
+    let signal = CancellationToken::new();
+
+    settled(client.connect(&to(server.port))).await.unwrap();
+    client.listen(Arc::new(Cancelling(signal.clone())));
+
+    let cancelled = within(
+        client
+            .reconnect(&TransportClientReconnectOptions {
+                signal: Some(signal),
+                maximum_attempts: Some(1),
+                ..TransportClientReconnectOptions::default()
+            })
+            .unwrap(),
+    )
+    .await;
+
+    assert!(is_cancelled(&cancelled), "{cancelled:?}");
+    assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
+    assert_eq!(
+        (told.reconnects(), told.closes()),
+        (1, Vec::new()),
+        "its start told, no close"
+    );
+    // the connection it replaced let go of, and none drawn
+    until(|| server.server.clients().is_empty()).await;
+    server.stop().await;
+}
