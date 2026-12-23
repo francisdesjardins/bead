@@ -91,14 +91,12 @@ pub(super) fn broker() -> MemoryBroker {
     MemoryBroker::new(&MemoryBrokerOptions::default()).expect("a broker")
 }
 
-/// An adapter of `broker` of `id`.
 pub(super) fn adapter_of(broker: &MemoryBroker, id: &str) -> MemoryBrokerAdapter {
     broker
         .adapter(&MemoryBrokerAdapterOptions::new(id))
         .expect("an adapter")
 }
 
-/// A participant over `adapter`, as `options` says.
 pub(super) fn participant_of(
     adapter: &MemoryBrokerAdapter,
     options: &BrokerParticipantOptions,
@@ -124,7 +122,6 @@ pub(super) struct Heard {
 }
 
 impl Heard {
-    /// The parcels heard, in order.
     pub(super) fn parcels(&self) -> Vec<Parcel> {
         locked(&self.messages)
             .iter()
@@ -1134,7 +1131,6 @@ impl BrokerPair {
         client
     }
 
-    /// Stops what it built.
     pub(super) async fn stop(&self) {
         self.server.stop().await.expect("stopped");
         self.client_participant.stop().await;

@@ -35,7 +35,6 @@ pub(crate) struct Sequence {
 }
 
 impl Sequence {
-    /// A direction awaiting `awaited` next.
     pub(crate) const fn new(awaited: u64) -> Self {
         Self { awaited }
     }
@@ -79,7 +78,6 @@ pub(crate) struct Budget {
 }
 
 impl Budget {
-    /// A budget of `budget` bytes, nothing held.
     pub(crate) const fn new(budget: u64) -> Self {
         Self {
             budget,
@@ -107,7 +105,6 @@ impl Budget {
             .is_ok()
     }
 
-    /// Lets `bytes` go, held no more.
     pub(crate) fn release(&self, bytes: u64) {
         self.held
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |held| {

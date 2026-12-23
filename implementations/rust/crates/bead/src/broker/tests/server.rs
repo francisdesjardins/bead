@@ -1639,7 +1639,6 @@ const NEVER_COMES: Duration = Duration::from_secs(3);
 
 const ECHO_REFUSED: &str = "its broker refused the subscription to bead/s/echo: 0x87";
 
-// how many times `calling` was asked `call`
 fn asked_of(calling: &Calling, call: &str) -> usize {
     calling
         .calls()

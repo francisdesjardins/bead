@@ -1285,7 +1285,6 @@ pub(crate) struct Connect {
 // §3.1.2.11.3)
 const RECEIVE_MAXIMUM_OF_ITS_OWN: u16 = 65_535;
 
-/// A CONNECT's bytes.
 pub(crate) fn write_connect(connect: &Connect) -> Result<Vec<u8>, MqttRefusal> {
     let mut body = Vec::new();
     let mut flags = CLEAN_START_BIT;
@@ -1437,7 +1436,6 @@ pub(crate) fn write_unsubscribe(
     packet_of(first_of(UNSUBSCRIBE) | RESERVED_SUBSCRIBE_FLAGS, &body)
 }
 
-/// A PINGREQ.
 pub(crate) fn write_pingreq() -> Vec<u8> {
     vec![first_of(PINGREQ), 0]
 }

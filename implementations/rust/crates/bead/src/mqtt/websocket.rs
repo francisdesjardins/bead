@@ -436,7 +436,6 @@ pub(crate) fn binary_of(packet: Vec<u8>) -> io::Result<Vec<u8>> {
     frame_of(OpCode::Data(Data::Binary), Bytes::from(packet))
 }
 
-/// The pong of a ping's `payload`.
 pub(crate) fn pong_of(payload: Bytes) -> io::Result<Vec<u8>> {
     frame_of(OpCode::Control(Control::Pong), payload)
 }

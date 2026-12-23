@@ -264,7 +264,6 @@ fn bytes_of_latin1((text, what): (&str, &str)) -> Result<Vec<u8>, ProgrammerErro
         })
 }
 
-// the flags each kind takes
 fn flags_of(kind: u8) -> u8 {
     match kind {
         kinds::DATA => flags::MORE | flags::CREDENTIAL,
