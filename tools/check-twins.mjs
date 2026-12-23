@@ -39,21 +39,29 @@
 // root's tools, the DevTools extension and the demo are. The folders' rows come first, sorted by
 // path; a test's row under one of them is dropped by --write.
 //
+// A reason that says `Differences,` names a row of the matrix's differences, whatever its own class:
+// it holds the title of one that is there, whole, whatever quotes it, a backtick inside it aside.
+//
 // What it does not reach: a Rust test with no twin on the other sides, and a twin the TypeScript
-// and C# sides owe each other; a twin a row names, which review holds, not the tool; a title a
-// TypeScript test builds from a variable or an expression, which declares nothing it can read.
+// and C# sides owe each other; a twin a row names, which review holds, not the tool; the second row
+// of a reason that names two, and whether a row it names speaks of the test; a title a TypeScript
+// test builds from a variable or an expression, which declares nothing it can read.
 //
 // Exit 1 on a declaration with no twin and no row; on a `pending` row; on a row whose declaration
 // is twinned, gone or under a folder's row; on a folder's row no TypeScript or C# test stands
 // under; on a row with the wrong number of cells, an unknown side or class, no reason, a duplicate,
-// or out of order. Exit 2 on an argument it does not know.
+// or out of order; on a reason that says `Differences,` and holds no title of theirs. Exit 2 on an
+// argument it does not know.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
+import { differencesOf } from './check-citations.mjs';
+
 const ROOT = resolve(import.meta.dirname, '..');
 export const TWINS = 'tools/twins.tsv';
+const SUPPORT = 'docs/support.md';
 
 // the sides a row may name: the Rust side is the one each row is read against
 export const SIDES = Object.freeze(['typescript', 'csharp']);
@@ -660,6 +668,32 @@ export const textOf = (comments, folders, rows) => {
   ].join('\n')}\n`;
 };
 
+// ── The rows a reason names ────────────────────────────────────────────────────
+
+const bareOf = (text) => {
+  return text.replaceAll('`', '');
+};
+
+/**
+ * Why the reasons that say `Differences,` fail, one line each, or nothing: one that holds no title of
+ * the differences whole, backticks aside.
+ */
+export const namedProblemsOf = (rows, titles) => {
+  const bare = titles.map(bareOf);
+
+  return rows.flatMap(({ line, reason }) => {
+    const isNamed = bare.some((title) => {
+      return bareOf(reason).includes(title);
+    });
+
+    return isNamed || !reason.includes('Differences,')
+      ? []
+      : [
+          `${TWINS}:${line}: its reason says \`Differences,\` and holds no title of ${SUPPORT}'s differences whole`,
+        ];
+  });
+};
+
 // ── Check ──────────────────────────────────────────────────────────────────────
 
 /**
@@ -830,7 +864,21 @@ export const runOf = (root, options = {}) => {
   });
   const path = join(root, TWINS);
   const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
-  const check = checkOf(declarations, text);
+  const support = join(root, SUPPORT);
+  const titles = (existsSync(support) ? differencesOf(readFileSync(support, 'utf8')) : []).map(
+    ({ title }) => {
+      return title;
+    }
+  );
+  const checked = (written) => {
+    const check = checkOf(declarations, written);
+
+    return {
+      ...check,
+      problems: [...check.problems, ...namedProblemsOf(check.rows, titles)],
+    };
+  };
+  const check = checked(text);
 
   if (options.write === true) {
     const malformed = rowsOf(text).problems.filter((problem) => {
@@ -843,7 +891,7 @@ export const runOf = (root, options = {}) => {
     writeFileSync(path, check.written);
 
     return {
-      ...checkOf(declarations, check.written),
+      ...checked(check.written),
       added: check.added,
       dropped: check.dropped,
       declarations,

@@ -1203,7 +1203,8 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
 - `node tools/check-twins.mjs`: every TypeScript and C# test — a title, a `[Fact]` or `[Theory]`
   method — is played on the Rust side under its title's key, a `#[test]` or `#[tokio::test]` `fn`
   or a trial, or a row of `tools/twins.tsv` gives its class and why: a twin under another sentence,
-  a twin the key does not reach, ahead for the Rust side, or native to its platform. A folder's row
+  a twin the key does not reach, ahead for the Rust side, or native to its platform. A reason that
+  says `Differences,` holds the title of a row of the matrix's differences, whole. A folder's row
   leaves out every test of a program in one language no other side has: the builder, the root's
   tools, the demo, the DevTools extension and the browser page. `--write` adds a `pending` row for
   each new one, which fails until a reader classifies it, and drops each row whose test is twinned

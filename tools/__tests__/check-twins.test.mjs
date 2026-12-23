@@ -11,6 +11,7 @@ import {
   cSharpDeclarationsOf,
   declarationsOf,
   keyOf,
+  namedProblemsOf,
   rowsOf,
   runOf,
   rustDeclarationsOf,
@@ -457,6 +458,36 @@ describe('folders', () => {
   });
 });
 
+describe('namedProblemsOf', () => {
+  const titles = ["A wheel's `brake` in the rain", 'A wheel of 2|3 spokes'];
+  const problems = (reason) => {
+    return namedProblemsOf([{ line: 7, reason }], titles);
+  };
+
+  test('passes a reason that holds a title whole, whatever quotes it, its backticks kept or not, and one that names no row', () => {
+    for (const reason of [
+      "docs/support.md, Differences, open row `A wheel's brake in the rain`: why.",
+      "Differences, open row `A wheel's `brake` in the rain`.",
+      'Differences, "A wheel of 2|3 spokes", and why',
+      'Differences, A wheel of 2|3 spokes: why',
+      'No Differences row states it.',
+    ]) {
+      assert.deepEqual(problems(reason), [], reason);
+    }
+  });
+
+  test('fails a title no row has, and one cut by …', () => {
+    for (const reason of [
+      'Differences, open row `A hub`.',
+      "Differences, row `A wheel's … rain`: why.",
+    ]) {
+      assert.deepEqual(problems(reason), [
+        `${TWINS}:7: its reason says \`Differences,\` and holds no title of docs/support.md's differences whole`,
+      ]);
+    }
+  });
+});
+
 describe('runOf', () => {
   test('reads the files git lists, and --write adds what a reader then classifies', () => {
     const root = mkdtempSync(join(tmpdir(), 'check-twins-'));
@@ -487,6 +518,19 @@ describe('runOf', () => {
       writeFileSync(join(root, TWINS), twins.replace('pending\t-', "native\tIts platform's."));
       assert.deepEqual(runOf(root).problems, []);
       assert.equal(runOf(root, { write: true }).added.length, 0);
+
+      // a row its reason names is read in the matrix of the same root
+      writeFileSync(
+        join(root, TWINS),
+        twins.replace('pending\t-', 'ahead\tDifferences, open row `A wheel`.')
+      );
+      assert.equal(runOf(root).problems.length, 1);
+      mkdirSync(join(root, 'docs'));
+      writeFileSync(
+        join(root, 'docs/support.md'),
+        '## Differences\n\n| Difference | Kind |\n| --- | --- |\n| A wheel | open |\n'
+      );
+      assert.deepEqual(runOf(root).problems, []);
 
       // a file a reader broke is left as it is, and nothing is added to it
       const broken = `${twinsOf()}typescript\tone cell\n`;
