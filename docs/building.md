@@ -121,7 +121,8 @@ writes it. It needs neither protoc nor protoc-gen-buffa.
 node builder/src/cli.ts generate --check
 ```
 
-The [builder's README](../builder/README.md) has the commands, the rules, the three targets, the image and how to build it.
+The [builder's README](../builder/README.md) has the commands, the rules, the three targets, the image and
+how to build it.
 
 ## The example
 

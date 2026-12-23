@@ -45,7 +45,7 @@ command line names no input. `generate` reads `beadc.yaml` alone. A command that
 A finding prints on one line, `file:line:column: severity RULE: message` in a `.proto`. In a blueprint, its
 place is a JSON Pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)):
 `file#/services/0/serviceId: severity RULE: message`. `json` prints one object a line. `github` prints
-GitHub's workflow commands, with paths taken from `GITHUB_WORKSPACE`.
+GitHub's workflow commands. Where `GITHUB_WORKSPACE` is set, their paths are relative to it.
 
 | Exit | Meaning                                                                                                                                                                                |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -112,8 +112,9 @@ clean: true # generate takes out what it no longer writes; off unless set, as bu
 Every path stays under the folder that holds `beadc.yaml`. A key beadc does not know is refused. So are two
 outputs whose folders are the same or one inside the other, since each folder is one output's own.
 
-A C# output takes its namespace from the `.proto` file. It states `namespace` only when the source is a
-blueprint, which has no file to take one from.
+A C# output takes its namespace from the `.proto` file, and `namespace` is then refused. A blueprint gives
+none, so with a blueprint as the source each C# output must state `namespace`. `generate` refuses a blueprint
+as its source when a procedure binds a `proto` message, since only the `.proto` declares it.
 
 For a `.proto` source, `generate` also writes a copy of the options files (Bead's, protovalidate's and
 googleapis') under `.beadc/include/`, so an editor can resolve their imports. Have git ignore that folder, as
@@ -149,17 +150,18 @@ none. A selection narrows by `include` and `exclude`, by `kind` (`request`, `not
 that matches nothing is refused, as are a `procedures` that selects nothing without being `[]` and a gateway
 with no route.
 
-One output holds one `wiring` (`WIRING_TWICE`), whose transports all name their kind
-(`WIRING_KIND_MISSING`). A server has at most one transport of kind `websocket` and one of `http`
+Only one output of a `beadc.yaml` holds a `wiring` (`WIRING_TWICE`), and each of its transports states its
+`kind` (`WIRING_KIND_MISSING`). A server has at most one transport of kind `websocket` and one of `http`
 (`WIRING_KIND_TWICE`, spec 15.14). Several `mqtt` keys, or several `amqp` keys, are several names on one
 broker transport.
 
 ### Files `generate` no longer writes
 
 `clean: true` lets `generate` remove, from each output's folder, a file of a kind it writes that this run
-does not write. It tells such a file by its header: beadc's, or the header of protoc-gen-es, protoc or
-Buffa where the output generates messages. It prints each file it removes. Files you wrote stay, whatever
-their names. `init` sets it.
+does not write. It tells such a file by its header: beadc's, or the header of protoc-gen-es, protoc or Buffa
+where the output generates messages. It prints each file it removes. Files you wrote stay, whatever their
+names. Messages that another run of the same generator wrote there carry the same header and are removed
+too, so give each output a folder of its own. `init` sets `clean`.
 
 Without `clean`, `generate` removes nothing. It names each leftover file that carries beadc's header, and
 `generate --check` fails on it.
@@ -177,13 +179,13 @@ minute with `clean --all`. No run touches the folder of a process still running.
 ([decision 0058](../docs/decisions/0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
 Its choices are flags, since the wrappers run without a terminal:
 
-| Flag                                   | What it chooses                                                                                                                         |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `--server <kinds>`, `--client <kinds>` | The transports of each side, separated by commas: `websocket`, `http`, `mqtt`, `amqp`. At least one side is required                    |
-| `--gateway`                            | An HTTP gateway beside the server, which it requires                                                                                    |
-| `--layout file\|procedure`             | The resolvers in one file, the default, or one file a procedure                                                                         |
-| `--contract <folder>`                  | A contract in a folder under this one, whose `beadc.yaml` states `contract.version`. Without it, the contract is written under `proto/` |
-| `--procedure Service/procedure`        | A procedure the service holds, or `Service/*`. The flag repeats. Without it, the service holds every procedure                          |
+| Flag                                   | What it chooses                                                                                                                                                                                   |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--server <kinds>`, `--client <kinds>` | The transports of each side, separated by commas: `websocket`, `http`, `mqtt`, `amqp`. At least one side is required                                                                              |
+| `--gateway`                            | An HTTP gateway beside the server, which it requires                                                                                                                                              |
+| `--layout file\|procedure`             | The resolvers in one file, the default, or one file a procedure                                                                                                                                   |
+| `--contract <folder>`                  | A contract in a folder under this one, whose `beadc.yaml` states `contract.version`. Without it, the service takes the folder's own contract, which `init` writes under `proto/` if there is none |
+| `--procedure Service/procedure`        | A procedure the service holds, or `Service/*`. The flag repeats. Without it, the service holds every procedure                                                                                    |
 
 A name is in lower snake case, 57 characters at most. Rust refuses `amqp`, which the
 [support matrix](../docs/support.md) lists as ahead.
@@ -204,10 +206,10 @@ The service runs before you write anything:
 `main` reads each setting from the environment. A transport's variables start with its key in upper snake
 case: `BEAD_WEB_SOCKET_LISTEN_HOST` and `BEAD_WEB_SOCKET_LISTEN_PORT` are where a server's `webSocket`
 listens, `BEAD_WEB_SOCKET_HOST` and `BEAD_WEB_SOCKET_PORT` the server its client calls. The gateway's are
-`BEAD_GATEWAY_LISTEN_HOST` and `BEAD_GATEWAY_LISTEN_PORT`. The name a broker's transport
-serves or calls is `BEAD_<KEY>_NAME`. Each kind of broker, `MQTT` or `AMQP`, has `BEAD_<KIND>_BROKER`, `BEAD_<KIND>_SERVER_USER`,
-`BEAD_<KIND>_CLIENT_USER` and a password for each user. Every default is on `127.0.0.1`. A password has none,
-and `main` refuses to start without it.
+`BEAD_GATEWAY_LISTEN_HOST` and `BEAD_GATEWAY_LISTEN_PORT`. The name a broker's transport serves or calls is
+`BEAD_<KEY>_NAME`. Each kind of broker, `MQTT` or `AMQP`, has `BEAD_<KIND>_BROKER`,
+`BEAD_<KIND>_SERVER_USER`, `BEAD_<KIND>_CLIENT_USER` and a password for each user. Every address defaults to
+`127.0.0.1`. A password has no default, and `main` refuses to start without it.
 
 `main` prints the reports of the router, the transports, each client participant and the gateway on stderr.
 Printing a server participant's reports is ahead.
@@ -335,8 +337,9 @@ project's folder at that ref and pipes it to beadc as `--against -`. It needs gi
 flag is refused beside `--against`. Write it with a space or an `=`. On Node, beadc refuses it and names the
 pipe to write instead.
 
-A wrapper exits with beadc's own code, 0, 1 or 2. It gives 2 itself when it refuses an `--against-ref`: no
-git work tree, or a ref that names no commit or does not hold the project. It adds these codes:
+A wrapper exits with beadc's own code, 0, 1 or 2. It gives 2 itself when it refuses its own arguments, such
+as an `--against-ref` whose ref names no commit or does not hold the project, or `--against -` with nothing
+piped in. It adds these codes:
 
 | Exit     | Meaning                                                                                                                                                                               |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -392,8 +395,9 @@ copy of either file. beadc brings both to buf itself.
 - A deprecation is protobuf's `option deprecated = true`, with `deprecation_message` as its text. A
   service's deprecates each of its procedures. A failure is deprecated by its enum value's
   `[deprecated = true]`, which carries no text.
-- A description is the comment right above a service, an rpc or a failure's value. Its lines
-  are joined by a space, and a blank line parts two paragraphs. A trailing comment is not one. To keep a comment out, leave a blank line between it and the declaration.
+- A description is the comment right above a service, an rpc or a failure's value. Its lines are joined by a
+  space, and a blank line parts two paragraphs. A trailing comment is not one. To keep a comment out, leave a
+  blank line between it and the declaration.
 - A request's protovalidate rules go into `proto.messages`, and the blueprint then requires the feature
   `validate` ([payload rules](#payload-rules)).
 - A field protobuf requires, proto2's `required` or an edition's `LEGACY_REQUIRED`, makes the blueprint
@@ -531,8 +535,8 @@ namespace Bead.Interop;
 ```
 
 `// <auto-generated/>` keeps your analyzers and `dotnet format` off the file. To have them judge it anyway,
-set `generated_code = false` under `[*Bead.cs]` in an `.editorconfig`. The `#pragma` keeps
-the file's own uses of a deprecated member out of your build's warnings.
+set `generated_code = false` under `[*Bead.cs]` in an `.editorconfig`. The `#pragma` keeps the file's own
+uses of a deprecated member out of your build's warnings.
 
 A deprecation is `[Obsolete]` with the id `BEAD0001`. Under `TreatWarningsAsErrors`,
 `<WarningsNotAsErrors>BEAD0001</WarningsNotAsErrors>` keeps Bead's deprecations as warnings, while every
@@ -568,33 +572,33 @@ the JSON, the format, the features, the schema, then the rules that compare entr
 
 ### On a `.proto`
 
-| Rule                            | Refuses                                                                                                                                                                                         | Because                                                                                              |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `PROCEDURE_OPTIONS`             | an rpc of a Bead service without `(bead.procedure)`                                                                                                                                             | its id cannot be guessed                                                                             |
-| `SERVICE_SKIPPED`               | warning: a service without `(bead.service)`                                                                                                                                                     | a forgotten option would drop a service in silence                                                   |
-| `STREAM_RESERVED`               | `stream` on either side                                                                                                                                                                         | it is kept for Bead's streams; a subscription is no stream                                           |
-| `ADMISSION_DEFAULT`             | a Bead service whose file and service state no admission                                                                                                                                        | the runtime's default admits every call                                                              |
-| `DEPRECATION_MESSAGE`           | a `deprecation_message` without `option deprecated = true`                                                                                                                                      | one place says it                                                                                    |
-| `FAILURES_ENUM`                 | a `failures` that names no enum, an enum with `allow_alias`, or a failure that is no value of it                                                                                                | the catalogue must exist, with one name a code                                                       |
-| `PAYLOAD_TYPE_FIELD`            | a field, an extension or a map's value of type `bead.Raw`, `bead.Text` or `bead.Json`                                                                                                           | their protobuf form is never written                                                                 |
-| `OPTIONS_COPY`, `VALIDATE_COPY` | a `bead/options.proto` or a `buf/validate/validate.proto` among the project's roots                                                                                                             | beadc compiles its own                                                                               |
-| `HTTP_COPY`                     | a `google/api/http.proto` or `annotations.proto` that is not the one beadc pins in [`proto/pins.json`](proto/pins.json), or one without the other                                               | beadc compiles its own pair; an identical pair is accepted                                           |
-| `CSHARP_NAMESPACE`              | a `csharp_namespace` that is no C# namespace in ASCII                                                                                                                                           | the C# target writes it as it is, so anything else would be code in every consumer's build           |
-| `buf:PROTOVALIDATE`             | what buf's lint rule of that name refuses: a minimum above its maximum, a pattern that does not compile, a type's rules on another type                                                         | it is the standard's own check of coherent rules                                                     |
-| `VALIDATE_RULE_UNSUPPORTED`     | a protovalidate rule beadc does not compile ([payload rules](#payload-rules))                                                                                                                   | a rule written and not judged would let through what protovalidate refuses                           |
-| `VALIDATE_PATTERN_LARGE`        | a `pattern` whose table passes 16,384 cells, or whose automaton passes 16 times as many while it is built                                                                                       | each runtime keeps the table in memory                                                               |
-| `VALIDATE_RULES_UNPLAYED`       | warning: a message with rules that no request reaches                                                                                                                                           | Bead judges requests alone                                                                           |
-| `HTTP_RULE_FIELD`               | a variable that names no field, passes through a repeated, a map or a well-known field, or ends at a repeated, a map or a message field                                                         | `http.proto` binds a variable to a single scalar field                                               |
-| `HTTP_RULE_BODY`                | a `body` that names no top-level field of the request, or one a variable binds; a `body` on a `get` or a `delete`                                                                               | one field has one value (AIP-127), and a `GET` or a `DELETE` carries no body                         |
-| `HTTP_RULE_RESPONSE_BODY`       | a `response_body` that names no top-level field of the result                                                                                                                                   | the response is that field's JSON                                                                    |
-| `HTTP_RULE_CUSTOM`              | a `custom` pattern                                                                                                                                                                              | beadc cannot judge its method, and AIP-127 says not to use it                                        |
-| `HTTP_RULE_NESTED`              | an `additional_bindings` inside another                                                                                                                                                         | `http.proto` forbids it                                                                              |
-| `HTTP_RULE_BODY_DIFFERS`        | warning: a binding whose `body` is not its rule's                                                                                                                                               | AIP-127 gives every binding of a rule one body                                                       |
-| `HTTP_QUERY_UNBINDABLE`         | warning: a `get` or a `delete` whose request holds a field the query cannot carry: a map, a repeated message, or a well-known type but a `Timestamp`, a `Duration`, a `FieldMask` and a wrapper | no caller of that route can set the field                                                            |
-| `HTTP_UPDATE_MASK`              | warning: a `patch` whose `update_mask` is no `google.protobuf.FieldMask`                                                                                                                        | a gateway fills only a `FieldMask` from the body (AIP-134)                                           |
-| `HTTP_REQUIRED_UNBOUND`         | a rule whose request holds a field protobuf requires that its template, its body and its query cannot set                                                                                       | a gateway would refuse every call to it (transcoding 5.2)                                            |
-| `HTTP_PATCH_REQUIRED`           | warning: a `patch` with an `update_mask`, whose body's message holds a field protobuf requires that no variable binds                                                                           | the derived mask names that field on every call, unless the caller sends its own (transcoding 4.5)   |
-| `HTTP_ANY`                      | warning: a `google.protobuf.Any` a binding reaches                                                                                                                                              | a gateway writes one only when its type is among the blueprint's messages, and otherwise answers 500 |
+| Rule                            | Refuses                                                                                                                                                                                    | Because                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `PROCEDURE_OPTIONS`             | an rpc of a Bead service without `(bead.procedure)`                                                                                                                                        | its id cannot be guessed                                                                             |
+| `SERVICE_SKIPPED`               | warning: a service without `(bead.service)`                                                                                                                                                | a forgotten option would drop a service in silence                                                   |
+| `STREAM_RESERVED`               | `stream` on either side                                                                                                                                                                    | it is kept for Bead's streams; a subscription is no stream                                           |
+| `ADMISSION_DEFAULT`             | a Bead service whose file and service state no admission                                                                                                                                   | the runtime's default admits every call                                                              |
+| `DEPRECATION_MESSAGE`           | a `deprecation_message` without `option deprecated = true`                                                                                                                                 | one place says it                                                                                    |
+| `FAILURES_ENUM`                 | a `failures` that names no enum, an enum with `allow_alias`, or a failure that is no value of it                                                                                           | the catalogue must exist, with one name a code                                                       |
+| `PAYLOAD_TYPE_FIELD`            | a field, an extension or a map's value of type `bead.Raw`, `bead.Text` or `bead.Json`                                                                                                      | their protobuf form is never written                                                                 |
+| `OPTIONS_COPY`, `VALIDATE_COPY` | a `bead/options.proto` or a `buf/validate/validate.proto` among the project's roots                                                                                                        | beadc compiles its own                                                                               |
+| `HTTP_COPY`                     | a `google/api/http.proto` or `annotations.proto` that is not the one beadc pins in [`proto/pins.json`](proto/pins.json), or one without the other                                          | beadc compiles its own pair; an identical pair is accepted                                           |
+| `CSHARP_NAMESPACE`              | a `csharp_namespace` that is no C# namespace in ASCII                                                                                                                                      | the C# target writes it as it is, so anything else would be code in every consumer's build           |
+| `buf:PROTOVALIDATE`             | what buf's lint rule of that name refuses: a minimum above its maximum, a pattern that does not compile, a type's rules on another type                                                    | it is the standard's own check of coherent rules                                                     |
+| `VALIDATE_RULE_UNSUPPORTED`     | a protovalidate rule beadc does not compile ([payload rules](#payload-rules))                                                                                                              | a rule written and not judged would let through what protovalidate refuses                           |
+| `VALIDATE_PATTERN_LARGE`        | a `pattern` whose table passes 16,384 cells, or whose automaton passes 16 times as many while it is built                                                                                  | each runtime keeps the table in memory                                                               |
+| `VALIDATE_RULES_UNPLAYED`       | warning: a message with rules that no request reaches                                                                                                                                      | Bead judges requests alone                                                                           |
+| `HTTP_RULE_FIELD`               | a variable that names no field, passes through a repeated, a map or a well-known field, or ends at a repeated, a map or a message field                                                    | `http.proto` binds a variable to a single scalar field                                               |
+| `HTTP_RULE_BODY`                | a `body` that names no top-level field of the request, or one a variable binds; a `body` on a `get` or a `delete`                                                                          | one field has one value (AIP-127), and a `GET` or a `DELETE` carries no body                         |
+| `HTTP_RULE_RESPONSE_BODY`       | a `response_body` that names no top-level field of the result                                                                                                                              | the response is that field's JSON                                                                    |
+| `HTTP_RULE_CUSTOM`              | a `custom` pattern                                                                                                                                                                         | beadc cannot judge its method, and AIP-127 says not to use it                                        |
+| `HTTP_RULE_NESTED`              | an `additional_bindings` inside another                                                                                                                                                    | `http.proto` forbids it                                                                              |
+| `HTTP_RULE_BODY_DIFFERS`        | warning: a binding whose `body` is not its rule's                                                                                                                                          | AIP-127 gives every binding of a rule one body                                                       |
+| `HTTP_QUERY_UNBINDABLE`         | warning: a `get` or a `delete` that leaves the query a field it cannot carry: a map, a repeated message, or a well-known type but a `Timestamp`, a `Duration`, a `FieldMask` and a wrapper | no caller of that route can set the field                                                            |
+| `HTTP_UPDATE_MASK`              | warning: a `patch` whose `update_mask` is no `google.protobuf.FieldMask`                                                                                                                   | a gateway fills only a `FieldMask` from the body (AIP-134)                                           |
+| `HTTP_REQUIRED_UNBOUND`         | a rule that leaves unset, whatever its caller sends, a field protobuf requires                                                                                                             | a gateway would refuse every call to it (transcoding 5.2)                                            |
+| `HTTP_PATCH_REQUIRED`           | warning: a `patch` with an `update_mask` of type `FieldMask`, whose `body` names a message field, when that message holds a field protobuf requires that no variable binds                 | the derived mask names that field on every call, unless the caller sends its own (transcoding 4.5)   |
+| `HTTP_ANY`                      | warning: a `google.protobuf.Any` a binding reaches                                                                                                                                         | a gateway writes one only when its type is among the blueprint's messages, and otherwise answers 500 |
 
 ### On a `.proto` and on a blueprint
 
@@ -603,7 +607,7 @@ the JSON, the format, the features, the schema, then the rules that compare entr
 | `ADMISSION_EMPTY`      | an admission that states no rule                                                                                                    | an admission says who may call                                |
 | `NOTIFICATION_MESSAGE` | a procedure that notifies without a message, or a message on one that does not notify                                               | it is the notifications' type                                 |
 | `NAME_TARGET`          | a name a target reserves ([the names](#the-names))                                                                                  | the name in the code must be the contract's                   |
-| `HTTP_RULE_TEMPLATE`   | a template off `http.proto`'s grammar: no leading `/`, a `**` before the last segment, a variable inside a variable                 | transcoding 3.9                                               |
+| `HTTP_RULE_TEMPLATE`   | a template off `http.proto`'s grammar, such as no leading `/`, a `**` before the last segment, a variable inside a variable         | transcoding 3.9                                               |
 | `HTTP_RULE_COMMAND`    | a rule on a command                                                                                                                 | a server sends commands; no HTTP client calls one             |
 | `HTTP_BINDING_NATIVE`  | a variable, a `body` other than `*`, a `get` or a `delete` on a `raw`, `text` or `json` request; a `response_body` on such a result | such a payload has no field                                   |
 | `HTTP_GET_UNMARKED`    | warning: a `get` rule on a method without `option idempotency_level = NO_SIDE_EFFECTS`                                              | the gateway serves it on its author's word that it only reads |
@@ -771,7 +775,7 @@ forms are `service:1`, `service:1/failure:7`, `service:1/procedure:4/failure:7` 
 | `PROCEDURE_SAME_HOOK`           | API      | a procedure admitted by another hook                                                                                                                                           | the server's option is another, and beadc cannot read a hook's code                           |
 | `FAILURE_SAME_NAME`             | API      | a failure renamed                                                                                                                                                              | the generated failures name it                                                                |
 | `PROCEDURE_FAILURE_NO_DELETE`   | API      | a failure taken out of a procedure's list                                                                                                                                      | the generated type loses it                                                                   |
-| `NAME_NO_DELETE`                | API      | a service's or a procedure's name that is gone and not reserved; a failure gone, reserved or not                                                                               | a name never comes to label another procedure (spec 16.8)                                     |
+| `NAME_NO_DELETE`                | API      | a name that a service's or a procedure's id no longer has and that is not reserved; a failure gone, reserved or not                                                            | a name never comes to label another procedure (spec 16.8)                                     |
 | `SERVICE_REVISION`              | API      | a revision lower than the earlier one, or the same on a service that changed                                                                                                   | it counts the releases of the service's contract (spec 16.9)                                  |
 | `HTTP_ROUTE_NO_DELETE`          | HTTP     | a rule gone, or its method, template, body or response body changed                                                                                                            | a client of the route reaches nothing, or another field                                       |
 | `HTTP_GET_NO_DELETE`            | HTTP     | a procedure that no longer has its default `GET`                                                                                                                               | its client is answered 405                                                                    |
@@ -789,9 +793,10 @@ major version, or the minor before 1.0.0.
 
 `SERVICE_REVISION` asks a service that changed for a revision above the earlier one. A service has changed
 when one of the rules above finds on it, except `HTTP` ones, and also when it gains a procedure, a failure
-or a reservation, when an admission loosens, when a deprecation or a request's rules change, or when a
-message it uses changes in the `.proto`. A description changes nothing. beadc does not say that a revision
-moved too far, since it cannot know which release came just before.
+or a reservation, when a request comes to notify, when an admission loosens, when a deprecation or a
+request's rules change, or when a message it uses changes in the `.proto`. A waived finding still counts. A
+description changes nothing. beadc does not say that a revision moved too far, since it cannot know which
+release came just before.
 
 ### buf's rules
 
@@ -815,12 +820,14 @@ A waiver that waives nothing gives the warning `WAIVER_UNUSED`, which cannot be 
 
 ### What `--against` takes
 
-| `--against`                  | Bead's rules read                                                                  | buf's rules read         |
-| ---------------------------- | ---------------------------------------------------------------------------------- | ------------------------ |
-| A folder with a `beadc.yaml` | the blueprint it names, or else its `.proto` files                                 | its `.proto` files       |
-| A folder without one         | the `.proto` files at the paths the current `beadc.yaml` gives                     | the same                 |
-| `-`                          | a tar on standard input, as `git archive --format=tar` writes it, read as a folder | as a folder              |
-| A blueprint's file           | that blueprint                                                                     | nothing: `PROTO_SKIPPED` |
+| `--against`                  | Bead's rules read                                                                                    | buf's rules read                                                                     |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| A folder with a `beadc.yaml` | the blueprint it names, or else its `.proto` files                                                   | its `.proto` files                                                                   |
+| A folder without one         | what the current `beadc.yaml` names, `.proto` files or a blueprint, at the same paths in that folder | the same                                                                             |
+| `-`                          | a tar on standard input, as `git archive --format=tar` writes it, read as a folder                   | as a folder                                                                          |
+| A blueprint's file           | that blueprint                                                                                       | nothing: `PROTO_SKIPPED`, where a side has `.proto` files or binds a `proto` message |
+
+When the command line names a `.proto` root, a folder without a `beadc.yaml` is itself the earlier root.
 
 A `.binpb` file is refused. Compare a release by its tag, with `--against-ref` or `git archive`. beadc writes
 no link the archive holds, git leaves out the files marked `export-ignore`, and a submodule is an empty
