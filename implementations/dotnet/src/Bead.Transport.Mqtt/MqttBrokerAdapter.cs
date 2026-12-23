@@ -1457,15 +1457,6 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         End((link, new BrokerDown()), reason);
     }
 
-    // whether its link ended, read under its gate
-    private bool IsEnded(Link link)
-    {
-        lock (_gate)
-        {
-            return link.IsEnded;
-        }
-    }
-
     // its client's reads ended, told before MQTTnet fails what awaits on that end: a stop then sends
     // no DISCONNECT, MQTTnet saying it connected a moment more
     private void ReadsEnded(Link link)
