@@ -50,7 +50,6 @@ interface ISocketKind {
     readonly type: string;
     readonly factory: string;
     readonly module: string;
-    readonly optional: boolean;
     readonly summary: string;
   };
   readonly connect: { readonly options: string; readonly module: string };
@@ -77,7 +76,6 @@ const SOCKETS: Readonly<Record<SocketKind, ISocketKind>> = Object.freeze({
       type: 'WebSocketClient',
       factory: 'createWebSocketClient',
       module: 'websocket-client',
-      optional: false,
       summary:
         "Its options, its transport's `WebSocket` among them: `ws`'s, which takes TLS and a credential.",
     },
@@ -98,7 +96,6 @@ const SOCKETS: Readonly<Record<SocketKind, ISocketKind>> = Object.freeze({
       type: 'HTTPClient',
       factory: 'createHTTPClient',
       module: 'http-client',
-      optional: true,
       summary: 'Its options: its transport, its limits and its credential.',
     },
     connect: { options: 'IHTTPTransportClientConnectOptions', module: 'http-transport-client' },
@@ -434,7 +431,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       f.print(`      readonly ${transport.key}: {`);
       f.print(f.jsDoc(socket.client.summary, '        '));
       f.print(
-        `        readonly client${socket.client.optional ? '?' : ''}: `,
+        '        readonly client?: ',
         fromPackage(socket.client.options, socket.client.module, { typeOnly: true }),
         ';'
       );

@@ -684,7 +684,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       ...structOf(
         {
           name: 'WiringParticipants',
-          summary: "Each broker kind's participants, a side each: their reports.",
+          summary: "Each broker kind's participants, a side each: their reports, their gauges.",
           derives: DEBUG,
         },
         model.brokers.map(({ kind, name }) => {
