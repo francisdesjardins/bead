@@ -102,7 +102,6 @@ const hearing = (participant: ReturnType<typeof createBrokerParticipant>): Error
   return reported;
 };
 
-/** The words of each of `reported`. */
 const wordsOf = (reported: Error[]): string[] => {
   return reported.map(({ message }) => {
     return message;

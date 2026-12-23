@@ -103,7 +103,6 @@ const adapterOf = (
   return createAmqpBrokerAdapter({ id: ID, password, url: script.url, ...options });
 };
 
-/** What `build` throws, or nothing. */
 const refusalOf = (build: () => unknown): unknown => {
   try {
     build();
@@ -215,7 +214,6 @@ const kindsTo = (link: IAmqpScriptedLink, address: string): number[] => {
     });
 };
 
-/** The links the adapter attached of `role` and `address`. */
 const attachesOf = (
   link: IAmqpScriptedLink,
   { address, role }: { address: string | undefined; role: 'receiver' | 'sender' }

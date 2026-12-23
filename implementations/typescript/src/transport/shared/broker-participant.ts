@@ -507,7 +507,6 @@ const stopRecordOf = (): IStopRecord => {
   };
 };
 
-// bytes drawn from a cryptographic source
 const drawn = (length: number): Uint8Array => {
   return globalThis.crypto.getRandomValues(new Uint8Array(length));
 };

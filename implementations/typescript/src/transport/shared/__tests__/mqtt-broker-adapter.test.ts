@@ -109,7 +109,6 @@ const adapterOf = (
   return createMqttBrokerAdapter({ id: ID, password, url: script.url, ...options });
 };
 
-/** What `build` throws, or nothing. */
 const refusalOf = (build: () => unknown): unknown => {
   try {
     build();
@@ -131,7 +130,6 @@ const builtRefusalOf = (options: IMqttBrokerAdapterOptions): string => {
   return (refusal as Error).message;
 };
 
-/** What `pending` fails with, or nothing. */
 const failureOf = (pending: Promise<unknown>): Promise<unknown> => {
   return pending.then(
     () => {
@@ -349,7 +347,6 @@ const oneReadOf = (client: MqttClient, bytes: readonly number[]): { reads: numbe
   return pushed;
 };
 
-/** The kinds of the packets that came on `link`, in their order. */
 const cmdsOf = (link: Pick<IScriptedLink, 'packets'>): Packet['cmd'][] => {
   return link.packets.map(({ cmd }) => {
     return cmd;

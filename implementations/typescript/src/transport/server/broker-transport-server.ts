@@ -76,7 +76,6 @@ const hexOf = (bytes: Uint8Array): string => {
   }).join('');
 };
 
-// the peer an OPEN names
 const openerOf = (open: IParcel): IBrokerPeer => {
   return Object.freeze({
     bound: open.bound ?? LEAST_RECEIVE_BOUND,
