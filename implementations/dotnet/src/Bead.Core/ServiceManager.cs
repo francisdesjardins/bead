@@ -564,10 +564,8 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
         _router = router;
 
         // held as the manager is built, rather than refused at each call it would time
-        var defaults = (options?.Defaults ?? new RequestDefaults()) with
-        {
-            Timeout = Clocks.AssertHeld(("a call's default timeout", nameof(RequestDefaults.Timeout)), options?.Defaults?.Timeout ?? TimeoutDefault),
-        };
+        var defaults = options?.Defaults;
+        var timeout = Clocks.AssertHeld(("a call's default timeout", nameof(RequestDefaults.Timeout)), defaults?.Timeout ?? TimeoutDefault);
         var clock = Clocks.Of((options?.Clock, router.Clock), ("a service manager", "its router"));
         _trace = new ServiceTrace(
             new ServiceTrace.Observer
@@ -589,7 +587,8 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
         _resolver = new ServiceResolver(router, _trace);
         _requester = new ServiceRequester(router, new ServiceRequester.Options
         {
-            Defaults = defaults,
+            Timeout = timeout,
+            CloseOnTimeout = defaults?.CloseOnTimeout,
             CloseConnection = options?.CloseConnection,
             Trace = _trace,
             Deprecated = (procedure) =>

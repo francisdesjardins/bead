@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -1303,7 +1304,7 @@ internal sealed partial class RouterCore : IDisposable
 
         if (receiving is null)
         {
-            Refuse(refused!, dispatched);
+            Refuse(refused ?? throw new UnreachableException(), dispatched);
 
             return;
         }
@@ -1378,14 +1379,22 @@ internal sealed partial class RouterCore : IDisposable
         var wasWhole = IsWhole(receiving.Transfer);
         var (outcome, refusal) = _receivings.Place(receiving.Transfer, chunk);
 
+        if (refusal is not null)
+        {
+            if (wasWhole)
+            {
+                Report(refusal, (call.ConnectionHandle, envelope.Header));
+            }
+            else
+            {
+                Refuse(refusal, (receiving.Target, receiving.Answering));
+            }
+
+            return;
+        }
+
         switch (outcome)
         {
-            case ChunkOutcome.Refused when wasWhole:
-                Report(refusal!, (call.ConnectionHandle, envelope.Header));
-                break;
-            case ChunkOutcome.Refused:
-                Refuse(refusal!, (receiving.Target, receiving.Answering));
-                break;
             case ChunkOutcome.Placed:
                 _receivings.Grant(receiving.Transfer);
                 break;

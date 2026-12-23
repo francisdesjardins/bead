@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 
 namespace Bead;
@@ -76,7 +77,7 @@ internal sealed class CredentialResolver
         if (_credentials.KeySet is { } keySet)
         {
             if (keySet.Issuers is not { Count: > 0 } issuers
-                || keySet.Ask is null
+                || keySet.Ask is not { } ask
                 || issuers.Any((issuer) =>
                 {
                     return issuer is null;
@@ -98,7 +99,7 @@ internal sealed class CredentialResolver
 
             foreach (var issuer in issuers)
             {
-                _issuers.TryAdd(issuer, new IssuerKeys { Name = issuer });
+                _issuers.TryAdd(issuer, new IssuerKeys { Name = issuer, Ask = ask });
             }
         }
 
@@ -296,7 +297,7 @@ internal sealed class CredentialResolver
             // a deadline the reading reached, its timer yet to fire, is reached as the call comes
             if (issuer.Minute is { IsOver: false } passed && effects.Now >= passed.Deadline)
             {
-                Expire(issuer, effects);
+                Expire(issuer, (passed, effects));
                 reached = issuer.Minute;
             }
 
@@ -423,9 +424,9 @@ internal sealed class CredentialResolver
     // an issuer's minute at its deadline: its ask, still under way, fails, its signal aborted; the
     // calls that wait for the deadline wait on an ask that goes now, holding no place there; for no
     // call, none goes. Under the lock
-    private void Expire(IssuerKeys issuer, Effects effects)
+    private void Expire(IssuerKeys issuer, (Minute Minute, Effects Effects) expiring)
     {
-        var minute = issuer.Minute!;
+        var (minute, effects) = expiring;
 
         minute.IsOver = true;
         effects.Ended.Add(minute);
@@ -458,7 +459,7 @@ internal sealed class CredentialResolver
             {
                 if (effects.Now >= minute.Deadline)
                 {
-                    Expire(issuer, effects);
+                    Expire(issuer, (minute, effects));
                 }
                 else
                 {
@@ -489,7 +490,7 @@ internal sealed class CredentialResolver
 
         try
         {
-            var keys = await _credentials.KeySet!.Ask(issuer.Name, minute.Signal.Token)
+            var keys = await issuer.Ask(issuer.Name, minute.Signal.Token)
                 ?? throw new InvalidOperationException($"the key set answered nothing for {issuer.Name}");
 
             answered = [.. keys.Select((key) =>
@@ -523,7 +524,7 @@ internal sealed class CredentialResolver
             // ! at its deadline it failed, whatever it settles to at it or past it
             if (!minute.IsOver && ReferenceEquals(issuer.Minute, minute) && effects.Now >= minute.Deadline)
             {
-                Expire(issuer, effects);
+                Expire(issuer, (minute, effects));
             }
 
             if (minute.Asked is { } asking)
@@ -532,7 +533,7 @@ internal sealed class CredentialResolver
 
                 if (settled.Keys is not { } keys)
                 {
-                    Fail(asking, (settled.Reason!, effects));
+                    Fail(asking, (settled.Reason ?? throw new UnreachableException(), effects));
                 }
                 else
                 {
@@ -684,10 +685,10 @@ internal sealed class CredentialResolver
 
         if (!verdict.Holds)
         {
-            return new CredentialResolution(null, ReasonOf(verdict.Reason!.Value));
+            return new CredentialResolution(null, ReasonOf(verdict.Reason.Value));
         }
 
-        var identifier = verdict.Identifier!;
+        var identifier = verdict.Identifier;
 
         return new CredentialResolution(
             new CallSession
@@ -699,11 +700,11 @@ internal sealed class CredentialResolver
             null);
     }
 
-    // an ELSEWHERE, by the application's verifier: its end rounded up to a millisecond, E, against
-    // the wall clock read as it settles, W; W ≥ E does not hold
+    // an ELSEWHERE, by the application's verifier, held by none without one: its end rounded up to a
+    // millisecond, E, against the wall clock read as it settles, W; W ≥ E does not hold
     private async ValueTask<CredentialResolution> ResolveElsewhere(string carried, CancellationToken signal)
     {
-        var session = await _credentials.Verify!(carried, signal);
+        var session = _credentials.Verify is { } verify ? await verify(carried, signal) : null;
 
         if (session is null)
         {
@@ -750,6 +751,8 @@ internal sealed class CredentialResolver
     private sealed class IssuerKeys
     {
         public required string Name { get; init; }
+
+        public required Func<string, CancellationToken, ValueTask<IReadOnlyList<JwtSetKey>>> Ask { get; init; }
 
         public List<JwtKey> Held { get; set; } = [];
 

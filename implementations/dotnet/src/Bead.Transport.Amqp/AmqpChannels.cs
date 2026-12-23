@@ -142,7 +142,7 @@ internal sealed class AmqpChannels(int beside)
                 return;
             }
 
-            var granted = _waiting[next].First!.Value.Granted;
+            var (_, granted) = _waiting[next].First();
 
             _waiting[next].RemoveFirst();
             _begun += 1;

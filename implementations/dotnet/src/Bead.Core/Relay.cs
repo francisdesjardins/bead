@@ -315,11 +315,16 @@ internal sealed class Relay
 
     /// <summary>
     /// The handler of a request that names a destination, its header given, bound to the destination
-    /// as it is now; none while none is registered at all: the router relays nothing.
+    /// as it is now; none for one that names none, nor while none is registered at all: the router
+    /// relays nothing.
     /// </summary>
     public IDestinationHandler? HandlerOf(RequestHeader header)
     {
-        var destinationId = header.DestinationId!.Value;
+        if (header.DestinationId is not { } destinationId)
+        {
+            return null;
+        }
+
         Registration? registration;
 
         lock (_gate)
@@ -372,7 +377,7 @@ internal sealed class Relay
         {
             // ! the registration replaced is the one that holds its id now: a caller holding one taken
             // out, or replaced already, would take a destination it does not hold
-            if (replaces is not null && _registrations.GetValueOrDefault(given!.Value)?.Handed != replaces)
+            if (replaces is not null && _registrations.GetValueOrDefault(replaces.Destination.DestinationId)?.Handed != replaces)
             {
                 throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"destination {given} is not registered by the registration it replaces"), nameof(options));
             }
@@ -716,7 +721,7 @@ internal sealed class Relay
             }
         }
 
-        public Failure? Admit(AdmissionRequest request)
+        public Failure Admit(AdmissionRequest request)
         {
             return relay.AdmissionOf(request)
                 ?? Failure.OfProtocol(ProtocolCode.DestinationUnknown, string.Create(CultureInfo.InvariantCulture, $"no destination {destinationId} behind this relay"));
@@ -728,7 +733,7 @@ internal sealed class Relay
             ArgumentNullException.ThrowIfNull(props);
 
             return relay._router.Respond(
-                RouterAnswer.OfFailure(Admit(new AdmissionRequest(props.ConnectionHandle, props.Header) { Session = props.Session })!),
+                RouterAnswer.OfFailure(Admit(new AdmissionRequest(props.ConnectionHandle, props.Header) { Session = props.Session })),
                 new AnswerTarget(props.ConnectionHandle, props.Header));
         }
     }

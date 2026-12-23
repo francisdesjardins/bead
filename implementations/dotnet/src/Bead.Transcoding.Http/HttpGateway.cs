@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Runtime.CompilerServices;
@@ -59,15 +60,13 @@ public sealed class HttpGateway : IAsyncDisposable
     private readonly HttpGatewayOptions _options;
     // the router limits of each exchange's client, judged as it is built
     private readonly RouterLimits _limits;
-    private readonly Resolved _policy;
     private readonly ProxyTrust _proxyTrust;
     private readonly TimeProvider _clock;
     private readonly TimeSpan _heartbeat;
     private readonly List<Served> _served = [];
     private readonly JsonForm _form;
     private readonly HttpBinding _binding;
-    private readonly byte[]? _document;
-    private readonly string? _etag;
+    private readonly Written? _document;
     private readonly ConditionalWeakTable<HttpContext, DropState> _drops = new();
 
     // what it holds at once, under its lock: its calls and its streams, in all and by address, and
@@ -112,9 +111,26 @@ public sealed class HttpGateway : IAsyncDisposable
             CredentialResolver.AssertLimits(_limits, true);
         }
 
-        _policy = PolicyOf(options);
-        _options = options;
-        _proxyTrust = Bead.TrustedProxies.TrustOf((_policy.TrustedProxies, nameof(HttpGatewayOptions.TrustedProxies)), (_policy.UnnamedProxies, nameof(HttpGatewayOptions.UnnamedProxies)));
+        var applied = PolicyApplied(options);
+
+        // as HttpPolicy.Of checks a policy, whose bounds may each be absent; a gateway has every one
+        HostsAndOrigins.AssertHosts(applied.Hosts, nameof(HttpGatewayOptions.Hosts));
+        HostsAndOrigins.AssertOrigins(applied.Origins, nameof(HttpGatewayOptions.Origins));
+        _proxyTrust = Bead.TrustedProxies.TrustOf((applied.TrustedProxies, nameof(HttpGatewayOptions.TrustedProxies)), (applied.UnnamedProxies, nameof(HttpGatewayOptions.UnnamedProxies)));
+        ServerBounds.AssertCount((nameof(HttpGatewayOptions.BodyBytesBudget), applied.BodyBytesBudget));
+        ServerBounds.AssertCount((nameof(HttpGatewayOptions.MaximumBodyBytes), applied.MaximumBodyBytes));
+        ServerBounds.AssertCount((nameof(HttpGatewayOptions.MaximumConnections), applied.MaximumConnections));
+        ServerBounds.AssertCount((nameof(HttpGatewayOptions.MaximumConnectionsPerAddress), applied.MaximumConnectionsPerAddress));
+        ServerBounds.AssertCountOrNone((nameof(HttpGatewayOptions.MinimumBodyBytesPerSecond), applied.MinimumBodyBytesPerSecond));
+        ServerBounds.AssertCountOrNone((nameof(HttpGatewayOptions.MinimumSendBytesPerSecond), applied.MinimumSendBytesPerSecond));
+        _options = applied with
+        {
+            Hosts = applied.Hosts is { } hosts ? [.. hosts] : null,
+            Origins = [.. applied.Origins ?? []],
+            HeadersTimeout = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.HeadersTimeout), nameof(HttpGatewayOptions.HeadersTimeout)), applied.HeadersTimeout),
+            BodyGracePeriod = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.BodyGracePeriod), nameof(HttpGatewayOptions.BodyGracePeriod)), applied.BodyGracePeriod),
+            SendGracePeriod = Clocks.AssertHeldFinite((nameof(HttpGatewayOptions.SendGracePeriod), nameof(HttpGatewayOptions.SendGracePeriod)), applied.SendGracePeriod),
+        };
 #pragma warning disable RS0030 // the clock given defaults to the platform's, read where the stack starts
         _clock = options.Clock ?? TimeProvider.System;
 #pragma warning restore RS0030
@@ -191,8 +207,9 @@ public sealed class HttpGateway : IAsyncDisposable
 
         if (options.Document is { } document)
         {
-            _document = document.ToArray();
-            _etag = $"\"{Convert.ToHexStringLower(SHA256.HashData(_document))}\"";
+            var bytes = document.ToArray();
+
+            _document = new Written(bytes, $"\"{Convert.ToHexStringLower(SHA256.HashData(bytes))}\"");
         }
     }
 
@@ -437,7 +454,7 @@ public sealed class HttpGateway : IAsyncDisposable
         var authority = HostsAndOrigins.AuthorityOf(request.Headers.Host, TargetAuthorityOf(context));
 
         // 2. a host it does not take
-        if (!HostsAndOrigins.IsTakenHost(authority, _policy.Hosts))
+        if (!HostsAndOrigins.IsTakenHost(authority, _options.Hosts))
         {
             await Refuse(context, (StatusCodes.Status403Forbidden, "host-refused", "a host it does not take"));
 
@@ -447,11 +464,11 @@ public sealed class HttpGateway : IAsyncDisposable
         var target = RawTargetOf(context);
         var question = target.IndexOf('?', StringComparison.Ordinal);
         var path = question < 0 ? target : target[..question];
-        var isDocument = _document is not null && path == DocumentPath;
-        var matched = isDocument ? [] : Matched(path);
+        var document = path == DocumentPath ? _document : null;
+        var matched = document is null ? Matched(path) : [];
 
         // 3. a path no route matches
-        if (!isDocument && matched.Count == 0)
+        if (document is null && matched.Count == 0)
         {
             await Refuse(context, (StatusCodes.Status404NotFound, "path-unknown", "a path no route matches"));
 
@@ -459,10 +476,10 @@ public sealed class HttpGateway : IAsyncDisposable
         }
 
         var origin = HeaderOf(request, HeaderNames.Origin);
-        var own = HostsAndOrigins.OwnAuthorityOf(authority, _policy.Hosts);
+        var own = HostsAndOrigins.OwnAuthorityOf(authority, _options.Hosts);
 
         // 4. an origin neither its own nor listed
-        if (!HostsAndOrigins.IsTakenOrigin(origin, (own, _policy.Origins)))
+        if (!HostsAndOrigins.IsTakenOrigin(origin, (own, _options.Origins)))
         {
             await Refuse(context, (StatusCodes.Status403Forbidden, "origin-refused", "an origin neither its own nor listed"));
 
@@ -470,7 +487,7 @@ public sealed class HttpGateway : IAsyncDisposable
         }
 
         // * every answer a page of an origin it lists can read carries it, a refusal's too
-        if (HostsAndOrigins.IsListedOrigin(origin, _policy.Origins))
+        if (HostsAndOrigins.IsListedOrigin(origin, _options.Origins))
         {
             context.Response.Headers.AccessControlAllowOrigin = origin;
             context.Response.Headers.AccessControlExposeHeaders = "*";
@@ -478,7 +495,7 @@ public sealed class HttpGateway : IAsyncDisposable
             // 6. a preflight from an origin it lists: the methods its path's routes take
             if (IsMethod(request, "OPTIONS") && request.Headers.ContainsKey(HeaderNames.AccessControlRequestMethod))
             {
-                await Preflight(context, isDocument ? ["GET", "HEAD"] : MethodsOf(matched));
+                await Preflight(context, document is null ? MethodsOf(matched) : ["GET", "HEAD"]);
 
                 return;
             }
@@ -487,7 +504,7 @@ public sealed class HttpGateway : IAsyncDisposable
         // 5. a request with no Origin from a page of another site, but a navigation to what reads
         var site = HeaderOf(request, "sec-fetch-site");
 
-        if (origin is null && site is "same-site" or "cross-site" && !IsNavigationTaken(context, (isDocument, matched)))
+        if (origin is null && site is "same-site" or "cross-site" && !IsNavigationTaken(context, (document is not null, matched)))
         {
             await Refuse(context, (StatusCodes.Status403Forbidden, "origin-refused", "a request from a page of another site that shows no origin"));
 
@@ -496,7 +513,7 @@ public sealed class HttpGateway : IAsyncDisposable
 
         var method = IsMethod(request, "HEAD") ? "GET" : request.Method;
 
-        if (isDocument)
+        if (document is not null)
         {
             if (method != "GET")
             {
@@ -508,7 +525,7 @@ public sealed class HttpGateway : IAsyncDisposable
             }
             else
             {
-                await ServeDocument(context);
+                await ServeDocument(context, document);
             }
 
             return;
@@ -572,14 +589,16 @@ public sealed class HttpGateway : IAsyncDisposable
             return;
         }
 
-        if (request.ContentLength > _policy.MaximumBodyBytes)
+        if (request.ContentLength > _options.MaximumBodyBytes)
         {
-            await Refuse(context, (StatusCodes.Status413PayloadTooLarge, "too-large", string.Create(CultureInfo.InvariantCulture, $"a body declared past maximumBodyBytes {_policy.MaximumBodyBytes}")));
+            await Refuse(context, (StatusCodes.Status413PayloadTooLarge, "too-large", string.Create(CultureInfo.InvariantCulture, $"a body declared past maximumBodyBytes {_options.MaximumBodyBytes}")));
 
             return;
         }
 
-        var isStream = served.Route.Notification is not null && AcceptsStream(request);
+        // what its stream notifies, where it is one
+        var notified = served.Route.Notification is { } payload && AcceptsStream(request) ? payload : null;
+        var isStream = notified is not null;
         var address = AddressOf(context) ?? "local";
 
         if (Hold((address, isStream)) is { } bound)
@@ -611,7 +630,8 @@ public sealed class HttpGateway : IAsyncDisposable
                 return;
             }
 
-            var (body, refused) = await BodyOf(context);
+            using var body = new MemoryStream();
+            var refused = await BodyOf(context, body);
 
             if (refused is null)
             {
@@ -634,7 +654,7 @@ public sealed class HttpGateway : IAsyncDisposable
             }
 
             // 11. its binding, its reading, then its call
-            await Call(context, (served, target, body!, isStream, address));
+            await Call(context, (served, target, body.ToArray(), notified, address));
         }
         finally
         {
@@ -802,7 +822,7 @@ public sealed class HttpGateway : IAsyncDisposable
             return false;
         }
 
-        var parts = request.Headers.ContentType[0]!.Split(';');
+        var parts = request.Headers.ContentType.ToString().Split(';');
 
         if (!parts[0].Trim().Equals(MediaTypeOf(encoding), StringComparison.OrdinalIgnoreCase))
         {
@@ -837,7 +857,7 @@ public sealed class HttpGateway : IAsyncDisposable
         lock (_gate)
         {
             var (byAddress, all, maximum, perAddress) = held.IsStream
-                ? (_streamsByAddress, _streams, _policy.MaximumConnections, _policy.MaximumConnectionsPerAddress)
+                ? (_streamsByAddress, _streams, _options.MaximumConnections, _options.MaximumConnectionsPerAddress)
                 : (_callsByAddress, _calls, _options.MaximumExchanges, _options.MaximumExchangesPerAddress);
             var ofAddress = byAddress.GetValueOrDefault(held.Address);
 
@@ -896,8 +916,8 @@ public sealed class HttpGateway : IAsyncDisposable
     // ── Its body, as it comes ───────────────────────────────────────────────────────────────────
 
     // the body read whole, counted against the limit and the budget as it comes, and held to its
-    // rate once its grace passed, on the gateway's clock (spec 15.12); or how it is refused
-    private async Task<(byte[]? Body, Refused? End)> BodyOf(HttpContext context)
+    // rate once its grace passed, on the gateway's clock (spec 15.12); how it is refused, or null
+    private async Task<Refused?> BodyOf(HttpContext context, MemoryStream body)
     {
         // * a body its server buffered, read from its start
         if (context.Request.Body.CanSeek)
@@ -907,7 +927,6 @@ public sealed class HttpGateway : IAsyncDisposable
 
         var headAt = _clock.GetTimestamp();
         var reader = context.Request.BodyReader;
-        var body = new MemoryStream();
         long charged = 0;
         var isTooSlow = false;
         ITimer? rate = null;
@@ -918,7 +937,7 @@ public sealed class HttpGateway : IAsyncDisposable
             {
                 var coming = reader.ReadAsync(context.RequestAborted);
 
-                if (!coming.IsCompleted && rate is null && _policy.MinimumBodyBytesPerSecond > 0)
+                if (!coming.IsCompleted && rate is null && _options.MinimumBodyBytesPerSecond > 0)
                 {
                     rate = _clock.CreateTimer(
                         (_) =>
@@ -938,7 +957,15 @@ public sealed class HttpGateway : IAsyncDisposable
                 {
                     reader.AdvanceTo(pieces.Start);
 
-                    return (null, Volatile.Read(ref isTooSlow) ? new Refused(StatusCodes.Status408RequestTimeout, "too-slow", "a body slower than minimumBodyBytesPerSecond") : null);
+                    if (Volatile.Read(ref isTooSlow))
+                    {
+                        return new Refused(StatusCodes.Status408RequestTimeout, "too-slow", "a body slower than minimumBodyBytesPerSecond");
+                    }
+
+                    // cancelled by what the gateway is mounted in: a body of nothing
+                    body.SetLength(0);
+
+                    return null;
                 }
 
                 var count = pieces.Length;
@@ -950,21 +977,21 @@ public sealed class HttpGateway : IAsyncDisposable
                 lock (_gate)
                 {
                     _bodyBytes += count;
-                    isOverBudget = _bodyBytes > _policy.BodyBytesBudget;
+                    isOverBudget = _bodyBytes > _options.BodyBytesBudget;
                 }
 
-                if (charged > _policy.MaximumBodyBytes)
+                if (charged > _options.MaximumBodyBytes)
                 {
                     reader.AdvanceTo(pieces.End);
 
-                    return (null, new Refused(StatusCodes.Status413PayloadTooLarge, "too-large", string.Create(CultureInfo.InvariantCulture, $"a body past maximumBodyBytes {_policy.MaximumBodyBytes}")));
+                    return new Refused(StatusCodes.Status413PayloadTooLarge, "too-large", string.Create(CultureInfo.InvariantCulture, $"a body past maximumBodyBytes {_options.MaximumBodyBytes}"));
                 }
 
                 if (isOverBudget)
                 {
                     reader.AdvanceTo(pieces.End);
 
-                    return (null, new Refused(StatusCodes.Status503ServiceUnavailable, "busy", "the bodies under way hold bodyBytesBudget"));
+                    return new Refused(StatusCodes.Status503ServiceUnavailable, "busy", "the bodies under way hold bodyBytesBudget");
                 }
 
                 rate?.Change(DueOf((charged, headAt)), System.Threading.Timeout.InfiniteTimeSpan);
@@ -984,14 +1011,14 @@ public sealed class HttpGateway : IAsyncDisposable
         }
         catch (Microsoft.AspNetCore.Http.BadHttpRequestException reason)
         {
-            return (null, new Refused(reason.StatusCode, "", "") { IsHttp = true });
+            return new Refused(reason.StatusCode, "", "") { IsHttp = true };
         }
         catch (IOException) when (!context.RequestAborted.IsCancellationRequested)
         {
             // ! a framing Kestrel fails as an I/O fault with its client still there, a chunk size past
             // what it holds, an int's: refused 400 as HTTP refuses it (RFC 9112 §7.1), never the 200
             // Kestrel writes of a request left unanswered (spec 15.12)
-            return (null, new Refused(StatusCodes.Status400BadRequest, "", "") { IsHttp = true });
+            return new Refused(StatusCodes.Status400BadRequest, "", "") { IsHttp = true };
         }
         finally
         {
@@ -1003,24 +1030,24 @@ public sealed class HttpGateway : IAsyncDisposable
             }
         }
 
-        return (body.ToArray(), null);
+        return null;
     }
 
     // when a body that brought `charged` since its head is due: the longer of its grace and its
     // bytes at the rate, from its head's reading
     private TimeSpan DueOf((long Charged, long HeadAt) brought)
     {
-        var allowed = TimeSpan.FromSeconds((double)brought.Charged / _policy.MinimumBodyBytesPerSecond);
-        var due = (allowed > _policy.BodyGracePeriod ? allowed : _policy.BodyGracePeriod) - _clock.GetElapsedTime(brought.HeadAt);
+        var allowed = TimeSpan.FromSeconds((double)brought.Charged / _options.MinimumBodyBytesPerSecond);
+        var due = (allowed > _options.BodyGracePeriod ? allowed : _options.BodyGracePeriod) - _clock.GetElapsedTime(brought.HeadAt);
 
         return due > TimeSpan.Zero ? due : TimeSpan.Zero;
     }
 
     // ── The call, transcoding 2 and 9 ───────────────────────────────────────────────────────────
 
-    private async Task Call(HttpContext context, (Served Served, string Target, byte[] Body, bool IsStream, string Address) call)
+    private async Task Call(HttpContext context, (Served Served, string Target, byte[] Body, HttpPayload? Notified, string Address) call)
     {
-        var (served, target, body, isStream, address) = call;
+        var (served, target, body, notified, address) = call;
         var route = served.Route;
         var problems = new ProblemContext
         {
@@ -1112,9 +1139,9 @@ public sealed class HttpGateway : IAsyncDisposable
         });
         var options = new ResolvedRequestOptions { Timeout = Timeout, Credential = credential };
 
-        if (isStream)
+        if (notified is not null)
         {
-            await Stream(context, (route, router, payload, options, problems, callbacks));
+            await Stream(context, (route, notified, router, payload, options, problems, callbacks));
 
             return;
         }
@@ -1162,7 +1189,7 @@ public sealed class HttpGateway : IAsyncDisposable
         // the path matched already: its variables decoded, a value that does not decode refused at its own
         var message = _binding.Bind(descriptor, new BindingOptions
         {
-            Variables = served.Template.ValuesOf(HttpPath.Of(question < 0 ? target : target[..question])!),
+            Variables = served.Template.ValuesOf(HttpPath.Of(question < 0 ? target : target[..question]) ?? throw new UnreachableException()),
             Query = query,
             Body = served.Rule.Body is null ? null : new ReadOnlyMemory<byte>(body),
             RouteBody = served.Rule.Body,
@@ -1321,10 +1348,10 @@ public sealed class HttpGateway : IAsyncDisposable
 
     // ── A stream, transcoding 8 ─────────────────────────────────────────────────────────────────
 
-    private async Task Stream(HttpContext context, (HttpRoute Route, RouterClient Router, ReadOnlyMemory<byte> Payload, ResolvedRequestOptions Options, ProblemContext Problems, SerialScheduler Callbacks) call)
+    private async Task Stream(HttpContext context, (HttpRoute Route, HttpPayload Notified, RouterClient Router, ReadOnlyMemory<byte> Payload, ResolvedRequestOptions Options, ProblemContext Problems, SerialScheduler Callbacks) call)
     {
         var drop = _drops.GetValue(context, (_) => { return new DropState(); });
-        var (route, router, payload, options, problems, callbacks) = call;
+        var (route, notified, _, _, _, problems, callbacks) = call;
         var response = context.Response;
         var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -1373,7 +1400,7 @@ public sealed class HttpGateway : IAsyncDisposable
 
         heartbeat = beating;
 
-        var notification = new StreamNotification(route, (events, this, problems, (settled.Task, callbacks), ended));
+        var notification = new StreamNotification((route.Procedure, notified), (events, this, problems, (settled.Task, callbacks), ended));
 
         try
         {
@@ -1386,9 +1413,9 @@ public sealed class HttpGateway : IAsyncDisposable
         }
     }
 
-    private async Task Streaming((HttpRoute Route, RouterClient Router, ReadOnlyMemory<byte> Payload, ResolvedRequestOptions Options, ProblemContext Problems, SerialScheduler Callbacks) call, (HttpContext Context, HttpEvents Events, StreamNotification Notification, TaskCompletionSource Settled, TaskCompletionSource Ended) stream)
+    private async Task Streaming((HttpRoute Route, HttpPayload Notified, RouterClient Router, ReadOnlyMemory<byte> Payload, ResolvedRequestOptions Options, ProblemContext Problems, SerialScheduler Callbacks) call, (HttpContext Context, HttpEvents Events, StreamNotification Notification, TaskCompletionSource Settled, TaskCompletionSource Ended) stream)
     {
-        var (route, router, payload, options, problems, _) = call;
+        var (route, _, router, payload, options, problems, _) = call;
         var (context, events, notification, settled, ended) = stream;
 
         await router.RegisterNotification(notification);
@@ -1528,7 +1555,7 @@ public sealed class HttpGateway : IAsyncDisposable
     }
 
     // the document its builder wrote, as it is (11.1): a strong tag of its sha256, and 304 to one that holds it
-    private async Task ServeDocument(HttpContext context)
+    private async Task ServeDocument(HttpContext context, Written document)
     {
         var response = context.Response;
         var asked = HeaderOf(context.Request, HeaderNames.IfNoneMatch);
@@ -1536,13 +1563,13 @@ public sealed class HttpGateway : IAsyncDisposable
         {
             var trimmed = tag.Trim();
 
-            return trimmed == "*" || (trimmed.StartsWith("W/", StringComparison.Ordinal) ? trimmed[2..] : trimmed) == _etag;
+            return trimmed == "*" || (trimmed.StartsWith("W/", StringComparison.Ordinal) ? trimmed[2..] : trimmed) == document.Tag;
         });
 
         response.Headers.XContentTypeOptions = "nosniff";
         response.Headers.Vary = "Origin";
         response.Headers.CacheControl = "no-cache";
-        response.Headers.ETag = _etag;
+        response.Headers.ETag = document.Tag;
 
         if (isHeld)
         {
@@ -1554,11 +1581,11 @@ public sealed class HttpGateway : IAsyncDisposable
 
         response.StatusCode = StatusCodes.Status200OK;
         response.ContentType = "application/json";
-        response.ContentLength = _document!.Length;
+        response.ContentLength = document.Bytes.Length;
 
         if (!IsMethod(context.Request, "HEAD"))
         {
-            await WriteSlices(context, _document);
+            await WriteSlices(context, document.Bytes);
         }
 
         await response.CompleteAsync();
@@ -1666,7 +1693,7 @@ public sealed class HttpGateway : IAsyncDisposable
         {
             if (Interlocked.Read(ref unsent) > 0)
             {
-                DropWriter(context, (drop, string.Create(CultureInfo.InvariantCulture, $"the response is dropped: minimumSendBytesPerSecond {_policy.MinimumSendBytesPerSecond} after sendGracePeriod {_policy.SendGracePeriod.TotalMilliseconds}ms")));
+                DropWriter(context, (drop, string.Create(CultureInfo.InvariantCulture, $"the response is dropped: minimumSendBytesPerSecond {_options.MinimumSendBytesPerSecond} after sendGracePeriod {_options.SendGracePeriod.TotalMilliseconds}ms")));
             }
         }
 
@@ -1675,7 +1702,7 @@ public sealed class HttpGateway : IAsyncDisposable
             return Interlocked.Read(ref unsent);
         }
 
-        var pace = new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = _policy.MinimumSendBytesPerSecond, SendGracePeriod = _policy.SendGracePeriod });
+        var pace = new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = _options.MinimumSendBytesPerSecond, SendGracePeriod = _options.SendGracePeriod });
 
         pace.Hand(bytes.Length);
         var body = context.Response.Body;
@@ -1949,43 +1976,30 @@ public sealed class HttpGateway : IAsyncDisposable
         ListenerGuard.TellError(Error, reason);
     }
 
-    // its options' members, each its policy's where the policy gives one, one given in it and beside
-    // it refused, checked once as the policy's are
-    private static Resolved PolicyOf(HttpGatewayOptions options)
+    // its options, each member its policy gives taken from it: one given in it and beside it refused
+    private static HttpGatewayOptions PolicyApplied(HttpGatewayOptions options)
     {
-        var policy = options.Policy;
-        var checkedOnce = HttpPolicy.Of(new HttpPolicyOptions
+        if (options.Policy is not { } policy)
         {
-            Hosts = HttpPolicy.Taken(nameof(HttpGatewayOptions.Hosts), (options.Hosts, options.IsGiven(HttpPolicyMembers.Hosts), policy?.Hosts)),
-            Origins = HttpPolicy.Taken(nameof(HttpGatewayOptions.Origins), (options.Origins, options.IsGiven(HttpPolicyMembers.Origins), policy?.Origins)),
-            TrustedProxies = HttpPolicy.Taken(nameof(HttpGatewayOptions.TrustedProxies), (options.TrustedProxies, options.IsGiven(HttpPolicyMembers.TrustedProxies), policy?.TrustedProxies)),
-            UnnamedProxies = HttpPolicy.Taken(nameof(HttpGatewayOptions.UnnamedProxies), (options.UnnamedProxies, options.IsGiven(HttpPolicyMembers.UnnamedProxies), policy?.UnnamedProxies)),
-            BodyBytesBudget = HttpPolicy.Taken(nameof(HttpGatewayOptions.BodyBytesBudget), (options.BodyBytesBudget, options.IsGiven(HttpPolicyMembers.BodyBytesBudget), policy?.BodyBytesBudget)),
-            MaximumBodyBytes = HttpPolicy.Taken(nameof(HttpGatewayOptions.MaximumBodyBytes), (options.MaximumBodyBytes, options.IsGiven(HttpPolicyMembers.MaximumBodyBytes), policy?.MaximumBodyBytes)),
-            HeadersTimeout = HttpPolicy.Taken(nameof(HttpGatewayOptions.HeadersTimeout), (options.HeadersTimeout, options.IsGiven(HttpPolicyMembers.HeadersTimeout), policy?.HeadersTimeout)),
-            MinimumBodyBytesPerSecond = HttpPolicy.Taken(nameof(HttpGatewayOptions.MinimumBodyBytesPerSecond), (options.MinimumBodyBytesPerSecond, options.IsGiven(HttpPolicyMembers.MinimumBodyBytesPerSecond), policy?.MinimumBodyBytesPerSecond)),
-            BodyGracePeriod = HttpPolicy.Taken(nameof(HttpGatewayOptions.BodyGracePeriod), (options.BodyGracePeriod, options.IsGiven(HttpPolicyMembers.BodyGracePeriod), policy?.BodyGracePeriod)),
-            MinimumSendBytesPerSecond = HttpPolicy.Taken(nameof(HttpGatewayOptions.MinimumSendBytesPerSecond), (options.MinimumSendBytesPerSecond, options.IsGiven(HttpPolicyMembers.MinimumSendBytesPerSecond), policy?.MinimumSendBytesPerSecond)),
-            SendGracePeriod = HttpPolicy.Taken(nameof(HttpGatewayOptions.SendGracePeriod), (options.SendGracePeriod, options.IsGiven(HttpPolicyMembers.SendGracePeriod), policy?.SendGracePeriod)),
-            MaximumConnections = HttpPolicy.Taken(nameof(HttpGatewayOptions.MaximumConnections), (options.MaximumConnections, options.IsGiven(HttpPolicyMembers.MaximumConnections), policy?.MaximumConnections)),
-            MaximumConnectionsPerAddress = HttpPolicy.Taken(nameof(HttpGatewayOptions.MaximumConnectionsPerAddress), (options.MaximumConnectionsPerAddress, options.IsGiven(HttpPolicyMembers.MaximumConnectionsPerAddress), policy?.MaximumConnectionsPerAddress)),
-        });
+            return options;
+        }
 
-        return new Resolved
+        return options with
         {
-            Hosts = checkedOnce.Hosts,
-            Origins = checkedOnce.Origins ?? [],
-            TrustedProxies = checkedOnce.TrustedProxies,
-            UnnamedProxies = checkedOnce.UnnamedProxies!.Value,
-            BodyBytesBudget = checkedOnce.BodyBytesBudget!.Value,
-            MaximumBodyBytes = checkedOnce.MaximumBodyBytes!.Value,
-            HeadersTimeout = checkedOnce.HeadersTimeout!.Value,
-            MinimumBodyBytesPerSecond = checkedOnce.MinimumBodyBytesPerSecond!.Value,
-            BodyGracePeriod = checkedOnce.BodyGracePeriod!.Value,
-            MinimumSendBytesPerSecond = checkedOnce.MinimumSendBytesPerSecond!.Value,
-            SendGracePeriod = checkedOnce.SendGracePeriod!.Value,
-            MaximumConnections = checkedOnce.MaximumConnections!.Value,
-            MaximumConnectionsPerAddress = checkedOnce.MaximumConnectionsPerAddress!.Value,
+            Policy = null,
+            Hosts = HttpPolicy.Taken(nameof(HttpGatewayOptions.Hosts), (options.Hosts, options.IsGiven(HttpPolicyMembers.Hosts), policy.Hosts)),
+            Origins = HttpPolicy.Taken(nameof(HttpGatewayOptions.Origins), (options.Origins, options.IsGiven(HttpPolicyMembers.Origins), policy.Origins)) ?? [],
+            TrustedProxies = HttpPolicy.Taken(nameof(HttpGatewayOptions.TrustedProxies), (options.TrustedProxies, options.IsGiven(HttpPolicyMembers.TrustedProxies), policy.TrustedProxies)),
+            UnnamedProxies = HttpPolicy.Taken(nameof(HttpGatewayOptions.UnnamedProxies), (options.UnnamedProxies, options.IsGiven(HttpPolicyMembers.UnnamedProxies), policy.UnnamedProxies)),
+            BodyBytesBudget = HttpPolicy.Taken(nameof(HttpGatewayOptions.BodyBytesBudget), (options.BodyBytesBudget, options.IsGiven(HttpPolicyMembers.BodyBytesBudget), policy.BodyBytesBudget)),
+            MaximumBodyBytes = HttpPolicy.Taken(nameof(HttpGatewayOptions.MaximumBodyBytes), (options.MaximumBodyBytes, options.IsGiven(HttpPolicyMembers.MaximumBodyBytes), policy.MaximumBodyBytes)),
+            HeadersTimeout = HttpPolicy.Taken(nameof(HttpGatewayOptions.HeadersTimeout), (options.HeadersTimeout, options.IsGiven(HttpPolicyMembers.HeadersTimeout), policy.HeadersTimeout)),
+            MinimumBodyBytesPerSecond = HttpPolicy.Taken(nameof(HttpGatewayOptions.MinimumBodyBytesPerSecond), (options.MinimumBodyBytesPerSecond, options.IsGiven(HttpPolicyMembers.MinimumBodyBytesPerSecond), policy.MinimumBodyBytesPerSecond)),
+            BodyGracePeriod = HttpPolicy.Taken(nameof(HttpGatewayOptions.BodyGracePeriod), (options.BodyGracePeriod, options.IsGiven(HttpPolicyMembers.BodyGracePeriod), policy.BodyGracePeriod)),
+            MinimumSendBytesPerSecond = HttpPolicy.Taken(nameof(HttpGatewayOptions.MinimumSendBytesPerSecond), (options.MinimumSendBytesPerSecond, options.IsGiven(HttpPolicyMembers.MinimumSendBytesPerSecond), policy.MinimumSendBytesPerSecond)),
+            SendGracePeriod = HttpPolicy.Taken(nameof(HttpGatewayOptions.SendGracePeriod), (options.SendGracePeriod, options.IsGiven(HttpPolicyMembers.SendGracePeriod), policy.SendGracePeriod)),
+            MaximumConnections = HttpPolicy.Taken(nameof(HttpGatewayOptions.MaximumConnections), (options.MaximumConnections, options.IsGiven(HttpPolicyMembers.MaximumConnections), policy.MaximumConnections)),
+            MaximumConnectionsPerAddress = HttpPolicy.Taken(nameof(HttpGatewayOptions.MaximumConnectionsPerAddress), (options.MaximumConnectionsPerAddress, options.IsGiven(HttpPolicyMembers.MaximumConnectionsPerAddress), policy.MaximumConnectionsPerAddress)),
         };
     }
 
@@ -2011,11 +2025,11 @@ public sealed class HttpGateway : IAsyncDisposable
                 kestrel.Limits.MaxRequestBodySize = null;
                 kestrel.Limits.MinRequestBodyDataRate = null;
                 kestrel.Limits.MinResponseDataRate = null;
-                kestrel.Limits.RequestHeadersTimeout = _policy.HeadersTimeout;
+                kestrel.Limits.RequestHeadersTimeout = _options.HeadersTimeout;
 
                 // * a socket with no answer under way reads a head whole within it, or is closed
                 // without a word (spec 15.12)
-                kestrel.Limits.KeepAliveTimeout = _policy.HeadersTimeout;
+                kestrel.Limits.KeepAliveTimeout = _options.HeadersTimeout;
 
                 foreach (var address in listening.Addresses)
                 {
@@ -2043,37 +2057,10 @@ public sealed class HttpGateway : IAsyncDisposable
     }
 
     // a route served: its procedure, its rule and its template, parsed once
-    // its policy, each member resolved: its own, or its policy's, checked once
-    private sealed record Resolved
-    {
-        public required IReadOnlyList<string>? Hosts { get; init; }
-
-        public required IReadOnlyList<string> Origins { get; init; }
-
-        public required IReadOnlyList<string>? TrustedProxies { get; init; }
-
-        public required int UnnamedProxies { get; init; }
-
-        public required long BodyBytesBudget { get; init; }
-
-        public required int MaximumBodyBytes { get; init; }
-
-        public required TimeSpan HeadersTimeout { get; init; }
-
-        public required int MinimumBodyBytesPerSecond { get; init; }
-
-        public required TimeSpan BodyGracePeriod { get; init; }
-
-        public required int MinimumSendBytesPerSecond { get; init; }
-
-        public required TimeSpan SendGracePeriod { get; init; }
-
-        public required int MaximumConnections { get; init; }
-
-        public required int MaximumConnectionsPerAddress { get; init; }
-    }
-
     private sealed record Served(HttpRoute Route, HttpRouteTemplate Rule, HttpTemplate Template);
+
+    // the document its builder wrote, and its strong tag
+    private sealed record Written(byte[] Bytes, string Tag);
 
     // an authorization field under bearer-jwt: the token it presents, or none; and whether Bearer is
     // followed by neither a space nor its end, which step 9 refuses
@@ -2091,7 +2078,7 @@ public sealed class HttpGateway : IAsyncDisposable
 
     // the notification of one stream's subscription, paced: each credited once the event before it
     // was taken by its response (8.8), and the failure that ends it written as its last event
-    private sealed class StreamNotification(HttpRoute route, (HttpEvents Events, HttpGateway Gateway, ProblemContext Problems, (Task Settled, SerialScheduler Callbacks) After, TaskCompletionSource Ended) stream) : INotificationLike
+    private sealed class StreamNotification((Procedure Procedure, HttpPayload Payload) notified, (HttpEvents Events, HttpGateway Gateway, ProblemContext Problems, (Task Settled, SerialScheduler Callbacks) After, TaskCompletionSource Ended) stream) : INotificationLike
     {
         // whether its end began: what comes after it is written no more, touched on the callbacks' scheduler alone
         private bool _isEnding;
@@ -2100,7 +2087,7 @@ public sealed class HttpGateway : IAsyncDisposable
         {
             get
             {
-                return route.Procedure;
+                return notified.Procedure;
             }
         }
 
@@ -2124,7 +2111,7 @@ public sealed class HttpGateway : IAsyncDisposable
 
             try
             {
-                data = stream.Gateway.EventDataOf(route.Notification!, payload);
+                data = stream.Gateway.EventDataOf(notified.Payload, payload);
             }
             catch (Exception reason) when (reason is JsonFormException or UndecodedAnswerException)
             {

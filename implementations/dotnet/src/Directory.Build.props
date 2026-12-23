@@ -18,5 +18,9 @@
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     <AdditionalFiles Include="PublicAPI.Shipped.txt" />
     <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
+    <!-- the house rules, no null-forgiving operator (BEAD001) among them: run as each project
+         builds, and never a dependency of its package -->
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../tools/Bead.Analyzers/Bead.Analyzers.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
 </Project>

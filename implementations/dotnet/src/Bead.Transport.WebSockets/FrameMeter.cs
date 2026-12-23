@@ -23,7 +23,10 @@ internal sealed class FrameMeter
     public const int PerFrame = 128;
 
     private readonly MeterOptions _options;
-    private readonly MessageBudget.Holder? _holder;
+
+    // what a server's messages partway are charged to, and its connection's share of it; none for
+    // a client
+    private readonly (MessageBudget Budget, MessageBudget.Holder Holder)? _charging;
 
     // the verdict, the rate's state and the sink a verdict is told to, under the lock: a cast-off
     // and the rate's timer come from other threads
@@ -33,7 +36,9 @@ internal sealed class FrameMeter
     private bool _isEnded;
     private Action<FrameVerdict>? _sink;
     private ITimer? _timer;
-    private bool _isTimed;
+
+    // the rate its message under way is held to; none where none is timed
+    private RateOptions? _timed;
     private long _began;
     private long? _heldSince;
     private long _payload;
@@ -63,7 +68,13 @@ internal sealed class FrameMeter
     public FrameMeter(MeterOptions options)
     {
         _options = options;
-        _holder = options.Budget is null ? null : new MessageBudget.Holder(CastOff);
+        _charging = options.Budget is { } budget
+            ? (budget, new MessageBudget.Holder(() =>
+            {
+                // cast off by another's charge: 1013
+                Fail(FrameVerdict.CastOff(budget.Budget));
+            }))
+            : null;
     }
 
     /// <summary>Its verdict, once one is drawn; none before.</summary>
@@ -133,9 +144,9 @@ internal sealed class FrameMeter
                 // read brought before it is, first, and a cast-off there wins over the verdict
                 if (drawn is not null)
                 {
-                    if (charge > 0 && !_options.Budget!.Charge((_holder!, charge)))
+                    if (Charge(charge) is { } castOff)
                     {
-                        return Cut((FrameVerdict.CastOff(_options.Budget.Budget), chargedFrom));
+                        return Cut((castOff, chargedFrom));
                     }
 
                     return Cut((drawn, StartIn()));
@@ -186,20 +197,21 @@ internal sealed class FrameMeter
                 // its charge taken, then released at once (spec 15.12)
                 var isWhole = FrameEnded();
 
-                if (charge > 0)
+                if (Charge(charge) is { } castOff)
                 {
-                    if (!_options.Budget!.Charge((_holder!, charge)))
-                    {
-                        return Cut((FrameVerdict.CastOff(_options.Budget.Budget), chargedFrom));
-                    }
-
-                    charge = 0;
-                    chargedFrom = -1;
+                    return Cut((castOff, chargedFrom));
                 }
+
+                charge = 0;
+                chargedFrom = -1;
 
                 if (isWhole)
                 {
-                    _options.Budget?.Release(_holder!);
+                    if (_charging is { } charging)
+                    {
+                        charging.Budget.Release(charging.Holder);
+                    }
+
                     Whole();
                     isMoved = false;
                 }
@@ -212,9 +224,9 @@ internal sealed class FrameMeter
             Arm();
         }
 
-        if (charge > 0 && !_options.Budget!.Charge((_holder!, charge)))
+        if (Charge(charge) is { } last)
         {
-            return Cut((FrameVerdict.CastOff(_options.Budget.Budget), chargedFrom));
+            return Cut((last, chargedFrom));
         }
 
         _offset += bytes.Length;
@@ -264,9 +276,9 @@ internal sealed class FrameMeter
     {
         lock (_gate)
         {
-            if (_isTimed && _heldSince is null && _verdict is null)
+            if (_timed is { } rate && _heldSince is null && _verdict is null)
             {
-                _heldSince = Clock.GetTimestamp();
+                _heldSince = rate.Clock.GetTimestamp();
                 _timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             }
         }
@@ -277,12 +289,12 @@ internal sealed class FrameMeter
     {
         lock (_gate)
         {
-            if (_heldSince is not { } since)
+            if (_timed is not { } rate || _heldSince is not { } since)
             {
                 return;
             }
 
-            _began += Clock.GetTimestamp() - since;
+            _began += rate.Clock.GetTimestamp() - since;
             _heldSince = null;
             ArmLocked();
         }
@@ -298,24 +310,14 @@ internal sealed class FrameMeter
             _isEnded = true;
             timer = _timer;
             _timer = null;
-            _isTimed = false;
+            _timed = null;
         }
 
         timer?.Dispose();
 
-        if (_holder is not null)
+        if (_charging is { } charging)
         {
-            _options.Budget!.Leave(_holder);
-        }
-    }
-
-    // the rate's clock, its server's
-    private TimeProvider Clock
-    {
-        get
-        {
-            // ! read only while a message is timed, which a rate alone times
-            return _options.Rate!.Clock;
+            charging.Budget.Leave(charging.Holder);
         }
     }
 
@@ -355,23 +357,25 @@ internal sealed class FrameMeter
             _verdict = verdict;
             timer = _timer;
             _timer = null;
-            _isTimed = false;
+            _timed = null;
         }
 
         timer?.Dispose();
 
-        if (_holder is not null)
+        if (_charging is { } charging)
         {
-            _options.Budget!.Leave(_holder);
+            charging.Budget.Leave(charging.Holder);
         }
 
         return true;
     }
 
-    // its holder cast off by another's charge: 1013
-    private void CastOff()
+    // what a read brought charged to its budget: 1013 where that casts it off, or none
+    private FrameVerdict? Charge(long bytes)
     {
-        Fail(FrameVerdict.CastOff(_options.Budget!.Budget));
+        return bytes > 0 && _charging is { } charging && !charging.Budget.Charge((charging.Holder, bytes))
+            ? FrameVerdict.CastOff(charging.Budget.Budget)
+            : null;
     }
 
     // a byte of a head, judged at the byte that draws a verdict (spec 15.3): its verdict, or none
@@ -472,7 +476,7 @@ internal sealed class FrameMeter
 
         if (IsControl(_opcode))
         {
-            _isCharged = _isUnderWay && _holder is not null;
+            _isCharged = _isUnderWay && _charging is not null;
 
             return _isFinal ? null : FrameVerdict.Forbidden("a control frame not final");
         }
@@ -497,7 +501,7 @@ internal sealed class FrameMeter
             Begin();
         }
 
-        _isCharged = _holder is not null;
+        _isCharged = _charging is not null;
 
         return null;
     }
@@ -535,23 +539,23 @@ internal sealed class FrameMeter
         _announced = 0;
         _frames = 0;
 
-        if (_holder is not null)
+        if (_charging is { } charging)
         {
-            _options.Budget!.Begin(_holder);
+            charging.Budget.Begin(charging.Holder);
         }
 
         lock (_gate)
         {
             _payload = 0;
 
-            if (_options.Rate is null)
+            if (_options.Rate is not { } rate)
             {
                 return;
             }
 
-            _began = Clock.GetTimestamp();
+            _began = rate.Clock.GetTimestamp();
             _heldSince = null;
-            _isTimed = true;
+            _timed = rate;
             ArmLocked();
         }
     }
@@ -565,7 +569,7 @@ internal sealed class FrameMeter
 
         lock (_gate)
         {
-            _isTimed = false;
+            _timed = null;
             _heldSince = null;
             _timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
@@ -585,12 +589,12 @@ internal sealed class FrameMeter
     // at least, Bead arming no timer for less; under the lock
     private void ArmLocked()
     {
-        if (_options.Rate is not { } rate || !_isTimed || _heldSince is not null || _verdict is not null || _isEnded)
+        if (_timed is not { } rate || _heldSince is not null || _verdict is not null || _isEnded)
         {
             return;
         }
 
-        var left = AllowedOf(rate) - ElapsedLocked();
+        var left = AllowedOf(rate) - ElapsedOf(rate);
         var due = TimeSpan.FromMilliseconds(Math.Clamp(Math.Ceiling(left.TotalMilliseconds), 1, Clocks.LongestTimer.TotalMilliseconds));
 
         if (_timer is null)
@@ -620,9 +624,9 @@ internal sealed class FrameMeter
     }
 
     // its message's time on the rate's clock, what its gate held not counted; under the lock
-    private TimeSpan ElapsedLocked()
+    private TimeSpan ElapsedOf(RateOptions rate)
     {
-        return Clock.GetElapsedTime(_began, _heldSince ?? Clock.GetTimestamp());
+        return rate.Clock.GetElapsedTime(_began, _heldSince ?? rate.Clock.GetTimestamp());
     }
 
     // the rate's timer fired: past its due, 1008; a message whole, held or failed meanwhile is
@@ -633,12 +637,12 @@ internal sealed class FrameMeter
 
         lock (_gate)
         {
-            if (_options.Rate is not { } rate || !_isTimed || _heldSince is not null || _verdict is not null || _isEnded)
+            if (_timed is not { } rate || _heldSince is not null || _verdict is not null || _isEnded)
             {
                 return;
             }
 
-            if (ElapsedLocked() < AllowedOf(rate))
+            if (ElapsedOf(rate) < AllowedOf(rate))
             {
                 ArmLocked();
 

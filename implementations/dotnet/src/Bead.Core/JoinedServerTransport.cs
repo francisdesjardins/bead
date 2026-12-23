@@ -64,22 +64,18 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
             return transport.Type;
         }).ToArray();
 
-        if (types.Any((type) =>
+        var named = Array.ConvertAll(types, (type) =>
         {
-            return type is null;
-        }))
-        {
-            throw new ArgumentException("a join takes transports that name the type of their handles, never a join", nameof(transports));
-        }
+            return type ?? throw new ArgumentException("a join takes transports that name the type of their handles, never a join", nameof(transports));
+        });
 
         var byType = new Dictionary<string, IServerTransport>(StringComparer.Ordinal);
 
-        // every type is named, as the rule before holds
-        foreach (var (transport, type) in transports.Zip(types))
+        foreach (var (transport, type) in transports.Zip(named))
         {
             // ! a handle tells two types apart, never two transports of one type, whose ranks each
             // count from 1 (decision 0025)
-            if (!byType.TryAdd(type!, transport))
+            if (!byType.TryAdd(type, transport))
             {
                 throw new ArgumentException($"a join takes one transport of each type: two are {type}, whose handles might be one", nameof(transports));
             }

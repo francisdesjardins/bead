@@ -665,6 +665,7 @@ public sealed class RelayTests
         // one it does not know is refused, not left to the router: it is asked who may learn so
         Assert.NotNull(relay.HandlerOf(7));
         Assert.NotNull(relay.HandlerOf(8));
+        Assert.Null(relay.HandlerOf(new RequestHeader { CallId = 1, ProcedureId = 1, ServiceId = 2 }));
         Assert.True(registration.Unregister());
         Assert.Null(relay.HandlerOf(7));
     }

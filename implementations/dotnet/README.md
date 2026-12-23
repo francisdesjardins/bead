@@ -95,7 +95,8 @@ src/
                                 HTTP routes, one more client of the application's server
   BannedSymbols.txt             what the banned-API analyzer refuses: the clock is given
   Directory.Build.props         the public-API analyzer over each project here, whose surface is
-                                its PublicAPI.Shipped.txt and PublicAPI.Unshipped.txt
+                                its PublicAPI.Shipped.txt and PublicAPI.Unshipped.txt, and
+                                Bead.Analyzers
 interop/
   Bead.Interop/                 the interop service, which every side serves alike
     Generated/                  its server and client, what beadc generates from the interop's
@@ -115,6 +116,8 @@ tests/
                                 seeded mutations of the conformance files' bytes, and what a
                                 broker's parcel reader and writer hold, which Bead.Fuzz links too
 tools/
+  Bead.Analyzers/               the house rules the compiler does not have: BEAD001, no
+                                null-forgiving operator in src (decision 0007)
   Bead.Benchmarks/              the bench, outside the solution: the seven layers on the loopback,
                                 in the TypeScript bench's units (README, Measurement); CI's dotnet
                                 job builds it in Release

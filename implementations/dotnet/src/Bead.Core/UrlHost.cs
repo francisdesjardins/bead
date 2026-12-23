@@ -291,8 +291,6 @@ internal static class UrlHost
 
                 while (pointer < text.Length)
                 {
-                    int? piece = null;
-
                     if (numbersSeen > 0)
                     {
                         if (at(pointer) != '.' || numbersSeen >= 4)
@@ -308,6 +306,9 @@ internal static class UrlHost
                         return null;
                     }
 
+                    var piece = at(pointer) - '0';
+                    pointer += 1;
+
                     while (char.IsAsciiDigit(at(pointer)))
                     {
                         var number = at(pointer) - '0';
@@ -317,7 +318,7 @@ internal static class UrlHost
                             return null;
                         }
 
-                        piece = ((piece ?? 0) * 10) + number;
+                        piece = (piece * 10) + number;
 
                         if (piece > 255)
                         {
@@ -327,7 +328,7 @@ internal static class UrlHost
                         pointer += 1;
                     }
 
-                    address[pieceIndex] = (ushort)((address[pieceIndex] * 0x100) + piece!.Value);
+                    address[pieceIndex] = (ushort)((address[pieceIndex] * 0x100) + piece);
                     numbersSeen += 1;
 
                     if (numbersSeen is 2 or 4)

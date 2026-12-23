@@ -353,17 +353,22 @@ internal static class HostsAndOrigins
     /// </summary>
     public static string? TargetAuthorityOf(string? target)
     {
+        if (target is null)
+        {
+            return null;
+        }
+
         // ! Kestrel reads a target as absolute-form by its scheme in lower case alone, and refuses
         // 400 any other before the transport runs, where spec 15.12 reads it in any case: the row
         // "A target in absolute-form, its scheme's case" of docs/support.md
-        var scheme = target is null ? -1 : target.StartsWith("http://", StringComparison.Ordinal) ? 7 : target.StartsWith("https://", StringComparison.Ordinal) ? 8 : -1;
+        var scheme = target.StartsWith("http://", StringComparison.Ordinal) ? 7 : target.StartsWith("https://", StringComparison.Ordinal) ? 8 : -1;
 
         if (scheme < 0)
         {
             return null;
         }
 
-        var rest = target![scheme..];
+        var rest = target[scheme..];
         var end = rest.IndexOfAny(['/', '?']);
 
         return end < 0 ? rest : rest[..end];

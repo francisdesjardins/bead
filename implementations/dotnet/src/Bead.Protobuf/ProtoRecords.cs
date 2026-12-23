@@ -249,10 +249,10 @@ public static class ProtoRecords
     internal sealed class Shape
     {
         // an unknown group's: every field it holds unknown
-        public static readonly Shape Unknown = new();
+        public static readonly Shape Unknown = ShapeOf(Google.Protobuf.WellKnownTypes.Empty.Descriptor);
 
         private readonly FrozenDictionary<int, FieldShape> _fields;
-        private readonly MessageDescriptor? _message;
+        private readonly MessageDescriptor _message;
 
         // whether it reaches a required field: 0 until it is known, then 1 for none and 2 for one
         private int _reaches;
@@ -286,16 +286,6 @@ public static class ProtoRecords
             })];
         }
 
-        private Shape()
-        {
-            _fields = FrozenDictionary<int, FieldShape>.Empty;
-            Required = [];
-            Nesting = [];
-            _reaches = 1;
-            _holding = [];
-            _nesting = 0;
-        }
-
         /// <summary>Whether it is a map's entry, which holds its key and its value and no other field.</summary>
         public bool IsMapEntry { get; }
 
@@ -314,7 +304,7 @@ public static class ProtoRecords
                 // ! a race searches twice, to the same answer
                 if (Volatile.Read(ref _reaches) == 0)
                 {
-                    Volatile.Write(ref _reaches, Searched(_message!) ? 2 : 1);
+                    Volatile.Write(ref _reaches, Searched(_message) ? 2 : 1);
                 }
 
                 return _reaches == 2;
@@ -342,7 +332,7 @@ public static class ProtoRecords
                 // ! a race searches twice, to the same answer
                 if (Volatile.Read(ref _nesting) < 0)
                 {
-                    SearchNesting(_message!);
+                    SearchNesting(_message);
                 }
 
                 return Volatile.Read(ref _nesting) > Depth;
@@ -359,7 +349,7 @@ public static class ProtoRecords
             {
                 // ! a race builds the same fields twice
                 return _holding ??= ReachesRequired
-                    ? [.. _message!.Fields.InFieldNumberOrder().Where((each) =>
+                    ? [.. _message.Fields.InFieldNumberOrder().Where((each) =>
                     {
                         return HeldOf(each) is { } held && ShapeOf(held).ReachesRequired;
                     })]

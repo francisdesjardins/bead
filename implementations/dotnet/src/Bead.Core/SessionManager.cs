@@ -115,7 +115,7 @@ public sealed class SessionManager<TData> : IDisposable
     private readonly System.Collections.IEqualityComparer? _dataComparer;
 
     // by token, so a draw or a check costs nothing, and by connection through the token each holds
-    private readonly Dictionary<SessionToken, Session<TData>> _sessions = [];
+    private readonly Dictionary<SessionToken, StoredSession> _sessions = [];
     private readonly Dictionary<string, SessionToken> _tokens = [];
     private readonly Dictionary<string, (ITimer? Connection, ITimer? Session)> _timers = [];
     private bool _isDisposed;
@@ -207,15 +207,14 @@ public sealed class SessionManager<TData> : IDisposable
 
         lock (_gate)
         {
-            deleted = StoredOf(connectionHandle);
-
-            if (deleted is null)
+            if (StoredOf(connectionHandle) is not { } stored)
             {
                 return false;
             }
 
+            deleted = stored.Value;
             _tokens.Remove(connectionHandle);
-            _sessions.Remove(deleted.SessionToken!.Value);
+            _sessions.Remove(stored.Token);
             StopTimers(connectionHandle);
             _timers.Remove(connectionHandle);
         }
@@ -230,7 +229,7 @@ public sealed class SessionManager<TData> : IDisposable
     {
         lock (_gate)
         {
-            return StoredOf(connectionHandle);
+            return StoredOf(connectionHandle)?.Value;
         }
     }
 
@@ -239,7 +238,10 @@ public sealed class SessionManager<TData> : IDisposable
     {
         lock (_gate)
         {
-            return [.. _sessions.Values];
+            return [.. _sessions.Values.Select((session) =>
+            {
+                return session.Value;
+            })];
         }
     }
 
@@ -357,7 +359,7 @@ public sealed class SessionManager<TData> : IDisposable
                     throw new ArgumentException("a session token is 16 bytes, not all zero", nameof(session));
                 }
 
-                if (_sessions.TryGetValue(given, out var holder) && holder.ConnectionHandle != connectionHandle)
+                if (_sessions.TryGetValue(given, out var holder) && holder.Value.ConnectionHandle != connectionHandle)
                 {
                     throw new ArgumentException("this session token belongs to another connection", nameof(session));
                 }
@@ -366,11 +368,12 @@ public sealed class SessionManager<TData> : IDisposable
             var connectionTimeout = Resolve((session.ConnectionInactivityTimeout, _connectionTimeoutDefault), nameof(Session<TData>.ConnectionInactivityTimeout));
             var sessionTimeout = Resolve((session.SessionInactivityTimeout, _sessionTimeoutDefault), nameof(Session<TData>.SessionInactivityTimeout));
 
+            var token = session.SessionToken ?? Draw();
             next = session with
             {
                 ConnectionInactivityTimeout = connectionTimeout,
                 SessionInactivityTimeout = sessionTimeout,
-                SessionToken = session.SessionToken ?? Draw(),
+                SessionToken = token,
             };
 
             // the timers follow what is stored: a new session starts over, a timeout that changed
@@ -392,13 +395,19 @@ public sealed class SessionManager<TData> : IDisposable
                 throw;
             }
 
-            if (stored?.SessionToken is { } replaced)
+            if (stored is not null)
             {
-                _sessions.Remove(replaced);
+                _sessions.Remove(stored.Token);
             }
 
-            _sessions[next.SessionToken!.Value] = next;
-            _tokens[connectionHandle] = next.SessionToken.Value;
+            // ! a holder of its own, never the one replaced, which is compared below
+            _sessions[token] = new StoredSession(token)
+            {
+                Value = next,
+                ConnectionInactivityTimeout = connectionTimeout,
+                SessionInactivityTimeout = sessionTimeout,
+            };
+            _tokens[connectionHandle] = token;
 
             if (isNew)
             {
@@ -426,7 +435,7 @@ public sealed class SessionManager<TData> : IDisposable
                     Created?.Invoke(created);
                 };
             }
-            else if (!IsAlike(stored, next))
+            else if (!IsAlike(stored.Value, next))
             {
                 raise = () =>
                 {
@@ -464,9 +473,9 @@ public sealed class SessionManager<TData> : IDisposable
                 return null;
             }
 
-            old = stored.Data;
-            updated = stored with { Data = session.Data };
-            _sessions[updated.SessionToken!.Value] = updated;
+            old = stored.Value.Data;
+            updated = stored.Value with { Data = session.Data };
+            stored.Value = updated;
 
             if (IsAlike(old, updated.Data))
             {
@@ -502,12 +511,12 @@ public sealed class SessionManager<TData> : IDisposable
             }
 
             held = Resolve((session.ConnectionInactivityTimeout, _connectionTimeoutDefault), nameof(Session<TData>.ConnectionInactivityTimeout));
-            old = stored.ConnectionInactivityTimeout!.Value;
-            updated = stored with { ConnectionInactivityTimeout = held };
+            old = stored.ConnectionInactivityTimeout;
+            updated = stored.Value with { ConnectionInactivityTimeout = held };
 
             if (held == old)
             {
-                _sessions[updated.SessionToken!.Value] = updated;
+                stored.Value = updated;
 
                 return updated;
             }
@@ -515,7 +524,8 @@ public sealed class SessionManager<TData> : IDisposable
             // armed before it is stored: a clock that refuses it leaves the timeout and its timer
             var armed = ArmOf(session.ConnectionHandle, (held, true));
 
-            _sessions[updated.SessionToken!.Value] = updated;
+            stored.Value = updated;
+            stored.ConnectionInactivityTimeout = held;
             PlaceConnectionTimer(session.ConnectionHandle, armed);
         }
 
@@ -552,12 +562,12 @@ public sealed class SessionManager<TData> : IDisposable
             }
 
             held = Resolve((session.SessionInactivityTimeout, _sessionTimeoutDefault), nameof(Session<TData>.SessionInactivityTimeout));
-            old = stored.SessionInactivityTimeout!.Value;
-            updated = stored with { SessionInactivityTimeout = held };
+            old = stored.SessionInactivityTimeout;
+            updated = stored.Value with { SessionInactivityTimeout = held };
 
             if (held == old)
             {
-                _sessions[updated.SessionToken!.Value] = updated;
+                stored.Value = updated;
 
                 return updated;
             }
@@ -565,7 +575,8 @@ public sealed class SessionManager<TData> : IDisposable
             // armed before it is stored: a clock that refuses it leaves the timeout and its timer
             var armed = ArmOf(session.ConnectionHandle, (held, false));
 
-            _sessions[updated.SessionToken!.Value] = updated;
+            stored.Value = updated;
+            stored.SessionInactivityTimeout = held;
             PlaceSessionTimer(session.ConnectionHandle, armed);
         }
 
@@ -628,7 +639,7 @@ public sealed class SessionManager<TData> : IDisposable
         }
     }
 
-    private Session<TData>? StoredOf(string connectionHandle)
+    private StoredSession? StoredOf(string connectionHandle)
     {
         return _tokens.TryGetValue(connectionHandle, out var token) ? _sessions[token] : null;
     }
@@ -647,11 +658,11 @@ public sealed class SessionManager<TData> : IDisposable
                 return null;
             }
 
-            old = stored.LastActivity;
-            stamped = stored with { LastActivity = _clock.GetUtcNow() };
-            _sessions[stamped.SessionToken!.Value] = stamped;
-            ArmConnectionTimer(connectionHandle, stamped.ConnectionInactivityTimeout!.Value);
-            ArmSessionTimer(connectionHandle, stamped.SessionInactivityTimeout!.Value);
+            old = stored.Value.LastActivity;
+            stamped = stored.Value with { LastActivity = _clock.GetUtcNow() };
+            stored.Value = stamped;
+            ArmConnectionTimer(connectionHandle, stored.ConnectionInactivityTimeout);
+            ArmSessionTimer(connectionHandle, stored.SessionInactivityTimeout);
 
             if (stamped.LastActivity.ToUnixTimeMilliseconds() == old.ToUnixTimeMilliseconds())
             {
@@ -731,7 +742,7 @@ public sealed class SessionManager<TData> : IDisposable
                         return;
                     }
 
-                    reached = StoredOf(connectionHandle);
+                    reached = StoredOf(connectionHandle)?.Value;
                 }
 
                 if (reached is null)
@@ -753,5 +764,18 @@ public sealed class SessionManager<TData> : IDisposable
             Timeout.InfiniteTimeSpan);
 
         return armed;
+    }
+
+    // a session held, its token and its timeouts resolved: read and changed under the gate alone, in
+    // its place, as a message stamps it
+    private sealed class StoredSession(SessionToken token)
+    {
+        public SessionToken Token { get; } = token;
+
+        public required Session<TData> Value { get; set; }
+
+        public required TimeSpan ConnectionInactivityTimeout { get; set; }
+
+        public required TimeSpan SessionInactivityTimeout { get; set; }
     }
 }

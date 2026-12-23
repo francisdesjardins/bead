@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 
 namespace Bead;
@@ -915,12 +916,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
         await _participant.WhenLinked(record, cancellationToken);
 
-        BrokerPendingConnect? pending = null;
-        BrokerParcel? open = null;
-        Task<BrokerPublished>? published = null;
-        var epoch = 0L;
-
-        await _participant.Scheduler.Run(() =>
+        var opening = await _participant.Scheduler.Run(() =>
         {
             // ! given up, or its participant's stop come, as its link came up: no OPEN goes
             if (record.IsMarked)
@@ -930,13 +926,13 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            pending = new BrokerPendingConnect
+            var pending = new BrokerPendingConnect
             {
                 Opener = _participant.DrawHalf(),
                 Accept = Accepted,
             };
             _participant.Await(pending);
-            open = new BrokerParcel
+            var open = new BrokerParcel
             {
                 Kind = BrokerParcelKinds.Open,
                 Flags = _participant.Adapter.IsSecure ? BrokerParcelFlags.Secure : (byte)0,
@@ -948,8 +944,8 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             };
 
             // * the link it goes on, which its word is judged against
-            epoch = _participant.LinkEpoch;
-            published = _participant.Publish(new BrokerPublication
+            var epoch = _participant.LinkEpoch;
+            var published = _participant.Publish(new BrokerPublication
             {
                 Topic = _participant.NameOf(options.Server),
                 ExpiresAfter = LeftOf((options.Timeout, started)),
@@ -967,18 +963,24 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
 
-            return Task.CompletedTask;
+            return Task.FromResult(new OpenPublication
+            {
+                Pending = pending,
+                Published = published,
+                Parcel = open,
+                Epoch = epoch,
+            });
         });
 
         try
         {
             // * the first of its answer and its OPEN's word, an answer already come first
-            if (await Task.WhenAny(pending!.Settled, published!).WaitAsync(cancellationToken) == published)
+            if (await Task.WhenAny(opening.Pending.Settled, opening.Published).WaitAsync(cancellationToken) == opening.Published)
             {
-                if (published.IsCompletedSuccessfully)
+                if (opening.Published.IsCompletedSuccessfully)
                 {
                     // * a broker that says nothing serves the name fails the connect at once (spec 15.18)
-                    if (await published == BrokerPublished.NoSubscriber)
+                    if (await opening.Published == BrokerPublished.NoSubscriber)
                     {
                         throw BrokerRefusedException.ConnectOf(new BrokerRefusal { Reason = BrokerRefusal.NoSubscriber });
                     }
@@ -989,7 +991,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 }
             }
 
-            return await pending.Settled.WaitAsync(cancellationToken);
+            return await opening.Pending.Settled.WaitAsync(cancellationToken);
         }
         catch
         {
@@ -997,11 +999,11 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             // (spec 15.15, 15.18)
             _participant.Scheduler.Post(() =>
             {
-                _participant.GiveUp(pending!);
+                _participant.GiveUp(opening.Pending);
 
-                if (pending!.Settled.IsCompletedSuccessfully)
+                if (opening.Pending.Settled.IsCompletedSuccessfully)
                 {
-                    pending.Settled.Result.Reset();
+                    opening.Pending.Settled.Result.Reset();
                     _early = null;
                     _endedAsItOpened = null;
                 }
@@ -1020,15 +1022,15 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
             await _participant.Scheduler.Run(() =>
             {
-                if (pending.Settled.IsCompleted)
+                if (opening.Pending.Settled.IsCompleted)
                 {
                     return Task.CompletedTask;
                 }
 
-                if (_participant.RefusalOf(open!, (published, epoch)) is { } refused)
+                if (_participant.RefusalOf(opening.Parcel, (opening.Published, opening.Epoch)) is { } refused)
                 {
                     // its adapter's error beneath its words, which RefusalOf always carries
-                    failed = new ConnectException(refused.Message, refused.InnerException!);
+                    failed = new ConnectException(refused.Message, refused.InnerException ?? throw new UnreachableException());
                 }
                 else
                 {
@@ -1044,17 +1046,17 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
     // in its participant's turn: the first ACCEPT naming its half taken, its connection held and
     // opened, its third leg sent at once
-    private BrokerConnection Accepted(BrokerParcel accept)
+    private BrokerConnection Accepted(BrokerHandshake accept)
     {
         var connection = new BrokerConnection(_participant, new BrokerConnectionSetup
         {
             Owner = this,
-            Opener = accept.Opener,
-            Acceptor = accept.Acceptor,
-            PeerId = accept.Id!,
-            PeerIncarnation = accept.Incarnation!.Value,
-            PeerBound = accept.Bound!.Value,
-            IsPeerSecure = accept.Has(BrokerParcelFlags.Secure),
+            Opener = accept.Parcel.Opener,
+            Acceptor = accept.Parcel.Acceptor,
+            PeerId = accept.Id,
+            PeerIncarnation = accept.Incarnation,
+            PeerBound = accept.Bound,
+            IsPeerSecure = accept.Parcel.Has(BrokerParcelFlags.Secure),
             Sent = 1,
             Awaited = 2,
             MaximumUnsentBytes = _maximumUnsentBytes,
@@ -1079,5 +1081,17 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         connection.Ping();
 
         return connection;
+    }
+
+    // a connect's OPEN, published: what awaits its answer, its word, and what its refusal is judged by
+    private sealed record OpenPublication
+    {
+        public required BrokerPendingConnect Pending { get; init; }
+
+        public required Task<BrokerPublished> Published { get; init; }
+
+        public required BrokerParcel Parcel { get; init; }
+
+        public required long Epoch { get; init; }
     }
 }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 
@@ -870,7 +871,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             payload,
             new CoreRequest
             {
-                ConnectionHandle = request.Options.ConnectionHandle!,
+                ConnectionHandle = request.Options.ConnectionHandle ?? throw new UnreachableException(),
                 OnCallId = request.OnCallId,
                 OnSent = request.OnSent,
                 Options = request.Options,

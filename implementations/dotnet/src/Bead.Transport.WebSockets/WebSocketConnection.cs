@@ -26,8 +26,10 @@ internal sealed class WebSocketConnection
     private readonly (int MaximumMessageBytes, TimeSpan CloseTimeout) _bounds;
     // * the platform's clock its stack holds, which its close timeout and its pace run on
     private readonly TimeProvider _platform;
-    private readonly Pacing? _pace;
-    private readonly SendPace? _sendPace;
+
+    // what holds what waits for a server's socket: its bounds, and the pace that judges it; none
+    // for a client
+    private readonly (Pacing Bounds, SendPace Sending)? _pace;
     private readonly Channel<(ReadOnlyMemory<byte> Bytes, WebSocketCloseStatus? Close, TaskCompletionSource Done)> _outgoing =
         Channel.CreateUnbounded<(ReadOnlyMemory<byte>, WebSocketCloseStatus?, TaskCompletionSource)>(new UnboundedChannelOptions { SingleReader = true });
     private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -63,14 +65,16 @@ internal sealed class WebSocketConnection
         Socket = socket;
         _bounds = (bounds.MaximumMessageBytes, bounds.CloseTimeout);
         _platform = bounds.Platform;
-        _pace = bounds.Pace;
         _read = bounds.Gate ?? new ReadGate();
 
         // * a verdict of its meter fails it, from whatever thread draws it: its own read, the rate's
         // timer, or another connection's charge that casts it off
         _read.Meter?.Bind(Fail);
-        _sendPace = bounds.Pace is { } pace
-            ? new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = pace.MinimumSendBytesPerSecond, SendGracePeriod = pace.SendGracePeriod, Clock = _platform })
+        _pace = bounds.Pace is { } pace
+            ? (pace, new SendPace((() =>
+            {
+                Late(pace);
+            }, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = pace.MinimumSendBytesPerSecond, SendGracePeriod = pace.SendGracePeriod, Clock = _platform }))
             : null;
         _ = Write();
     }
@@ -246,9 +250,9 @@ internal sealed class WebSocketConnection
 
     // * what waits for the socket, held (spec 15.12): an envelope that would take it past its bound
     // drops the connection; any other is handed to its pace. False once dropped, or ended
-    private bool Hold((int Bytes, Pacing Pace) handed)
+    private bool Hold((int Bytes, (Pacing Bounds, SendPace Sending) Pace) handed)
     {
-        var (bytes, pace) = handed;
+        var (bytes, (pace, sending)) = handed;
         bool isPast;
 
         lock (_gate)
@@ -277,7 +281,7 @@ internal sealed class WebSocketConnection
             return false;
         }
 
-        _sendPace!.Hand(bytes);
+        sending.Hand(bytes);
 
         return true;
     }
@@ -303,7 +307,7 @@ internal sealed class WebSocketConnection
     }
 
     // what waits past its deadline drops the connection, but one dropped, ended or gone already
-    private void Late()
+    private void Late(Pacing pace)
     {
         lock (_gate)
         {
@@ -311,8 +315,6 @@ internal sealed class WebSocketConnection
             {
                 return;
             }
-
-            var pace = _pace!;
 
             _dropped = ServerBounds.LateOf((pace.MinimumSendBytesPerSecond, pace.SendGracePeriod));
         }
@@ -325,7 +327,7 @@ internal sealed class WebSocketConnection
     // once its read ends, before its close, so nothing a listener throws keeps it open
     private void Drop()
     {
-        _sendPace?.Stop();
+        _pace?.Sending.Stop();
         OpenGate(true);
         Abort();
     }
@@ -612,7 +614,7 @@ internal sealed class WebSocketConnection
 
         _outgoing.Writer.TryComplete();
         _ended.TrySetResult();
-        _sendPace?.Stop();
+        _pace?.Sending.Stop();
     }
 
     /// <summary>What its read's buffer holds room for right now, in bytes: the tests' way to see it let go.</summary>

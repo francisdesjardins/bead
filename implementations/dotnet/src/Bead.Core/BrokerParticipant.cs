@@ -2528,7 +2528,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
     {
         var reading = BrokerParcels.Read(message.Payload);
 
-        if (reading.Verdict == ParcelVerdict.NoParcel)
+        if (reading.Parcel is not { } parcel)
         {
             TraceIncoming(null, (message, ParcelVerdict.NoParcel));
             Report(new InvalidDataException($"a message to the inbox of {Id} is no parcel: {reading.Why}"));
@@ -2536,10 +2536,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
             return;
         }
 
-        var parcel = reading.Parcel!;
         var held = _connections.GetValueOrDefault((parcel.Opener, parcel.Acceptor));
 
-        if (reading.Verdict == ParcelVerdict.DoesNotRead)
+        if (reading.Why is { } why)
         {
             if (held is null)
             {
@@ -2547,7 +2546,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
             }
             else
             {
-                held.TakeUnread((parcel, reading.Why!), message.Payload.Length);
+                held.TakeUnread((parcel, why), message.Payload.Length);
             }
 
             return;
@@ -2564,15 +2563,17 @@ public sealed class BrokerParticipant : IAsyncDisposable
         switch (parcel.Kind)
         {
             case BrokerParcelKinds.Accept when parcel.Layout == BrokerParcels.Layout:
+                var accept = BrokerHandshake.Of(parcel);
+
                 if (_connects.TryGetValue(parcel.Opener, out var pending))
                 {
                     _connects.Remove(parcel.Opener);
-                    pending.Accepted(parcel);
+                    pending.Accepted(accept);
                 }
                 else
                 {
                     // * an ACCEPT of a connect that took another, ended or never was (spec 15.18)
-                    Reset((parcel.Id!, (parcel.Opener, parcel.Acceptor)));
+                    Reset((accept.Id, (parcel.Opener, parcel.Acceptor)));
                 }
 
                 break;
@@ -2622,7 +2623,7 @@ internal sealed class BrokerPendingConnect
     public required ulong Opener { get; init; }
 
     /// <summary>Takes an ACCEPT naming its half: its connection made, held and opened, in that turn.</summary>
-    public required Func<BrokerParcel, BrokerConnection> Accept { get; init; }
+    public required Func<BrokerHandshake, BrokerConnection> Accept { get; init; }
 
     /// <summary>The connection it opened; failed with a <see cref="ConnectException"/> when refused, its <see cref="BrokerRefusedException"/> inner, or as its link went down.</summary>
     public Task<BrokerConnection> Settled
@@ -2633,7 +2634,7 @@ internal sealed class BrokerPendingConnect
         }
     }
 
-    public void Accepted(BrokerParcel accept)
+    public void Accepted(BrokerHandshake accept)
     {
         _settled.TrySetResult(Accept(accept));
     }

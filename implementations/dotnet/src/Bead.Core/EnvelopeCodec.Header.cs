@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 
@@ -103,7 +104,7 @@ internal static partial class EnvelopeCodec
         {
             CredentialScheme.None or CredentialScheme.Elsewhere => 0,
             CredentialScheme.Opaque => SessionToken.Bytes,
-            CredentialScheme.Jwt => credential.Token!.Length,
+            CredentialScheme.Jwt => (credential.Token ?? throw new UnreachableException()).Length,
             _ => credential.Bytes.Length,
         };
     }
@@ -695,12 +696,13 @@ internal static partial class EnvelopeCodec
             throw new ArgumentException("an OPAQUE carries its session's token", nameof(credential));
         }
 
-        if (credential.Token is not { } token)
+        if (credential.Scheme != CredentialScheme.Jwt)
         {
             return;
         }
 
-        if (token.Length == 0)
+        // one of its scheme alone holds no token
+        if (credential.Token is not { Length: > 0 } token)
         {
             throw new ArgumentException("a JWT is one character at least", nameof(credential));
         }
@@ -728,7 +730,7 @@ internal static partial class EnvelopeCodec
         switch (credential.Scheme)
         {
             case CredentialScheme.Opaque:
-                credential.SessionToken!.Value.CopyTo(bytes);
+                (credential.SessionToken ?? throw new UnreachableException()).CopyTo(bytes);
                 break;
             case CredentialScheme.Jwt:
                 Encoding.Latin1.GetBytes(credential.Token, bytes);

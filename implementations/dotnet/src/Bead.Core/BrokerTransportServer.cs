@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Diagnostics;
 using System.Globalization;
 
 namespace Bead;
@@ -113,7 +114,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     // * each OPEN it holds unanswered while its participant's link is not up, and the name it
     // reached, the first that came first (spec 15.18, 15.21): written in its participant's turn,
     // under its gate, as its gauges read them from any thread
-    private readonly List<(BrokerParcel Open, string Name)> _opens = [];
+    private readonly List<(BrokerHandshake Open, string Name)> _opens = [];
     // whether it left its names while it holds its bound, served in a group
     private bool _isFull;
     // ! whether its last start failed: it wants no name from the turn that let them go, before its
@@ -244,12 +245,14 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         {
             lock (_gate)
             {
-                return [.. _connections.Values.OrderBy((connection) =>
+                return [.. _connections.OrderBy((entry) =>
                 {
-                    return connection.Arrival;
-                }).Select((connection) =>
+                    return entry.Value.Arrival;
+                }).Select((entry) =>
                 {
-                    return new TransportServerClient { Address = connection.PeerId, ConnectionHandle = connection.ConnectionHandle!, LastActivity = connection.LastActivity, Port = 0, Type = Type };
+                    var (handle, connection) = entry;
+
+                    return new TransportServerClient { Address = connection.PeerId, ConnectionHandle = handle, LastActivity = connection.LastActivity, Port = 0, Type = Type };
                 })];
             }
         }
@@ -580,7 +583,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
     void IBrokerConnectionOwner.Delivered(BrokerConnection connection, TransportMessage message)
     {
-        _listeners.Tell(Message, (message, connection.ConnectionHandle!));
+        _listeners.Tell(Message, (message, connection.ConnectionHandle ?? throw new UnreachableException()));
     }
 
     bool IBrokerConnectionOwner.Reported(BrokerConnection connection, Exception reason)
@@ -632,7 +635,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     /// </summary>
     internal void TakeOpen(string name, BrokerParcelReading reading)
     {
-        if (reading.Verdict == ParcelVerdict.NoParcel)
+        if (reading.Parcel is not { } open)
         {
             _participant.Report(new InvalidDataException($"a message to the name {name} is no parcel: {reading.Why}"));
 
@@ -645,8 +648,6 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
             return;
         }
-
-        var open = reading.Parcel!;
 
         if (reading.Verdict != ParcelVerdict.Taken || open.Kind != BrokerParcelKinds.Open)
         {
@@ -668,14 +669,16 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
             return;
         }
 
+        var handshake = BrokerHandshake.Of(open);
+
         // ! an OPEN whose id and half name a connection held, or an OPEN it holds, is a copy,
         // dropped in silence
         if (_held.Any((connection) =>
         {
-            return connection.PeerId == open.Id && connection.Pair.Opener == open.Opener;
+            return connection.PeerId == handshake.Id && connection.Pair.Opener == open.Opener;
         }) || _opens.Any((held) =>
         {
-            return held.Open.Id == open.Id && held.Open.Opener == open.Opener;
+            return held.Open.Id == handshake.Id && held.Open.Parcel.Opener == open.Opener;
         }))
         {
             return;
@@ -684,7 +687,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         // * its participant's stop under way, what its broker hands it as it lets its names go, or
         // itself not open, a name granted while its start awaits another among them: refused, its
         // adapter still up (spec 15.18, 15.21)
-        if (_participant.IsStopping || _life.ReadyState != ReadyState.Open || !IsPlaceFor(open.Id!))
+        if (_participant.IsStopping || _life.ReadyState != ReadyState.Open || !IsPlaceFor(handshake.Id))
         {
             Refuse((open, 503, "busy"));
 
@@ -701,13 +704,13 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         {
             lock (_gate)
             {
-                _opens.Add((open, name));
+                _opens.Add((handshake, name));
             }
 
             return;
         }
 
-        Accept(open, name);
+        Accept(handshake, name);
     }
 
     /// <summary>
@@ -742,7 +745,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     /// </summary>
     internal void EndHeld(bool isRefused)
     {
-        List<(BrokerParcel Open, string Name)> held;
+        List<(BrokerHandshake Open, string Name)> held;
 
         lock (_gate)
         {
@@ -757,7 +760,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
         foreach (var (open, _) in held)
         {
-            Refuse((open, 503, "busy"));
+            Refuse((open.Parcel, 503, "busy"));
         }
     }
 
@@ -833,7 +836,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
             }
 
             ArgumentNullException.ThrowIfNull(procedures, nameof(options));
-            byName[name] = ProceduresTaken.Of(procedures, ("a broker's server transport", nameof(options)))!;
+            byName[name] = ProceduresTaken.Of(procedures, ("a broker's server transport", nameof(options)));
         }
 
         return byName.ToFrozenDictionary(StringComparer.Ordinal);
@@ -842,17 +845,17 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     // in its participant's turn: an OPEN to one of its names answered with an ACCEPT, its
     // connection half-open, holding its place and the name it reached, its accept timeout armed on
     // the clock given
-    private void Accept(BrokerParcel open, string name)
+    private void Accept(BrokerHandshake open, string name)
     {
         var connection = new BrokerConnection(_participant, new BrokerConnectionSetup
         {
             Owner = this,
-            Opener = open.Opener,
+            Opener = open.Parcel.Opener,
             Acceptor = _participant.DrawHalf(),
-            PeerId = open.Id!,
-            PeerIncarnation = open.Incarnation!.Value,
-            PeerBound = open.Bound!.Value,
-            IsPeerSecure = open.Has(BrokerParcelFlags.Secure),
+            PeerId = open.Id,
+            PeerIncarnation = open.Incarnation,
+            PeerBound = open.Bound,
+            IsPeerSecure = open.Parcel.Has(BrokerParcelFlags.Secure),
             Name = name,
             Sent = 0,
             Awaited = 2,
@@ -939,7 +942,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
                 _opens.RemoveAt(index);
             }
 
-            Refuse((open, 503, "busy"));
+            Refuse((open.Parcel, 503, "busy"));
 
             return true;
         }

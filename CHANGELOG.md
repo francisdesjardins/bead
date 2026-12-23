@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- On the C# side, `HttpCaller` refuses a null value with an `ArgumentNullException` that names it,
+  whatever its payload's encoding. A `json` or a `raw` one threw a `NullReferenceException`.
+
 ## [0.19.0] - 2026-12-23
 
 ### Added

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 
 namespace Bead;
@@ -305,7 +306,7 @@ internal sealed class BrokerParts(BrokerPartsBounds bounds, Action late)
             return;
         }
 
-        var due = deadline - bounds.Clock.GetElapsedTime(_firstAt!.Value);
+        var due = deadline - bounds.Clock.GetElapsedTime(_firstAt ?? throw new UnreachableException());
 
         due = due < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : due;
 

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -127,6 +128,8 @@ internal sealed record JwtSessionIdentifier
 internal sealed record JwtVerdict
 {
     /// <summary>Whether the token holds.</summary>
+    [MemberNotNullWhen(true, nameof(Identifier))]
+    [MemberNotNullWhen(false, nameof(Reason))]
     public bool Holds
     {
         get
@@ -337,18 +340,27 @@ internal static class JwtVerifier
 
         if (!shaped)
         {
-            throw new ArgumentException(
-                $"a JWT's key of ES256 is EC on P-256, its x and y of 32 bytes each, and of HS256 oct, its k of 32 bytes at least (RFC 7518 §3.2); got {key.Algorithm} for the issuer {key.Issuer}",
-                nameof(key));
+            throw KeyShapeFailure(key);
         }
     }
 
-    // the bytes a JWK's member spells in base64url, or -1
+    private static ArgumentException KeyShapeFailure(JwtKey key)
+    {
+        return new ArgumentException(
+            $"a JWT's key of ES256 is EC on P-256, its x and y of 32 bytes each, and of HS256 oct, its k of 32 bytes at least (RFC 7518 §3.2); got {key.Algorithm} for the issuer {key.Issuer}",
+            nameof(key));
+    }
+
+    // the bytes a JWK's member spells in base64url; none where it spells none
+    private static byte[]? BytesOf(JsonElement jwk, string name)
+    {
+        return StringOf(jwk, name) is { } value ? FromBase64Url(value) : null;
+    }
+
+    // how many bytes a JWK's member spells in base64url, or -1
     private static int LengthOf(JsonElement jwk, string name)
     {
-        var value = StringOf(jwk, name);
-
-        return (value is null ? null : FromBase64Url(value))?.Length ?? -1;
+        return BytesOf(jwk, name)?.Length ?? -1;
     }
 
     // whether two keys are of one issuer and one material: their RFC 7638 thumbprints equal, the
@@ -447,7 +459,11 @@ internal static class JwtVerifier
             using var ecdsa = ECDsa.Create(new ECParameters
             {
                 Curve = ECCurve.NamedCurves.nistP256,
-                Q = new ECPoint { X = FromBase64Url(StringOf(key.Jwk, "x")!), Y = FromBase64Url(StringOf(key.Jwk, "y")!) },
+                Q = new ECPoint
+                {
+                    X = BytesOf(key.Jwk, "x") ?? throw KeyShapeFailure(key),
+                    Y = BytesOf(key.Jwk, "y") ?? throw KeyShapeFailure(key),
+                },
             });
 
             return ecdsa.VerifyData(
@@ -462,7 +478,7 @@ internal static class JwtVerifier
             return false;
         }
 
-        var mac = HMACSHA256.HashData(FromBase64Url(StringOf(key.Jwk, "k")!)!, data);
+        var mac = HMACSHA256.HashData(BytesOf(key.Jwk, "k") ?? throw KeyShapeFailure(key), data);
 
         return CryptographicOperations.FixedTimeEquals(mac, signed.Signature);
     }

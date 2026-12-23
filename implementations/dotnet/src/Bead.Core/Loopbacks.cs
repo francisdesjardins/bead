@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 
@@ -57,7 +58,7 @@ internal static class Loopbacks
 
         socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
 
-        return ((IPEndPoint)socket.LocalEndPoint!).Port;
+        return ((IPEndPoint)(socket.LocalEndPoint ?? throw new UnreachableException())).Port;
     }
 
     /// <summary>Whether a bind failed on a port another socket holds.</summary>

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -493,7 +494,7 @@ public static partial class HttpProblems
                     return tokens;
                 }
 
-                tokens.Add(subscript.StartsWith('"') ? JsonSerializer.Deserialize<string>(subscript)! : subscript);
+                tokens.Add(subscript.StartsWith('"') ? JsonSerializer.Deserialize<string>(subscript) ?? throw new UnreachableException() : subscript);
             }
 
             current = field.IsMessage() ? (field.IsMap ? field.MessageType.FindFieldByNumber(2) is { } value && value.IsMessage() ? value.MessageType : null : field.MessageType) : null;

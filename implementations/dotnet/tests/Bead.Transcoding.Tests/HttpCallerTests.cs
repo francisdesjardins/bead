@@ -390,6 +390,13 @@ public sealed partial class HttpCallerTests
         Assert.Equal("hi!", await caller.Call<string>(echoRoute, "hi"));
         Assert.Equal(new byte[] { 0, 255, 7 }, (await caller.Call<ReadOnlyMemory<byte>>(rawRoute, new ReadOnlyMemory<byte>([0, 255, 7]))).ToArray());
         Assert.Equal("{\"a\":[1,\"b\",null]}", (await caller.Call<JsonElement>(jsonRoute, Json("{\"a\":[1,\"b\",null]}"))).GetRawText());
+
+        // whatever its payload's encoding, by its name
+        foreach (var route in new[] { echoRoute, rawRoute, jsonRoute })
+        {
+            await Assert.ThrowsAsync<ArgumentNullException>("value", () => { return caller.Call<object>(route, null); });
+        }
+
         await using var stream = caller.Subscribe<string, string>(newsRoute, "").GetAsyncEnumerator(Cancelled);
         Assert.True(await stream.MoveNextAsync());
         Assert.True(stream.Current.IsResult);

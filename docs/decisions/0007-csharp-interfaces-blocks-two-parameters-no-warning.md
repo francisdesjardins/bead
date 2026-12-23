@@ -89,6 +89,13 @@ whose exception ends the process; their rules that read this side's design as a 
 read once its task completed, a task posted to the router's scheduler, an `Async` suffix — are
 off, each with its reason, in `.editorconfig`.
 
+**No null-forgiving operator in `src`.** `value!` turns off the compiler's check of a null where it
+stands, as `unwrap` would on the Rust side, whose clippy table denies it. A value that is there has a
+type that says so: a field set in the constructor, a record for each case, a pattern that binds what
+it checks. Where only a platform's annotation says a value may be null, the code throws an
+`UnreachableException`. `Bead.Analyzers`, an analyzer each project of `src` builds under, reports the
+operator as BEAD001, which fails the build. The tests may use it.
+
 **One solution, `Bead.slnx`**, laid out as the C# side's
 [README](../../implementations/dotnet/README.md) says: a transport that needs a framework has a
 project of its own, and each transport server over HTTP or a WebSocket is a Kestrel application of

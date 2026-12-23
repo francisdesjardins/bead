@@ -406,9 +406,10 @@ internal sealed class AnsweringCalls(AnsweringCallsOptions options)
 
             if (_answering.TryGetValue(handle, out var calls))
             {
-                foreach (var callId in calls.Keys.ToList())
+                foreach (var (callId, call) in calls.ToList())
                 {
-                    taken.Add(Forget(new CallAddress(callId, handle), null)!);
+                    Forget(new CallAddress(callId, handle), null);
+                    taken.Add(call);
                 }
             }
 

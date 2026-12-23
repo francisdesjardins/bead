@@ -6,7 +6,8 @@ public sealed partial class ServiceManager
     private sealed class ServiceRequester
     {
         private readonly IRouterLike _router;
-        private readonly RequestDefaults _defaults;
+        private readonly TimeSpan _timeout;
+        private readonly bool? _closeOnTimeout;
         private readonly Action<string>? _closeConnection;
         private readonly ServiceTrace _trace;
         private readonly Action<Procedure> _deprecated;
@@ -14,7 +15,8 @@ public sealed partial class ServiceManager
         internal ServiceRequester(IRouterLike router, Options options)
         {
             _router = router;
-            _defaults = options.Defaults;
+            _timeout = options.Timeout;
+            _closeOnTimeout = options.CloseOnTimeout;
             _closeConnection = options.CloseConnection;
             _trace = options.Trace;
             _deprecated = options.Deprecated;
@@ -22,7 +24,9 @@ public sealed partial class ServiceManager
 
         internal sealed record Options
         {
-            internal required RequestDefaults Defaults { get; init; }
+            internal required TimeSpan Timeout { get; init; }
+
+            internal bool? CloseOnTimeout { get; init; }
 
             internal Action<string>? CloseConnection { get; init; }
 
@@ -112,7 +116,7 @@ public sealed partial class ServiceManager
             return new ResolvedRequestOptions
             {
                 CancellationToken = given.CancellationToken,
-                CloseOnTimeout = given.CloseOnTimeout ?? _defaults.CloseOnTimeout,
+                CloseOnTimeout = given.CloseOnTimeout ?? _closeOnTimeout,
                 ConnectionHandle = given.ConnectionHandle,
                 Credential = given.Credential,
                 DestinationId = given.DestinationId,
@@ -122,7 +126,7 @@ public sealed partial class ServiceManager
 
         private TimeSpan TimeoutOf(TimeSpan? given)
         {
-            return Clocks.AssertHeld(("a call's timeout", nameof(RequestOptions.Timeout)), given ?? _defaults.Timeout!.Value);
+            return Clocks.AssertHeld(("a call's timeout", nameof(RequestOptions.Timeout)), given ?? _timeout);
         }
 
         // a result decoded; one that does not decode fails here, with the result's header

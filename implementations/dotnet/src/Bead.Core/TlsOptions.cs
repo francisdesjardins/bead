@@ -71,23 +71,19 @@ internal static class Tls
             return null;
         }
 
-        if ((tls.Certificate is null) != (tls.Key is null))
-        {
-            throw new ArgumentException("a TLS client certificate is given with its key, and a key with its certificate", paramName);
-        }
+        var pair = PairOf(tls, paramName);
 
         if (tls.Authorities is { } authorities)
         {
             Release(CertificatesOf(authorities) ?? throw new ArgumentException("authorities reads as no certificate", paramName));
         }
 
-        if (tls.Certificate is { } certificate)
+        if (pair is { } given)
         {
-            Release(CertificatesOf(certificate) ?? throw new ArgumentException("certificate reads as no certificate", paramName));
+            var (leaf, certificates) = PresentedOf(given, paramName);
 
-            var key = KeyOf(tls.Key!) ?? throw new ArgumentException("key reads as no key", paramName);
-
-            using var leaf = LeafOf((certificate, key)) ?? throw new ArgumentException("the key is not the certificate's", paramName);
+            leaf.Dispose();
+            Release(certificates);
         }
 
         return tls;
@@ -105,14 +101,16 @@ internal static class Tls
         X509Certificate2? leaf = null;
         X509Certificate2Collection? intermediates = null;
 
-        if (tls.Certificate is { } certificate)
+        if (PairOf(tls, nameof(tls)) is { } pair)
         {
-            using var ephemeral = LeafOf((certificate, KeyOf(tls.Key!)!))!;
+            var (presented, certificates) = PresentedOf(pair, nameof(tls));
+
+            using var ephemeral = presented;
 
             // ! imported again from PKCS #12: Schannel refuses an ephemeral key, "the credentials
             // supplied to the package were not recognized", where SslStream presents it by a context
             leaf = X509CertificateLoader.LoadPkcs12(ephemeral.Export(X509ContentType.Pkcs12), null);
-            intermediates = CertificatesOf(certificate)!;
+            intermediates = certificates;
             intermediates[0].Dispose();
             intermediates.RemoveAt(0);
         }
@@ -126,6 +124,38 @@ internal static class Tls
         foreach (var certificate in certificates ?? [])
         {
             certificate.Dispose();
+        }
+    }
+
+    // its certificate with its key: none where it gives neither, one without the other refused
+    private static (string Certificate, string Key)? PairOf(TlsOptions tls, string paramName)
+    {
+        return (tls.Certificate, tls.Key) switch
+        {
+            (null, null) => null,
+            ({ } certificate, { } key) => (certificate, key),
+            _ => throw new ArgumentException("a TLS client certificate is given with its key, and a key with its certificate", paramName),
+        };
+    }
+
+    // what a pair presents: its leaf with its key, and its certificates, the leaf's first, each its
+    // caller's to let go of
+    private static (X509Certificate2 Leaf, X509Certificate2Collection Certificates) PresentedOf((string Certificate, string Key) pair, string paramName)
+    {
+        var certificates = CertificatesOf(pair.Certificate) ?? throw new ArgumentException("certificate reads as no certificate", paramName);
+
+        try
+        {
+            var key = KeyOf(pair.Key) ?? throw new ArgumentException("key reads as no key", paramName);
+            var leaf = LeafOf((pair.Certificate, key)) ?? throw new ArgumentException("the key is not the certificate's", paramName);
+
+            return (leaf, certificates);
+        }
+        catch
+        {
+            Release(certificates);
+
+            throw;
         }
     }
 
