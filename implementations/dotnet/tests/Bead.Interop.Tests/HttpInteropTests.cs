@@ -50,7 +50,7 @@ public sealed class HttpInteropTests(InteropTests.TypeScriptServer server, Inter
     private static Process StartedAtPathname(string side)
     {
         var start = side == Rust
-            ? new ProcessStartInfo(InteropTests.RustServer.Path ?? throw new InvalidOperationException(InteropTests.RustServer.Reason))
+            ? new ProcessStartInfo(InteropTests.RustServer.Path ?? throw new InvalidOperationException(InteropTests.RustServer.Unnamed))
             : new ProcessStartInfo("node", "interop/serve.ts") { WorkingDirectory = InteropTests.TypeScriptServer.TypeScript() };
 
         start.RedirectStandardInput = true;

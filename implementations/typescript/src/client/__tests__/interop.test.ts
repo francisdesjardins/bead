@@ -1171,15 +1171,19 @@ test.describe('the C# server of the interop service', () => {
 });
 
 test.describe('the Rust server of the interop service', () => {
-  test.skip(RUST_SERVER === undefined, NO_RUST_SERVER);
+  test.skip(RUST_SERVER === undefined && !REQUIRED, NO_RUST_SERVER);
   test.describe.configure({ mode: 'serial' });
 
   let ports: IPorts;
   let server: ChildProcessWithoutNullStreams | undefined;
 
   test.beforeAll(async () => {
+    if (RUST_SERVER === undefined) {
+      throw new Error(`BEAD_INTEROP_REQUIRED=1 asks for the interop, and ${NO_RUST_SERVER}`);
+    }
+
     ({ ports, server } = await startServer(
-      spawn(RUST_SERVER ?? '', [], { stdio: ['pipe', 'pipe', 'pipe'] })
+      spawn(RUST_SERVER, [], { stdio: ['pipe', 'pipe', 'pipe'] })
     ));
   });
 

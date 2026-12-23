@@ -9,6 +9,7 @@ import {
   areasOf,
   closureOf,
   dotnetProjectsOf,
+  ENVIRONMENTS,
   GENERATORS,
   linesOf,
   LOCAL,
@@ -125,6 +126,21 @@ describe('ci.yml', () => {
     }
   });
 
+  test('each area whose job asks for the interop asks for it on the local list, and the Rust suite runs without it', () => {
+    const asking = AREAS.filter((area) => {
+      return /^ {6}BEAD_INTEROP_REQUIRED: 1$/m.test(CI.get(area).body);
+    });
+    assert.ok(asking.includes('interop-rust'));
+    assert.deepEqual(
+      Object.keys(ENVIRONMENTS).filter((area) => {
+        return ENVIRONMENTS[area].BEAD_INTEROP_REQUIRED === '1';
+      }),
+      asking
+    );
+    assert.ok(Object.hasOwn(ENVIRONMENTS.rust, 'BEAD_INTEROP_REQUIRED'));
+    assert.equal(ENVIRONMENTS.rust.BEAD_INTEROP_REQUIRED, undefined);
+  });
+
   test('CI ok needs every job and runs always', () => {
     const ok = CI.get('ci-ok');
     assert.deepEqual(ok.needs.sort(), [...AREAS, ...Object.keys(PARTS), 'scope'].sort());
@@ -174,6 +190,45 @@ describe('running the local commands', () => {
       { command: "tool --pattern '*.txt'", cwd: resolve(ROOT, 'builder') },
       { command: 'node tools/check-links.mjs', cwd: ROOT },
     ]);
+  });
+
+  test("gives each area's commands its own environment over the caller's, a variable set or unset, and says so under its heading", () => {
+    const steps = [
+      { area: 'dotnet', env: { BEAD_ASKED: '1' } },
+      { area: 'rust', env: { BEAD_ASKED: undefined } },
+      { area: 'site' },
+    ].map((each) => {
+      return { ...each, folder: '.', command: "node -p '`asked ${process.env.BEAD_ASKED}`'" };
+    });
+    const lines = [];
+    const heard = [];
+    process.env.BEAD_ASKED = 'by the caller';
+    try {
+      runSteps(steps, {
+        log: (line) => {
+          lines.push(line);
+        },
+        spawn: (shell, args, options) => {
+          heard.push(execFileSync(shell, args, { env: options.env, encoding: 'utf8' }).trim());
+          return { status: 0 };
+        },
+      });
+    } finally {
+      delete process.env.BEAD_ASKED;
+    }
+    assert.deepEqual(heard, ['asked 1', 'asked undefined', 'asked by the caller']);
+    assert.deepEqual(
+      lines.filter((line) => {
+        return line.startsWith('#');
+      }),
+      [
+        '# dotnet',
+        '# BEAD_ASKED=1 in the environment of its commands',
+        '# rust',
+        '# BEAD_ASKED unset in the environment of its commands',
+        '# site',
+      ]
+    );
   });
 
   test('stops at the first failed command, names it and returns its exit code', () => {
@@ -1237,6 +1292,15 @@ describe('the local commands', () => {
     assert.ok(
       !commands.some((each) => {
         return each.includes('Bead.slnx');
+      })
+    );
+    const interop = ['implementations/dotnet/tests/Bead.Interop.Tests/A.cs'];
+    assert.ok(
+      stepsOf(['dotnet'], interop).some((each) => {
+        return (
+          each.command ===
+          'dotnet test --project tests/Bead.Interop.Tests --filter-not-trait "server=Rust"'
+        );
       })
     );
   });

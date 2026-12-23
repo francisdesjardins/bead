@@ -194,8 +194,8 @@ const SCOPE =
     : '`node tools/ci-scope.mjs --run --quiet`';
 const SUITE_GATES =
   SUITES === 'ci'
-    ? "the tests of what changed, by file (`yarn test <files>`), by project (`dotnet test --project tests/<project>`) and by Rust package (`cargo test -p <package> --all-features --locked`); the interop both ways when a transport or the interop moved (`dotnet test --project tests/Bead.Interop.Tests` with `BEAD_INTEROP_REQUIRED=1`, then `yarn test:interop`): the whole suites are GitHub's CI's, on the feature branch the session pushes once the series lands; say so in the report"
-    : 'the interop both ways over the settled tree, where the commands above do not already run it: `dotnet test --project tests/Bead.Interop.Tests` and `yarn test:interop` with `BEAD_INTEROP_REQUIRED=1`, and the Rust trials (`cargo test -p francisdesjardins-bead-interop-server --test interop --locked`) with `BEAD_INTEROP_RUST=1`';
+    ? "the tests of what changed, by file (`yarn test <files>`), by project (`dotnet test --project tests/<project>`) and by Rust package (`cargo test -p <package> --all-features --locked`); the interop both ways when a transport or the interop moved (`dotnet test --project tests/Bead.Interop.Tests`, then `yarn test:interop`, with `BEAD_INTEROP_REQUIRED=1` and `BEAD_INTEROP_RUST_SERVER` the binary `cargo build -p francisdesjardins-bead-interop-server --locked` makes): the whole suites are GitHub's CI's, on the feature branch the session pushes once the series lands; say so in the report"
+    : 'the interop both ways over the settled tree, where the commands above do not already run it: `dotnet test --project tests/Bead.Interop.Tests`, `yarn test:interop` and the Rust trials (`cargo test -p francisdesjardins-bead-interop-server --test interop --locked`), with `BEAD_INTEROP_REQUIRED=1` and `BEAD_INTEROP_RUST_SERVER` the binary `cargo build -p francisdesjardins-bead-interop-server --locked` makes';
 
 phase('Integrate');
 const integration = await agent(

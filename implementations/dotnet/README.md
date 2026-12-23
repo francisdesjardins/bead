@@ -38,8 +38,8 @@ before a symbol it takes away, and `tools/release.mjs prepare` moves them into
 `PublicAPI.Shipped.txt` (decision 0006). With `CI=true`, a restore that would change a
 `packages.lock.json` fails. The interop against the TypeScript server needs that side installed;
 with `BEAD_INTEROP_REQUIRED=1`, an interop that would skip fails instead. The one against the Rust
-server, of the trait `server=Rust`, runs where `BEAD_INTEROP_RUST_SERVER` names its binary, and is
-skipped, saying so, otherwise.
+server, of the trait `server=Rust`, runs where `BEAD_INTEROP_RUST_SERVER` names its binary, and
+skips or fails alike where it names none.
 
 What plays against a real broker of MQTT 5 — the cases over MQTT 5, the adapter's link over a
 WebSocket, the interop over MQTT 5 — needs one given by `BEAD_MQTT_URL`, and is skipped, saying so,

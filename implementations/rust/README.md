@@ -454,7 +454,7 @@ The interop runs from `crates/bead-interop-server`: its trials, `cargo test -p
 francisdesjardins-bead-interop-server --test interop`, a trial a case, a transport and a server,
 named by the TypeScript side's sentence in snake case, play the Rust client against the TypeScript,
 C# and Rust servers, over WebSocket, over HTTP and, where `BEAD_MQTT_URL` names a broker, over
-MQTT 5, once `BEAD_INTEROP_RUST=1` asks, and are ignored otherwise, saying so; the
+MQTT 5, once `BEAD_INTEROP_REQUIRED=1` asks, and are ignored otherwise, saying so; the
 other sides' interop tests start the binary `BEAD_INTEROP_RUST_SERVER` names
 ([the root README](../../README.md#interop-every-way)). `BEAD_HOUSE_WRITE=1 cargo test -p francisdesjardins-bead-house` writes each
 crate's list of its public items anew, its diff the change's to review.

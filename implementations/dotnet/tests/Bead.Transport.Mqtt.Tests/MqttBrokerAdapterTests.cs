@@ -2027,7 +2027,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     /// <summary>Hears its link's loss behind a ping over an MQTT WebSocket, a write its broker does not read under way.</summary>
-    [Fact(Skip = "open: A ping its broker sends while an MQTT 5 WebSocket frame is being written (docs/support.md, Differences): ClientWebSocket answers it inside its read, which waits for that frame")]
+    [Fact(Skip = "open: ClientWebSocket answers its broker's ping inside its read, which waits for the frame being written")]
     public async Task Hears_its_link_s_loss_behind_a_ping_over_an_MQTT_WebSocket_a_write_its_broker_does_not_read_under_way()
     {
         static MqttBrokerAdapterOptions Unread(MqttBrokerAdapterOptions options)
@@ -2283,7 +2283,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     /// <summary>Ends its writing over MQTT over TLS with its close_notify at its stop.</summary>
-    [Fact(Skip = "open: An MQTT 5 link's end of writing over `mqtts` (docs/support.md, Differences): MQTTnet disposes the SslStream it wraps the link's stream in, and never shuts it down")]
+    [Fact(Skip = "open: MQTTnet disposes the SslStream it wraps the link's stream in, and never shuts it down")]
     public async Task Ends_its_writing_over_MQTT_over_TLS_with_its_close_notify_at_its_stop()
     {
         await using var script = MqttScript.Start(Certificate.Value);
@@ -4956,7 +4956,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
     }
 
-    [Fact(Skip = "open: An MQTT 5 request's Packet Identifier, 65,535 requests later (docs/support.md, Differences): MQTTnet 5.2 chooses each identifier itself, and gives one again while a request that took it awaits its answer")]
+    [Fact(Skip = "open: MQTTnet 5.2 chooses each identifier itself, and gives one again while a request that took it awaits its answer")]
     public async Task Keeps_the_Packet_Identifier_of_a_request_its_broker_has_not_answered_out_of_every_later_request_on_its_link_and_fails_a_request_that_finds_none_free_spec_15_27()
     {
         // * a SUBSCRIBE and its UNSUBSCRIBE never answered, then 65,535 QoS 1 PUBLISHes, each

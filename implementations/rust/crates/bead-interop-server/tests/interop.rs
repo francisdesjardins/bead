@@ -13,7 +13,7 @@
 //! its own participant, given that broker; skipped, saying so, where none is given, and failed
 //! where `BEAD_MQTT_REQUIRED=1` asks for one.
 //!
-//! The trials run where `BEAD_INTEROP_RUST=1` asks, and are ignored otherwise, a trial saying so: the
+//! The trials run where `BEAD_INTEROP_REQUIRED=1` asks, and are ignored otherwise, saying so: the
 //! TypeScript server starts by `node interop/serve.ts`, which its installed side bundles, the C#
 //! server by `dotnet run --project interop/Bead.Interop.Server`, the Rust server from the binary
 //! `BEAD_INTEROP_RUST_SERVER` names, else the one this package builds. Asked and unable to start a
@@ -96,7 +96,7 @@ const TRANSFERRED: usize = 3 * 1_048_576;
 
 const BASE64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-const SKIPPED: &str = "the interop against each side's server is skipped: BEAD_INTEROP_RUST=1 asks for it, which starts the TypeScript server with Node, the C# one with .NET and the Rust one";
+const SKIPPED: &str = "the interop against each side's server is skipped: BEAD_INTEROP_REQUIRED=1 asks for it, which starts the TypeScript server with Node, the C# one with .NET and the Rust one";
 
 const NO_BROKER: &str = "the interop over MQTT 5 is skipped: no broker, BEAD_MQTT_URL is not set (node tools/mqtt-broker.mjs start)";
 
@@ -2675,7 +2675,7 @@ impl Played {
 
 fn main() -> ExitCode {
     let mut arguments = Arguments::from_args();
-    let is_asked = std::env::var_os("BEAD_INTEROP_RUST").is_some_and(|value| value == "1");
+    let is_asked = std::env::var_os("BEAD_INTEROP_REQUIRED").is_some_and(|value| value == "1");
     let mut trials = Vec::new();
 
     // * one at a time, as the other sides' interop runs: two cases on one server share its relay

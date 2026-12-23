@@ -678,8 +678,8 @@ other's over AMQP 1.0 too
   skip, saying so;
 - the Rust client against each side's server, its own among them: the trials of
   `bead-interop-server`, `cargo test -p francisdesjardins-bead-interop-server --test interop`,
-  under `BEAD_INTEROP_RUST=1`, start the TypeScript server with Node, the C# one with `dotnet run`
-  and the Rust one from `BEAD_INTEROP_RUST_SERVER`, else the binary the package builds; without
+  under `BEAD_INTEROP_REQUIRED=1`, start the TypeScript server with Node, the C# one with
+  `dotnet run` and the Rust one from `BEAD_INTEROP_RUST_SERVER`, else the binary the package builds; without
   it, they are ignored, saying so. A trial is a case, a transport and a server, named by the
   TypeScript side's sentence in snake case.
 
@@ -692,15 +692,16 @@ server of the interop service` and the Rust server's; `HttpInteropTests.cs`, und
 too; the Rust client's gateway trials of `bead-interop-server`)
 ([0052](docs/decisions/0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md)).
 
-Where the other runtime is missing, each skips its interop, saying so. `BEAD_INTEROP_REQUIRED=1`
-turns that skip into a failure, as the CI sets it: there, a skip could only be a path to the other
-side gone wrong.
+Where the other runtime is missing, or no Rust server is named, each skips its interop, saying so.
+`BEAD_INTEROP_REQUIRED=1` turns that skip into a failure, as the CI sets it: there, a skip could
+only be a path to the other side gone wrong. A run with no Rust server leaves its cases out by a filter,
+as the first two commands do.
 
 ```sh
-cd implementations/typescript && BEAD_INTEROP_REQUIRED=1 yarn test:interop
-cd implementations/dotnet && BEAD_INTEROP_REQUIRED=1 dotnet test --project tests/Bead.Interop.Tests
+cd implementations/typescript && BEAD_INTEROP_REQUIRED=1 yarn test:interop --grep-invert "the Rust server"
+cd implementations/dotnet && BEAD_INTEROP_REQUIRED=1 dotnet test --project tests/Bead.Interop.Tests --filter-not-trait "server=Rust"
 cd implementations/rust && cargo build -p francisdesjardins-bead-interop-server --locked
-cd implementations/rust && BEAD_INTEROP_RUST=1 cargo test -p francisdesjardins-bead-interop-server --test interop --locked
+cd implementations/rust && BEAD_INTEROP_REQUIRED=1 cargo test -p francisdesjardins-bead-interop-server --test interop --locked
 export BEAD_INTEROP_RUST_SERVER="$PWD/implementations/rust/target/debug/bead-interop-server"
 cd implementations/typescript && BEAD_INTEROP_REQUIRED=1 yarn test:interop --grep "the Rust server"
 cd implementations/dotnet && BEAD_INTEROP_REQUIRED=1 dotnet test --project tests/Bead.Interop.Tests --filter-trait "server=Rust"
@@ -720,8 +721,8 @@ adapter's twins, the fixture's among them, `--lib mqtt::`, under the features `t
 its interop server serves over MQTT 5 too where `BEAD_MQTT_URL` names a broker, which the TypeScript
 and C# clients call, `yarn test:interop --grep "the Rust server.*over MQTT 5"` and
 `Bead.Interop.Tests` filtered to `server=Rust` and `transport=MQTT`; and its client's trials over
-MQTT 5, `-- ::mqtt::` under `BEAD_INTEROP_RUST=1`, call each side's server through the broker. Where
-`BEAD_MQTT_URL` or `BEAD_AMQP_URL` names no broker, each skips, saying so; `BEAD_MQTT_REQUIRED=1`
+MQTT 5, `-- ::mqtt::` under `BEAD_INTEROP_REQUIRED=1`, call each side's server through the broker.
+Where `BEAD_MQTT_URL` or `BEAD_AMQP_URL` names no broker, each skips, saying so; `BEAD_MQTT_REQUIRED=1`
 and `BEAD_AMQP_REQUIRED=1` turn that skip into a failure, as CI's jobs `mqtt` and `amqp` set them.
 
 ```sh
@@ -731,9 +732,9 @@ cd implementations/dotnet && node ../../tools/mqtt-broker.mjs run -- dotnet test
 cd implementations/dotnet && node ../../tools/amqp-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-trait "transport=AMQP"
 cd implementations/rust && node ../../tools/mqtt-broker.mjs run -- cargo test -p francisdesjardins-bead --features testing,mqtt --locked --test transports
 cd implementations/rust && node ../../tools/mqtt-broker.mjs run -- cargo test -p francisdesjardins-bead --features testing,mqtt --locked --lib mqtt::
-cd implementations/rust && BEAD_INTEROP_RUST=1 node ../../tools/mqtt-broker.mjs run -- cargo test -p francisdesjardins-bead-interop-server --locked --test interop -- ::mqtt::
-cd implementations/typescript && node ../../tools/mqtt-broker.mjs run -- yarn test:interop --grep "the Rust server.*over MQTT 5"
-cd implementations/dotnet && node ../../tools/mqtt-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-query "/[(server=Rust)&(transport=MQTT)]"
+cd implementations/rust && BEAD_INTEROP_REQUIRED=1 node ../../tools/mqtt-broker.mjs run -- cargo test -p francisdesjardins-bead-interop-server --locked --test interop -- ::mqtt::
+cd implementations/typescript && BEAD_INTEROP_REQUIRED=1 node ../../tools/mqtt-broker.mjs run -- yarn test:interop --grep "the Rust server.*over MQTT 5"
+cd implementations/dotnet && BEAD_INTEROP_REQUIRED=1 node ../../tools/mqtt-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-query "/[(server=Rust)&(transport=MQTT)]"
 ```
 
 The last two start the Rust server from `BEAD_INTEROP_RUST_SERVER`, as above.
@@ -754,6 +755,9 @@ cd implementations/typescript
 yarn playwright install chromium
 BEAD_INTEROP_REQUIRED=1 yarn test:browser
 ```
+
+That run needs `BEAD_INTEROP_RUST_SERVER` too, as above; `--grep-invert "the Rust server"` leaves the
+Rust half out.
 
 ## The demo
 
@@ -1164,8 +1168,10 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
   an entry of a conformance file a harness names at run time, a case's label or a row of the
   matrix, its bytes copied and `…` any run of them, or a literal the tool lists with its reason;
   each language cell of the matrix's differences places a citation or says a word of its legend,
-  and the cells of open rows that hold by no test number at most its `UNTESTED_OPEN`. Given files,
-  those alone.
+  and the cells of open rows that hold by no test number at most its `UNTESTED_OPEN`, a cell that
+  cites skipped tests alone among them. A language cell of the differences says "skipped, shown
+  failing" where it cites a test its side skips on every run, and nowhere else; each such test is
+  cited so, and nothing outside the differences cites one. Given files, those alone.
 - `node tools/check-details.mjs`: on every side, no exception's message goes into a failure's detail
   but at a site that reports alone (spec 9.0) or whose words are the side's own, a built-in codec's
   reason in spec 17.2's words or a gateway's mapping's refusal in transcoding.json's, each marked
@@ -1198,7 +1204,8 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
 - `node tools/check-twins.mjs`: every TypeScript and C# test — a title, a `[Fact]` or `[Theory]`
   method — is played on the Rust side under its title's key, a `#[test]` or `#[tokio::test]` `fn`
   or a trial, or a row of `tools/twins.tsv` gives its class and why: a twin under another sentence,
-  a twin the key does not reach, ahead for the Rust side, or native to its platform. A folder's row
+  a twin the key does not reach, ahead for the Rust side, or native to its platform. A reason that
+  says `Differences,` holds the title of a row of the matrix's differences, whole. A folder's row
   leaves out every test of a program in one language no other side has: the builder, the root's
   tools, the demo, the DevTools extension and the browser page. `--write` adds a `pending` row for
   each new one, which fails until a reader classifies it, and drops each row whose test is twinned
@@ -1282,8 +1289,11 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
   reaches, against its merge base with `origin/develop` by default, the working tree included, the
   `commits` job's first, each from its folder; `--gates` leaves out the whole suites, and `--all`
   gives every job's, for a release and a merge into `develop`. `--run` takes the same options and
-  prints and runs each command from its folder, with the caller's environment, stopping at the
-  first failure with its exit code and the command named; it exits 0 when every command passes.
+  prints and runs each command from its folder, stopping at the first failure with its exit code and
+  the command named; it exits 0 when every command passes. A command has the caller's environment,
+  but for `BEAD_INTEROP_REQUIRED`: set where its job sets it, and unset for the Rust side's own
+  suite. `--local` prints it under the job's heading. So a run that reaches the cases against the Rust
+  server fails them where `BEAD_INTEROP_RUST_SERVER` names none.
   `--quiet` holds what each command prints: a line for one that passes, with its time, and the
   last 150 lines of one that fails. `--paths [<base> [<head>]]` lists each changed path and the
   jobs it reaches, and `--explain <path>…` each given path, its jobs and its rule's reason.
