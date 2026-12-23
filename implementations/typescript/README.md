@@ -1105,7 +1105,7 @@ redirect followed", and a send or a listen loses its connection, nothing of the 
 In Node, the HTTP client takes the same `tls`. It goes through undici's own `fetch` and an `Agent` of
 the client's, on each exchange under `https`, and on each to a host on the loopback, which that
 agent connects as above; under `http` to any other host, the global `fetch` goes and `tls` is held
-unused. undici is an optional peer dependency, `undici@^8`, which the application adds. It is
+unused. undici is an optional peer dependency, `undici@^8.12.4`, which the application adds. It is
 loaded on the first exchange that needs it, and never enters a page's bundle. The agent closes as
 the client drops its connection, and a new one is drawn at the next. The client is refused as it is
 built as the WebSocket client is, and also beside a `fetch` given or, with `tls`, where undici does

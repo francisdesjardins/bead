@@ -56,7 +56,8 @@ updates:
   # Each other Yarn project by its own lock, a pull request a week for its minor and patch updates
   # and one for its majors: beadc, the page's render, and the two folders of Jazzer.js, which only
   # the weekly campaign installs. beadc's floor of @bufbuild/protobuf, an `npm:` alias, and every
-  # `peerDependencies` range are not Dependabot's to move.
+  # `peerDependencies` range are not Dependabot's to move: tools/check-examples.mjs fails its pull
+  # request until the peer follows the devDependency it moved.
   - package-ecosystem: npm
     directories:
       - /builder

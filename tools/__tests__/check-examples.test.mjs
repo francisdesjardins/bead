@@ -9,6 +9,7 @@ import {
   missingLines,
   optionDifferences,
   parseJsonc,
+  peerDifferences,
   versionDifferences,
 } from '../check-examples.mjs';
 
@@ -509,6 +510,58 @@ describe('versionDifferences', () => {
         "builder/src/init/versions.ts: ws ^8.23.0, implementations/typescript/package.json's peer ws ^8.24.0",
         "builder/src/init/versions.ts: rustVersion 1.99.1, implementations/rust/Cargo.toml's rust-version 1.100.0",
         "builder/src/init/versions.ts: tokio 1, implementations/rust/Cargo.toml's tokio, its major 2",
+      ]
+    );
+  });
+});
+
+// ── Peers ─────────────────────────────────────────────────────────────────────
+
+const PEERS = {
+  packageJson: JSON.stringify({
+    peerDependencies: { '@bufbuild/protobuf': '^2.17.0', mqtt: '^5.17.0', ws: '^8.23.3' },
+    devDependencies: { '@bufbuild/protobuf': '2.17.0', mqtt: '5.17.0', ws: '^8.23.3' },
+  }),
+  lock: [
+    '"@bufbuild/protobuf@npm:2.17.0":',
+    '  version: 2.17.0',
+    '',
+    '"mqtt@npm:5.17.0":',
+    '  version: 5.17.0',
+    '',
+    '"ws@npm:^8.18.3":',
+    '  version: 8.23.1',
+    '',
+    '"ws@npm:^8.23.2, ws@npm:^8.23.3":',
+    '  version: 8.23.3',
+    '',
+  ].join('\n'),
+  readme: 'takes an optional peer, `mqtt@^5.17.0`: over TCP\n',
+};
+
+describe('peerDifferences', () => {
+  test('finds no difference where each peer is the version its tests run', () => {
+    assert.deepEqual(peerDifferences(PEERS), []);
+  });
+
+  test('names a peer a bump of its devDependency left behind, and a README that names another', () => {
+    assert.deepEqual(
+      peerDifferences({
+        ...PEERS,
+        packageJson: PEERS.packageJson.replace('"mqtt":"^5.17.0"', '"mqtt":"^5.16.1"'),
+      }),
+      [
+        'implementations/typescript/package.json: the peer mqtt ^5.16.1, its tests run 5.17.0: ^5.17.0',
+        'implementations/typescript/README.md: mqtt@^5.17.0, its peer ^5.16.1',
+      ]
+    );
+  });
+
+  test('names a peer its tests never run', () => {
+    assert.deepEqual(
+      peerDifferences({ ...PEERS, lock: PEERS.lock.replace('mqtt@npm:5.17.0', 'mqtt@npm:5.16.1') }),
+      [
+        'implementations/typescript/package.json: the peer mqtt is no devDependency its yarn.lock resolves',
       ]
     );
   });

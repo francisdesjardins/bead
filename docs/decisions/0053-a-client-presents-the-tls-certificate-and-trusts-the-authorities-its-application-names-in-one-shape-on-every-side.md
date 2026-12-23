@@ -220,7 +220,7 @@ decision of its own.
 ### Each side
 
 - **TypeScript**: over a WebSocket, `tls` goes to a ws-shaped constructor's options as `ca`, `cert`
-  and `key`. Over HTTP, undici is an optional peer dependency, `^8`, as mqtt and rhea are: given
+  and `key`. Over HTTP, undici is an optional peer dependency, as mqtt and rhea are: given
   `tls`, the client calls undici's own `fetch` through its own `Agent({ connect: { ca, cert, key }
   })`, never an npm `Agent` inside Node's global `fetch`. Where undici does not resolve, by
   `createRequire(import.meta.url).resolve` reached through `process.getBuiltinModule`, the client is

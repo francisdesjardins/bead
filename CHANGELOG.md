@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the TypeScript side's optional peers start at the version its tests run: `ws`
+  `^8.23.3`, where it took `^8.23.0`, and `undici` `^8.12.4`, where it took `^8`. A service
+  `beadc init` writes takes the same ranges. `node tools/check-examples.mjs` holds each peer to the
+  version `yarn.lock` gives its tests, so an update of one moves the other.
+
 ## [0.19.0] - 2026-12-23
 
 ### Added
