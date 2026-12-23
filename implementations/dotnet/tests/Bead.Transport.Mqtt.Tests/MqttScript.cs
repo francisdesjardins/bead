@@ -10,13 +10,23 @@ using MQTTnet.Protocol;
 
 namespace Bead.Transport.Mqtt.Tests;
 
+/// <summary>How a script plays its broker.</summary>
+internal sealed record MqttScriptOptions
+{
+    /// <summary>
+    /// Whether each link's side stays open past the adapter's end, the test ending it itself; it
+    /// ends as the adapter's end is read unless told.
+    /// </summary>
+    public bool IsHalfOpen { get; init; }
+}
+
 /// <summary>
 /// A scripted MQTT 5 peer on the loopback, which the adapter's tests play a broker with: each
 /// link's packets read as they come, decoded by MQTTnet's own decoder, each answer written by the
 /// test through its own encoder, so that a CONNACK, a PUBACK withheld or a DISCONNECT is the test's
 /// own and nothing a real broker does hides what the adapter sends; each UNSUBSCRIBE answered of
 /// 0x00 for each filter it names, as a broker that held them answers it, unless the test holds
-/// them. The TypeScript side's <c>mqtt-script</c> plays its tests alike.
+/// them; and each QoS 1 PUBLISH acknowledged of 0x00 at once where the test asks it. The TypeScript side's <c>mqtt-script</c> plays its tests alike.
 /// </summary>
 internal sealed class MqttScript : IAsyncDisposable
 {
@@ -30,25 +40,31 @@ internal sealed class MqttScript : IAsyncDisposable
     private readonly CancellationTokenSource _closing = new();
     private Task? _accepting;
 
-    private MqttScript(X509Certificate2? certificate, int port)
+    private MqttScript((X509Certificate2? Certificate, bool IsHalfOpen) made, int port)
     {
-        _certificate = certificate;
+        (_certificate, IsHalfOpen) = made;
         _listener = new TcpListener(IPAddress.Loopback, port);
     }
 
     /// <summary>Where it listens: <c>mqtt://127.0.0.1:…</c>, or <c>mqtts://127.0.0.1:…</c> under a certificate.</summary>
     public Uri Uri { get; private set; } = new("mqtt://127.0.0.1");
 
+    /// <summary>Whether each link's side stays open past the adapter's end: false unless told.</summary>
+    public bool IsHalfOpen { get; }
+
     /// <summary>Whether the script answers no UNSUBSCRIBE, the test answering each itself: false unless told.</summary>
     public bool IsHoldingUnsubscribes { get; set; }
+
+    /// <summary>Whether the script answers each QoS 1 PUBLISH with a PUBACK of 0x00 as it reads it: false unless told.</summary>
+    public bool IsAnsweringPublishes { get; set; }
 
     /// <summary>Whether its TLS takes a link that presents no client certificate: false unless told.</summary>
     public bool IsTakingNoCertificate { get; set; }
 
     /// <summary>A script on a port of its own, over TCP, or over TLS under <paramref name="certificate"/>.</summary>
-    public static MqttScript Start(X509Certificate2? certificate = null, int port = 0)
+    public static MqttScript Start(X509Certificate2? certificate = null, int port = 0, MqttScriptOptions? options = null)
     {
-        var script = new MqttScript(certificate, port);
+        var script = new MqttScript((certificate, options?.IsHalfOpen ?? false), port);
 
         script._listener.Start();
         script.Uri = new Uri($"{(certificate is null ? "mqtt" : "mqtts")}://127.0.0.1:{((IPEndPoint)script._listener.LocalEndpoint).Port}");
@@ -246,6 +262,9 @@ internal sealed class ScriptedLink
         }
     }
 
+    /// <summary>Whether the adapter's end came as a reset, once <see cref="Closed"/> settled.</summary>
+    public bool IsReset { get; private set; }
+
     /// <summary>A CONNACK of 0x00 as a broker that limits nothing writes it, every property its default.</summary>
     public static MqttConnAckPacket ConnAck()
     {
@@ -317,6 +336,38 @@ internal sealed class ScriptedLink
         {
             // closed already
         }
+    }
+
+    /// <summary>Ends its own side alone, and reads on: the adapter reads its broker's end.</summary>
+    public void EndWriting()
+    {
+        _socket.Shutdown(SocketShutdown.Send);
+    }
+
+    /// <summary>
+    /// Whether the adapter's socket is closed whole, within <paramref name="within"/>: what is written
+    /// to it then meets a reset (RFC 9293 §3.6.1), where one that only ended its writing reads on.
+    /// </summary>
+    public async Task<bool> IsClosedWithin(TimeSpan within)
+    {
+        var deadline = DateTimeOffset.UtcNow + within;
+
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            try
+            {
+                // a PINGRESP, which a client that still reads takes for nothing
+                await _socket.SendAsync((byte[])[0xD0, 0x00], TestContext.Current.CancellationToken);
+            }
+            catch (SocketException)
+            {
+                return true;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(250), TestContext.Current.CancellationToken);
+        }
+
+        return false;
     }
 
     /// <summary>The next packet of <typeparamref name="T"/> that comes, skipping others, within its wait.</summary>
@@ -401,6 +452,12 @@ internal sealed class ScriptedLink
                         _heard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     }
 
+                    // * taken at once, where the test asks it
+                    if (packet is MqttPublishPacket { QualityOfServiceLevel: MqttQualityOfServiceLevel.AtLeastOnce } publish && _script.IsAnsweringPublishes)
+                    {
+                        _ = Send(new MqttPubAckPacket { PacketIdentifier = publish.PacketIdentifier, ReasonCode = MqttPubAckReasonCode.Success });
+                    }
+
                     // * let go as a broker that held each of its filters answers, unless the test
                     // holds it
                     if (packet is MqttUnsubscribePacket unsubscribe && !_script.IsHoldingUnsubscribes)
@@ -419,10 +476,17 @@ internal sealed class ScriptedLink
             catch (Exception reason) when (reason is IOException or SocketException or ObjectDisposedException)
             {
                 // the adapter's end cut it
+                IsReset = reason is not ObjectDisposedException;
             }
             finally
             {
                 _closed.TrySetResult();
+
+                // * its side ended too once it read the adapter's end, as Mosquitto ends its own
+                if (!_script.IsHalfOpen)
+                {
+                    End();
+                }
             }
         });
     }

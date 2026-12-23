@@ -63,6 +63,41 @@ public sealed class ServiceServerTests
         return response.Answer("x");
     }
 
+    // two addresses of service 9, from an id on
+    private static ProcedureAddress[] PlacedAt(ushort procedureId)
+    {
+        return [new(9, procedureId), new(9, (ushort)(procedureId + 1))];
+    }
+
+    // the hooks of a service whose procedures name none
+    private sealed class UnnamedHook : IServiceAdmissions<MeetingProcedures>
+    {
+        public IReadOnlyDictionary<string, AdmissionHook> ToDictionary()
+        {
+            return new Dictionary<string, AdmissionHook> { ["loud"] = Loud };
+        }
+    }
+
+    // a procedure a caller wrote itself, which the service layer never described
+    private sealed class Undescribed : IServiceProcedure<GreeterProcedures>
+    {
+        public Procedure Procedure
+        {
+            get
+            {
+                return GreeterProcedures.SayHello.Procedure;
+            }
+        }
+
+        public AdmissionRule Admission
+        {
+            get
+            {
+                return AdmissionRule.None;
+            }
+        }
+    }
+
     // definition
 
     [Fact]
@@ -285,6 +320,150 @@ public sealed class ServiceServerTests
 
         Assert.True(GreeterProcedures.Failures.Is(failure, SayHelloFailure.NobodyToGreet));
         Assert.Equal(((ushort)1, "a name is needed"), (failure.Code, failure.Detail));
+    }
+
+    [Fact]
+    public void Refuses_a_procedure_the_service_layer_did_not_describe()
+    {
+        var refused = Assert.Throws<ArgumentException>(() =>
+        {
+            return new ServiceServer<GreeterProcedures, string>([new Undescribed()]);
+        });
+
+        Assert.Equal("sayHello is no descriptor of the service layer's: a RequestProcedure or a CommandProcedure (Parameter 'procedure')", refused.Message);
+    }
+
+    [Fact]
+    public void Refuses_two_procedures_at_one_address_under_two_names_or_one_before_its_hooks()
+    {
+        // * a hook no procedure names, which a service of distinct addresses is refused for
+        var hooked = new ServiceServerOptions<MeetingProcedures> { Admissions = new UnnamedHook() };
+
+        foreach (var (procedures, refusal) in MeetingProcedures.SharedAddresses)
+        {
+            foreach (var options in new[] { new ServiceServerOptions<MeetingProcedures>(), hooked })
+            {
+                var refused = Assert.Throws<ArgumentException>("procedures", () =>
+                {
+                    return new ServiceServer<MeetingProcedures, string>(procedures, options);
+                });
+
+                Assert.StartsWith(refusal, refused.Message, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Serves_and_calls_each_of_two_procedures_of_one_name_at_its_own_address()
+    {
+        await using var link = await ServiceLink.Open();
+        string[] places = ["here", "too"];
+        var asks = PlacedAt(1).Select((address) =>
+        {
+            return MeetingProcedures.Request(address, "ask");
+        }).ToArray();
+        var news = PlacedAt(3).Select((address) =>
+        {
+            return MeetingProcedures.Notifying(address, "news");
+        }).ToArray();
+        var ticks = PlacedAt(5).Select((address) =>
+        {
+            return MeetingProcedures.Command(address, "tick");
+        }).ToArray();
+        IServiceProcedure<MeetingProcedures>[] procedures = [.. asks, .. news, .. ticks];
+        var service = new ServiceServer<MeetingProcedures, string>(procedures);
+        var client = new ServiceClient<MeetingProcedures>(procedures, link.Client);
+        var commanding = new CommandOptions { ConnectionHandle = ServiceLink.Handle };
+
+        service.On(asks[0], (_, response) =>
+        {
+            return response.Answer(places[0]);
+        });
+
+        // * the resolver of one is no resolver of the other of its name
+        Assert.Equal(
+            [new(9, 2), new(9, 3), new(9, 4)],
+            service.ProceduresWithoutResolver().Select((procedure) =>
+            {
+                return procedure.Address;
+            }));
+
+        service.On(asks[1], (_, response) =>
+        {
+            return response.Answer(places[1]);
+        });
+
+        foreach (var (place, described) in places.Zip(news))
+        {
+            service.On(described, async (_, response) =>
+            {
+                await response.RegisterNotification();
+                await response.Answer(place);
+            });
+        }
+
+        foreach (var (place, tick) in places.Zip(ticks))
+        {
+            client.On(tick, (_, response) =>
+            {
+                return response.Answer(place);
+            });
+        }
+
+        service.Offer(link.Server);
+
+        foreach (var (place, ask) in places.Zip(asks))
+        {
+            Assert.Equal(place, await client.RequesterOf(ask)("")().WaitAsync(Patience, Cancelled));
+        }
+
+        foreach (var (place, tick) in places.Zip(ticks))
+        {
+            Assert.Equal(place, await service.CommandOf(tick)("")(commanding).WaitAsync(Patience, Cancelled));
+        }
+
+        foreach (var (place, described) in places.Zip(news))
+        {
+            var heard = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            await using var registration = await client.NotificationOf(described).Register("", (notification) =>
+            {
+                heard.TrySetResult(notification);
+
+                return Task.CompletedTask;
+            })().WaitAsync(Patience, Cancelled);
+
+            await service.NotifierOf(described)(place).WaitAsync(Patience, Cancelled);
+            Assert.Equal(place, await heard.Task.WaitAsync(Patience, Cancelled));
+        }
+    }
+
+    [Fact]
+    public async Task Serves_a_request_and_a_command_at_one_address_through_two_service_servers_and_two_client_sides()
+    {
+        await using var link = await ServiceLink.Open();
+        var asked = MeetingProcedures.Request(new ProcedureAddress(9, 1), "ping");
+        var commanded = MeetingProcedures.Command(new ProcedureAddress(9, 1), "ping");
+        var answering = new ServiceServer<MeetingProcedures, string>([asked]);
+        var commanding = new ServiceServer<MeetingProcedures, string>([commanded]);
+        var requesting = new ServiceClient<MeetingProcedures>([asked], link.Client);
+        var obeying = new ServiceClient<MeetingProcedures>([commanded], link.Client);
+
+        answering.On(asked, (_, response) =>
+        {
+            return response.Answer("the server");
+        });
+        obeying.On(commanded, (_, response) =>
+        {
+            return response.Answer("the client");
+        });
+        answering.Offer(link.Server);
+        commanding.Offer(link.Server);
+
+        Assert.Equal("the server", await requesting.RequesterOf(asked)("")().WaitAsync(Patience, Cancelled));
+        Assert.Equal(
+            "the client",
+            await commanding.CommandOf(commanded)("")(new CommandOptions { ConnectionHandle = ServiceLink.Handle }).WaitAsync(Patience, Cancelled));
     }
 
     [Fact]

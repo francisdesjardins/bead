@@ -24,6 +24,11 @@ export interface IHeldAnswer {
 export interface INameControl {
   /** What its participant asked of a name, in its order, each `subscribe` or `unsubscribe`. */
   readonly asked: string[];
+  /**
+   * The error its adapter's stop fails each held, unanswered subscription with, as a real adapter's
+   * stop fails what its link still awaited. Left undefined, those subscriptions stay pending.
+   */
+  failingAtStop: Error | undefined;
   /** Called once inside the next unsubscription of a name, as a link lost in that call. */
   inCall: (() => void) | undefined;
   /** Each subscription of a name handed on as it is asked, its answer held for the test. */
@@ -34,6 +39,8 @@ export interface INameControl {
   isLettingGoAtOnce: boolean;
   /** Each unsubscription not held refused at once with this, as a broker that keeps a name. */
   refusing: Error | undefined;
+  /** What its adapter's stop awaits before it stops the adapter beneath: a stop held open. */
+  stopping: Promise<void> | undefined;
   readonly subscribes: IHeldAnswer[];
   readonly unsubscribes: IHeldAnswer[];
   /** The adapter its participant is built over, `adapter` beneath it. */
@@ -56,10 +63,12 @@ export const askedOf = (control: INameControl, what: 'subscribe' | 'unsubscribe'
 
 /** Holds and refuses nothing more of what `control` is asked, so that a stop meets its broker. */
 export const passAll = (control: INameControl): void => {
+  control.failingAtStop = undefined;
   control.inCall = undefined;
   control.isHoldingSubscribes = false;
   control.isHoldingUnsubscribes = false;
   control.refusing = undefined;
+  control.stopping = undefined;
 };
 
 /** Waits, a millisecond at a time, until `condition` holds: bounded by its test's timeout alone. */
@@ -74,13 +83,17 @@ export const untilHolds = async (condition: () => boolean): Promise<void> => {
 // main
 
 export const createNameControl = (): INameControl => {
+  // the held subscriptions not answered yet, each failed by its adapter's stop in that mode
+  const unanswered = new Set<(error: Error) => void>();
   const control: INameControl = {
     asked: [],
+    failingAtStop: undefined,
     inCall: undefined,
     isHoldingSubscribes: false,
     isHoldingUnsubscribes: false,
     isLettingGoAtOnce: false,
     refusing: undefined,
+    stopping: undefined,
     subscribes: [],
     unsubscribes: [],
     wrap: (adapter) => {
@@ -102,20 +115,41 @@ export const createNameControl = (): INameControl => {
           subscribing.catch(() => {});
 
           return new Promise<void>((resolve, reject) => {
+            const failed = (error: Error): void => {
+              unanswered.delete(failed);
+              reject(error);
+            };
             const given = (): void => {
+              unanswered.delete(failed);
               subscribing.then(resolve, reject);
             };
 
+            unanswered.add(failed);
             control.subscribes.push({
               answer: given,
               grant: given,
               refuse: (error = REFUSED) => {
                 // its broker holds nothing of a subscription it refused
                 adapter.unsubscribe(topic).catch(() => {});
-                reject(error);
+                failed(error);
               },
             });
           });
+        },
+        stop: async () => {
+          const { failingAtStop, stopping } = control;
+
+          if (failingAtStop !== undefined) {
+            for (const failed of unanswered) {
+              failed(failingAtStop);
+            }
+          }
+
+          if (stopping !== undefined) {
+            await stopping;
+          }
+
+          await adapter.stop();
         },
         unsubscribe: (topic: BrokerTopic) => {
           if (topic[1] !== 's') {

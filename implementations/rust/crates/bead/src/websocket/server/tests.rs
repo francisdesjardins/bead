@@ -1866,14 +1866,14 @@ async fn tells_a_peer_that_drops_without_its_closing_handshake_by_its_unclean_cl
 async fn fails_with_1009_a_message_past_its_bound_telling_one_error_that_names_maximum_message_bytes_then_an_unclean_close_even_when_the_peer_answers_1000()
  {
     let (server, recorder, port) = started(&WebSocketTransportServerOptions {
-        maximum_message_bytes: Some(8),
+        maximum_message_bytes: Some(64),
         ..briefly_closing()
     })
     .await;
     let mut client = client(port).await;
     let handle = recorder.connections(1).await.remove(0);
 
-    client.send(binary(&[0; 9])).await.unwrap();
+    client.send(binary(&[0; 65])).await.unwrap();
 
     assert!(
         matches!(
@@ -1898,7 +1898,7 @@ async fn fails_with_1009_a_message_past_its_bound_telling_one_error_that_names_m
         recorder.errors(1).await,
         vec![(
             format!(
-                "{handle} is closed with 1009: a message past its maximumMessageBytes, 8 bytes"
+                "{handle} is closed with 1009: a message past its maximumMessageBytes, 64 bytes"
             ),
             Some(handle)
         )],
@@ -1908,31 +1908,6 @@ async fn fails_with_1009_a_message_past_its_bound_telling_one_error_that_names_m
         recorder.count(|told| told.messages.len()),
         0,
         "nothing handed"
-    );
-    stopped(&server).await;
-}
-
-#[tokio::test]
-async fn writes_1_byte_for_a_sockets_maximum_message_bytes_of_1() {
-    let (server, recorder, port) = started(&WebSocketTransportServerOptions {
-        maximum_message_bytes: Some(1),
-        ..briefly_closing()
-    })
-    .await;
-    let mut client = client(port).await;
-    let handle = recorder.connections(1).await.remove(0);
-
-    client.send(binary(&[0; 2])).await.unwrap();
-
-    while let Some(Ok(_)) = next_of(&mut client).await {}
-
-    assert_eq!(
-        recorder.errors(1).await,
-        vec![(
-            format!("{handle} is closed with 1009: a message past its maximumMessageBytes, 1 byte"),
-            Some(handle)
-        )],
-        "one error, naming its bound"
     );
     stopped(&server).await;
 }
@@ -2008,7 +1983,7 @@ async fn closes_with_1009_a_message_past_an_envelope_s_limit_16778240_bytes_when
 async fn fails_with_1009_a_peer_that_never_answers_telling_one_error_then_an_unclean_close_once_its_close_timeout_passed()
  {
     let (server, recorder, port) = started(&WebSocketTransportServerOptions {
-        maximum_message_bytes: Some(8),
+        maximum_message_bytes: Some(64),
         close_timeout: Some(Duration::from_millis(100)),
         ..WebSocketTransportServerOptions::default()
     })
@@ -2019,7 +1994,7 @@ async fn fails_with_1009_a_peer_that_never_answers_telling_one_error_then_an_unc
 
     // a raw peer that reads nothing more, and answers nothing
     socket
-        .write_all(&masked_frame(0x2, (&[0; 9], true)))
+        .write_all(&masked_frame(0x2, (&[0; 65], true)))
         .await
         .unwrap();
 
@@ -4180,7 +4155,7 @@ async fn closes_with_1009_and_drops_behind_maximum_unsent_bytes_a_connection_who
     }
 
     let server = WebSocketTransportServer::new(&WebSocketTransportServerOptions {
-        maximum_message_bytes: Some(8),
+        maximum_message_bytes: Some(64),
         maximum_unsent_bytes: Some(1_000),
         ..briefly_closing()
     })
@@ -4193,7 +4168,7 @@ async fn closes_with_1009_and_drops_behind_maximum_unsent_bytes_a_connection_who
     // past its message bound
     let mut first = client(port).await;
 
-    first.send(binary(&[0; 9])).await.unwrap();
+    first.send(binary(&[0; 65])).await.unwrap();
 
     while let Some(Ok(_)) = next_of(&mut first).await {}
 
@@ -4218,7 +4193,7 @@ async fn closes_with_1009_and_drops_behind_maximum_unsent_bytes_a_connection_who
         vec![
             (
                 format!(
-                    "{failed} is closed with 1009: a message past its maximumMessageBytes, 8 bytes"
+                    "{failed} is closed with 1009: a message past its maximumMessageBytes, 64 bytes"
                 ),
                 Some(Arc::clone(&failed))
             ),
@@ -5848,5 +5823,72 @@ async fn reads_a_single_frame_trickled_within_each_heartbeat_as_its_platform_cou
         "never pinged"
     );
     assert_eq!(recorder.count(|told| told.closes.len()), 0, "kept");
+    stopped(&server).await;
+}
+
+#[tokio::test]
+async fn refuses_a_message_bound_outside_64_to_1073741823_as_its_transport_is_built() {
+    for value in [63, 0, 1_073_741_824] {
+        let options = WebSocketTransportServerOptions {
+            maximum_message_bytes: Some(value),
+            ..WebSocketTransportServerOptions::default()
+        };
+        assert_eq!(
+            WebSocketTransportServer::new(&options)
+                .expect_err("message range")
+                .to_string(),
+            format!("maximumMessageBytes is a whole number from 64 to 1073741823, not {value}")
+        );
+    }
+}
+
+// RFC 9112 §3.2; spec 15.12
+#[tokio::test]
+async fn upgrades_no_request_whose_target_is_in_none_of_http_s_four_forms() {
+    let (server, _, port) = started(&WebSocketTransportServerOptions {
+        hosts: Some(vec!["bead.test".to_owned()]),
+        ..WebSocketTransportServerOptions::default()
+    })
+    .await;
+    let status_of = async |line: &str| {
+        let (answer, _) = answer_of(port, &request_of(line, &[])).await;
+
+        (
+            answer.get(9..12).unwrap_or_default().to_owned(),
+            answer.contains("bead-refusal"),
+        )
+    };
+
+    for target in [
+        "http:localhost/",
+        "localhost/",
+        "?x",
+        "localhost:80",
+        "x:y",
+        "mailto:a@b",
+        "a",
+    ] {
+        assert_eq!(
+            status_of(&format!("GET {target} HTTP/1.1")).await,
+            ("400".to_owned(), false),
+            "{target}"
+        );
+    }
+
+    assert!(server.clients().is_empty(), "none upgraded");
+
+    // the forms it reads: absolute-form, asterisk-form, and authority-form under CONNECT alone
+    for (line, status) in [
+        ("GET http://bead.test/ HTTP/1.1", ("101", false)),
+        ("GET * HTTP/1.1", ("101", false)),
+        ("CONNECT bead.test:80 HTTP/1.1", ("405", true)),
+    ] {
+        assert_eq!(
+            status_of(line).await,
+            (status.0.to_owned(), status.1),
+            "{line}"
+        );
+    }
+
     stopped(&server).await;
 }

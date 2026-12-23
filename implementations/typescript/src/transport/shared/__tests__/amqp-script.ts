@@ -58,6 +58,11 @@ export interface IScriptedRequest {
 export interface IAmqpScriptPolicy {
   /** A management request's status, or `hold` to answer nothing. */
   answer: (request: IScriptedRequest) => number | 'hold';
+  /**
+   * A BEGIN of the adapter's read and answered, or held unread, with every frame after it on its
+   * channel, until a test releases it.
+   */
+  begin: (channel: number) => 'answer' | 'hold';
   /** An ATTACH taken, held unanswered, refused by a DETACH, or ended with its session. */
   attach: (
     attach: Pick<IScriptedAttach, 'address' | 'role'>
@@ -80,6 +85,8 @@ export interface IAmqpScriptPolicy {
 export interface IAmqpScriptedLink {
   /** Every link the adapter attached, in its order. */
   readonly attaches: IScriptedAttach[];
+  /** Each BEGIN the policy holds unread, its channel and the performatives that came after it on it. */
+  readonly beginsHeld: readonly { readonly channel: number; readonly performatives: string[] }[];
   /** The ATTACH frames the policy holds, awaiting release. */
   readonly heldAttaches: number;
   /** The CLOSE the adapter sent, its error among it; `undefined` while it sent none. */
@@ -118,8 +125,12 @@ export interface IAmqpScriptedLink {
   ): Promise<IScriptedAttach>;
   /** Answers what the policy held: each ATTACH held, in its order. */
   releaseAttaches(): void;
+  /** Reads each BEGIN the policy held, then what came after it on its channel, in their order. */
+  releaseBegins(): void;
   /** Answers each DETACH the policy held, in its order. */
   releaseDetaches(): void;
+  /** Answers the END held longest, alone. */
+  releaseEnd(): void;
   /** Answers each END whose answer the policy held, in its order. */
   releaseEnds(): void;
   /** Holds until `isDone`, within `within` ms; refuses past it. */
@@ -193,6 +204,7 @@ const rawAddressOf = (terminus: unknown): string | undefined => {
  */
 export const createAmqpScript = async (options?: {
   channelMax?: number | undefined;
+  port?: number | undefined;
   tls?: { ca?: string | undefined; cert: string; key: string } | undefined;
 }): Promise<IAmqpScript> => {
   const links: IAmqpScriptedLink[] = [];
@@ -202,6 +214,9 @@ export const createAmqpScript = async (options?: {
     answer: statusOf,
     attach: () => {
       return 'take';
+    },
+    begin: () => {
+      return 'answer';
     },
     credit: 1_000,
     detach: () => {
@@ -254,6 +269,26 @@ export const createAmqpScript = async (options?: {
     const pastEnd: { channel: number; performative: string }[] = [];
     // the channels the adapter's END came on, until a BEGIN opens one anew
     const endedByAdapter = new Set<number>();
+    // * each BEGIN held unread, and what came after it on its channel, read once a test releases it
+    const beginsHeld: { channel: number; frames: (() => void)[]; performatives: string[] }[] = [];
+    // whether `frame` came behind a held BEGIN, kept to be read after it
+    const isBehindHeld = (
+      frame: { channel: number },
+      { performative, read }: { performative: string; read: () => void }
+    ): boolean => {
+      const held = beginsHeld.find(({ channel }) => {
+        return channel === frame.channel;
+      });
+
+      if (held === undefined) {
+        return false;
+      }
+
+      held.performatives.push(performative);
+      held.frames.push(read);
+
+      return true;
+    };
     let isClosed = false;
     let closeFrame: { error?: unknown } | undefined;
     const socket = (connection as unknown as { socket: Socket }).socket;
@@ -282,14 +317,35 @@ export const createAmqpScript = async (options?: {
     const onBegin = mapped['on_begin'] as (frame: { channel: number }) => void;
 
     mapped['on_begin'] = (frame) => {
-      endedByAdapter.delete(frame.channel);
-      onBegin.call(connection, frame);
+      const read = (): void => {
+        endedByAdapter.delete(frame.channel);
+        onBegin.call(connection, frame);
+      };
+
+      if (policy.begin(frame.channel) === 'hold') {
+        beginsHeld.push({ channel: frame.channel, frames: [read], performatives: [] });
+
+        return;
+      }
+
+      read();
     };
 
     for (const performative of ['attach', 'detach', 'disposition', 'flow', 'transfer']) {
       const delegated = mapped[`on_${performative}`] as (frame: { channel: number }) => void;
 
       mapped[`on_${performative}`] = (frame) => {
+        if (
+          isBehindHeld(frame, {
+            performative,
+            read: () => {
+              mapped[`on_${performative}`]?.(frame);
+            },
+          })
+        ) {
+          return;
+        }
+
         if (endedByAdapter.has(frame.channel)) {
           pastEnd.push({ channel: frame.channel, performative });
         }
@@ -301,6 +357,17 @@ export const createAmqpScript = async (options?: {
     const onEnd = mapped['on_end'] as (frame: { channel: number }) => void;
 
     mapped['on_end'] = (frame) => {
+      if (
+        isBehindHeld(frame, {
+          performative: 'end',
+          read: () => {
+            mapped['on_end']?.(frame);
+          },
+        })
+      ) {
+        return;
+      }
+
       const session = mapped.remote_channel_map[frame.channel] as Session | undefined;
 
       if (endedByAdapter.has(frame.channel)) {
@@ -580,6 +647,7 @@ export const createAmqpScript = async (options?: {
 
     links.push({
       attaches,
+      beginsHeld,
       get heldAttaches() {
         return held.length;
       },
@@ -642,10 +710,20 @@ export const createAmqpScript = async (options?: {
           release();
         }
       },
+      releaseBegins: () => {
+        for (const { frames } of beginsHeld.splice(0)) {
+          for (const read of frames) {
+            read();
+          }
+        }
+      },
       releaseDetaches: () => {
         for (const release of heldDetaches.splice(0)) {
           release();
         }
+      },
+      releaseEnd: () => {
+        heldEnds.shift()?.();
       },
       releaseEnds: () => {
         for (const release of heldEnds.splice(0)) {
@@ -662,7 +740,7 @@ export const createAmqpScript = async (options?: {
 
   const server = container.listen({
     host: '127.0.0.1',
-    port: 0,
+    port: options?.port ?? 0,
     receiver_options: { autoaccept: false, credit_window: 0 },
     ...(options?.channelMax === undefined ? {} : { channel_max: options.channelMax }),
     ...(tls === undefined

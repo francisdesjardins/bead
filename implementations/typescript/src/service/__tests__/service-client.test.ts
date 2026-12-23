@@ -14,6 +14,7 @@ import { commandOf, requestOf } from '../descriptors';
 import { createServiceClient } from '../service-client';
 import { createServiceServer } from '../service-server';
 import {
+  at,
   CONNECTION,
   connectWorker,
   deprecationsIn,
@@ -22,6 +23,7 @@ import {
   NOT_EMPTY,
   NOT_EMPTY_DETAIL,
   notEmpty,
+  SHARED_ADDRESSES,
 } from './fixtures';
 
 // helpers
@@ -98,6 +100,39 @@ const failureOf = (call: PromiseLike<unknown>): Promise<FailureError> => {
 // definition
 
 test.describe('createServiceClient', () => {
+  test('a command registration refused by the router leaves the service registration free', async () => {
+    await using connected = await connectWorker();
+    const procedures = { clock: GreeterProcedures.clock };
+    const client = createServiceClient(procedures, connected.client);
+    const other = createServiceClient(procedures, connected.client);
+    other.on('clock', (_request, response) => {
+      return response('noon');
+    });
+    const register = () => {
+      client.on('clock', (_request, response) => {
+        return response('midnight');
+      });
+    };
+
+    const errors: unknown[] = [];
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        register();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    expect(errors).toHaveLength(2);
+    expect(errors[0]).toBeInstanceOf(ProgrammerError);
+    expect((errors[1] as Error).message).toBe((errors[0] as Error).message);
+
+    const greeter = createServiceServer(procedures);
+    greeter.offer(connected.server);
+    await expect(greeter.command.clock('now')({ connectionHandle: CONNECTION })).resolves.toBe(
+      'noon'
+    );
+  });
+
   test('reads a typed proto message nested 100 deep over a Bead transport', async () => {
     await using connected = await connectWorker();
     const codec = protoCodecOf(ProbeSchema);
@@ -267,6 +302,49 @@ test.describe('createServiceClient', () => {
         windows: { news: 0 },
       });
     }).toThrow(ProgrammerError);
+  });
+
+  test('refuses two procedures at one address, under two names or one, before its windows', async () => {
+    await using connected = await connectWorker();
+    const news = at(9, 2).notifying('news');
+
+    for (const { procedures, refusal } of SHARED_ADDRESSES) {
+      expect(() => {
+        return createServiceClient(procedures, connected.client);
+      }).toThrow(new ProgrammerError(refusal));
+      // * a window for no procedure that notifies, which a service of distinct addresses is refused for
+      expect(() => {
+        return createServiceClient(procedures, connected.client, {
+          windows: { gone: 1 } as never,
+        });
+      }).toThrow(new ProgrammerError(refusal));
+    }
+
+    // * a client side refused makes nothing: its client takes the notification at another window
+    expect(() => {
+      return createServiceClient({ news, other: at(9, 2).notifying('other') }, connected.client, {
+        windows: { news: 1 },
+      });
+    }).toThrow(new ProgrammerError('other is at 9/2, where the service holds news already'));
+    expect(
+      createServiceClient({ news }, connected.client, { windows: { news: 2 } }).notifications.news
+        .window
+    ).toBe(2);
+  });
+
+  test('makes the requester and the notification of each of two procedures of one name', async () => {
+    await using connected = await connectWorker();
+    const client = createServiceClient(
+      { news: at(9, 1).notifying('news'), newsToo: at(9, 2).notifying('news') },
+      connected.client,
+      { windows: { news: 3 } }
+    );
+    const { news, newsToo } = client.notifications;
+
+    expect([news.procedureId, newsToo.procedureId]).toEqual([1, 2]);
+    expect([client.request.news.procedureId, client.request.newsToo.procedureId]).toEqual([1, 2]);
+    // * a window is given by its member's key, so the one left out goes unpaced
+    expect([news.window, newsToo.window]).toEqual([3, undefined]);
   });
 
   test('fails a call before it goes with PAYLOAD_INVALID, when its options say so, and sends nothing', async () => {
@@ -470,6 +548,19 @@ test.describe('createServiceClient', () => {
     }).toThrow(
       new ProgrammerError(
         'a window is given for toString, which is no procedure of this service that notifies'
+      )
+    );
+    expect(() => {
+      return createServiceClient(
+        { ...GreeterProcedures, gone: undefined } as never,
+        connected.client,
+        {
+          windows: { gone: 1 } as never,
+        }
+      );
+    }).toThrow(
+      new ProgrammerError(
+        'a window is given for gone, which is no procedure of this service that notifies'
       )
     );
   });

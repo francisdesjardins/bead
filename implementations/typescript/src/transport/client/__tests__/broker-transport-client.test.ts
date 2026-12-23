@@ -32,6 +32,7 @@ import {
   BrokerRefusedError,
   CONNECT_DEFAULTS,
   createBrokerTransportClient,
+  type IBrokerTransportClientConnectOptions,
 } from '../broker-transport-client';
 
 // constants
@@ -845,6 +846,10 @@ test.describe('createBrokerTransportClient', () => {
     await expect(
       client.connect({ server: 'interop', signal: AbortSignal.abort() })
     ).rejects.toThrow(CancelError);
+    // and its target kept nowhere: a client never connected still
+    await expect(client.reconnect()).rejects.toThrow(
+      new ProgrammerError('the transport client was never connected')
+    );
 
     const connecting = client.connect({ server: 'interop' }).catch((reason: unknown) => {
       return reason;
@@ -1014,6 +1019,81 @@ test.describe('createBrokerTransportClient', () => {
     await participant.stop();
   });
 
+  // spec 15.15
+  test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+    const broker = createMemoryBroker();
+    const { participant, server } = await servingOf(broker);
+    const signal = AbortSignal.abort();
+
+    // ! a participant's dispose closes its clients: up to it, no check meets a client open
+    for (const [index, [given, { isDisposed = false, isParticipantDisposed = false }, refusal]] of (
+      [
+        // its dispose before its timeout
+        [
+          { server: 'not a token', signal, timeout: 0 },
+          { isDisposed: true, isParticipantDisposed: true },
+          'the transport client is disposed',
+        ],
+        // its timeout before its server's name
+        [
+          { server: 'not a token', signal, timeout: 0 },
+          { isParticipantDisposed: true },
+          "a connect's timeout is a number of milliseconds from 1 to 2147483647, or Infinity for never, not 0",
+        ],
+        // its server's name before its participant's dispose
+        [
+          { server: 'not a token', signal },
+          { isParticipantDisposed: true },
+          'a server\'s name is a token of base64url\'s alphabet, 1 to 64 characters, not "not a token"',
+        ],
+        // its participant's dispose before its signal
+        [
+          { server: 'other', signal },
+          { isParticipantDisposed: true },
+          'the participant ada-3 is disposed',
+        ],
+        // its state before its signal
+        [{ server: 'other', signal }, {}, 'the transport client is already open'],
+      ] as readonly [
+        IBrokerTransportClientConnectOptions,
+        { isDisposed?: boolean; isParticipantDisposed?: boolean },
+        string,
+      ][]
+    ).entries()) {
+      const ada = createBrokerParticipant({
+        adapter: broker.adapter({ id: `ada-${String(index)}` }),
+      });
+      const client = ada.transportClient();
+
+      await client.connect({ server: 'interop' });
+
+      if (isDisposed) {
+        await client[Symbol.asyncDispose]();
+      }
+
+      if (isParticipantDisposed) {
+        await ada[Symbol.asyncDispose]();
+      }
+
+      await expect(client.connect(given), refusal).rejects.toThrow(new ProgrammerError(refusal));
+      await ada[Symbol.asyncDispose]();
+    }
+
+    // * its signal, on a client that connected before: its state and its kept target as they were
+    const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
+    const client = ada.transportClient();
+
+    await client.connect({ server: 'interop' });
+    await client.disconnect();
+    await expect(client.connect({ server: 'other', signal })).rejects.toBeInstanceOf(CancelError);
+    expect(client.isClosed()).toBe(true);
+    await client.reconnect({ delay: 1 });
+    expect(client.isOpen()).toBe(true);
+    await ada[Symbol.asyncDispose]();
+    await server.stop();
+    await participant.stop();
+  });
+
   // spec 15.15, 15.21
   test('ends its reconnection as its participant stops, in a wait or in an attempt, no wait told after it', async () => {
     // in a wait: on the test's clock, its first attempt refused, nothing serving the name
@@ -1102,6 +1182,52 @@ test.describe('createBrokerTransportClient', () => {
     ).toEqual([true, false, false]);
     await otherServing.server.stop();
     await otherServing.participant.stop();
+  });
+
+  // spec 15.21
+  test('connects over its participant’s next link where it connects again as its link’s loss closes it, whether or not that participant reconnects by itself', async () => {
+    for (const reconnects of [false, true]) {
+      const broker = createMemoryBroker();
+      const serving = await servingOf(broker);
+      const adapter = broker.adapter({ id: 'ada' });
+      let starts = 0;
+      const counting = Object.assign(Object.create(adapter) as IBrokerAdapter, {
+        start: (options?: Parameters<IBrokerAdapter['start']>[0]) => {
+          starts += 1;
+
+          return adapter.start(options);
+        },
+      });
+      const participant = createBrokerParticipant({ adapter: counting, reconnects });
+      const client = participant.transportClient();
+      const again: Promise<unknown>[] = [];
+
+      participant.on('error', noop);
+      await client.connect({ server: 'interop' });
+      client.on('close', () => {
+        again.push(
+          client.connect({ server: 'interop' }).then(noop, (reason: unknown) => {
+            return reason;
+          })
+        );
+      });
+      adapter.lose();
+      await until(
+        () => {
+          return again.length === 1;
+        },
+        `closed, reconnects: ${String(reconnects)}`
+      );
+
+      expect([await again[0], client.isOpen()], 'open again').toEqual([undefined, true]);
+
+      // * a start called now shares that link
+      await participant.start();
+      expect([participant.isLinked, starts], 'linked twice in all').toEqual([true, 2]);
+      await participant.stop();
+      await serving.server.stop();
+      await serving.participant.stop();
+    }
   });
 
   // spec 15.21

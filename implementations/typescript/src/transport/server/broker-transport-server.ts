@@ -138,13 +138,15 @@ const takenByNameOf = (
 /**
  * A server's transport over a broker participant (spec 15.18 to 15.23), serving `names`: each OPEN
  * to one of them judged, in its order — a layout to come refused 426, a receive bound under 1,024
- * refused 400, a copy of one it holds dropped, once its stop or its participant's began 503, each
- * refusal told, its address the id the OPEN claims; past `maximumConnectionsPerAddress`, an OPEN
- * takes the place of its id's oldest half-open connection, and past `maximumConnections` of the
- * oldest it holds, refused 503 where there is none — and any other answered by an ACCEPT, half-open
- * until the opener's first parcel naming both halves, which draws its handle, its adapter's type
- * first, `type=MQTT;participant=<id>;ordinal=n`, and tells its router. A half-open connection whose
- * third leg does not come within `acceptTimeout`, or whose place an OPEN takes, is forgotten,
+ * refused 400, a copy of one it holds dropped, one its server is not open to take, never started, its
+ * start not settled, or its stop or its participant's begun, 503, whether its participant's link is
+ * up or not, each refusal told, its address the id the OPEN claims; past
+ * `maximumConnectionsPerAddress`, an OPEN takes the place of its id's oldest half-open connection,
+ * and past `maximumConnections` of the oldest it holds, refused 503 where there is none — and any
+ * other answered by an ACCEPT, half-open until the opener's first parcel naming both halves, which
+ * draws its handle, its adapter's type first, `type=MQTT;participant=<id>;ordinal=n`, and tells its
+ * router. A half-open connection whose third leg does not come within `acceptTimeout`, or whose
+ * place an OPEN takes, is forgotten,
  * telling nothing, the second with a RESET to its peer before that OPEN's ACCEPT. While its
  * participant's link is not up, an OPEN it would answer is held unanswered, a half-open connection
  * in those bounds, one whose place an OPEN takes refused 503 `busy`; each is answered once that link
@@ -154,11 +156,12 @@ const takenByNameOf = (
  * lets its names go while it holds `maximumConnections` open connections, never counting a
  * half-open one. It carries no credential toward its client, and a connection is secure
  * while its own leg and its peer's are, its own as `secure` says where given, its ACCEPT marked so.
- * Its stop takes no OPEN, lets go of its names and closes each connection with 1001, its names'
- * unsubscriptions handed first, and settles once its broker let each go; its participant's link is
- * kept. Its
- * participant's stop keeps it open, its names wanted and served again at its next link; its start
- * once its participant is disposed is a {@link ProgrammerError}, its state kept (spec 15.21). A
+ * Its start fails at the first of its names refused, letting go of each, one its broker grants late
+ * among them. Its stop takes no OPEN, lets go of its names and closes each connection with 1001, its
+ * names' unsubscriptions handed first, and settles once its broker let each go; its participant's
+ * link is kept. Its participant's stop keeps it open, its names wanted and served again at its next
+ * link; its start once its participant is disposed is a {@link ProgrammerError}, its state kept
+ * (spec 15.21). A
  * connection its router paused is held by its participant, in order, its CLOSE behind what it
  * holds, to `maximumHeldEnvelopeBytes`, past which that connection alone is lost: nothing of a pause
  * reaches its peer over a broker, whose link carries other connections (spec 15.12, 15.23). Each
@@ -286,14 +289,15 @@ export const createBrokerTransportServer = (
         await Promise.all([...served].map(wantOf));
       };
 
-      // a name its broker refuses at a rejoin is reported and left unheld, the gauge saying so; a
-      // name let go once it filled, or as it stopped, asked nothing as a connection ends (spec 15.21)
+      // * only a change of its group's fullness asks its names or lets them go: a name left unheld
+      // stays so until its server's next start, its group's next return under its bound, or its
+      // participant's next link (spec 15.21)
       const replace = (): void => {
         const wasFull = isFull;
 
         isFull = group && openCount() >= maximumConnections;
 
-        if (!isServing || (wasFull && isFull)) {
+        if (!isServing || wasFull === isFull) {
           return;
         }
 
@@ -488,9 +492,9 @@ export const createBrokerTransportServer = (
           return undefined;
         }
 
-        // * its participant's stop under way: what its broker hands it as it lets its names go is
-        // refused, its adapter still up; a name a failed let-go left held asked to go again
-        // (spec 15.18, 15.21)
+        // * its server not open yet, or its stop or its participant's under way: what its broker
+        // hands it as it asks its names or lets them go is refused, its adapter still up; a name a
+        // failed let-go left held asked to go again (spec 15.18, 15.21)
         if (!isServing || !server.isOpen() || port.stopped.aborted || !placeFor(id)) {
           refuse(open, 503);
           port.release(name);
@@ -512,6 +516,12 @@ export const createBrokerTransportServer = (
       // * each OPEN it holds answered in the order it came, as its participant's link tells up; its
       // ACCEPT sets its key again, which keeps its place in the map read as it goes
       const answerHeld = (): void => {
+        // ! its stop called, its body a turn later: what it holds is that stop's to refuse 503 while
+        // its participant's adapter is up (spec 15.21)
+        if (!isServing || !server.isOpen()) {
+          return;
+        }
+
         for (const { key, name, open } of held.values()) {
           if (open !== undefined) {
             accept(open, { key, name });
@@ -646,7 +656,18 @@ export const createBrokerTransportServer = (
 
           isServing = true;
           isFull = group && openCount() >= maximumConnections;
-          await place();
+
+          try {
+            await place();
+          } catch (reason) {
+            // * a start that fails serves nothing: each name its broker granted it, or grants it
+            // late, let go as its stop lets it go, handed before it fails, and wanted no more (spec
+            // 15.21)
+            isServing = false;
+            void place();
+
+            throw reason;
+          }
 
           return { address: port.id, port: 0 };
         },

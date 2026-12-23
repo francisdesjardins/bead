@@ -1420,6 +1420,93 @@ async fn refuses_a_send_by_its_ready_state_before_the_open_and_as_a_disconnectio
     ends.server.stop().await.expect("stopped");
 }
 
+// spec 15.15, 1.4: each connect breaks one check and every one after it, and is refused in that
+// check's words, moving nothing; its server is a handle and its port a `u16`, which nothing breaks
+#[tokio::test]
+async fn refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails() {
+    let ends = Ends::started().await;
+    let cancelled = CancellationToken::new();
+
+    cancelled.cancel();
+
+    for (broken, words) in [
+        (0, "the transport client is disposed"),
+        (
+            1,
+            "a connect's timeout is a duration of whole milliseconds from 1 to 2147483647, or Duration::MAX for never, not 0 milliseconds",
+        ),
+        (
+            2,
+            "an in-memory connect's address is visible ASCII but ';', at least one character",
+        ),
+        (3, "the transport client is already open"),
+    ] {
+        let (client, _) = ends.connected((None, None)).await;
+
+        if broken == 0 {
+            drop(client.dispose());
+        }
+
+        let refused = client.connect(&MemoryTransportClientConnectOptions {
+            timeout: (broken <= 1).then_some(Duration::ZERO),
+            address: (broken <= 2).then(|| ";".to_owned()),
+            signal: Some(cancelled.clone()),
+            ..MemoryTransportClientConnectOptions::new(ends.server.clone())
+        });
+
+        if broken > 0 {
+            assert_eq!(client.ready_state(), ReadyState::Open, "its state kept");
+        }
+
+        assert_eq!(
+            refused.await.expect_err("refused").to_string(),
+            words,
+            "check {broken}"
+        );
+    }
+
+    // * its signal alone: its state and the server a reconnection connects to kept
+    let (client, _) = ends.connected((Some("kept"), None)).await;
+
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .expect("closed"),
+    );
+    ends.clock.settle().await;
+    assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
+    assert_eq!(
+        client
+            .connect(&MemoryTransportClientConnectOptions {
+                address: Some("other".to_owned()),
+                signal: Some(cancelled),
+                ..MemoryTransportClientConnectOptions::new(ends.server.clone())
+            })
+            .await
+            .expect_err("cancelled")
+            .to_string(),
+        "the connect was cancelled",
+        "its signal last"
+    );
+    assert_eq!(client.ready_state(), ReadyState::Closed, "closed still");
+
+    let reconnecting = client
+        .reconnect(&TransportClientReconnectOptions::default())
+        .expect("a target kept");
+
+    ends.clock.settle().await;
+    reconnecting.await.expect("connected again");
+    assert_eq!(
+        ends.server
+            .clients()
+            .last()
+            .map(|client| client.address.clone()),
+        Some("kept".to_owned()),
+        "to the address it kept"
+    );
+    ends.server.stop().await.expect("stopped");
+}
+
 // spec 15.13
 #[tokio::test]
 async fn refuses_a_reconnect_never_connected_and_a_connect_unless_closed_nothing_changed() {
@@ -1438,7 +1525,7 @@ async fn refuses_a_reconnect_never_connected_and_a_connect_unless_closed_nothing
     assert_eq!(client.ready_state(), ReadyState::Uninitialized);
 
     // its token cancelled already, and a server not started: refused, the first leaving its state
-    // as it was
+    // and its target as they were
     let refused = client
         .connect(&MemoryTransportClientConnectOptions {
             signal: Some(cancelled.clone()),
@@ -1452,6 +1539,11 @@ async fn refuses_a_reconnect_never_connected_and_a_connect_unless_closed_nothing
         "cancelled: {refused:?}"
     );
     assert_eq!(client.ready_state(), ReadyState::Uninitialized, "as it was");
+    assert_eq!(
+        refusal_of(client.reconnect(&TransportClientReconnectOptions::default())).as_deref(),
+        Some("the transport client was never connected"),
+        "its target as it was"
+    );
 
     let refused = client
         .connect(&MemoryTransportClientConnectOptions::new(

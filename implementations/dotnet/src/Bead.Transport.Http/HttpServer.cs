@@ -10,9 +10,11 @@ public sealed record HttpServerOptions
     public static TimeSpan ConnectionInactivityTimeoutDefault { get; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// The transport's options; the largest body is the limits' envelope, which they set, and the
+    /// The transport's options; the largest body is the limits' envelope, which they set, the
     /// requests waiting on one connection their <see cref="RouterLimits.MaximumAnsweringCalls"/>
-    /// unless given. Its clock is every layer's: the server's own options give none, or the same.
+    /// unless given, and one connection's outbox two of their envelopes unless given (spec 15.12).
+    /// The limits are judged first, the JWT floor among them, before any of these options (spec
+    /// 12.2). Its clock is every layer's: the server's own options give none, or the same.
     /// </summary>
     public HttpTransportServerOptions? Transport { get; init; }
 
@@ -47,18 +49,27 @@ public sealed class HttpServer<TData> : IBeadServer<TData>
     public HttpServer(HttpServerOptions? options = null)
     {
         var server = options?.Server ?? new ServerOptions();
-        var limits = RouterLimits.WholeEnvelopeOf(server.Limits);
+
+        // * its limits judged first, the JWT floor among them, before any option of its transport is
+        // judged or derived from them (spec 12.2, 15.11)
+        var limits = RouterLimits.WholeEnvelopeOf(server.Limits).Validate();
+
+        CredentialResolver.AssertLimits(limits, CredentialResolver.IsJwtSide(server.Credentials, null));
 
         var transport = options?.Transport ?? new HttpTransportServerOptions();
 
         // * one number for one thing: an honest client, holding itself to the calls its server answers
-        // at once, never meets the transport's 429
+        // at once, never meets the transport's 429; its outbox holds the two envelopes of its own a
+        // connection may be owed (spec 15.12)
         Transport = new HttpTransportServer(transport with
         {
             MaximumBodyBytes = limits.MaximumEnvelopeBytes,
             MaximumWaitingExchanges = transport.IsMaximumWaitingExchangesGiven
                 ? transport.MaximumWaitingExchanges
                 : limits.MaximumAnsweringCalls,
+            MaximumOutboxBytes = transport.IsMaximumOutboxBytesGiven
+                ? transport.MaximumOutboxBytes
+                : 2L * limits.MaximumEnvelopeBytes,
         });
         _server = new Server<TData>(Transport, server with
         {

@@ -531,7 +531,7 @@ public sealed class JwtVerifierTests
     public async Task Throws_for_an_audience_that_is_not_well_formed_Unicode()
     {
         var vector = Vectors.Of("jwtVerdicts", Holding);
-        var props = PropsOf(vector) with { Audiences = ["\ud800"] };
+        var props = PropsOf(vector) with { Audiences = ["\ud83d\ude00", "\ud800a"] };
 
         await Assert.ThrowsAsync<ArgumentException>(async () =>
         {

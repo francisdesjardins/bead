@@ -407,10 +407,10 @@ applied first, and the wiring sets its own members again over what it gives. The
 port, host, TLS, credential, name or limit: each is an option `main` gives. A wiring that serves
 takes the server's options as its member `server` (`Server` on the C# side), less their clock on
 the TypeScript side, and passes them to its server; left out, the server takes the runtime's
-defaults. Their limits bound the router alone. Each socket transport's message, body and unsent
-bounds, the exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound
-are that part's own options, which `main` sets beside them. HTTP carries no transfer, so over HTTP
-the router takes a request and sends an answer whole up to its chunk alone, 1 MiB by default. To
+defaults. Their limits bound the router alone. `main` sets each part's own bounds beside them.
+These include the socket transports' message, body and unsent bounds, the HTTP transport's outbox
+and waiting exchanges, and the gateway's limits, body and unsent bounds. HTTP carries no transfer,
+so over HTTP the router takes a request and sends an answer whole up to its chunk alone, 1 MiB by default. To
 carry more over HTTP, `main` raises the chunk to the envelope's bound and the window to twice the
 chunk, as the HTTP facade does, and sets every client of the wiring's other transports alike (spec
 12.2). A transport added to `beadc.yaml` adds a member its options require, so `main` stops
@@ -1373,10 +1373,11 @@ document or an output with a `gateway` ([decision
 0037](../docs/decisions/0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)):
 a client of the earlier's routes still reaches each, and its JSON reads the same, every route under
 the current's prefix; there buf's `WIRE_JSON` stands for `WIRE` under `WIRE`,
-`FIELD_SAME_JSON_NAME`, `FIELD_SAME_NAME` and `ENUM_VALUE_SAME_NAME` among what it adds, since the
-mapping names what the binary wire numbers; `API`'s `FILE` holds them already. A service or a
-procedure renamed moves its default route, which `SERVICE_SAME_NAME` and `PROCEDURE_SAME_NAME` hold
-under `API`. A finding of `HTTP` is beside the wire, and moves no revision.
+`FIELD_SAME_JSON_NAME`, `FIELD_SAME_NAME`, `ENUM_VALUE_SAME_NAME` and `ENUM_VALUE_SAME_JSON_NAME`
+among what it adds, since the mapping names what the binary wire numbers; `API`'s `FILE` holds
+them already. A service or a procedure renamed moves its default route, which `SERVICE_SAME_NAME`
+and `PROCEDURE_SAME_NAME` hold under `API`. A finding of `HTTP` is beside the wire, and moves no
+revision.
 
 **By id.** A service is compared by its `serviceId`, a procedure by its `procedureId` within its
 service, a failure by its `code`. A name is compared exactly, as a generated member is named, but
@@ -1507,12 +1508,13 @@ not, `API` holding buf's whole `FILE`, every language's file options among them;
 a project's, are ignored; buf's `SERVICE_NO_DELETE` and every `RPC_*` rule are excepted, since buf
 keys a service and an rpc by name, and Bead keys them by id and holds them by its own rules. A
 failure's enum stays buf's too: `ENUM_VALUE_NO_DELETE_UNLESS_NUMBER_RESERVED` under `WIRE`,
-`ENUM_VALUE_NO_DELETE`, `ENUM_VALUE_SAME_NAME` and `ENUM_VALUE_SAME_JSON_NAME` under `API`. Each
-finding is an error, its rule `buf:` and buf's, `buf:FIELD_SAME_TYPE`, its message buf's, at buf's
-line and column in the current roots, or, for a file the current lost, at the earlier's path, on
-disk where the earlier is a folder, else by the path its import names. buf's exit 100 is its
-findings, 0 none, any other its refusal, exit 2. `WIRE_JSON` is not run: a `json` binding's bytes
-are the payload itself (spec 17), never protobuf's JSON mapping.
+`ENUM_VALUE_NO_DELETE`, `ENUM_VALUE_SAME_NAME` and `ENUM_VALUE_SAME_JSON_NAME` under `API`, the last
+two under `WIRE` too, through `WIRE_JSON`, where the category `HTTP` is held. Each finding is an
+error, its rule `buf:` and buf's, `buf:FIELD_SAME_TYPE`, its message buf's, at buf's line and column
+in the current roots, or, for a file the current lost, at the earlier's path, on disk where the
+earlier is a folder, else by the path its import names. buf's exit 100 is its findings, 0 none, any
+other its refusal, exit 2. Where the category `HTTP` is not held, `WIRE_JSON` is not run: a `json`
+binding's bytes are the payload itself (spec 17), never protobuf's JSON mapping.
 
 | `--against`                           | Bead's rules read                                                                                                                                                                                                            | buf's rules read                                                          |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |

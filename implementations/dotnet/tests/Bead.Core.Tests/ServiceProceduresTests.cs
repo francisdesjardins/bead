@@ -28,6 +28,17 @@ public sealed class ServiceProceduresTests
     // definition
 
     [Fact]
+    public async Task A_plain_request_and_a_command_provide_no_notification_binding()
+    {
+        IDescribedProcedure request = new RequestProcedure<GreeterProcedures, string, string, NoFailure>(Echo, Bindings);
+        IDescribedProcedure command = new CommandProcedure<GreeterProcedures, string, string, NoFailure>(Echo, Bindings);
+
+        await using var link = await ServiceLink.Open();
+        Assert.Null(request.NotificationOn(link.Client.Services.Manager, (null, RequesterJudging.None)));
+        Assert.Null(command.NotificationOn(link.Client.Services.Manager, (null, RequesterJudging.None)));
+    }
+
+    [Fact]
     public void Sets_a_request_s_kind_a_notifying_request_s_and_a_command_s()
     {
         Assert.Equal(ProcedureKind.Request, new RequestProcedure<GreeterProcedures, string, string, NoFailure>(Echo, Bindings).Procedure.ProcedureKind);

@@ -11,8 +11,8 @@ use crate::envelope::{
     FailureRecord, NotificationHeader, RequestHeader, ResultHeader,
 };
 use crate::session_token::SessionToken;
-use crate::testing::files;
 use crate::testing::hexadecimal;
+use crate::testing::{Difference, files};
 
 /// The entries of the group `group` of `spec/vectors.json`, each read as `T`.
 ///
@@ -261,6 +261,54 @@ pub struct PathnameRefusalVector {
     pub clauses: Vec<String>,
     /// The `pathname` given.
     pub pathname: String,
+}
+
+/// A connect's host and port, and the target a transport client reads of them (spec 13.4).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectTargetVector {
+    /// Its name.
+    pub name: String,
+    /// The units it checks.
+    pub clauses: Vec<String>,
+    /// The host given.
+    pub host: String,
+    /// The port given, read wide: narrowed to a `u16` once no row excuses this side.
+    pub port: serde_json::Number,
+    /// The host as its URL writes it, an IPv6 address bracketed.
+    pub read: String,
+    /// Whether the host read is on the loopback, judged without TLS.
+    pub loopback: bool,
+    /// Whether the host read is a localhost name, which picks the loopback's own dialer.
+    #[serde(rename = "localhostName")]
+    pub localhost_name: bool,
+    /// The server name its client sends under TLS and checks the certificate against: the host
+    /// read without one final dot, none for an IP address (RFC 6066 §3). Required, `null` included,
+    /// as the schema has it: an absent member is refused, never read as none.
+    #[serde(rename = "tlsServerName", deserialize_with = "Option::deserialize")]
+    pub tls_server_name: Option<String>,
+    /// The rows of `docs/support.md` it crosses, each with the side whose player plays what it
+    /// states.
+    pub differs: Option<Vec<Difference>>,
+}
+
+/// A connect's host and port, which a transport client refuses for one of them (spec 15.15).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectTargetRefusalVector {
+    /// Its name.
+    pub name: String,
+    /// The units it checks.
+    pub clauses: Vec<String>,
+    /// The host given.
+    pub host: String,
+    /// The port given, read wide: narrowed to a `u16` once no row excuses this side.
+    pub port: serde_json::Number,
+    /// What it is refused for: `host` or `port`.
+    pub refused: String,
+    /// The rows of `docs/support.md` it crosses, each with the side whose player plays what it
+    /// states.
+    pub differs: Option<Vec<Difference>>,
 }
 
 /// The bytes `text` spells in hexadecimal.

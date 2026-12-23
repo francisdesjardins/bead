@@ -296,7 +296,7 @@ fn refuses_a_ceiling_that_is_not_a_whole_number_above_0_and_names_1_000_procedur
         })
         .expect_err("zero refused")
         .to_string(),
-        "maximumProcedures is a whole number above 0, not 0"
+        "maximumProcedures is a whole number from 1 to 2147483647, not 0"
     );
     let consumer = crate::testing::surface::Consumer::new();
     consumer.accepts(

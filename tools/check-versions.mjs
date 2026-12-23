@@ -365,8 +365,8 @@ export const readChangelog = (text) => {
 // ── Modes ─────────────────────────────────────────────────────────────────────
 
 // 'develop' holds each axis to itself: develop, a feature branch, any other ref; 'release' prepares
-// one: a release/* or hotfix/* branch, or a pull request into main, every v* it reaches being of a
-// release before it; 'released' is one: main and a tag, the v* at its commit being its own
+// one: a release/* or hotfix/* branch, a fix/<version>-* branch made from one, or a pull request
+// into main, every v* it reaches being of a release before it; 'released' is one: main and a tag, the v* at its commit being its own
 export const MODES = Object.freeze({
   develop: 'develop',
   release: 'release',
@@ -375,7 +375,11 @@ export const MODES = Object.freeze({
 
 export const modeOf = ({ ref, base }) => {
   const name = ref.replace(/^refs\/heads\//, '');
-  if (/^(?:release|hotfix)\//.test(name) || base?.replace(/^refs\/heads\//, '') === 'main') {
+  if (
+    /^(?:release|hotfix)\//.test(name) ||
+    /^fix\/\d+\.\d+\.\d+-/.test(name) ||
+    base?.replace(/^refs\/heads\//, '') === 'main'
+  ) {
     return MODES.release;
   }
   if (name === 'main' || name.startsWith('refs/tags/')) {
@@ -1088,13 +1092,13 @@ const judgeGuideVersions = (tree, product) => {
     /\bbeadc:? ?(\d+\.\d+\.\d+)\b/g,
     /\bbead-release-(\d+\.\d+\.\d+)\b/g,
     /\bfrancisdesjardins-bead-(\d+\.\d+\.\d+)\.tgz\b/g,
-    /\bBead\.[A-Za-z.]+\.(\d+\.\d+\.\d+)\.nupkg\b/g,
+    /\bFrancisDesjardins\.Bead\.[A-Za-z.]+\.(\d+\.\d+\.\d+)\.nupkg\b/g,
     /--branch\s+["']?v(\d+\.\d+\.\d+)\b/g,
     /\btag\s*=\s*["']v(\d+\.\d+\.\d+)\b/g,
     /\bgh release download\s+["']?v(\d+\.\d+\.\d+)\b/g,
     /\brefs\/tags\/v(\d+\.\d+\.\d+)\b/g,
     /\/releases\/download\/v(\d+\.\d+\.\d+)\b/g,
-    /\bdotnet add package Bead\.[\w.]+\s+--version\s+["']?(\d+\.\d+\.\d+)\b/g,
+    /\bdotnet add package FrancisDesjardins\.Bead\.[\w.]+\s+--version\s+["']?(\d+\.\d+\.\d+)\b/g,
   ];
   for (const path of paths) {
     let install = path !== 'README.md';

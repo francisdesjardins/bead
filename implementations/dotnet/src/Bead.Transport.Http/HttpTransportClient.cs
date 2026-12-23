@@ -57,7 +57,11 @@ public sealed record HttpTransportClientOptions
     /// <summary>Whether it listens for what the server sends of its own, once the server says it back at connect.</summary>
     public bool IsListening { get; init; } = true;
 
-    /// <summary>The largest answer, and the largest envelope a batch brings, it reads: an envelope's limit by default.</summary>
+    /// <summary>
+    /// The largest answer, and the largest envelope a batch brings, it reads: an envelope's limit by
+    /// default. A whole number above 0; any other is an <see cref="ArgumentOutOfRangeException"/> as
+    /// the client is built.
+    /// </summary>
     public int? MaximumBodyBytes { get; init; }
 
     /// <summary>
@@ -92,7 +96,10 @@ public sealed record HttpTransportClientConnectOptions
     /// <summary>The server's host.</summary>
     public required string Host { get; init; }
 
-    /// <summary>The server's port.</summary>
+    /// <summary>
+    /// The server's port, a whole number from 0 to 65,535; another is an
+    /// <see cref="ArgumentOutOfRangeException"/> at its connect, before anything moves.
+    /// </summary>
     public required int Port { get; init; }
 
     /// <summary>Whether the connection is over TLS.</summary>
@@ -189,6 +196,9 @@ public sealed class HttpTransportClient : IClientTransport
     // the options of the last connect its guard let through, which a reconnection connects with
     private HttpTransportClientConnectOptions? _lastConnectOptions;
 
+    // the target its last connect read from those options, which it is judged secure by
+    private ConnectTarget? _lastConnectTarget;
+
     // what aborts a connect under way: a dispose does
     private CancellationTokenSource? _connecting;
 
@@ -217,9 +227,10 @@ public sealed class HttpTransportClient : IClientTransport
 
     /// <summary>
     /// A transport client, not yet connected, its durations held. An inactivity timeout neither
-    /// infinite nor from 1 to <see cref="Clocks.LongestTimer"/> milliseconds, or a wait or a pause
-    /// neither zero nor in that range, is an <see cref="ArgumentOutOfRangeException"/>; a handler
-    /// given that would follow a redirect, an <see cref="ArgumentException"/> naming
+    /// infinite nor from 1 to <see cref="Clocks.LongestTimer"/> milliseconds, a wait or a pause
+    /// neither zero nor in that range, or a <see cref="HttpTransportClientOptions.MaximumBodyBytes"/>
+    /// under 1, is an <see cref="ArgumentOutOfRangeException"/>; a handler given that would follow a
+    /// redirect, an <see cref="ArgumentException"/> naming
     /// <c>AllowAutoRedirect</c>; a <see cref="HttpTransportClientOptions.Tls"/> beside a handler, or
     /// one its rules refuse, an <see cref="ArgumentException"/> too (spec 15.39).
     /// </summary>
@@ -241,6 +252,7 @@ public sealed class HttpTransportClient : IClientTransport
             Tls = Bead.Tls.Assert(given.Tls, nameof(options)),
             InactivityTimeout = Clocks.AssertHeld((nameof(HttpTransportClientOptions.InactivityTimeout), nameof(HttpTransportClientOptions.InactivityTimeout)), given.InactivityTimeout),
             ExchangeTimeout = Clocks.AssertHeld((nameof(HttpTransportClientOptions.ExchangeTimeout), nameof(HttpTransportClientOptions.ExchangeTimeout)), given.ExchangeTimeout),
+            MaximumBodyBytes = (int)ServerBounds.AssertCount((nameof(HttpTransportClientOptions.MaximumBodyBytes), given.MaximumBodyBytes ?? LimitDefaults.MaximumEnvelopeBytes)),
             Pause = Clocks.AssertHeldDelay((nameof(HttpTransportClientOptions.Pause), nameof(HttpTransportClientOptions.Pause)), given.Pause),
             Wait = Clocks.AssertHeldDelay((nameof(HttpTransportClientOptions.Wait), nameof(HttpTransportClientOptions.Wait)), given.Wait),
         };
@@ -248,7 +260,7 @@ public sealed class HttpTransportClient : IClientTransport
         _platform = _options.Platform ?? TimeProvider.System;
 #pragma warning restore RS0030
         _clock = _options.Clock ?? _platform;
-        _maximumBodyBytes = _options.MaximumBodyBytes ?? LimitDefaults.MaximumEnvelopeBytes;
+        _maximumBodyBytes = _options.MaximumBodyBytes!.Value;
         _listeners = new ListenerGuard((reason, _) =>
         {
             ListenerGuard.TellError(Error, reason);
@@ -336,12 +348,13 @@ public sealed class HttpTransportClient : IClientTransport
     /// <summary>
     /// Connects: the server draws a connection, and its token is kept here, never shown. Refused with
     /// an <see cref="ObjectDisposedException"/> once disposed, its state kept, before anything else
-    /// (spec 15.15); with an <see cref="ArgumentOutOfRangeException"/> for a timeout
-    /// <see cref="HttpTransportClientConnectOptions.Timeout"/> does not take, zero among them, and with a
-    /// <see cref="ConnectException"/> for a host the URL Standard's host parser fails on, then for a
-    /// pathname whose written path holds <c>%00</c> (spec 15.40), before any socket opens, each of
-    /// which leaves the state, its security, and the target a reconnection replays, as they were;
-    /// with an <see cref="InvalidOperationException"/> unless
+    /// (spec 15.15); then with an <see cref="ArgumentOutOfRangeException"/> for a timeout
+    /// <see cref="HttpTransportClientConnectOptions.Timeout"/> does not take, zero among them, then
+    /// for a port outside 0 to 65,535; with a <see cref="ConnectException"/> for a host the URL
+    /// Standard's host parser fails on or reads outside a host name, in words that name nothing of it
+    /// (spec 13.4), then for a pathname whose written path holds <c>%00</c> (spec
+    /// 15.40), before any socket opens, each of which leaves the state, its security, and the target
+    /// a reconnection replays, as they were; with an <see cref="InvalidOperationException"/> unless
     /// Uninitialized or Closed; and with an <see cref="OperationCanceledException"/>, nothing
     /// changed, when its token is cancelled already.
     /// Then it throws a <see cref="TimeoutException"/> past its timeout, an
@@ -375,7 +388,7 @@ public sealed class HttpTransportClient : IClientTransport
         {
             lock (_gate)
             {
-                return _lastConnectOptions is { } given && TransportSecurity.IsSecure((given.Secured, given.Host));
+                return _lastConnectOptions is { } given && _lastConnectTarget is { } target && (given.Secured || target.IsLoopback);
             }
         }
     }
@@ -803,27 +816,17 @@ public sealed class HttpTransportClient : IClientTransport
         return readyState.ToString().ToLowerInvariant();
     }
 
-    // http://host:port/pathname, or https://, its host read once as the URL Standard reads it, an
-    // IPv6 literal bracketed (spec 13.4), and its path as its pathname writes it (spec 15.40): a
-    // host that parser fails on, then a path that holds %00, is a ConnectException, before anything
-    // moves
-    private static Uri UriOf(HttpTransportClientConnectOptions options)
+    // http://host:port/pathname, or https://, its host and its port read once (spec 13.4, 15.15), an
+    // IPv6 literal bracketed, and its path as its pathname writes it (spec 15.40): a port out of
+    // range, then a host the URL Standard fails on or reads outside a host name, then a path that
+    // holds %00, refused before anything moves
+    private static (ConnectTarget Target, Uri Uri) TargetOf(HttpTransportClientConnectOptions options)
     {
-        string host;
-
-        try
-        {
-            host = TransportSecurity.DialedHost(options.Host);
-        }
-        catch (ArgumentException reason)
-        {
-            throw new ConnectException(reason.Message, reason);
-        }
-
+        var target = ConnectTarget.Of(options.Host, options.Port);
         var path = UrlPath.PathnameOf(options.Pathname) ?? throw new ConnectException(UrlPath.PathnameRefusalOf(options.Pathname));
 
         // ! sent as written: a Uri that canonicalizes would decode %41 and rewrite %zz and dot segments
-        return new Uri($"{(options.Secured ? "https" : "http")}://{host}:{options.Port}{path}", new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
+        return (target, new Uri(string.Create(CultureInfo.InvariantCulture, $"{(options.Secured ? "https" : "http")}://{target.Host}:{target.Port}{path}"), new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true }));
     }
 
     // the media type of a response, parameters aside
@@ -920,7 +923,7 @@ public sealed class HttpTransportClient : IClientTransport
             return new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
         }
 
-        var own = new SocketsHttpHandler { AllowAutoRedirect = false, ConnectCallback = HappyEyeballs.ConnectCallbackOn(_platform), Proxy = LoopbackBypassProxy.Instance, PooledConnectionIdleTimeout = HttpPool.IdleTimeout };
+        var own = OwnHandler.Of(HappyEyeballs.ConnectCallbackOn(_platform), new OwnHandlerOptions { PooledConnectionIdleTimeout = HttpPool.IdleTimeout });
 
         if (_options.Tls is { } given)
         {
@@ -1128,7 +1131,7 @@ public sealed class HttpTransportClient : IClientTransport
             CancellationToken = CancellationToken.None,
         };
         var (token, isAttempt) = call;
-        var uri = UriOf(options);
+        var (target, uri) = TargetOf(options);
         CancellationTokenSource connecting;
 
         lock (_gate)
@@ -1144,10 +1147,11 @@ public sealed class HttpTransportClient : IClientTransport
                 throw new InvalidOperationException($"the transport client is already {NameOf(_readyState)}");
             }
 
-            _lastConnectOptions = options;
-
             // honoured before anything moves, so one cancelled already leaves the state as it was
             token.ThrowIfCancellationRequested();
+
+            _lastConnectOptions = options;
+            _lastConnectTarget = target;
 
             if (!isAttempt)
             {
@@ -1219,7 +1223,7 @@ public sealed class HttpTransportClient : IClientTransport
                 // a redirect is no refusal of the transport's own: its mark is left unread
                 if (IsRedirect(response))
                 {
-                    throw new HttpRequestException($"the server drew no connection: {(int)response.StatusCode}");
+                    throw new HttpRequestException(string.Create(CultureInfo.InvariantCulture, $"the server drew no connection: {(int)response.StatusCode}"));
                 }
 
                 var connectionToken = HeaderOf(response, HttpTransport.ConnectionTokenHeader);
@@ -1230,7 +1234,7 @@ public sealed class HttpTransportClient : IClientTransport
                     // own (spec 15.6)
                     var mark = HeaderOf(response, HttpTransport.RefusalHeader) is { } refusal ? $" {refusal}" : "";
 
-                    throw new HttpRequestException($"the server drew no connection: {(int)response.StatusCode}{mark}");
+                    throw new HttpRequestException(string.Create(CultureInfo.InvariantCulture, $"the server drew no connection: {(int)response.StatusCode}{mark}"));
                 }
 
                 // taken where the server said it back, and nowhere else
@@ -1425,7 +1429,7 @@ public sealed class HttpTransportClient : IClientTransport
                 return null;
             }
 
-            var refused = new IOException($"the server refused the exchange: {(int)response.StatusCode} {refusal}");
+            var refused = new IOException(string.Create(CultureInfo.InvariantCulture, $"the server refused the exchange: {(int)response.StatusCode} {refusal}"));
 
             // busy: its caller decides by what it is, and how long it is asked to wait
             if (refusal == HttpRefusals.Busy && response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)

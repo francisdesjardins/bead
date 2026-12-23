@@ -27,9 +27,11 @@ use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 
 use crate::clock::{Schedule, SharedClock};
-use crate::errors::{ConnectError, TransportError};
+#[cfg(feature = "mqtt")]
+use crate::errors::TransportError;
+#[cfg(feature = "mqtt")]
+use crate::judgement::connect_target::{ConnectTarget, connect_target_of};
 use crate::judgement::security::is_localhost_name;
-use crate::judgement::url_host::url_host_of;
 use crate::platform;
 use crate::router::types::BoxFuture;
 
@@ -95,6 +97,22 @@ pub(crate) fn recording(asked: &Arc<std::sync::Mutex<Vec<String>>>) -> Resolve {
     })
 }
 
+/// A resolver that answers every name with 127.0.0.1 and records each name it is asked: a test's
+/// way to dial a name off the loopback, `localhost.` say, to a server of its own.
+#[cfg(test)]
+pub(crate) fn recording_loopback(asked: &Arc<std::sync::Mutex<Vec<String>>>) -> Resolve {
+    let asked = Arc::clone(asked);
+
+    Arc::new(move |name| {
+        asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(name);
+
+        Box::pin(async { Ok(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]) })
+    })
+}
+
 // the addresses in the order they are tried: the first answer's family first, then the families in
 // turn, each in its own order (RFC 8305 §4)
 fn interleaved(addresses: &[IpAddr]) -> Vec<IpAddr> {
@@ -140,25 +158,13 @@ async fn attempted(address: SocketAddr) -> io::Result<TcpStream> {
 ///
 /// # Errors
 ///
-/// A [`ConnectError`] for a host no URL can name.
+/// A [`crate::ConnectError`] for a host no host name holds, in words that name nothing of it.
+#[cfg(feature = "mqtt")]
 pub(crate) fn host_of(host: &str) -> Result<(String, String), TransportError> {
-    let bracketed = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]")
-    } else {
-        host.to_owned()
-    };
-    let Some(parsed) = url_host_of(&bracketed) else {
-        return Err(TransportError::Connect(ConnectError::new(format!(
-            "{host} is no host a URL can name"
-        ))));
-    };
-    let bare = parsed
-        .strip_prefix('[')
-        .and_then(|inner| inner.strip_suffix(']'))
-        .unwrap_or(&parsed)
-        .to_owned();
+    // the port carried and never judged, so any does: a broker's URL holds its own
+    let ConnectTarget { host, bare, .. } = connect_target_of(host, 0)?;
 
-    Ok((parsed, bare))
+    Ok((host, bare))
 }
 
 /// The loopback's addresses, which a localhost name connects to in this order: IPv4 first.

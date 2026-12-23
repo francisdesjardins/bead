@@ -265,8 +265,8 @@ internal sealed class TlsWire : IAsyncDisposable
     private async Task<int> Headed(IReadOnlyList<(string Name, string Value)> fields, byte flagged)
     {
         // ! a pseudo-header the fields given name takes the place of its default, every one before
-        // any regular field (RFC 9113 §8.3)
-        (string Name, string Value)[] defaults = [(":method", "POST"), (":scheme", "https"), (":path", "/bead")];
+        // any regular field (RFC 9113 §8.3); a CONNECT names no :scheme and no :path (§8.5)
+        (string Name, string Value)[] defaults = fields.Contains((":method", "CONNECT")) ? [] : [(":method", "POST"), (":scheme", "https"), (":path", "/bead")];
         (string, string)[] request = [.. defaults.Where((field) =>
         {
             return !fields.Any((given) =>

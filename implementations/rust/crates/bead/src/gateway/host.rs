@@ -39,8 +39,7 @@ use crate::http_policy::HttpPolicy;
 use crate::identity::Procedure;
 use crate::judgement::hosts::{
     TakenOrigins, assert_hosts, assert_listening_address, assert_origins, credential_of,
-    has_visible_fields, is_listed_origin, is_taken_host, is_taken_origin, is_visible_target,
-    own_authority_of, request_target_of,
+    is_listed_origin, is_taken_host, is_taken_origin, own_authority_of, request_target_of,
 };
 use crate::judgement::proxies::{
     ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
@@ -580,6 +579,10 @@ fn served_of(routes: &[HttpRoute]) -> Result<Vec<Served>, ProgrammerError> {
 // what it is built with, each option held as the other sides hold it, a policy's members in their
 // places
 fn settings_of(given: &HttpGatewayOptions) -> Result<Settings, ProgrammerError> {
+    let limits = crate::router::types::limits_of(&given.limits.clone().unwrap_or_default())?;
+    if matches!(given.authorization, Some(GatewayAuthorization::BearerJwt)) {
+        crate::credentials::assert_limits_hold_jwt(&limits)?;
+    }
     let options = given.with_policy()?;
     let hosts = options.hosts.clone().unwrap_or_default();
     let origins = options.origins.clone().unwrap_or_default();
@@ -1328,17 +1331,13 @@ impl Inner {
         };
         let target = fields.target();
 
-        // 1: what HTTP refuses of its own, unmarked: a field or a target past visible ASCII, a
-        // Content-Length that frames no body or whose number passes 2⁶³ − 1, or a
-        // Transfer-Encoding spec 15.12 refuses, its connection closed behind it
-        let is_visible = fields
-            .raw_fields()
-            .is_some_and(|raw| has_visible_fields(&raw))
-            && is_visible_target(Some(&target))
-            && fields.has_one_length()
-            && fields.has_counted_length()
-            && fields.is_transfer_encoding_framed();
-        let authority = is_visible.then(|| fields.authority(&target)).flatten();
+        // 1: what HTTP refuses of its own, unmarked: a field or a target past visible ASCII, a target
+        // in none of HTTP's forms, a Content-Length that frames no body or whose number passes
+        // 2⁶³ − 1, or a Transfer-Encoding spec 15.12 refuses, its connection closed behind it
+        let authority = fields
+            .is_well_formed(&target)
+            .then(|| fields.authority(&target))
+            .flatten();
         let named = request_target_of(Some(&target));
         let (Some(authority), Some(named)) = (authority, named) else {
             return Box::pin(async { Answer::Malformed });
@@ -2742,9 +2741,44 @@ impl EventSink for Sink {
 // the end its router tells, or a notification's failure, held until its call settles: a drop comes
 // right behind the result, before the exchange wrote that result; the first of two ends stands
 #[derive(Default)]
-struct Ending {
-    is_settled: bool,
-    held: Option<Problem>,
+enum Ending {
+    #[default]
+    Pending,
+    Held(Problem),
+    Settled,
+    Claimed,
+}
+
+impl Ending {
+    fn end(&mut self, problem: Problem) -> Option<Problem> {
+        match self {
+            Self::Pending => {
+                *self = Self::Held(problem);
+                None
+            }
+            Self::Settled => {
+                *self = Self::Claimed;
+                Some(problem)
+            }
+            Self::Held(_) | Self::Claimed => None,
+        }
+    }
+
+    fn settle(&mut self) -> Option<Problem> {
+        // * claim the held failure before releasing the lock to write it
+        match core::mem::replace(self, Self::Claimed) {
+            Self::Pending | Self::Settled => {
+                *self = Self::Settled;
+                None
+            }
+            Self::Held(problem) => Some(problem),
+            Self::Claimed => None,
+        }
+    }
+
+    fn is_ending(&self) -> bool {
+        matches!(self, Self::Held(_) | Self::Claimed)
+    }
 }
 
 // a stream's subscription, as its client's router hears it
@@ -2767,24 +2801,16 @@ impl fmt::Debug for Subscribed {
 
 impl Subscribed {
     fn end(&self, problem: Problem) {
-        let mut ending = locked(&self.ending);
+        let ready = locked(&self.ending).end(problem);
 
-        if ending.is_settled {
-            drop(ending);
+        if let Some(problem) = ready {
             self.stream.failure(problem);
-        } else if ending.held.is_none() {
-            ending.held = Some(problem);
         }
     }
 
     // its call settled, its result handed to its stream or its failure answered: its end follows
     fn settle(&self) {
-        let held = {
-            let mut ending = locked(&self.ending);
-
-            ending.is_settled = true;
-            ending.held.take()
-        };
+        let held = locked(&self.ending).settle();
 
         if let Some(problem) = held {
             self.stream.failure(problem);
@@ -2792,7 +2818,7 @@ impl Subscribed {
     }
 
     fn is_ending(&self) -> bool {
-        locked(&self.ending).held.is_some()
+        locked(&self.ending).is_ending()
     }
 }
 

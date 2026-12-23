@@ -40,9 +40,8 @@ public sealed record RouterLimits
         // cause: refused as it is built (spec 15.11)
         if (given.IsMaximumTransfersGiven && given.MaximumTransfers != 0)
         {
-            throw new ArgumentException(
-                $"a transport of whole envelopes carries no transfer: {nameof(MaximumTransfers)} is 0, not {given.MaximumTransfers}",
-                nameof(limits));
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture,
+                $"a transport of whole envelopes carries no transfer: {nameof(MaximumTransfers)} is 0, not {given.MaximumTransfers}"));
         }
 
         // before the chunk and the window are set from it (spec 15.11)

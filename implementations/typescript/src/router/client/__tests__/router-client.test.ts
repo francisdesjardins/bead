@@ -166,6 +166,45 @@ test('refuses a router that presents a JWT by default within limits too small fo
   expect(router.credential).toBeUndefined();
 });
 
+// spec 12.2
+test('judges its limits, the JWT floor included, before its credentials and its intake', () => {
+  const { transport } = createScriptedTransport();
+  // keys held to no audience, which its credentials refuse once its limits hold
+  const credentials = {
+    keys: [
+      {
+        algorithm: 'HS256',
+        issuer: 'https://issuer.example',
+        jwk: { k: 'A'.repeat(43), kty: 'oct' },
+      } as const,
+    ],
+  };
+  const answering = 'maximumAnsweringCalls is a whole number from 1 to 2147483647, not 0';
+
+  for (const [options, refusal] of [
+    [{ credentials, limits: { maximumAnsweringCalls: 0 } }, answering],
+    [
+      {
+        credentials,
+        limits: { chunkBytes: 1_023, maximumEnvelopeBytes: 1_024, windowBytes: 2_046 },
+      },
+      "the router's limits do not hold together: a side that takes or presents a JWT holds a chunk's envelope and an envelope of 1,024 bytes at least",
+    ],
+    [{ intake: { maximumUntakenEnvelopes: 0 }, limits: { maximumAnsweringCalls: 0 } }, answering],
+  ] as const) {
+    expect(() => {
+      return createRouterClient(transport, options);
+    }, refusal).toThrow(new ProgrammerError(refusal));
+  }
+
+  // each of the two refused alone
+  for (const options of [{ credentials }, { intake: { maximumUntakenEnvelopes: 0 } }]) {
+    expect(() => {
+      return createRouterClient(transport, options);
+    }).toThrow(ProgrammerError);
+  }
+});
+
 // what an answer announces: the session, by its token; another; its end
 const OPAQUE = Object.freeze({ scheme: CredentialScheme.OPAQUE, token: TOKEN });
 const OTHER_OPAQUE = Object.freeze({ scheme: CredentialScheme.OPAQUE, token: OTHER_TOKEN });
@@ -3705,6 +3744,41 @@ test.describe('createRouterClient', () => {
         made('handled_total{outcome="error"} 1'),
         made('started_total{} 2'),
       ]);
+    });
+
+    // spec 9.1; debugging 9.6: what comes first ends the call, though the dispose lets go of it in
+    // a later turn
+    test('counts a call whose signal ends after the dispose as closed, failed as disposed, and one whose signal ended before it as cancelled', async () => {
+      for (const isSignalFirst of [true, false]) {
+        const metricsRegistry = createMetricsRegistry();
+        const clock = createTestClock();
+        const { transport } = createScriptedTransport({ clock });
+        const router = createRouterClient(transport, { clock, metricsRegistry });
+        const controller = new AbortController();
+        const waiting = router.request(new Uint8Array(0), {
+          options: { ...options, signal: controller.signal },
+          procedure: service,
+          series: router.declareRequester(service),
+        });
+
+        if (isSignalFirst) {
+          controller.abort();
+          router[Symbol.dispose]();
+          await expect(waiting).rejects.toBeInstanceOf(CancelError);
+        } else {
+          router[Symbol.dispose]();
+          controller.abort();
+          await expect(waiting).rejects.toThrow(
+            new DisconnectError('the router was disposed before the answer')
+          );
+        }
+
+        expect(countedOf(metricsRegistry)).toEqual([
+          made('duration_seconds_count{} 1'),
+          made(`handled_total{outcome="${isSignalFirst ? 'cancelled' : 'closed'}"} 1`),
+          made('started_total{} 1'),
+        ]);
+      }
     });
 
     // debugging 9.1.6, 10.2 and 10.3.3

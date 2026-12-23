@@ -10,6 +10,7 @@
 
 import { InteropClient } from '../interop/generated/interop_bead';
 import { createHTTPClient, CredentialScheme } from '../src/client/http-client';
+import { TranscodingHttpClient } from '../src/transcoding/__tests__/generated/bead_http';
 
 // interfaces
 
@@ -29,12 +30,16 @@ export interface ICrossOriginReport {
   whoami?: unknown;
 }
 
-/** Where the page calls: the server's host, its HTTP port, and the `pathname` its client is given. */
+/**
+ * Where the page calls: the server's host, its HTTP port, the `pathname` its client is given, and
+ * whether under TLS.
+ */
 export interface ICrossOriginTarget {
   host: string;
   /** `/bead` when none. */
   pathname?: string | undefined;
   port: number;
+  secured?: boolean | undefined;
 }
 
 // constants
@@ -166,9 +171,41 @@ const connectToOwnOrigin = async (): Promise<ICrossOriginReport> => {
   return { disconnected: true };
 };
 
+/**
+ * Connects to the server at `target` and disconnects, then calls `json` on the gateway at `gateway`:
+ * what each came to, `done` or why it failed.
+ */
+const reachEach = async ({
+  gateway,
+  target,
+}: {
+  gateway: string;
+  target: ICrossOriginTarget;
+}): Promise<string[]> => {
+  const settled = (pending: Promise<unknown>): Promise<string> => {
+    return pending.then(
+      () => {
+        return 'done';
+      },
+      (error: unknown) => {
+        return String(error);
+      }
+    );
+  };
+  const client = createHTTPClient();
+  const connected = await settled(
+    client.connect(target).then(() => {
+      return client.transport.disconnect();
+    })
+  );
+
+  return [connected, await settled(new TranscodingHttpClient(gateway).json(null))];
+};
+
 Object.assign(globalThis, {
   callAcrossOrigins,
   connectToOwnOrigin,
   echoAcrossOrigins,
   listenAcrossOrigins,
+  reachEach,
 });

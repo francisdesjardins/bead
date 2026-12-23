@@ -2,13 +2,14 @@
 
 // The files a C# service init writes (decision 0058): `<Name>.csproj`, `net10.0` with `Nullable`,
 // `ImplicitUsings` and `TreatWarningsAsErrors`, each Bead package at the running beadc's version;
-// `nuget.config`, `bead-release/` the source of `Bead.*` alone (`packageSourceMapping`); `Program.cs`,
-// written once, every decision read from the environment and given to `BeadWiring`; each service's
-// resolvers, a record of `required` delegates, in `Resolvers.cs` or a static class a procedure under
-// `Resolvers/<Service>/`; its commands' resolvers in `Commands.cs`, or a folder alike; and its
-// calls, `Calls.cs`. A resolver not written yet fails its call, `TODO: answer <procedure>`, but
-// init's own contract's `echo`; a hook refuses every call until it is written. No `global.json`:
-// the project states its floor, its target framework, and pins no SDK.
+// `nuget.config`, `bead-release/` the source of `FrancisDesjardins.Bead.*` alone
+// (`packageSourceMapping`); `Program.cs`, written once, every decision read from the environment
+// and given to `BeadWiring`; each service's resolvers, a record of `required` delegates, in
+// `Resolvers.cs` or a static class a procedure under `Resolvers/<Service>/`; its commands'
+// resolvers in `Commands.cs`, or a folder alike; and its calls, `Calls.cs`. A resolver not written
+// yet fails its call, `TODO: answer <procedure>`, but init's own contract's `echo`; a hook refuses
+// every call until it is written. No `global.json`: the project states its floor, its target
+// framework, and pins no SDK.
 
 // dependencies
 
@@ -44,7 +45,7 @@ const NUGET_CONFIG = `<?xml version="1.0" encoding="utf-8"?>
   </packageSources>
   <packageSourceMapping>
     <packageSource key="bead-release">
-      <package pattern="Bead.*" />
+      <package pattern="FrancisDesjardins.Bead.*" />
     </packageSource>
     <packageSource key="nuget.org">
       <package pattern="*" />
@@ -135,13 +136,13 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
     });
   };
   const every = [...server, ...client];
-  // * each Bead package the choices need, Bead.Core through each
+  // * each Bead package the choices need, FrancisDesjardins.Bead.Core through each
   const packages = [
-    ...(holds(every, 'websocket') ? ['Bead.Transport.WebSockets'] : []),
-    ...(holds(every, 'http') ? ['Bead.Transport.Http'] : []),
-    ...(holds(every, 'mqtt') ? ['Bead.Transport.Mqtt'] : []),
-    ...(holds(every, 'amqp') ? ['Bead.Transport.Amqp'] : []),
-    ...(project.gateway ? ['Bead.Transcoding.Http'] : []),
+    ...(holds(every, 'websocket') ? ['FrancisDesjardins.Bead.Transport.WebSockets'] : []),
+    ...(holds(every, 'http') ? ['FrancisDesjardins.Bead.Transport.Http'] : []),
+    ...(holds(every, 'mqtt') ? ['FrancisDesjardins.Bead.Transport.Mqtt'] : []),
+    ...(holds(every, 'amqp') ? ['FrancisDesjardins.Bead.Transport.Amqp'] : []),
+    ...(project.gateway ? ['FrancisDesjardins.Bead.Transcoding.Http'] : []),
   ];
   const bindingOf = (binding: IBinding): string => {
     return binding.encoding === 'proto' && binding.message !== undefined
@@ -257,13 +258,13 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       '  </PropertyGroup>',
       '',
       '  <ItemGroup>',
-      "    <!-- Bead.Core through each transport's package, each at the release beadc init wrote it from -->",
+      "    <!-- FrancisDesjardins.Bead.Core through each transport's package, each at the release beadc init wrote it from -->",
       ...packages.map((name) => {
         return `    <PackageReference Include="${name}" Version="${project.version}" />`;
       }),
       ...(project.proto
         ? [
-            `    <PackageReference Include="Bead.Protobuf" Version="${project.version}" />`,
+            `    <PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="${project.version}" />`,
             `    <PackageReference Include="Google.Protobuf" Version="${CSHARP_VERSIONS.googleProtobuf}" />`,
           ]
         : []),

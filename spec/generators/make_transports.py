@@ -933,7 +933,10 @@ cases = [
          send('nul', 'POST', '/be%00ad', fields={'content-type': BEAD}), unmarked('nul'),
          send('hash', 'POST', '/bead#a\x01b', fields={'content-type': BEAD}), unmarked('hash'),
          send('encoded', 'POST', '/bead?a%01b%7F%00', fields={'content-type': BEAD}),
-         expect('encoded', 201, fields={'bead-connection-token': {'capture': 'token', 'shape': 'token'}})]),
+         expect('encoded', 201, fields={'bead-connection-token': {'capture': 'token', 'shape': 'token'}}),
+         # before an Expect HTTP answers 417; é as the two octets of its UTF-8, which hyper hands on
+         send('expected', 'POST', '/bead?' + chr(0xC3) + chr(0xA9), fields=[('content-type', BEAD), FOO]),
+         unmarked('expected')]),
     # 15.12: a visible character a URI leaves out that a page's browser always percent-encodes where it
     # stands, by the URL Standard's path and query percent-encode sets, makes the request-line invalid
     # (RFC 9112 §3); the others a browser sends as they are, and they are taken. ! a head's {name} is a
@@ -947,7 +950,9 @@ cases = [
                                   ('queryquote', '/bead?a"b', '{host}'), ('queryless', '/bead?a<b', '{host}'),
                                   ('querygreater', '/bead?a>b', '{host}'), ('absolute', 'http://{host}/be<ad', '{host}'),
                                   ('elsewhere', '/be<ad', 'elsewhere.test'))
-         for step in (send(on, 'POST', target, host=host, fields={'content-type': BEAD}), unmarked(on))]),
+         for step in (send(on, 'POST', target, host=host, fields={'content-type': BEAD}), unmarked(on))] + [
+         # before an Expect HTTP answers 417
+         send('expected', 'POST', '/be"ad', fields=[('content-type', BEAD), FOO]), unmarked('expected')]),
     ('the visible characters a URI leaves out are taken as they came: \\ and | in a path or a query, ^, `, { and } in a query',
      ['15.6', '15.12'], {'hosts': ['bead.test']}, [
          connect('query', target='/bead?a\\b|c^d`e{}f'), expect('query', 201),

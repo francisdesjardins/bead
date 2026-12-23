@@ -27,7 +27,7 @@ interface IWired {
   /** The limits of the client and its server, the defaults by default. */
   readonly limits?: RouterLimitsOptions;
   /** The server's WebSocket transport's largest message, its default by default. */
-  readonly maxPayload?: number;
+  readonly maximumMessageBytes?: number;
   /** What the client's upgrade carries, nothing by default. */
   readonly credential?: string;
 }
@@ -87,7 +87,9 @@ const optionsOf = async (wired: IWired): Promise<IWiringOptions<unknown>> => {
         webSocket: {
           transport: {
             WebSocketServer,
-            ...(wired.maxPayload === undefined ? {} : { maxPayload: wired.maxPayload }),
+            ...(wired.maximumMessageBytes === undefined
+              ? {}
+              : { maximumMessageBytes: wired.maximumMessageBytes }),
           },
           start: { address: HOST, port },
         },
@@ -167,7 +169,7 @@ test('a wired server and its WebSocket transport both raised carry an envelope p
   await expect(
     reportOf(
       'x'.repeat(19_999_998),
-      await optionsOf({ server: { limits }, limits, maxPayload: 32 * MIB })
+      await optionsOf({ server: { limits }, limits, maximumMessageBytes: 32 * MIB })
     )
   ).resolves.toEqual({ length: 20_000_000 });
 });

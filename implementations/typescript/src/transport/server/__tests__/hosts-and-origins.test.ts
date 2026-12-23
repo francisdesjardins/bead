@@ -157,6 +157,15 @@ const MALFORMED_HOSTS = [
   "!$&'()*+,;=",
   '[v1.bead]',
   '[v1.fe80::a+en1]',
+  '[abcd]',
+  '[ffff]:0',
+  '[:::::]',
+  '[::1::2]',
+  '[12345::1]',
+  '[1:2:3:4:5:6:7:8:9]',
+  '[::1.2.3]',
+  '[::1.2.3.04]',
+  '[::01.2.3.4]',
   'bad host',
   'user@bead.test',
   'bead/test',
@@ -629,6 +638,10 @@ test.describe('hosts and origins', () => {
         isIPAddress
       )
     ).toEqual([true, true, false, false, false]);
+    // an address is mapped by its 80 leading zero bits, which ::ffff:a and ::ffff:0:c000:201 lack
+    expect(
+      ['::ffff:a', '::ffff:0:192.0.2.1', '::ffff:0:a', '::ffff:0.0.0.10'].map(isIPAddress)
+    ).toEqual([true, true, false, false]);
   });
 
   test('refuses to listen on an address that is no bare IP address nor localhost, naming it, and tells a bracketed one how to write itself', () => {

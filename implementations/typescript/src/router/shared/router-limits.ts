@@ -4,6 +4,7 @@
 
 import { assertHeldFinite } from '../../transport/shared/clock';
 import { ProgrammerError } from '../../transport/shared/errors';
+import { writtenOf } from '../../transport/shared/written-of';
 import { LIMIT_DEFAULTS } from './constants';
 import type { IRouterLimits, RouterLimitsOptions } from './types';
 
@@ -44,17 +45,6 @@ const LIMIT_RANGES = Object.freeze({
   maximumTransfers: { minimum: 0, maximum: 2147483647 },
   windowBytes: { minimum: 128, maximum: 2147483647 },
 });
-
-// helpers
-
-// a refused value as it was given: a whole number in its digits, past 2⁵³ too, never an exponent
-const writtenOf = (value: unknown): string => {
-  if (typeof value === 'number') {
-    return Number.isInteger(value) ? String(BigInt(value)) : String(value);
-  }
-
-  return typeof value === 'bigint' ? String(value) : JSON.stringify(value);
-};
 
 // definition
 

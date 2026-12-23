@@ -4,7 +4,6 @@
 //! halves, one a task reads, one a task writes, and what resets it at once. Over a WebSocket, each
 //! half reads or writes its frames itself, over its socket's own halves.
 
-use core::time::Duration;
 use std::io;
 
 use bytes::buf::BufMut;
@@ -15,6 +14,7 @@ use crate::judgement::security::is_secure;
 use crate::mqtt::websocket::{MqttFrameEvent, MqttFrameReader, binary_of, close_of, pong_of};
 use crate::net::dial::{ClientSocket, dial};
 use crate::net::racing::{RacingOptions, host_of};
+use crate::net::resettable::{ResetOnDrop, Resettable, Resetter};
 use crate::net::tls::{ClientTls, config_of, http1_config_of};
 
 /// What a read takes from its socket at most at once.
@@ -135,11 +135,11 @@ pub(crate) fn address_of(url: &str) -> Option<Address> {
 
 /// What a link's network connection is read by.
 pub(crate) enum Reader {
-    Stream(ReadHalf<ClientSocket>),
+    Stream(ReadHalf<Resettable<ClientSocket>>),
     /// Over a WebSocket: its socket's read half, its frame reader, and the bytes read and not yet
     /// taken by it.
     WebSocket {
-        half: ReadHalf<ClientSocket>,
+        half: ReadHalf<Resettable<ClientSocket>>,
         frames: MqttFrameReader,
         buffer: BytesMut,
     },
@@ -148,8 +148,8 @@ pub(crate) enum Reader {
 /// What a link's network connection is written by: over a WebSocket, its socket's write half, each
 /// frame written whole.
 pub(crate) enum Writer {
-    Stream(WriteHalf<ClientSocket>),
-    WebSocket(WriteHalf<ClientSocket>),
+    Stream(WriteHalf<Resettable<ClientSocket>>),
+    WebSocket(WriteHalf<Resettable<ClientSocket>>),
 }
 
 /// What came on a link's network connection.
@@ -159,16 +159,16 @@ pub(crate) enum Incoming {
     Bytes(Bytes),
     /// Over a WebSocket, a ping, its payload.
     Ping(Bytes),
-    /// Over a WebSocket, its close.
-    Close,
+    /// Over a WebSocket, its broker's close, its body as it came.
+    Close(Bytes),
 }
 
 /// A link's network connection, open: its halves, and what resets it at once.
 pub(crate) struct Opened {
     pub(crate) reader: Reader,
     pub(crate) writer: Writer,
-    /// A handle on its socket, which readies it to be reset once its halves are dropped.
-    pub(crate) resetter: Option<socket2::Socket>,
+    /// What readies its socket to be reset once its halves are dropped.
+    pub(crate) resetter: Resetter,
 }
 
 impl Reader {
@@ -194,7 +194,9 @@ impl Reader {
                     Ok(Some(MqttFrameEvent::Ping(payload))) => {
                         return Ok(Some(Incoming::Ping(payload)));
                     }
-                    Ok(Some(MqttFrameEvent::Close)) => return Ok(Some(Incoming::Close)),
+                    Ok(Some(MqttFrameEvent::Close(body))) => {
+                        return Ok(Some(Incoming::Close(body)));
+                    }
                     Ok(Some(MqttFrameEvent::Pong)) => {}
                     Ok(None) => {
                         buffer.reserve(READ_BYTES);
@@ -238,40 +240,30 @@ impl Writer {
         }
     }
 
-    /// Ends its side of the connection once what was written went: over a WebSocket, its close of
-    /// no body first (RFC 6455 §5.5.1).
-    pub(crate) async fn close(&mut self) {
-        let writer = match self {
-            Self::Stream(writer) => writer,
+    /// Writes its close of `body`, over a WebSocket (RFC 6455 §5.5.1); nothing over a stream.
+    pub(crate) async fn close(&mut self, body: Bytes) -> io::Result<()> {
+        match self {
+            Self::Stream(_) => Ok(()),
             Self::WebSocket(writer) => {
-                if let Ok(close) = close_of() {
-                    writer.write_all(&close).await.ok();
-                }
-
-                writer
+                writer.write_all(&close_of(body)?).await?;
+                writer.flush().await
             }
-        };
+        }
+    }
 
-        writer.shutdown().await.ok();
+    /// Ends its writing once what was written went: TCP's half-close, under TLS its `close_notify`
+    /// first.
+    pub(crate) async fn shutdown(&mut self) -> io::Result<()> {
+        match self {
+            Self::Stream(writer) | Self::WebSocket(writer) => writer.shutdown().await,
+        }
     }
 }
 
-/// Readies `opened`'s socket to be reset, `SO_LINGER` 0, as a link ended with no clean end is: once
-/// its halves are dropped, its broker reads a reset.
-pub(crate) fn ready_reset(resetter: Option<&socket2::Socket>) {
-    if let Some(resetter) = resetter {
-        resetter.set_linger(Some(Duration::ZERO)).ok();
+impl ResetOnDrop for ClientSocket {
+    fn ready_reset(&self) {
+        self.reset_on_drop();
     }
-}
-
-// a handle on the TCP socket under `socket`, which shares its options
-fn resetter_of(socket: &ClientSocket) -> Option<socket2::Socket> {
-    let tcp = match socket {
-        ClientSocket::Plain(tcp) => tcp,
-        ClientSocket::Secured(tls) => tls.get_ref().0,
-    };
-
-    socket2::SockRef::from(tcp).try_clone().ok()
 }
 
 /// How a link's network connection is opened: its race and its TLS.
@@ -300,10 +292,11 @@ pub(crate) async fn open(address: &Address, options: &OpenOptions<'_>) -> io::Re
         (options.racing, tls.as_ref()),
     )
     .await?;
-    let resetter = resetter_of(&socket);
 
     if address.scheme.is_websocket() {
         let (socket, buffer) = crate::mqtt::websocket::open((address, socket)).await?;
+        let socket = Resettable::new(socket);
+        let resetter = socket.resetter();
         let (half, writer) = tokio::io::split(socket);
 
         return Ok(Opened {
@@ -317,6 +310,8 @@ pub(crate) async fn open(address: &Address, options: &OpenOptions<'_>) -> io::Re
         });
     }
 
+    let socket = Resettable::new(socket);
+    let resetter = socket.resetter();
     let (reader, writer) = tokio::io::split(socket);
 
     Ok(Opened {

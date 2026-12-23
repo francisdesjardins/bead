@@ -23,12 +23,28 @@
 //! Each message is handed on before its PUBACK, which goes once it is
 //! settled. A packet past its own Maximum Packet Size, read at its Remaining Length, or one its
 //! client cannot read, closes its network connection, no DISCONNECT, its link lost, its start
-//! failed before its CONNACK, its stop ended where it stopped, no down told, its will going. A DISCONNECT of 0x8E tells its link taken
-//! over; any other end, lost. Its stop takes no publication, sends what waits on the quota and
-//! awaits each PUBACK, fails what has not gone by then, sends an UNSUBSCRIBE for each filter its
-//! link asked or holds, one filter a packet, all at once, and awaits their UNSUBACKs, all within
-//! one connect timeout of its call, then sends a DISCONNECT of 0x00 within a connect timeout of its
-//! own, so that no will goes. Its leg is secure under TLS or to the loopback.
+//! failed before its CONNACK, its stop ended where it stopped, no down told, its will going, while
+//! its DISCONNECT is unwritten; read once that is written, the packet is dropped and ends nothing. A
+//! DISCONNECT of 0x8E tells its link taken over; any other end, lost.
+//!
+//! Its stop takes no publication, sends what waits on the quota and awaits each PUBACK, fails what
+//! has not gone by then, sends an UNSUBSCRIBE for each filter its link asked or holds, one filter a
+//! packet, all at once, and awaits their UNSUBACKs, then the settle of each message it handed on,
+//! all within one connect timeout of its call. It then sends a DISCONNECT of 0x00 within a connect
+//! timeout of its own, so that no will goes; nothing read once it is asked is handed on or
+//! acknowledged. Over TCP it then ends its writing, under TLS its `close_notify` first, and reads on
+//! to its broker's end, for 5 seconds from the DISCONNECT's write at most. Its stop settles within
+//! two connect timeouts of its call, or as its link is lost before that write. Its leg is secure
+//! under TLS or to the loopback.
+//!
+//! Over a WebSocket, once its 101 was read, each connection sends one close (spec 15.26): its
+//! broker's echoed where its broker closed first (RFC 6455 §5.5.1), 1000 on every other end but a
+//! failed read or write, or a broker's end with no close, which send none unless its stop asked its
+//! DISCONNECT first. The frame it is writing goes whole, then its close; what it had not begun to
+//! write never goes. Its broker's close loses its link as it is read. Once its link is lost or its
+//! stop's DISCONNECT is written, it reads on, handing nothing on, to its broker's close and end, its
+//! writing ended once both closes passed (§7.1.1), for 5 seconds at most; only its stop waits for
+//! that.
 //!
 //! Its state is one owner's (decision 0044): each operation posts its job as it is made, and its
 //! future only waits; its network connection's reads and its end come back to that owner as jobs
@@ -40,6 +56,7 @@ use core::pin::pin;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use core::time::Duration;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::io;
 use std::sync::Arc;
 
 use bytes::{Buf, Bytes, BytesMut};
@@ -58,9 +75,7 @@ use crate::duration::{HoldWithinOptions, hold_finite, hold_within};
 use crate::errors::ProgrammerError;
 use crate::failure::byte_count_of;
 use crate::judgement::security::{holds_user_information, is_broker_url_well_formed, printable_of};
-use crate::mqtt::link::{
-    Address, Incoming, OpenOptions, Opened, Reader, Writer, address_of, open, ready_reset,
-};
+use crate::mqtt::link::{Address, Incoming, OpenOptions, Opened, Reader, Writer, address_of, open};
 use crate::mqtt::packets::{
     Connect, FIRST_FAILURE, GRANTED_QOS_1, LARGEST_PACKET_SIZE, MAXIMUM_PACKET_SIZE,
     MqttAcknowledgement, MqttConnack, MqttPacket, MqttPublish, MqttPublishShapeOptions,
@@ -70,8 +85,10 @@ use crate::mqtt::packets::{
     write_pingreq, write_puback, write_publish, write_subscribe, write_unsubscribe,
 };
 use crate::mqtt::quota::{Queued, SendQuota};
+use crate::mqtt::websocket::{echo_of, normal_closure};
 use crate::net::credential::{CredentialProvider, CredentialProviderError};
 use crate::net::racing::{RacingOptions, Resolve};
+use crate::net::resettable::Resetter;
 use crate::net::tls::{ClientTls, TlsOptions, read_tls};
 use crate::owner::{Owned, Owner, WeakOwner};
 use crate::platform::{self, Handle};
@@ -81,7 +98,9 @@ use crate::transport::{Listeners, caught, caught_future};
 /// How long an MQTT 5 adapter waits, by default: 30 seconds (spec 15.30).
 ///
 /// Its start waits that long for its password, where it asks its provider, and its CONNACK, and its
-/// stop for what it was handed and its UNSUBACKs, then for its DISCONNECT. The TypeScript side exports it as its module's `CONNECT_TIMEOUT`; the root's
+/// stop for what it was handed, its UNSUBACKs and the settle of what it handed on, then for its
+/// DISCONNECT and its close, its closing handshake over a WebSocket and its broker's end over TCP.
+/// The TypeScript side exports it as its module's `CONNECT_TIMEOUT`; the root's
 /// [`crate::CONNECT_TIMEOUT`] is the transport client's.
 pub const MQTT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -97,6 +116,11 @@ const LONGEST_KEEP_ALIVE: Duration = Duration::from_secs(65_535);
 
 // a quota a CONNACK that names none gives (MQTT 5.0 §3.2.2.3.3)
 const RECEIVE_MAXIMUM: u16 = 65_535;
+
+// how long an end awaits its broker's at most: a stop's from the moment its DISCONNECT is written,
+// a WebSocket's closing handshake from its link's loss, no option changing it (spec 15.26; RFC 6455
+// §7.1.1)
+const MQTT_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 // ! no refusal names the password it refuses: a word never carries the secret
 const NOT_A_PASSWORD: &str = "a password is a non-empty string holding no NUL";
@@ -152,9 +176,11 @@ pub struct MqttBrokerAdapterOptions {
     /// 15.30): [`KEEP_ALIVE`] when none. It is the Keep Alive its link runs unless its CONNACK names
     /// a shorter Server Keep Alive; a PINGREQ unanswered for half of it loses its link (spec 15.26).
     pub keep_alive: Option<Duration>,
-    /// How long it waits: its start, for its password and its CONNACK; a subscription let go, for
-    /// its UNSUBACK; its stop, for what it was handed and its UNSUBACKs, then for its DISCONNECT
-    /// (spec 15.26, 15.27, 15.30): [`MQTT_CONNECT_TIMEOUT`] when none.
+    /// How long it waits: its start, for its password and its CONNACK; a subscription, for its
+    /// SUBACK; a subscription let go, for its UNSUBACK; its stop, for what it was handed, its
+    /// UNSUBACKs and the settle of what it handed on, then for its DISCONNECT and its close, its
+    /// closing handshake over a WebSocket and its broker's end over TCP (spec 15.26, 15.27, 15.30):
+    /// [`MQTT_CONNECT_TIMEOUT`] when none.
     pub connect_timeout: Option<Duration>,
     /// At least once by default, each publication of `QoS` 1; at most once, of `QoS` 0 (spec 15.28).
     pub delivery: Option<BrokerDelivery>,
@@ -234,8 +260,9 @@ struct Shared {
     clock: SharedClock,
     racing: RacingOptions,
     listeners: Listeners<dyn BrokerListener>,
-    // up: its CONNACK read, and neither stopped nor lost since
-    is_linked: AtomicBool,
+    // its low bit set while it is up, its CONNACK read and neither stopped nor lost since; above it
+    // the stops asked, against which a CONNACK read after one sets nothing
+    linked: AtomicU64,
     unsettled: AtomicU64,
     // the live link's CONNACK's Maximum Packet Size, the last one's while it is down
     broker_maximum_packet_size: AtomicU32,
@@ -458,7 +485,7 @@ impl MqttBrokerAdapter {
             },
             clock: Arc::clone(&clock),
             listeners: Listeners::default(),
-            is_linked: AtomicBool::new(false),
+            linked: AtomicU64::new(0),
             unsettled: AtomicU64::new(0),
             broker_maximum_packet_size: AtomicU32::new(LARGEST_PACKET_SIZE),
         });
@@ -467,8 +494,10 @@ impl MqttBrokerAdapter {
             shared: held,
             owner,
             starts: 0,
+            stops_at_start: 0,
             asking: None,
             link: None,
+            closing: HashMap::new(),
             serial: 0,
             keys: 0,
             identifiers: 1,
@@ -480,12 +509,13 @@ impl MqttBrokerAdapter {
     /// Whether its link is up: its CONNACK read, and neither stopped nor lost since.
     #[must_use]
     pub fn is_linked(&self) -> bool {
-        self.shared.is_linked.load(Ordering::SeqCst)
+        self.shared.linked.load(Ordering::SeqCst) & 1 == 1
     }
 
     /// The messages it handed its participant at least once that are not acknowledged yet. It falls
-    /// as its acknowledgement goes: in its owner's next turn after the settle, which writes its
-    /// PUBACK, so a read in the settle's own turn still counts it.
+    /// in its owner's next turn after a settle before its stop's DISCONNECT is asked, which writes
+    /// its PUBACK, or at its link's end. A message settled once its stop asked its DISCONNECT is
+    /// never acknowledged, and counts until its link ends.
     #[must_use]
     pub fn unsettled(&self) -> u64 {
         self.shared.unsettled.load(Ordering::SeqCst)
@@ -642,24 +672,39 @@ impl BrokerAdapter for MqttBrokerAdapter {
     }
 
     fn stop(&self) -> BoxFuture<()> {
+        // * not linked from its call, ahead of its owner's turn (spec 15.26)
+        self.shared
+            .linked
+            .update(Ordering::SeqCst, Ordering::SeqCst, |linked| {
+                (linked | 1).wrapping_add(1)
+            });
+
         Box::pin(self.asked((move |state: &mut State, reply| state.stop(reply), ())))
     }
 }
+
+#[cfg(test)]
+mod retirement_tests;
 
 // ── Its network connection's tasks ───────────────────────────────────────────────────────────
 
 // what its writer is handed
 enum Outgoing {
-    // a packet, the key of the publication at most once it takes where it is one's
-    Packet {
-        packet: Vec<u8>,
-        publication: Option<u64>,
-    },
+    Packet { packet: Vec<u8>, written: Written },
     // over a WebSocket, the pong of a ping's payload, which dates no Keep Alive: MQTT 5.0
     // §3.1.2.10 counts Control Packets
     Pong(Bytes),
-    // its side ended once what was written went, then told
-    Close,
+    // over a WebSocket, its close of this body, once, then told: nothing goes after it
+    Close(Bytes),
+    // its writing ended once what was written went, then told
+    Shutdown,
+}
+
+// what completion of a packet's write settles
+enum Written {
+    Packet,
+    Publication(u64),
+    Disconnect(Arc<AtomicBool>),
 }
 
 // the first of `work` and `ended`; none once `ended` is cancelled
@@ -681,7 +726,8 @@ struct Tasked {
     ended: CancellationToken,
 }
 
-// what comes on the connection, handed to its owner as it comes, until it ends or is let go
+// what comes on the connection, handed to its owner as it comes, until it ends or is let go: past
+// its broker's close too, read on to its end (RFC 6455 §7.1.1)
 async fn reading(mut reader: Reader, tasked: Tasked) {
     let Tasked {
         owner,
@@ -702,12 +748,10 @@ async fn reading(mut reader: Reader, tasked: Tasked) {
                     state.pinged((serial, payload));
                 }));
             }
-            Some(Ok(Some(Incoming::Close))) => {
+            Some(Ok(Some(Incoming::Close(body)))) => {
                 owner.offer(Box::new(move |state: &mut State| {
-                    state.closed_by_its_broker(serial);
+                    state.closed_by_its_broker((serial, body));
                 }));
-
-                return;
             }
             Some(Ok(None)) => {
                 owner.offer(Box::new(move |state: &mut State| {
@@ -729,16 +773,37 @@ async fn reading(mut reader: Reader, tasked: Tasked) {
     }
 }
 
-// what the owner writes, in its order, until it closes or the connection is let go
-async fn writing(
-    (mut writer, mut outgoing): (Writer, mpsc::UnboundedReceiver<Outgoing>),
-    tasked: Tasked,
-) {
+// a write its writer failed, told its owner
+fn tell_write_failed((owner, serial): (&WeakOwner<State>, u64), error: &io::Error) {
+    let reason = error.to_string();
+
+    owner.offer(Box::new(move |state: &mut State| {
+        state.write_failed((serial, reason));
+    }));
+}
+
+// what a connection's writer writes with: its half, what it is handed, and what drops each packet
+// it has not begun
+struct Writing {
+    writer: Writer,
+    outgoing: mpsc::UnboundedReceiver<Outgoing>,
+    closing: CancellationToken,
+}
+
+// what the owner writes, in its order, until its writing ends or the connection is let go: over a
+// WebSocket, one close at most, and nothing after it
+async fn writing(writing: Writing, tasked: Tasked) {
+    let Writing {
+        mut writer,
+        mut outgoing,
+        closing,
+    } = writing;
     let Tasked {
         owner,
         serial,
         ended: aborted,
     } = tasked;
+    let mut is_closed = false;
 
     loop {
         let next = match unless_ended(outgoing.recv(), &aborted).await {
@@ -747,42 +812,65 @@ async fn writing(
         };
 
         match next {
-            Outgoing::Packet {
-                packet,
-                publication,
-            } => match unless_ended(writer.send(packet), &aborted).await {
-                None => return,
-                // * told its owner as it is written: what dates its keep alive, and what takes a
-                // publication at most once
-                Some(Ok(())) => owner.offer(Box::new(move |state: &mut State| {
-                    state.written((serial, publication));
-                })),
-                Some(Err(error)) => {
-                    let reason = error.to_string();
+            // ! judged as each write begins: a packet its link queued before it retired never goes,
+            // nor anything after its close (RFC 6455 §5.5.1); a pong queued before then goes, owed for
+            // a ping read before its broker's close (§5.5.2); a write begun may go whole
+            Outgoing::Packet { .. } | Outgoing::Pong(_) | Outgoing::Close(_) if is_closed => {}
+            Outgoing::Packet { .. } if closing.is_cancelled() => {}
+            Outgoing::Packet { packet, written } => {
+                match unless_ended(writer.send(packet), &aborted).await {
+                    None => return,
+                    Some(Ok(())) => {
+                        let publication = match written {
+                            Written::Packet => None,
+                            Written::Publication(key) => Some(key),
+                            Written::Disconnect(written) => {
+                                // ! the stop's deadline can run before the owner takes another turn
+                                written.store(true, Ordering::SeqCst);
+                                owner.offer(Box::new(move |state: &mut State| {
+                                    state.disconnect_went(serial);
+                                }));
+                                None
+                            }
+                        };
+                        owner.offer(Box::new(move |state: &mut State| {
+                            state.written((serial, publication));
+                        }));
+                    }
+                    Some(Err(error)) => {
+                        tell_write_failed((&owner, serial), &error);
 
-                    owner.offer(Box::new(move |state: &mut State| {
-                        state.lost((serial, reason));
-                    }));
-
-                    return;
+                        return;
+                    }
                 }
-            },
+            }
             Outgoing::Pong(payload) => match unless_ended(writer.pong(payload), &aborted).await {
                 None => return,
                 Some(Ok(())) => {}
                 Some(Err(error)) => {
-                    let reason = error.to_string();
-
-                    owner.offer(Box::new(move |state: &mut State| {
-                        state.lost((serial, reason));
-                    }));
+                    tell_write_failed((&owner, serial), &error);
 
                     return;
                 }
             },
-            Outgoing::Close => {
-                unless_ended(writer.close(), &aborted).await;
-                owner.offer(Box::new(move |state: &mut State| state.closed(serial)));
+            Outgoing::Close(body) => match unless_ended(writer.close(body), &aborted).await {
+                None => return,
+                Some(Ok(())) => {
+                    is_closed = true;
+                    owner.offer(Box::new(move |state: &mut State| {
+                        state.close_written(serial);
+                    }));
+                }
+                Some(Err(error)) => {
+                    tell_write_failed((&owner, serial), &error);
+
+                    return;
+                }
+            },
+            Outgoing::Shutdown => {
+                if unless_ended(writer.shutdown(), &aborted).await.is_some() {
+                    owner.offer(Box::new(move |state: &mut State| state.closed(serial)));
+                }
 
                 return;
             }
@@ -818,14 +906,32 @@ struct Unwritten {
     _watch: Option<Watch>,
 }
 
-// a SUBSCRIBE sent, awaiting its SUBACK
+// a SUBSCRIBE sent, awaiting its SUBACK: its caller's reply until it settles or its bound passes,
+// its request kept until its SUBACK comes or its link ends, so that a late SUBACK is read and its
+// identifier stays taken (spec 15.27)
 struct Subscribing {
     key: String,
     record: u64,
     filter: String,
-    reply: oneshot::Sender<Result<(), BrokerError>>,
-    // dropped as it settles
-    _watch: Option<Watch>,
+    reply: Option<oneshot::Sender<Result<(), BrokerError>>>,
+    // dropped as it settles or its bound passes
+    watch: Option<Watch>,
+    timer: Option<Arc<dyn Timer>>,
+}
+
+impl Subscribing {
+    // its caller answered `outcome`, where it still awaits; its bound disarmed
+    fn settle(&mut self, outcome: Result<(), BrokerError>) {
+        if let Some(timer) = self.timer.take() {
+            timer.cancel();
+        }
+
+        self.watch = None;
+
+        if let Some(reply) = self.reply.take() {
+            reply.send(outcome).ok();
+        }
+    }
 }
 
 // an UNSUBSCRIBE sent, awaiting its UNSUBACK: its caller's, or its stop's, which no one awaits
@@ -852,6 +958,8 @@ enum StopStep {
     Draining,
     // each filter let go, its UNSUBACKs awaited
     LettingGo,
+    // what it handed on settled first
+    Settling,
     // its DISCONNECT written, its side closing
     Disconnecting,
 }
@@ -872,6 +980,56 @@ enum Phase {
     },
 }
 
+// where a WebSocket's own close is
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OwnClose {
+    Open,
+    // handed to its writer, behind its stop's DISCONNECT
+    Queued,
+    Written,
+}
+
+// over a WebSocket, its closing handshake (RFC 6455 §7.1)
+struct Handshake {
+    close: OwnClose,
+}
+
+// which of a connection's tasks ended: its reader at its broker's end or a failed read, its writer
+// once its writing ended or failed
+#[derive(Clone, Copy, Default)]
+struct Out {
+    is_read: bool,
+    is_written: bool,
+}
+
+impl Out {
+    const fn is_whole(self) -> bool {
+        self.is_read && self.is_written
+    }
+}
+
+// a connection retired over a WebSocket, its closing handshake run on apart from its link's state:
+// its handles, until both its tasks end or its close bound passes, which lets both go, no reset
+// (RFC 6455 §7.1.1)
+struct Closing {
+    outgoing: mpsc::UnboundedSender<Outgoing>,
+    ended: CancellationToken,
+    aborted: CancellationToken,
+    timer: Option<Arc<dyn Timer>>,
+    out: Out,
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            timer.cancel();
+        }
+
+        self.ended.cancel();
+        self.aborted.cancel();
+    }
+}
+
 // one network connection, from its CONNECT to its end
 struct Link {
     serial: u64,
@@ -880,7 +1038,17 @@ struct Link {
     // its reader let go, and its writer's, at its end
     ended: CancellationToken,
     aborted: CancellationToken,
-    resetter: Option<socket2::Socket>,
+    resetter: Resetter,
+    // ! cancelled as its link retires, before its down: its writer then drops each packet it has not
+    // begun
+    closing: CancellationToken,
+    // what its writer marks once it writes the stop's DISCONNECT whole
+    disconnect_written: Arc<AtomicBool>,
+    // its stop's close bound, armed as its DISCONNECT is written
+    close_timer: Option<Arc<dyn Timer>>,
+    // over a WebSocket, its closing handshake; none over TCP
+    websocket: Option<Handshake>,
+    out: Out,
     buffer: BytesMut,
     // its CONNACK's Maximum Packet Size, the bound of what it publishes
     maximum_packet_size: u32,
@@ -901,10 +1069,16 @@ struct Link {
     last_sent: Duration,
     is_pinged: bool,
     keep_alive_timer: Option<Arc<dyn Timer>>,
+    // its messages handed on and unsettled
+    unsettled: u64,
 }
 
 impl Drop for Link {
     fn drop(&mut self) {
+        if let Some(timer) = self.close_timer.take() {
+            timer.cancel();
+        }
+
         self.ended.cancel();
     }
 }
@@ -914,21 +1088,18 @@ impl Link {
         self.outgoing
             .send(Outgoing::Packet {
                 packet,
-                publication: None,
+                written: Written::Packet,
             })
             .ok();
     }
 
     // a PUBLISH of QoS 0 handed to its writer, its publication taken once it is written
     fn send_at_most_once(&mut self, (packet, unwritten): (Vec<u8>, Unwritten)) {
-        let publication = Some(unwritten.key);
+        let written = Written::Publication(unwritten.key);
 
         self.unwritten.push_back(unwritten);
         self.outgoing
-            .send(Outgoing::Packet {
-                packet,
-                publication,
-            })
+            .send(Outgoing::Packet { packet, written })
             .ok();
     }
 
@@ -975,14 +1146,43 @@ impl Link {
     const fn is_up(&self) -> bool {
         matches!(self.phase, Phase::Linked)
     }
+
+    // over a WebSocket, its stop's close handed to its writer
+    fn is_closing(&self) -> bool {
+        self.websocket
+            .as_ref()
+            .is_some_and(|handshake| handshake.close != OwnClose::Open)
+    }
+
+    const fn is_disconnecting(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Stopping {
+                step: StopStep::Disconnecting,
+                ..
+            }
+        )
+    }
 }
 
 // how an incarnation ends
 struct End {
     // what its awaited operations fail with
     reason: BrokerError,
-    // its socket reset at once, no clean end
-    reset: bool,
+    ending: Ending,
+}
+
+// what ends its connection
+enum Ending {
+    // over a WebSocket its close of 1000, over TCP its connection ended at once, no reset asked
+    Closed,
+    // over a WebSocket, its broker's close answered with this body (RFC 6455 §5.5.1)
+    Answered(Bytes),
+    // its socket reset at once: a packet left unwritten, given up over TCP or its stop's DISCONNECT
+    Reset,
+    // its connection ended at once, no reset asked: its bound passed, its broker's end with no
+    // close, or a read or a write that failed
+    Ended,
 }
 
 struct State {
@@ -990,9 +1190,14 @@ struct State {
     owner: WeakOwner<Self>,
     // each start and each stop its own, so that a stop as a start asks its password ends that start
     starts: u64,
+    // `linked` as the start under way read it, its low bit clear: a CONNACK read once a stop was
+    // asked says no link up
+    stops_at_start: u64,
     // the start under way, its number and its ask, which its stop cancels
     asking: Option<(u64, CancellationToken)>,
     link: Option<Link>,
+    // over a WebSocket, each retired connection whose closing handshake runs on, by its incarnation
+    closing: HashMap<u64, Closing>,
     serial: u64,
     keys: u64,
     // ! the next Packet Identifier, carried from one incarnation to the next, so that an answer a
@@ -1001,6 +1206,16 @@ struct State {
 }
 
 impl Owned for State {}
+
+// a connection's handles, its reader and its writer at work
+struct Working {
+    outgoing: mpsc::UnboundedSender<Outgoing>,
+    ended: CancellationToken,
+    aborted: CancellationToken,
+    resetter: Resetter,
+    closing: CancellationToken,
+    websocket: Option<Handshake>,
+}
 
 // what settles a start: its answer, then its provider's signal cancelled in a later turn, outside
 // the turn that settles it, linked or not
@@ -1258,6 +1473,7 @@ impl State {
         let asked = self.starts;
 
         self.asking = Some((asked, ask.clone()));
+        self.stops_at_start = self.shared.linked.load(Ordering::SeqCst) & !1;
 
         let deadline = self.now().saturating_add(self.shared.connect_timeout);
         let linked = Linking {
@@ -1358,32 +1574,14 @@ impl State {
         self.serial = self.serial.saturating_add(1);
 
         let serial = self.serial;
-        let (outgoing, queue) = mpsc::unbounded_channel();
-        let ended = CancellationToken::new();
-        let aborted = CancellationToken::new();
-        let Opened {
-            reader,
-            writer,
+        let Working {
+            outgoing,
+            ended,
+            aborted,
             resetter,
-        } = opened;
-
-        self.owner.cover(reading(
-            reader,
-            Tasked {
-                owner: self.owner.clone(),
-                serial,
-                ended: ended.clone(),
-            },
-        ));
-        self.owner.cover(writing(
-            (writer, queue),
-            Tasked {
-                owner: self.owner.clone(),
-                serial,
-                ended: aborted.clone(),
-            },
-        ));
-
+            closing,
+            websocket,
+        } = self.set_to_work((serial, opened));
         let timer = self.after(deadline.saturating_sub(self.now()), move |state| {
             state.connack_timed_out(serial);
         });
@@ -1403,6 +1601,11 @@ impl State {
             ended,
             aborted,
             resetter,
+            closing,
+            disconnect_written: Arc::new(AtomicBool::new(false)),
+            close_timer: None,
+            websocket,
+            out: Out::default(),
             buffer: BytesMut::new(),
             maximum_packet_size: LARGEST_PACKET_SIZE,
             is_shared_refused: false,
@@ -1418,10 +1621,58 @@ impl State {
             last_sent: Duration::ZERO,
             is_pinged: false,
             keep_alive_timer: None,
+            unsettled: 0,
         };
 
         link.send(written);
         self.link = Some(link);
+    }
+
+    // `opened`'s reader and writer set to work for the incarnation `serial`: the handles its link
+    // keeps
+    fn set_to_work(&self, (serial, opened): (u64, Opened)) -> Working {
+        let (outgoing, queue) = mpsc::unbounded_channel();
+        let ended = CancellationToken::new();
+        let aborted = CancellationToken::new();
+        let closing = CancellationToken::new();
+        let Opened {
+            reader,
+            writer,
+            resetter,
+        } = opened;
+        let websocket = matches!(writer, Writer::WebSocket(_)).then_some(Handshake {
+            close: OwnClose::Open,
+        });
+
+        self.owner.cover(reading(
+            reader,
+            Tasked {
+                owner: self.owner.clone(),
+                serial,
+                ended: ended.clone(),
+            },
+        ));
+        self.owner.cover(writing(
+            Writing {
+                writer,
+                outgoing: queue,
+                closing: closing.clone(),
+            },
+            Tasked {
+                owner: self.owner.clone(),
+                serial,
+                ended: aborted.clone(),
+            },
+        ));
+
+        Working {
+            outgoing,
+            ended,
+            aborted,
+            resetter,
+            closing,
+            websocket,
+        }
     }
 
     fn connack_timed_out(&mut self, serial: u64) {
@@ -1439,7 +1690,7 @@ impl State {
                 serial,
                 End {
                     reason,
-                    reset: false,
+                    ending: Ending::Closed,
                 },
             ));
         }
@@ -1456,7 +1707,7 @@ impl State {
                 serial,
                 End {
                     reason,
-                    reset: false,
+                    ending: Ending::Closed,
                 },
             ));
         }
@@ -1502,13 +1753,14 @@ impl State {
                 serial,
                 End {
                     reason,
-                    reset: false,
+                    ending: Ending::Closed,
                 },
             ));
 
             return;
         }
 
+        let stops = self.stops_at_start;
         let Some(link) = self.link_of(serial) else {
             return;
         };
@@ -1528,7 +1780,10 @@ impl State {
         shared
             .broker_maximum_packet_size
             .store(maximum_packet_size, Ordering::SeqCst);
-        shared.is_linked.store(true, Ordering::SeqCst);
+        shared
+            .linked
+            .compare_exchange(stops, stops | 1, Ordering::SeqCst, Ordering::SeqCst)
+            .ok();
 
         let keep_alive = link.keep_alive;
 
@@ -1563,7 +1818,8 @@ impl State {
     // within half of it, its link lost (MQTT 5.0 §3.1.2.10)
     fn keep_alive(&mut self, serial: u64) {
         let now = self.now();
-        let Some(link) = self.link_of(serial) else {
+        // * its stop's DISCONNECT asked, its own bounds hold the wait
+        let Some(link) = self.link_of(serial).filter(|link| !link.is_disconnecting()) else {
             return;
         };
 
@@ -1577,7 +1833,7 @@ impl State {
                 serial,
                 End {
                     reason,
-                    reset: true,
+                    ending: Ending::Closed,
                 },
             ));
 
@@ -1623,6 +1879,12 @@ impl State {
         let Some(link) = self.link_of(serial) else {
             return;
         };
+
+        // ! a packet it cannot read ends nothing once its DISCONNECT is written (spec 15.26, 15.29);
+        // read before then, its DISCONNECT asked or not, it ends its stop at once
+        if link.disconnect_written.load(Ordering::SeqCst) {
+            return;
+        }
 
         link.buffer.extend_from_slice(&bytes);
 
@@ -1672,7 +1934,7 @@ impl State {
             serial,
             End {
                 reason,
-                reset: true,
+                ending: Ending::Closed,
             },
         ));
     }
@@ -1682,6 +1944,13 @@ impl State {
         let Some(link) = self.link_of(serial) else {
             return;
         };
+
+        // * nothing read once its DISCONNECT is asked is handed on or acknowledged, on every
+        // transport (spec 15.26)
+        if link.is_disconnecting() {
+            return;
+        }
+
         let is_connecting = matches!(link.phase, Phase::Connecting { .. });
         let is_up = link.is_up();
 
@@ -1697,7 +1966,7 @@ impl State {
                     serial,
                     End {
                         reason,
-                        reset: false,
+                        ending: Ending::Closed,
                     },
                 ));
             }
@@ -1717,7 +1986,7 @@ impl State {
                     serial,
                     End {
                         reason,
-                        reset: true,
+                        ending: Ending::Closed,
                     },
                 ));
             }
@@ -1730,7 +1999,7 @@ impl State {
                     serial,
                     End {
                         reason,
-                        reset: true,
+                        ending: Ending::Closed,
                     },
                 ));
             }
@@ -1763,7 +2032,7 @@ impl State {
                     serial,
                     End {
                         reason,
-                        reset: false,
+                        ending: Ending::Closed,
                     },
                 ));
             }
@@ -1772,11 +2041,18 @@ impl State {
 
     // * handed on before its PUBACK, which goes once it is settled, and once; one of QoS 0 with
     // nothing to acknowledge (spec 15.29)
-    fn hand_on(&self, (serial, publish): (u64, MqttPublish)) {
-        let settle = publish.packet_identifier.map(|identifier| {
-            self.shared.unsettled.fetch_add(1, Ordering::SeqCst);
+    fn hand_on(&mut self, (serial, publish): (u64, MqttPublish)) {
+        let owner = self.owner.clone();
+        let Some(link) = self.link_of(serial) else {
+            return;
+        };
 
-            let owner = self.owner.clone();
+        if publish.packet_identifier.is_some() {
+            link.unsettled = link.unsettled.saturating_add(1);
+            self.shared.unsettled.fetch_add(1, Ordering::SeqCst);
+        }
+
+        let settle = publish.packet_identifier.map(|identifier| {
             let settle: Settle = Arc::new(move || {
                 owner.offer(Box::new(move |state: &mut Self| {
                     state.settled((serial, identifier));
@@ -1799,12 +2075,28 @@ impl State {
         ));
     }
 
-    // * a message of a lost link is never acknowledged on the next one
+    // * a message of a lost link is never acknowledged on the next one, nor one settled once its
+    // stop's DISCONNECT is asked, which counts until its link ends (spec 15.26)
     fn settled(&mut self, (serial, identifier): (u64, u16)) {
         let shared = Arc::clone(&self.shared);
         let Some(link) = self.link_of(serial) else {
             return;
         };
+
+        if link.is_disconnecting() {
+            return;
+        }
+
+        link.unsettled = link.unsettled.saturating_sub(1);
+
+        let is_settled = link.unsettled == 0
+            && matches!(
+                link.phase,
+                Phase::Stopping {
+                    step: StopStep::Settling,
+                    ..
+                }
+            );
 
         shared
             .unsettled
@@ -1813,6 +2105,10 @@ impl State {
             })
             .ok();
         link.send(write_puback(identifier));
+
+        if is_settled {
+            self.disconnect(serial);
+        }
     }
 
     // ── Its publications ─────────────────────────────────────────────────────────────────────
@@ -2053,7 +2349,8 @@ impl State {
 
         let unwritten = link.unwritten.iter().position(|held| held.key == key);
 
-        // ! its connection reset rather than closed: a close writes what waits first, it among it
+        // ! over TCP its connection reset, so that a packet whose write began never goes whole; over
+        // a WebSocket the frame under way goes whole, then its close
         if let Some(publication) = unwritten.and_then(|index| link.unwritten.remove(index)) {
             publication
                 .reply
@@ -2064,14 +2361,23 @@ impl State {
     }
 
     // its link retired once what it was asked was given up once it may have gone, its connection
-    // closed once what was written went, or reset where `reset`
-    fn given_up(&mut self, (serial, reset): (u64, bool)) {
+    // closed, or reset over TCP where its packet `is_unwritten`
+    fn given_up(&mut self, (serial, is_unwritten): (u64, bool)) {
         let reason = BrokerError::failed(format!(
             "the link of {} was retired: what it was asked was given up once it may have gone",
             self.shared.id
         ));
 
-        self.retire((serial, End { reason, reset }));
+        let is_tcp = self
+            .link_of(serial)
+            .is_some_and(|link| link.websocket.is_none());
+        let ending = if is_unwritten && is_tcp {
+            Ending::Reset
+        } else {
+            Ending::Closed
+        };
+
+        self.retire((serial, End { reason, ending }));
     }
 
     // ── Its subscriptions ────────────────────────────────────────────────────────────────────
@@ -2167,8 +2473,73 @@ impl State {
                 key,
                 record,
                 filter,
-                reply,
-                _watch: watch,
+                reply: Some(reply),
+                watch,
+                timer: None,
+            },
+        );
+
+        // * its SUBACK awaited within its connect timeout, past which it fails, its link kept so
+        // that no will goes, and its filter let go at once (spec 15.27)
+        let timer = self.after(shared.connect_timeout, move |state| {
+            state.suback_timed_out(serial, (identifier, record));
+        });
+
+        if let Some(subscribing) = self
+            .link_of(serial)
+            .and_then(|link| link.subscribing.get_mut(&identifier))
+            .filter(|subscribing| subscribing.record == record)
+        {
+            subscribing.timer = timer;
+        }
+    }
+
+    // * past its bound: its caller failed, and its filter's UNSUBSCRIBE sent at once, as one asked
+    // before that SUBACK, unawaited; its request kept, so that a late SUBACK is read, holding
+    // nothing, and its identifier stays taken until it comes or its link ends (spec 15.27)
+    fn suback_timed_out(&mut self, serial: u64, (identifier, record): (u16, u64)) {
+        let shared = Arc::clone(&self.shared);
+        let Some(subscribing) = self
+            .link_of(serial)
+            .and_then(|link| link.subscribing.get_mut(&identifier))
+            .filter(|subscribing| subscribing.record == record && subscribing.reply.is_some())
+        else {
+            return;
+        };
+        let (key, filter) = (subscribing.key.clone(), subscribing.filter.clone());
+
+        subscribing.timer = None;
+        subscribing.settle(Err(BrokerError::failed(format!(
+            "the subscription of {} to {filter} had no SUBACK within {} ms, its connectTimeout",
+            shared.id,
+            shared.timeout_millis()
+        ))));
+        self.let_go_past_bound((serial, record), (key, filter));
+    }
+
+    // the UNSUBSCRIBE of a subscription past its bound, of its own record and its own filter, so
+    // that its UNSUBACK forgets that record alone; no one awaits it, and where it fails too, its
+    // filter is kept for its stop
+    fn let_go_past_bound(&mut self, (serial, record): (u64, u64), (key, filter): (String, String)) {
+        let Some(link) = self.link_of(serial).filter(|link| link.is_up()) else {
+            return;
+        };
+        let Some(identifier) = link.identifier() else {
+            return;
+        };
+        let Ok(written) = write_unsubscribe((identifier, &filter)) else {
+            return;
+        };
+
+        link.send(written);
+        link.unsubscribing.insert(
+            identifier,
+            Unsubscribing {
+                key,
+                record: Some(record),
+                filter,
+                reply: None,
+                timer: None,
             },
         );
     }
@@ -2178,13 +2549,16 @@ impl State {
         let Some(link) = self.link_of(serial) else {
             return;
         };
-        let Some(subscribing) = link.subscribing.remove(&acknowledgement.packet_identifier) else {
+        let Some(mut subscribing) = link.subscribing.remove(&acknowledgement.packet_identifier)
+        else {
             return;
         };
         let code = acknowledgement.reason_code();
 
+        // * a late SUBACK, its bound passed, is read all the same: a grant changes nothing, its
+        // UNSUBSCRIBE under way, and a refusal forgets its filter below
         if code == GRANTED_QOS_1 {
-            subscribing.reply.send(Ok(())).ok();
+            subscribing.settle(Ok(()));
 
             return;
         }
@@ -2199,14 +2573,13 @@ impl State {
             link.is_shared_refused = true;
         }
 
-        subscribing
-            .reply
-            .send(Err(BrokerError::failed(format!(
-                "the broker of {id} refused the subscription to {}: {}",
-                subscribing.filter,
-                code_of(code)
-            ))))
-            .ok();
+        let refused = BrokerError::failed(format!(
+            "the broker of {id} refused the subscription to {}: {}",
+            subscribing.filter,
+            code_of(code)
+        ));
+
+        subscribing.settle(Err(refused));
     }
 
     // * a subscription given up once its SUBSCRIBE went retires its link
@@ -2215,18 +2588,17 @@ impl State {
         let Some(link) = self.link_of(serial) else {
             return;
         };
+        // ! one its bound failed already is past its caller's signal: its request stays
         let sent = link
             .subscribing
             .iter()
-            .find(|(_, held)| held.record == record)
+            .find(|(_, held)| held.record == record && held.reply.is_some())
             .map(|(identifier, _)| *identifier);
 
-        if let Some(subscribing) = sent.and_then(|identifier| link.subscribing.remove(&identifier))
+        if let Some(mut subscribing) =
+            sent.and_then(|identifier| link.subscribing.remove(&identifier))
         {
-            subscribing
-                .reply
-                .send(Err(shared.cancelled("a subscription")))
-                .ok();
+            subscribing.settle(Err(shared.cancelled("a subscription")));
             self.given_up((serial, false));
         }
     }
@@ -2360,15 +2732,19 @@ impl State {
             false
         };
 
+        // ! its next turn: a PUBLISH read with its last UNSUBACK is handed on first
         if is_let_go {
-            self.disconnect(serial);
+            let owner = self.owner.clone();
+
+            owner.offer(Box::new(move |state: &mut Self| state.settling(serial)));
         }
     }
 
     // ── Its stop ─────────────────────────────────────────────────────────────────────────────
 
     // * its stop, once: no down told, a stop is no loss, and no publication taken from it; what it
-    // was handed sent first, what is left failed, each filter let go, then its DISCONNECT of 0x00
+    // was handed sent first, what is left failed, each filter let go, what it handed on settled,
+    // then its DISCONNECT of 0x00
     fn stop(&mut self, done: oneshot::Sender<()>) {
         let shared = Arc::clone(&self.shared);
 
@@ -2399,15 +2775,16 @@ impl State {
                     serial,
                     End {
                         reason,
-                        reset: false,
+                        ending: Ending::Closed,
                     },
                 ));
                 done.send(()).ok();
             }
             Phase::Linked => {
-                shared.is_linked.store(false, Ordering::SeqCst);
+                shared.linked.fetch_and(!1, Ordering::SeqCst);
 
-                // * one connect timeout from its call: what it was handed, then its UNSUBACKs
+                // * one connect timeout from its call: what it was handed, its UNSUBACKs, then the
+                // settle of what it handed on
                 link.phase = Phase::Stopping {
                     replies: vec![done],
                     step: StopStep::Draining,
@@ -2464,7 +2841,7 @@ impl State {
         }
 
         if let Some(Phase::Stopping {
-            step: StopStep::LettingGo,
+            step: StopStep::LettingGo | StopStep::Settling,
             ..
         }) = self.link_of(serial).map(|link| &link.phase)
         {
@@ -2489,8 +2866,8 @@ impl State {
             publication.reply.send(Err(stopped.clone())).ok();
         }
 
-        for (_, subscribing) in link.subscribing.drain() {
-            subscribing.reply.send(Err(stopped.clone())).ok();
+        for (_, mut subscribing) in link.subscribing.drain() {
+            subscribing.settle(Err(stopped.clone()));
         }
 
         for unsubscribing in link.unsubscribing.values_mut() {
@@ -2545,12 +2922,31 @@ impl State {
         }
 
         if is_none {
-            self.disconnect(serial);
+            self.settling(serial);
         }
     }
 
-    // * its DISCONNECT of 0x00, so that no will goes, within a connect timeout of its own: then
-    // its network connection ended at once, its broker never answering
+    // * what it handed on settled before its DISCONNECT, within the bound of its call
+    fn settling(&mut self, serial: u64) {
+        // ! its stop's first bound can pass before the turn its last UNSUBACK posted, which would
+        // send a second DISCONNECT
+        let Some(link) = self.link_of(serial).filter(|link| !link.is_disconnecting()) else {
+            return;
+        };
+
+        if link.unsettled == 0 {
+            self.disconnect(serial);
+
+            return;
+        }
+
+        if let Phase::Stopping { step, .. } = &mut link.phase {
+            *step = StopStep::Settling;
+        }
+    }
+
+    // * its DISCONNECT of 0x00, so that no will goes, and its close, within a connect timeout of its
+    // own: past it, its network connection ended at once
     fn disconnect(&mut self, serial: u64) {
         let timeout = self.shared.connect_timeout;
         let Some(link) = self.link_of(serial) else {
@@ -2569,8 +2965,21 @@ impl State {
             }
         }
 
-        link.send(write_disconnect());
-        link.outgoing.send(Outgoing::Close).ok();
+        // * over a WebSocket, its close of 1000 behind its DISCONNECT, then its broker's close
+        // and end awaited (RFC 6455 §7.1.1); over TCP, its writing ended, then its broker's end
+        link.outgoing
+            .send(Outgoing::Packet {
+                packet: write_disconnect(),
+                written: Written::Disconnect(Arc::clone(&link.disconnect_written)),
+            })
+            .ok();
+
+        if let Some(handshake) = link.websocket.as_mut() {
+            link.outgoing.send(Outgoing::Close(normal_closure())).ok();
+            handshake.close = OwnClose::Queued;
+        } else {
+            link.outgoing.send(Outgoing::Shutdown).ok();
+        }
 
         let timer = self.after(timeout, move |state| state.disconnect_timed_out(serial));
 
@@ -2581,50 +2990,126 @@ impl State {
         }
     }
 
+    // * its DISCONNECT's connect timeout passed: its connection reset where its DISCONNECT is
+    // unwritten, ended with no reset once it went
     fn disconnect_timed_out(&mut self, serial: u64) {
         let stopped = self.shared.stopped();
+        let Some(link) = self.link_of(serial).filter(|link| link.is_stopping()) else {
+            return;
+        };
+        let ending = if link.disconnect_written.load(Ordering::SeqCst) {
+            Ending::Ended
+        } else {
+            Ending::Reset
+        };
 
-        if self.link_of(serial).is_some_and(|link| link.is_stopping()) {
-            self.retire((
-                serial,
-                End {
-                    reason: stopped,
-                    reset: true,
-                },
-            ));
+        self.retire((
+            serial,
+            End {
+                reason: stopped,
+                ending,
+            },
+        ));
+    }
+
+    // * its writer wrote its stop's DISCONNECT: its close bound armed, over both transports, and
+    // nowhere else (spec 15.26)
+    fn disconnect_went(&mut self, serial: u64) {
+        if self.link_of(serial).is_none() {
+            return;
+        }
+
+        let timer = self.after(MQTT_CLOSE_TIMEOUT, move |state| {
+            state.close_timed_out(serial);
+        });
+
+        if let Some(link) = self.link_of(serial) {
+            link.close_timer = timer;
         }
     }
 
-    // its writer closed its side
-    fn closed(&mut self, serial: u64) {
+    // its writer wrote its close, its bound running since its DISCONNECT's write
+    fn close_written(&mut self, serial: u64) {
+        if let Some(handshake) = self
+            .link_of(serial)
+            .and_then(|link| link.websocket.as_mut())
+        {
+            handshake.close = OwnClose::Written;
+        }
+    }
+
+    // * its close bound passed: its connection ended, no reset, and its stop settled where it waits
+    fn close_timed_out(&mut self, serial: u64) {
+        if self.link_of(serial).is_none() {
+            self.closing.remove(&serial);
+
+            return;
+        }
+
         let stopped = self.shared.stopped();
 
         self.retire((
             serial,
             End {
                 reason: stopped,
-                reset: false,
+                ending: Ending::Ended,
             },
         ));
     }
 
-    // over a WebSocket, a ping answered with its pong
-    fn pinged(&mut self, (serial, payload): (u64, Bytes)) {
+    // its writer ended its writing, one of its tasks done: its stop reads on to its broker's end
+    fn closed(&mut self, serial: u64) {
+        if let Some(closing) = self.closing.get_mut(&serial) {
+            closing.out.is_written = true;
+
+            if closing.out.is_whole() {
+                self.closing.remove(&serial);
+            }
+
+            return;
+        }
+
         if let Some(link) = self.link_of(serial) {
+            link.out.is_written = true;
+        }
+    }
+
+    // over a WebSocket, a ping answered with its pong, until its close is handed to its writer
+    fn pinged(&mut self, (serial, payload): (u64, Bytes)) {
+        if let Some(link) = self.link_of(serial).filter(|link| !link.is_closing()) {
             link.outgoing.send(Outgoing::Pong(payload)).ok();
         }
     }
 
-    // * over a WebSocket, its broker's close: its link lost as `lost` words it, its down told once,
-    // and its close answered with its own once what was written went (RFC 6455 §5.5.1)
-    fn closed_by_its_broker(&mut self, serial: u64) {
+    // * over a WebSocket, its broker's close: the answer of its own close, its writing then ended;
+    // or its link lost as it is read, as `lost` words it, its down told once, and its close echoed
+    // once what was written went (RFC 6455 §5.5.1, §7.1.3)
+    fn closed_by_its_broker(&mut self, (serial, body): (u64, Bytes)) {
+        if let Some(closing) = self.closing.get(&serial) {
+            closing.outgoing.send(Outgoing::Shutdown).ok();
+
+            return;
+        }
+
+        let Some(link) = self.link_of(serial) else {
+            return;
+        };
+
+        // ! its stop's close of 1000, already handed to its writer, is the one close; its stop's
+        // DISCONNECT unwritten, its link is lost, and the stop with it
+        if link.is_closing() && link.disconnect_written.load(Ordering::SeqCst) {
+            link.outgoing.send(Outgoing::Shutdown).ok();
+
+            return;
+        }
+
         let reason = self.lost_for("its broker closed its WebSocket");
 
         self.retire((
             serial,
             End {
                 reason,
-                reset: false,
+                ending: Ending::Answered(echo_of(&body)),
             },
         ));
     }
@@ -2644,27 +3129,60 @@ impl State {
         })
     }
 
-    // * its link lost: once, as its network connection ends; a stop's end once its DISCONNECT went
+    // its reader ended, its connection ended or a read failed: a closing handshake's end, its
+    // writing ended once its close went, or its link lost
     fn lost(&mut self, (serial, why): (u64, String)) {
+        if let Some(closing) = self.closing.get_mut(&serial) {
+            closing.out.is_read = true;
+            closing.outgoing.send(Outgoing::Shutdown).ok();
+
+            if closing.out.is_whole() {
+                self.closing.remove(&serial);
+            }
+
+            return;
+        }
+
+        if let Some(link) = self.link_of(serial) {
+            link.out.is_read = true;
+        }
+
+        self.went_down((serial, why));
+    }
+
+    // its writer failed a write: a closing handshake's writing done, or its link lost
+    fn write_failed(&mut self, (serial, why): (u64, String)) {
+        if let Some(closing) = self.closing.get_mut(&serial) {
+            closing.out.is_written = true;
+
+            if closing.out.is_whole() {
+                self.closing.remove(&serial);
+            }
+
+            return;
+        }
+
+        if let Some(link) = self.link_of(serial) {
+            link.out.is_written = true;
+        }
+
+        self.went_down((serial, why));
+    }
+
+    // * its link lost: once, as its network connection ends; a stop's end once its DISCONNECT went
+    fn went_down(&mut self, (serial, why): (u64, String)) {
         let reason = self.lost_for(&why);
         // * its broker closing once it read its DISCONNECT is a clean end
-        let is_disconnecting = self.link_of(serial).is_some_and(|link| {
-            matches!(
-                link.phase,
-                Phase::Stopping {
-                    step: StopStep::Disconnecting,
-                    ..
-                }
-            )
-        });
+        let is_disconnecting = self
+            .link_of(serial)
+            .is_some_and(|link| link.is_disconnecting());
+        let ending = if is_disconnecting {
+            Ending::Closed
+        } else {
+            Ending::Ended
+        };
 
-        self.retire((
-            serial,
-            End {
-                reason,
-                reset: !is_disconnecting,
-            },
-        ));
+        self.retire((serial, End { reason, ending }));
     }
 
     // * an incarnation ended: its down told once, where it was up, then what it awaits failed,
@@ -2679,11 +3197,13 @@ impl State {
         };
         let shared = Arc::clone(&self.shared);
         let was_linked = link.is_up();
-        let End { reason, reset } = end;
+        let End { reason, ending } = end;
 
         self.identifiers = link.next_identifier;
 
-        shared.is_linked.store(false, Ordering::SeqCst);
+        link.closing.cancel();
+
+        shared.linked.fetch_and(!1, Ordering::SeqCst);
         shared.unsettled.store(0, Ordering::SeqCst);
 
         if let Some(timer) = link.keep_alive_timer.take() {
@@ -2738,8 +3258,8 @@ impl State {
             publication.reply.send(Err(reason.clone())).ok();
         }
 
-        for (_, subscribing) in link.subscribing.drain() {
-            subscribing.reply.send(Err(reason.clone())).ok();
+        for (_, mut subscribing) in link.subscribing.drain() {
+            subscribing.settle(Err(reason.clone()));
         }
 
         for (_, unsubscribing) in link.unsubscribing.drain() {
@@ -2752,14 +3272,65 @@ impl State {
             }
         }
 
-        if reset {
-            ready_reset(link.resetter.as_ref());
-            link.aborted.cancel();
-        } else {
-            // * its side closed once what was written went, unless it closes already
-            link.outgoing.send(Outgoing::Close).ok();
-        }
-
+        self.end_connection((serial, &mut link), ending);
         link.ended.cancel();
     }
+
+    // its connection ended as `ending` says: at once, reset or not, or, over a WebSocket, its close
+    // queued and its closing handshake run on
+    fn end_connection(&mut self, (serial, link): (u64, &mut Link), ending: Ending) {
+        if matches!(ending, Ending::Reset) {
+            link.resetter.ready();
+        }
+
+        let is_answer = matches!(ending, Ending::Answered(_));
+        let body = match ending {
+            Ending::Reset | Ending::Ended => None,
+            Ending::Answered(body) => Some(body),
+            Ending::Closed => Some(normal_closure()),
+        };
+        // ! over TCP every end is at once: an end of its writing would wait behind a write its
+        // broker does not read, its connection held with no bound
+        let (Some(body), Some(handshake)) = (body, link.websocket.as_mut()) else {
+            link.aborted.cancel();
+
+            return;
+        };
+
+        if handshake.close == OwnClose::Open {
+            link.outgoing.send(Outgoing::Close(body)).ok();
+        }
+
+        // * both closes passed once its answer went, or its broker's end read: its writing ended
+        // once its close went (RFC 6455 §7.1.1)
+        if is_answer || link.out.is_read {
+            link.outgoing.send(Outgoing::Shutdown).ok();
+        }
+
+        if link.out.is_whole() {
+            link.aborted.cancel();
+
+            return;
+        }
+
+        let timer = link.close_timer.take().or_else(|| {
+            self.after(MQTT_CLOSE_TIMEOUT, move |state| {
+                state.close_timed_out(serial);
+            })
+        });
+
+        self.closing.insert(
+            serial,
+            Closing {
+                outgoing: link.outgoing.clone(),
+                ended: core::mem::take(&mut link.ended),
+                aborted: link.aborted.clone(),
+                timer,
+                out: link.out,
+            },
+        );
+    }
 }
+
+#[cfg(test)]
+mod stop_tests;

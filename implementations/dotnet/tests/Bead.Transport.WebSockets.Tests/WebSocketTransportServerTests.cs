@@ -1748,31 +1748,6 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         }
     }
 
-    [Fact]
-    public async Task Writes_1_byte_for_a_socket_s_maximumMessageBytes_of_1()
-    {
-        await Start(new WebSocketTransportServerOptions { MaximumMessageBytes = 1 });
-
-        var told = Told();
-        var (client, connectionHandle) = await Connect();
-
-        using (client)
-        {
-            await client.SendAsync(new byte[2], WebSocketMessageType.Binary, true, Cancelled);
-            await ReceiveOf(client);
-            await client.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, Cancelled);
-            Assert.Equal((false, connectionHandle), await Next(_closes));
-            await Until(() =>
-            {
-                return told.Count == 2;
-            });
-
-            Assert.Equal(
-                $"{connectionHandle} is closed with 1009: a message past its maximumMessageBytes, 1 byte",
-                Assert.IsType<InvalidDataException>(told.First().Reason).Message);
-        }
-    }
-
     // spec 15.3
     [Fact]
     public async Task Fails_with_1009_a_peer_that_never_answers_telling_one_error_then_an_unclean_close_once_its_close_timeout_passed()
@@ -1892,6 +1867,41 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             Assert.Empty(_server.Clients);
             Assert.Empty(_server.ConnectionHandles);
             Assert.True(_messages.Reader.Count == 0);
+        }
+    }
+
+    // spec 15.3
+    [Fact]
+    public async Task Refuses_a_message_bound_outside_64_to_1073741823_as_its_transport_is_built()
+    {
+        var culture = CultureInfo.CurrentCulture;
+
+        try
+        {
+            // * its number written alike in every culture
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
+
+            foreach (var maximumMessageBytes in new[] { 63, 0, -1, 1_073_741_824 })
+            {
+                Assert.Equal(
+                    string.Create(CultureInfo.InvariantCulture, $"MaximumMessageBytes is a whole number from 64 to 1073741823, not {maximumMessageBytes}"),
+                    Assert.Throws<ArgumentException>(() =>
+                    {
+                        return new WebSocketTransportServer(new WebSocketTransportServerOptions { MaximumMessageBytes = maximumMessageBytes });
+                    }).Message);
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+
+        // both ends of its range taken
+        foreach (var maximumMessageBytes in new[] { 64, 1_073_741_823 })
+        {
+            await using var server = new WebSocketTransportServer(new WebSocketTransportServerOptions { MaximumMessageBytes = maximumMessageBytes });
+
+            Assert.Equal(maximumMessageBytes, server.MaximumMessageBytes);
         }
     }
 
@@ -4572,6 +4582,34 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             await stop.CancelAsync();
             await sending;
         }
+    }
+
+    // RFC 9112 §3.2; spec 15.12
+    [Fact]
+    public async Task Upgrades_no_request_whose_target_is_in_none_of_HTTP_s_four_forms()
+    {
+        await Start(new WebSocketTransportServerOptions { Hosts = ["bead.test"] });
+
+        // ! Kestrel reads a name with no path as the authority-form CONNECT alone takes (RFC 9112
+        // §3.2.3), and answers it 405 naming CONNECT; the others 400, each before the transport
+        (string Target, int Status)[] targets =
+        [
+            ("http:localhost/", 400),
+            ("localhost/", 400),
+            ("?x", 400),
+            ("localhost:80", 405),
+            ("x:y", 405),
+            ("mailto:a@b", 405),
+            ("a", 405),
+        ];
+
+        foreach (var expected in targets)
+        {
+            Assert.Equal(expected, (expected.Target, await StatusOf(HandshakeOf($"GET {expected.Target} HTTP/1.1"))));
+        }
+
+        Assert.Empty(_server.Clients);
+        Assert.Equal(101, await StatusOf(HandshakeOf("GET http://bead.test/ HTTP/1.1")));
     }
 
     [Fact]

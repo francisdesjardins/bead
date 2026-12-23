@@ -55,12 +55,14 @@ import { dispose } from '../transport-client';
 import type { ITransportMessage } from '../../shared/types';
 import type { ITransportClientInternal } from '../types';
 import { createFakeFetch, type IFakeCall, responseOf } from './fake-fetch';
-import { createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
+import { codesOf, createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
+import { VECTORS } from '../../../router/shared/__tests__/vectors';
 import {
   closedPort,
   PROBE,
   replaceResolver,
   settledOf,
+  startCounting,
   startDropping,
   startHeard,
   startPlatformProxy,
@@ -75,6 +77,25 @@ const host = '127.0.0.1';
 
 /** A bearer credential, RFC 6750's own example, its auth-scheme included. */
 const BEARER = 'Bearer mF_9.B5f-4.1JqM';
+
+/** The words of a host's refusal, which name nothing of it (spec 13.4). */
+const NO_HOST = 'the host given is no host name a client dials';
+
+/** The connect target refusals of the vectors this side plays: those no row excuses it from. */
+const CONNECT_TARGET_REFUSALS = VECTORS.connectTargetRefusals.filter(({ differs }) => {
+  return !(
+    differs?.some(({ language }) => {
+      return language === 'TypeScript';
+    }) === true
+  );
+});
+
+/** The class and the words a connect target refusal of the vectors is refused with (spec 15.15). */
+const connectRefusalOf = ({ port, refused }: { port: number; refused: 'host' | 'port' }) => {
+  return refused === 'port'
+    ? [ProgrammerError, `a connect's port is a whole number from 0 to 65535, not ${String(port)}`]
+    : [ConnectError, NO_HOST];
+};
 
 /** A `pathname`, and the path it writes, octet for octet (spec 15.40), as every side's twin plays it. */
 const PATHS_WRITTEN = [
@@ -246,6 +267,30 @@ test('sends the path its pathname writes, octet for octet, in its POST and its D
       JSON.stringify(pathname)
     ).toEqual([`POST ${path}`, `DELETE ${path}`]);
   }
+});
+
+// docs/support.md
+test('dials a port that Fetch blocks as its platform does', async () => {
+  await using listener = await startCounting(true);
+  await using client = createHTTPTransportClient({ isListening: false });
+
+  // the client's words, then fetch's own, then its reason
+  await expect(client.connect({ host, port: listener.port })).rejects.toMatchObject({
+    cause: { cause: { message: 'bad port' } },
+  });
+  expect(listener.counted.sockets).toBe(0);
+});
+
+// docs/support.md
+test('dials an IPv4-mapped address as its platform does', async () => {
+  await using listener = await startCounting();
+  await using client = createHTTPTransportClient({ isListening: false });
+
+  await expect(
+    client.connect({ host: '::ffff:127.0.0.1', port: listener.port })
+  ).rejects.toBeInstanceOf(ConnectError);
+  // reached: its listener closes what it accepts
+  expect(listener.counted.sockets).toBeGreaterThan(0);
 });
 
 // spec 15.40
@@ -2631,6 +2676,27 @@ test.describe('createHTTPTransportClient, listening', () => {
     await atLimit.client.disconnect({ isQuick: true });
   });
 
+  // spec 15.12
+  test('refuses a maximumBodyBytes that is no whole number above 0, as it is built', async () => {
+    // ! NaN taken would bound nothing: no length is past it
+    for (const [value, written] of [
+      [0, '0'],
+      [-1, '-1'],
+      [1.5, '1.5'],
+      [Number.NaN, 'NaN'],
+      [Infinity, 'Infinity'],
+      [2 ** 53, '9007199254740992'],
+    ] as const) {
+      expect(() => {
+        return createHTTPTransportClient({ maximumBodyBytes: value });
+      }).toThrow(new ProgrammerError(`maximumBodyBytes is a whole number above 0, not ${written}`));
+    }
+
+    await using client = createHTTPTransportClient({ maximumBodyBytes: 1 });
+
+    expect(client.isUninitialized()).toBe(true);
+  });
+
   // spec 15.1
   test('tells an envelope past maximumBodyBytes, an answer’s or a batch’s, on error before its close, naming the bound and its value', async () => {
     const answers = [
@@ -4154,25 +4220,111 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
     ).toEqual(new Set([`127.0.0.1:${String(server.port)}`]));
   });
 
-  // spec 13.4; RFC 3696 §2
-  test('refuses a host the URL Standard fails on, foo.123 or x%20.localhost, before any socket opens', async () => {
-    using resolver = watchResolver();
+  // spec 13.4, 15.15
+  test('refuses each connect target refusal of the vectors before anything moves, its state, its security and its target as they were', async () => {
+    const asked: string[] = [];
+    const spied: FetchLike = (url, init) => {
+      asked.push(url);
 
-    for (const written of ['foo.123', 'x%20.localhost']) {
-      await using client = createHTTPTransportClient({ isListening: false });
-      const refused = await settledOf(() => {
-        return client.connect({ host: written, port: 1 });
-      });
+      return (globalThis.fetch as FetchLike)(url, init);
+    };
 
-      expect([
-        refused instanceof ConnectError,
-        (refused as Error).message,
-        client.isUninitialized(),
-        client.isSecure,
-      ]).toEqual([true, `${written} is no host a URL can name`, true, false]);
+    for (const entry of CONNECT_TARGET_REFUSALS) {
+      await using client = createHTTPTransportClient({ fetch: spied, isListening: false });
+      const refused = (await settledOf(() => {
+        return client.connect({ host: entry.host, port: entry.port });
+      })) as Error;
+
+      // * read once the refusal settled: a connect that moved hands its URL on before it does
+      expect(
+        [
+          refused.constructor,
+          refused.message,
+          refused.cause,
+          client.isUninitialized(),
+          client.isSecure,
+          asked,
+        ],
+        entry.name
+      ).toEqual([...connectRefusalOf(entry), undefined, true, false, []]);
+      await expect(client.reconnect(), entry.name).rejects.toThrow(
+        'the transport client was never connected'
+      );
+    }
+  });
+
+  // spec 13.4, 15.15
+  test('refuses a secured connect to a host no TLS server name holds before anything moves, as -a.localhost', async () => {
+    const asked: string[] = [];
+    const spied: FetchLike = (url, init) => {
+      asked.push(url);
+
+      return (globalThis.fetch as FetchLike)(url, init);
+    };
+    await using client = createHTTPTransportClient({ fetch: spied, isListening: false });
+    const refused = (await settledOf(() => {
+      return client.connect({ host: '-a.localhost', port: 8_443, secured: true });
+    })) as Error;
+
+    // * read once the refusal settled: the host is judged before a dial or a state moves
+    expect([
+      refused.constructor,
+      refused.message,
+      refused.cause,
+      client.isUninitialized(),
+      client.isSecure,
+      asked,
+    ]).toEqual([ConnectError, NO_HOST, undefined, true, false, []]);
+  });
+
+  // spec 15.15
+  test('refuses a connect whose signal has already ended before anything moves, its state, its security and its target as they were', async () => {
+    const fake = createFakeFetch();
+    await using client = createHTTPTransportClient({ fetch: fake.fetch, isListening: false });
+    const signal = AbortSignal.abort();
+
+    expect(client.isSecure).toBe(false);
+    await expect(client.connect({ host: '127.0.0.1', port: 8_080, signal })).rejects.toBeInstanceOf(
+      CancelError
+    );
+    await expect(client.reconnect({ signal })).rejects.toThrow(
+      new ProgrammerError('the transport client was never connected')
+    );
+    expect([client.isUninitialized(), client.isSecure, fake.calls]).toEqual([true, false, []]);
+  });
+
+  // spec 15.15
+  test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+    const asked: string[] = [];
+    const spied: FetchLike = (url, init) => {
+      asked.push(url);
+
+      return (globalThis.fetch as FetchLike)(url, init);
+    };
+
+    for (const [given, refusal] of [
+      // its timeout before its port
+      [
+        { host: 'localhost', port: 65_536, timeout: 0 },
+        "a connect's timeout is a number of milliseconds from 1 to 2147483647, or Infinity for never, not 0",
+      ],
+      // its port before its host
+      [
+        { host: 'x y', port: 65_536 },
+        "a connect's port is a whole number from 0 to 65535, not 65536",
+      ],
+      // its host before its path
+      [{ host: 'x y', pathname: 'bead%00path', port: 8_080 }, NO_HOST],
+    ] as const) {
+      await using client = createHTTPTransportClient({ fetch: spied, isListening: false });
+      const refused = (await settledOf(() => {
+        return client.connect(given);
+      })) as Error;
+
+      expect([refused.message, client.isUninitialized()]).toEqual([refusal, true]);
     }
 
-    expect(resolver.asked).toEqual([]);
+    expect(asked).toEqual([]);
   });
 
   // spec 13.4, 15.40
@@ -4196,7 +4348,7 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
         'bead%00path',
         'the pathname "bead%00path" writes a path that holds %00, which no Bead server takes',
       ],
-      ['foo.123', 'bead%00path', 'foo.123 is no host a URL can name'],
+      ['foo.123', 'bead%00path', NO_HOST],
     ] as const) {
       await using client = createHTTPTransportClient({ fetch: spied, isListening: false });
       const refused = await settledOf(() => {
@@ -4345,6 +4497,74 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
     expect(resolver.asked).toEqual([]);
   });
 
+  // spec 13.4; UTS #46, whose first step maps an ASCII letter to its lower case
+  test('judges, dials, names and hands on the host it read: XN--LS8H.LOCALHOST as xn--ls8h.localhost on the loopback', async () => {
+    const written = 'XN--LS8H.LOCALHOST';
+    const read = 'xn--ls8h.localhost';
+    await using server = await startDrawing();
+    await using closed = await closedPort();
+    using resolver = replaceResolver();
+
+    // * judged on the loopback, and dialed there by its localhost name, asking no resolver
+    await using client = createHTTPTransportClient({ isListening: false });
+
+    await client.connect({ host: written, port: server.port });
+    await client.send({
+      credential: BEARER,
+      data: envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 }),
+    });
+    const opened = [client.isSecure, client.socket];
+    await client.disconnect({ isQuick: true });
+
+    // * handed on as it was read, to a fetch given, its credential beside it
+    const fake = createFakeFetch(() => {
+      return fake.calls.length === 1
+        ? responseOf({ headers: { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) }, status: 201 })
+        : responseOf({ isBodiless: true, status: 204 });
+    });
+    await using given = createHTTPTransportClient({ fetch: fake.fetch, isListening: false });
+
+    await given.connect({ host: written, port: 8_080 });
+    await given.send({
+      credential: BEARER,
+      data: envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 }),
+    });
+
+    // * named as it was read where every attempt failed
+    await using failing = createHTTPTransportClient({ isListening: false });
+    const refused = (await settledOf(() => {
+      return failing.connect({ host: written, port: closed.port });
+    })) as Error;
+
+    expect([
+      opened,
+      server.heard.slice(0, 2).map(({ authorization, host: named }) => {
+        return [named, authorization];
+      }),
+      resolver.asked,
+      fake.calls.slice(0, 2).map(({ init, url }) => {
+        return [url, init.headers['authorization']];
+      }),
+      given.isSecure,
+      refused.message.includes(
+        `${read} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked`
+      ),
+    ]).toEqual([
+      [true, { url: `http://${read}:${String(server.port)}/bead` }],
+      [
+        [`${read}:${String(server.port)}`, undefined],
+        [`${read}:${String(server.port)}`, BEARER],
+      ],
+      [],
+      [
+        [`http://${read}:8080/bead`, undefined],
+        [`http://${read}:8080/bead`, BEARER],
+      ],
+      true,
+      true,
+    ]);
+  });
+
   test('says nothing of the loopback once a localhost name’s connect opened a socket', async () => {
     // * its socket closed unanswered
     await using dropping = await startDropping();
@@ -4379,6 +4599,126 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
     ]);
   });
 
+  // spec 13.4, 15.39; RFC 6066 §3
+  test('connects over TLS naming its host without its final dot', async () => {
+    await using server = await startDrawing();
+    // * `localhost.` is off the loopback, so a resolver is asked, which answers the loopback
+    using resolver = replaceResolver('127.0.0.1');
+    const tls = { authorities: PKI.root };
+
+    // * the leaf names `localhost` alone, which the handshake checked
+    {
+      await using front = await createTlsFront(server.port, { serves: 'named' });
+      await using client = createHTTPTransportClient({ isListening: false, tls });
+
+      await client.connect({ host: 'localhost.', port: front.port, secured: true });
+      await client.disconnect({ isQuick: true });
+
+      expect([
+        [...new Set(resolver.asked)],
+        [...new Set(front.serverNames)],
+        server.heard[0]?.host,
+      ]).toEqual([['localhost.'], ['localhost'], `localhost.:${String(front.port)}`]);
+    }
+
+    // * a name the leaf does not hold refused on it, the front reading no request
+    {
+      await using front = await createTlsFront(server.port, { serves: 'named' });
+      await using client = createHTTPTransportClient({ isListening: false, tls });
+      const heard = server.heard.length;
+      const refused = await settledOf(() => {
+        return client.connect({ host: 'other.localhost.', port: front.port, secured: true });
+      });
+
+      await front.ended(1);
+      expect([
+        refused instanceof ConnectError,
+        codesOf(refused).includes('ERR_TLS_CERT_ALTNAME_INVALID'),
+        [...new Set(front.serverNames)],
+        server.heard.length,
+      ]).toEqual([true, true, ['other.localhost'], heard]);
+    }
+
+    // * over HTTP/2, which undici's agent asks of a server that offers it, its :authority keeps the
+    // dot as its Host does
+    const serverNames: string[] = [];
+    const heard: string[] = [];
+    const sockets = new Set<Socket>();
+    const h2 = createSecureServer(
+      {
+        allowHTTP1: true,
+        cert: PKI.namedServer,
+        key: PKI.namedServerKey,
+        SNICallback: (serverName, done) => {
+          serverNames.push(serverName);
+          done(null, undefined);
+        },
+      },
+      (request, response) => {
+        const isConnect = request.headers[CONNECTION_TOKEN_HEADER] === undefined;
+
+        heard.push(`${request.method} ${request.httpVersion} ${request.authority}`);
+        request.resume();
+        response.writeHead(
+          isConnect && request.method === 'POST' ? 201 : 204,
+          isConnect ? { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) } : {}
+        );
+        response.end();
+      }
+    );
+
+    h2.on('connection', (socket: Socket) => {
+      sockets.add(socket);
+    });
+    h2.listen(0, '127.0.0.1');
+    await once(h2, 'listening');
+
+    try {
+      const port = (h2.address() as AddressInfo).port;
+      await using client = createHTTPTransportClient({ isListening: false, tls });
+
+      await client.connect({ host: 'localhost.', port, secured: true });
+      await client.disconnect({ isQuick: true });
+
+      expect([[...new Set(serverNames)], heard[0]]).toEqual([
+        ['localhost'],
+        `POST 2.0 localhost.:${String(port)}`,
+      ]);
+    } finally {
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+
+      await new Promise<void>((resolve) => {
+        h2.close(() => {
+          resolve();
+        });
+      });
+    }
+  });
+
+  // spec 13.4; docs/support.md, Differences
+  test('keeps a host’s final dot in its TLS server name through Node’s global dialer', async () => {
+    await using server = await startDrawing();
+    await using front = await createTlsFront(server.port, { serves: 'named' });
+    using resolver = replaceResolver('127.0.0.1');
+    // * no tls: a host off the machine through Node's global fetch, whose roots hold no test root,
+    // so its handshake fails after its ClientHello came
+    await using client = createHTTPTransportClient({ isListening: false });
+    const refused = await settledOf(() => {
+      return client.connect({ host: 'localhost.', port: front.port, secured: true });
+    });
+
+    await front.ended(1);
+    expect([
+      refused instanceof ConnectError,
+      [...new Set(resolver.asked)],
+      [...new Set(front.serverNames)],
+      front.piped,
+      server.heard,
+    ]).toEqual([true, ['localhost.'], ['localhost.'], 0, []]);
+  });
+
   test('reaches a host on the loopback through undici’s own dialer where undici resolves, and through Node’s global one where it does not', async () => {
     await using server = await startDrawing();
     // * a resolver that answers the loopback, so that the global fetch connects all the same
@@ -4401,4 +4741,20 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
       }).length
     ).toBe(2);
   });
+});
+
+test('refuses application TLS options in a browser before it chooses a fetch', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'process');
+  expect(descriptor).toBeDefined();
+  Object.defineProperty(globalThis, 'process', { configurable: true, value: undefined });
+
+  try {
+    expect(() => {
+      return createHTTPTransportClient({ tls: { authorities: PKI.root } });
+    }).toThrow(new ProgrammerError('a page chooses no TLS client certificate, its browser does'));
+  } finally {
+    if (descriptor !== undefined) {
+      Object.defineProperty(globalThis, 'process', descriptor);
+    }
+  }
 });

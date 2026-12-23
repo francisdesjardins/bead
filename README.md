@@ -108,9 +108,9 @@ with Bead beside gRPC-Web, Connect and SignalR.
 
 ## Next to the alternatives
 
-gRPC-Web and Connect carry unary calls and server streaming to a browser, neither a client's stream
-nor the server's own calls to the client; Bead carries both, and subscriptions the client paces,
-over a WebSocket or plain HTTP.
+gRPC-Web carries unary calls and server streaming to a browser. Connect adds a client's stream, over
+a WebSocket. Neither documents a server's own call to its client. Bead carries all of these, and
+subscriptions the client paces, over a WebSocket or plain HTTP.
 
 ## Why Bead
 
@@ -224,30 +224,30 @@ side traces, filters and counts beside the wire, and its second,
 [`spec/transcoding.md`](spec/transcoding.md), what a side's gateway answers over HTTP of its
 procedures, each under a version of its own. Beside them:
 
-| File                                                            | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`vectors.json`](spec/vectors.json)                             | 560 named vectors in 21 groups: headers and envelopes read and written back to their bytes, the refusals, each with its code, the path a transport's `pathname` writes, or its refusal, a `JWT`'s verdicts, the credentials refused with their told reason, a broker's parcels and the messages refused as parcels, an MQTT 5 PUBLISH counted to its every byte under a bound, the Reason Codes each MQTT 5 acknowledgement's table names, an MQTT 5 CONNECT's flags and properties present, and an AMQP 1.0 message written and counted to its every byte |
-| [`conversations.json`](spec/conversations.json)                 | The conversations: envelopes in and out of a server, step by step, over one connection or several, under the limits and pacing each one sets                                                                                                                                                                                                                                                                                                                                                                                                               |
-| [`transports.json`](spec/transports.json)                       | 340 cases: what a transport's server does at its edge, over HTTP, over a WebSocket and over a broker, in memory, over MQTT 5 and over AMQP 1.0, the bytes each way, and over a broker what a client's transport does with the parcels its acceptors send, and the brokers the cases over MQTT 5 and AMQP 1.0 play against                                                                                                                                                                                                                                  |
-| [`clocks.json`](spec/clocks.json)                               | 9 clock cases: what every side's test clock does when a case advances it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| [`durations.json`](spec/durations.json)                         | 36 places that take a duration an application gives a side, by 58 ways, and what each makes of each of 19 inputs: held, at once, never, its default, or refused and why                                                                                                                                                                                                                                                                                                                                                                                    |
-| [`limits.json`](spec/limits.json)                               | 9 limits and 59 cases of their ranges, refusal order and whole-envelope builds                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| [`identities.json`](spec/identities.json)                       | 31 procedure names, 28 ids and revisions and 6 procedure kinds, each declared the six ways a side declares, and 8 pairs of names: what a router takes, or refuses and why, as a procedure is declared                                                                                                                                                                                                                                                                                                                                                      |
-| [`codecs.json`](spec/codecs.json)                               | Payloads read and values written, in `raw`, `text`, `json` and `proto`: the bytes written back, a JSON value in its canonical form, the fields a `proto` payload reads, or refused and why                                                                                                                                                                                                                                                                                                                                                                 |
-| [`codecs.proto`](spec/codecs.proto)                             | `Probe`, the fixed message the `proto` rows of `codecs.json` read and write, which each side's tests generate with their stock protobuf generator                                                                                                                                                                                                                                                                                                                                                                                                          |
-| [`debug-filters.json`](spec/debug-filters.json)                 | 52 debug filters, what each reads as and which calls and envelopes it keeps, or why it is refused, and 6 filters given as functions, event by event                                                                                                                                                                                                                                                                                                                                                                                                        |
-| [`metrics.json`](spec/metrics.json)                             | 24 expositions, the text a registry writes for what it counts, byte for byte, and 61 exits of the interop service's server, the series each step moved                                                                                                                                                                                                                                                                                                                                                                                                     |
-| [`validations.json`](spec/validations.json)                     | 180 verdicts, payloads judged by their message's rules, the violations each gives in their order, and 64 details, what `PAYLOAD_INVALID`'s detail writes and reads                                                                                                                                                                                                                                                                                                                                                                                         |
-| [`validations.proto`](spec/validations.proto)                   | the messages the verdicts judge, their rules protovalidate's, which beadc generates every side's validators for                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| [`transcoding.json`](spec/transcoding.json)                     | 26 templates, 197 readings, 78 writings, 66 bindings, 45 failures, 10 events and 112 exchanges: what a gateway answers over HTTP of a service's procedures, its routes and its bindings, protobuf's JSON read and written by Bead's mapping, its problems, its streams, and its exchanges over a real socket                                                                                                                                                                                                                                               |
-| [`transcoding.proto`](spec/transcoding.proto)                   | the messages and the service the entries play a gateway against, `google.api.http` rules among them, which beadc generates every side's code, route table and document of                                                                                                                                                                                                                                                                                                                                                                                  |
-| [`transcoding-required.proto`](spec/transcoding-required.proto) | the messages of `edition = "2023"` that `transcoding.proto` imports, since a `proto3` file declares none of them: fields protobuf requires, `LEGACY_REQUIRED`, at every depth, and a closed enum                                                                                                                                                                                                                                                                                                                                                           |
-| [`interop-blueprint.json`](spec/interop-blueprint.json)         | the interop service's API: its one service, its 19 procedures, each with its kind, its bindings, its admission and its failures, in the builder's blueprint's form                                                                                                                                                                                                                                                                                                                                                                                         |
-| [`interop-service.json`](spec/interop-service.json)             | what each procedure of the interop service takes, answers, admits and notifies, by its name; what its relay admits and forwards; and the credentials it verifies                                                                                                                                                                                                                                                                                                                                                                                           |
+| File                                                            | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`vectors.json`](spec/vectors.json)                             | 647 named vectors in 23 groups: headers and envelopes read and written back to their bytes, the refusals, each with its code, the path a transport's `pathname` writes, or its refusal, the host and the port a transport client reads at its connect, or refuses, a `JWT`'s verdicts, the credentials refused with their told reason, a broker's parcels and the messages refused as parcels, an MQTT 5 PUBLISH counted to its every byte under a bound, the Reason Codes each MQTT 5 acknowledgement's table names, an MQTT 5 CONNECT's flags and properties present, and an AMQP 1.0 message written and counted to its every byte |
+| [`conversations.json`](spec/conversations.json)                 | The conversations: envelopes in and out of a server, step by step, over one connection or several, under the limits and pacing each one sets                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| [`transports.json`](spec/transports.json)                       | 340 cases: what a transport's server does at its edge, over HTTP, over a WebSocket and over a broker, in memory, over MQTT 5 and over AMQP 1.0, the bytes each way, and over a broker what a client's transport does with the parcels its acceptors send, and the brokers the cases over MQTT 5 and AMQP 1.0 play against                                                                                                                                                                                                                                                                                                             |
+| [`clocks.json`](spec/clocks.json)                               | 9 clock cases: what every side's test clock does when a case advances it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| [`durations.json`](spec/durations.json)                         | 36 places that take a duration an application gives a side, by 58 ways, and what each makes of each of 19 inputs: held, at once, never, its default, or refused and why                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| [`limits.json`](spec/limits.json)                               | 9 limits and 126 cases of their ranges and refusal order, as a router, a server or a client built with its router and the HTTP gateway judge them, the message bound and whole-envelope builds among them                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| [`identities.json`](spec/identities.json)                       | 31 procedure names, 28 ids and revisions and 6 procedure kinds, each declared the six ways a side declares, and 8 pairs of names: what a router takes, or refuses and why, as a procedure is declared                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| [`codecs.json`](spec/codecs.json)                               | Payloads read and values written, in `raw`, `text`, `json` and `proto`: the bytes written back, a JSON value in its canonical form, the fields a `proto` payload reads, or refused and why                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| [`codecs.proto`](spec/codecs.proto)                             | `Probe`, the fixed message the `proto` rows of `codecs.json` read and write, which each side's tests generate with their stock protobuf generator                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| [`debug-filters.json`](spec/debug-filters.json)                 | 52 debug filters, what each reads as and which calls and envelopes it keeps, or why it is refused, and 6 filters given as functions, event by event                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| [`metrics.json`](spec/metrics.json)                             | 24 expositions, the text a registry writes for what it counts, byte for byte, 61 exits of the interop service's server, the series each step moved, and 5 ceilings a registry is made with, taken or refused                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| [`validations.json`](spec/validations.json)                     | 180 verdicts, payloads judged by their message's rules, the violations each gives in their order, and 64 details, what `PAYLOAD_INVALID`'s detail writes and reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| [`validations.proto`](spec/validations.proto)                   | the messages the verdicts judge, their rules protovalidate's, which beadc generates every side's validators for                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| [`transcoding.json`](spec/transcoding.json)                     | 26 templates, 197 readings, 78 writings, 66 bindings, 45 failures, 10 events and 112 exchanges: what a gateway answers over HTTP of a service's procedures, its routes and its bindings, protobuf's JSON read and written by Bead's mapping, its problems, its streams, and its exchanges over a real socket                                                                                                                                                                                                                                                                                                                          |
+| [`transcoding.proto`](spec/transcoding.proto)                   | the messages and the service the entries play a gateway against, `google.api.http` rules among them, which beadc generates every side's code, route table and document of                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| [`transcoding-required.proto`](spec/transcoding-required.proto) | the messages of `edition = "2023"` that `transcoding.proto` imports, since a `proto3` file declares none of them: fields protobuf requires, `LEGACY_REQUIRED`, at every depth, and a closed enum                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| [`interop-blueprint.json`](spec/interop-blueprint.json)         | the interop service's API: its one service, its 19 procedures, each with its kind, its bindings, its admission and its failures, in the builder's blueprint's form                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| [`interop-service.json`](spec/interop-service.json)             | what each procedure of the interop service takes, answers, admits and notifies, by its name; what its relay admits and forwards; and the credentials it verifies                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 Every implementation reads these files from `spec/` in its tests; none keeps a copy, nor of
 `spec/pki/`, the test PKI its TLS tests read, whose keys `spec/check.py` holds to `spec/` and the
-tests. Eleven generators write the files, and regenerating must give the same bytes:
+tests. Twelve generators write the files, and regenerating must give the same bytes:
 
 ```sh
 python spec/generators/make_vectors.py
@@ -255,6 +255,7 @@ python spec/generators/make_conversations.py
 python spec/generators/make_transports.py
 python spec/generators/make_clocks.py
 python spec/generators/make_durations.py
+python spec/generators/make_limits.py
 python spec/generators/make_debug_filters.py
 python spec/generators/make_metrics.py
 python spec/generators/make_codecs.py
@@ -341,10 +342,10 @@ AMQP 1.0. A TypeScript application also takes `@types/node` and, with `ws`, `@ty
 
 ### C#, from a folder feed
 
-The packages target .NET 10. Keep all the release's `.nupkg` files together: the libraries refer
-to one another at that version. Save this file as `nuget.config` in the application's folder. It
-takes every `Bead.*` package from the checked archives' folder alone, and every other package from
-nuget.org:
+The packages target .NET 10. Keep all the release's `.nupkg` files together: the libraries refer to
+one another at that version. Save this file as `nuget.config` in the application's folder. It takes
+every `FrancisDesjardins.Bead.*` package from the checked archives' folder alone, and every other
+package from nuget.org:
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -356,7 +357,7 @@ nuget.org:
   </packageSources>
   <packageSourceMapping>
     <packageSource key="bead-release">
-      <package pattern="Bead.*" />
+      <package pattern="FrancisDesjardins.Bead.*" />
     </packageSource>
     <packageSource key="nuget.org">
       <package pattern="*" />
@@ -368,16 +369,18 @@ nuget.org:
 Then add the packages the application calls, and build:
 
 ```sh
-dotnet add package Bead.Core --version X.Y.Z
+dotnet add package FrancisDesjardins.Bead.Core --version X.Y.Z
 dotnet build
 ```
 
-The eight package IDs are `Bead.Core`, `Bead.Protobuf`, `Bead.Transcoding`, `Bead.Transcoding.Http`,
-`Bead.Transport.Http`, `Bead.Transport.WebSockets`, `Bead.Transport.Mqtt` and `Bead.Transport.Amqp`.
-Add the ones the application calls; NuGet restores the others they need from the same folder.
-No `Bead.*` package is taken from nuget.org: one the folder lacks fails restore with NU1101, and a
-version above the folder's with NU1102. A version below it resolves to the folder's with the
-warning NU1603, an error under `TreatWarningsAsErrors`. No `dotnet` command writes a source
+The eight package IDs are `FrancisDesjardins.Bead.Core`, `FrancisDesjardins.Bead.Protobuf`,
+`FrancisDesjardins.Bead.Transcoding`, `FrancisDesjardins.Bead.Transcoding.Http`,
+`FrancisDesjardins.Bead.Transport.Http`, `FrancisDesjardins.Bead.Transport.WebSockets`,
+`FrancisDesjardins.Bead.Transport.Mqtt` and `FrancisDesjardins.Bead.Transport.Amqp`. Add the ones
+the application calls; NuGet restores the others they need from the same folder. No
+`FrancisDesjardins.Bead.*` package is taken from nuget.org: one the folder lacks fails restore with
+NU1101, and a version above the folder's with NU1102. A version below it resolves to the folder's
+with the warning NU1603, an error under `TreatWarningsAsErrors`. No `dotnet` command writes a source
 mapping, which NuGet reads from 6.0 on, so the file is written by hand. A package already in the
 machine's global packages folder is taken from there without a lookup. No Bead package is fetched
 from a registry.
@@ -863,11 +866,12 @@ the measurement processes. The TypeScript bench's C# interop server is built onc
 with `--no-build`.
 
 CI's [`bench.yml`](.github/workflows/bench.yml) measures each side on every push to a release or
-hotfix branch, and by hand: a runner of its own a side checks out the newest `v*` tag by semver
-beside the candidate, measures both trees in turn by `--tree`, at the defaults above, and compares
-them at 25%. By hand it also takes a `baseline` other than that tag (a tag, a branch or a commit's
-full sha, to measure a branch against `develop`'s head), the `sides` to measure, and a `filter`, one
-measure's ID or name, passed to `--filter`. For one side, from the candidate's root:
+hotfix branch that changes what a bench measures, and by hand: a runner of its own a side checks out
+the newest `v*` tag by semver beside the candidate, measures both trees in turn by `--tree`, at the
+defaults above, and compares them at 25%. By hand it also takes a `baseline` other than that tag (a
+tag, a branch or a commit's full sha, to measure a branch against `develop`'s head), the `sides` to
+measure, and a `filter`, one measure's ID or name, passed to `--filter`. For one side, from the
+candidate's root:
 
 ```sh
 git worktree add --detach ../bench-baseline v0.9.0
@@ -1464,7 +1468,8 @@ its digest, its heartbeat lowered, and a password and TLS certificates drawn for
 C# sides, each adapter against it over TCP and over TLS with SASL EXTERNAL, and the interop over
 AMQP 1.0 both ways, with no page leg, since no page reaches an AMQP 1.0 broker); `rust` (on Linux,
 the toolchain its file pins, format, a build on the default features alone, the interop's server
-and its trials' test binary built and handed on, and cargo-deny), with four jobs beside it:
+and its trials' test binary built and handed on, the locks' alignment checked by
+`tools/cargo-lock-align.mjs --check`, and cargo-deny), with four jobs beside it:
 `rust-windows` (the tests on Windows), `rust-lints` (clippy, the core's library linted
 with no feature and with `websocket`, `http`, `mqtt`, `transcoding` and `gateway` each alone,
 `bead-protobuf`'s with `transcoding`, the core's clippy for the browser's target with
@@ -1506,7 +1511,7 @@ root's files under the TypeScript side's formatter, then the supply chain: every
 its commit's full sha, OSV-Scanner over every lockfile, and Semgrep's community rules for
 TypeScript, C#, Rust, GitHub Actions and secrets, each scanner at its digest). `ci-ok` needs them all, so
 one check stands for every job: it passes when every job in scope passed and every other was
-skipped.
+skipped. If `scope` or `commits` fails, that job cancels the run.
 
 Dependabot, by [`dependabot.yml`](.github/dependabot.yml), brings the dependency updates each week to
 `develop` as grouped pull requests, which CI judges as any other, each release waiting out its first
@@ -1515,11 +1520,11 @@ days, three for a patch, a week for a minor and two for a major; each Yarn proje
 
 ## How Bead is made
 
-The ideas, the protocol's design and the TypeScript side are mine. TypeScript is where my expertise
-has been these last years; the other languages are less familiar to me, and I am not an expert in
-every RFC the spec cites. Much of the rest is written by AI agents working under this repository's
-rules: the other implementations, the generator, and many of the spec's readings of RFCs and other
-standards.
+The ideas, the protocol's design and the TypeScript side's first versions are mine. TypeScript is
+where my expertise has been these last years; the other languages are less familiar to me, and I am
+not an expert in every RFC the spec cites. Much of the rest is written by AI agents working under
+this repository's rules: the other implementations, the generator, much of what has changed on the
+TypeScript side since, and many of the spec's readings of RFCs and other standards.
 
 Those rules keep every language to one behaviour. They hold each one to the same conformance files,
 to the interop between sides, and to a strict linter and analyzer set, and they put every change

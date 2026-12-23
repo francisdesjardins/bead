@@ -14,12 +14,16 @@ import { TLS_FIXTURE } from './tls-fixture';
 
 /** Where a raw `POST` over HTTP/2 goes, and the type of the body it declares. */
 export interface IRawRequestOptions {
+  /** Its `:authority`; the server's own unless given, and none when `null`. */
+  authority?: string | null;
   /** Its `content-type`; Bead's media type unless given. */
   contentType?: string;
   /** Leaves the stream open after its head, with no body sent. */
   isOpen?: boolean;
   /** Its `:path`; `/bead` unless given. */
   path?: string;
+  /** Its `:scheme`; `https` unless given. */
+  scheme?: string;
 }
 
 /** A frame a raw session read: its type, its stream, its END_STREAM, and what it carries. */
@@ -124,7 +128,13 @@ const literalOf = ([name, value]: readonly [string, string]) => {
 export const rawResetOverHTTP2 = (
   port: number,
   fields: readonly (readonly [string, string])[],
-  { contentType = BEAD_MEDIA_TYPE, isOpen = false, path = '/bead' }: IRawRequestOptions = {}
+  {
+    authority = `${host}:${String(port)}`,
+    contentType = BEAD_MEDIA_TYPE,
+    isOpen = false,
+    path = '/bead',
+    scheme = 'https',
+  }: IRawRequestOptions = {}
 ) => {
   return new Promise<number | undefined>((resolve, reject) => {
     const socket = connectTLS({
@@ -142,14 +152,14 @@ export const rawResetOverHTTP2 = (
 
     socket.once('error', reject);
     socket.once('secureConnect', () => {
-      const request = [
+      const request: (readonly [string, string])[] = [
         [':method', 'POST'],
-        [':scheme', 'https'],
-        [':authority', `${host}:${String(port)}`],
+        [':scheme', scheme],
+        ...(authority === null ? [] : [[':authority', authority] as const]),
         [':path', path],
         ['content-type', contentType],
         ...fields,
-      ] as const;
+      ];
 
       // its preface, its SETTINGS, then its HEADERS, END_HEADERS and optionally END_STREAM
       socket.write('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n');

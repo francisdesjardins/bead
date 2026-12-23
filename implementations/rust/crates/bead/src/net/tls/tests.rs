@@ -213,3 +213,25 @@ eOg1Q62YKE2ryVG1aE6CEx/i7ts=
         );
     }
 }
+
+// RFC 6066 §3: a name of 253 octets and a final dot, which rustls names only bare
+#[test]
+fn names_a_host_with_a_final_dot_by_its_bare_name_and_refuses_one_rustls_cannot_name() {
+    let bare = format!(
+        "{}localhost",
+        core::iter::repeat_n("a.", 122).collect::<String>()
+    );
+
+    assert_eq!(
+        server_name_of(&format!("{bare}.")).expect("a name"),
+        ServerName::try_from(bare).expect("the bare name"),
+        "named bare"
+    );
+    assert_eq!(
+        server_name_of("a..localhost")
+            .expect_err("an empty label")
+            .kind(),
+        std::io::ErrorKind::InvalidInput,
+        "refused"
+    );
+}

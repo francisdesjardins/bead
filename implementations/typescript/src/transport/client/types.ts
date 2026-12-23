@@ -502,9 +502,9 @@ export interface IWebSocketTransportClientOptions extends ITransportClientOption
   binaryType?: 'arraybuffer' | 'blob' | 'nodebuffer' | undefined;
   /**
    * Milliseconds the server gets to answer a close before it is dropped, which bounds `disconnect`,
-   * a dispose's close and the 1009 a message past `maxPayload` fails it with, on the real clock
-   * whatever `clock` is: it bounds the platform's own close handshake, and is given to `ws` as its
-   * own. From 1 to 2³¹ − 1, rounded to the nearest whole one, or `Infinity` to wait without end,
+   * a dispose's close and the 1009 a message past `maximumMessageBytes` fails it with, on the real
+   * clock whatever `clock` is: it bounds the platform's own close handshake, and is given to `ws` as
+   * its own. From 1 to 2³¹ − 1, rounded to the nearest whole one, or `Infinity` to wait without end,
    * which the timer `ws` arms on every close holds to 2³¹ − 1; any other, 0 among them, is a
    * {@link ProgrammerError}. The global `WebSocket` takes none, its platform's bound applying.
    * Defaults to {@link CLOSE_TIMEOUT}.
@@ -522,11 +522,13 @@ export interface IWebSocketTransportClientOptions extends ITransportClientOption
    * The largest message it reads, in bytes, where its `WebSocket` takes a bound — `ws`'s, which
    * closes a connection that sends a larger one with 1009, told on `error` naming it and its value;
    * the global `WebSocket` takes none, its
-   * platform's bound applying. Defaults to {@link MAXIMUM_MESSAGE_BYTES}, the default envelope's
-   * limit: a router whose `maximumEnvelopeBytes` is raised needs it raised alike, as
+   * platform's bound applying. `ws` is given it as its `maxPayload`. A whole number from 64 to
+   * 1,073,741,823, spec 12.2's smallest and largest envelopes; any other is a
+   * {@link ProgrammerError} (spec 15.3). Defaults to {@link MAXIMUM_MESSAGE_BYTES}, the default
+   * envelope's limit: a router whose `maximumEnvelopeBytes` is raised needs it raised alike, as
    * `createWebSocketClient` does.
    */
-  maxPayload?: number | undefined;
+  maximumMessageBytes?: number | undefined;
   /**
    * The frames of one message it reads, the first and an empty one among them, control frames
    * aside, where its `WebSocket` takes a bound — `ws`'s, given it as its `maxFragments`, which
@@ -655,7 +657,8 @@ export interface IHTTPTransportClientOptions extends ITransportClientOptions {
   /**
    * The largest answer taken, in bytes: an envelope's limit; one past it closes the connection, told
    * on `error` first, naming it and its value. It is checked once the answer is read, and it bounds
-   * each envelope a listen brings back, alone, as it comes. Defaults to {@link MAXIMUM_BODY_BYTES}.
+   * each envelope a listen brings back, alone, as it comes. A whole number above 0; any other is a
+   * {@link ProgrammerError} as the client is built. Defaults to {@link MAXIMUM_BODY_BYTES}.
    */
   maximumBodyBytes?: number | undefined;
   /**

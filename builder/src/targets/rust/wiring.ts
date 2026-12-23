@@ -238,9 +238,9 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     ...(serving
       ? [
           `${INDENT}/// The server's options: its credentials, its limits, its registry and its timeouts among them.`,
-          `${INDENT}/// Its limits bound its router alone. Each socket transport's message, body and unsent bounds, the`,
-          `${INDENT}/// exchanges an HTTP connection may hold waiting, and the gateway's limits and body bound are that`,
-          `${INDENT}/// part's own options, which main sets beside them.`,
+          `${INDENT}/// Its limits bound its router alone. Each socket transport's message, body, outbox and unsent bounds,`,
+          `${INDENT}/// the exchanges an HTTP connection may hold waiting, and the gateway's limits, body bound and unsent`,
+          `${INDENT}/// bound are that part's own options, which main sets beside them.`,
           ...(servesHttp
             ? [
                 `${INDENT}///`,

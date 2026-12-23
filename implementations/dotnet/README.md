@@ -12,10 +12,10 @@ warning an error, one serial scheduler a router, and how the surface maps in .NE
 ## Install
 
 Download the release's eight `.nupkg` files into one folder. The application's `nuget.config` maps
-every `Bead.*` package to that folder alone, and every other package to nuget.org, by a package
-source mapping. Choose the `Bead.*` packages the application calls, pinned to the release's
-version. The root's [Install](../../README.md#install) gives the `nuget.config`, the commands, and
-the sums and attestation checks. The packages target .NET 10.
+every `FrancisDesjardins.Bead.*` package to that folder alone, and every other package to nuget.org,
+by a package source mapping. Choose the `FrancisDesjardins.Bead.*` packages the application calls,
+pinned to the release's version. The root's [Install](../../README.md#install) gives the
+`nuget.config`, the commands, and the sums and attestation checks. The packages target .NET 10.
 
 ## Build and test
 
@@ -202,10 +202,15 @@ connect, reconnect or server's start over it, made after it, is refused as a mis
 `ObjectDisposedException`, before anything moves; a server transport's and an adapter's dispose is
 final alike, a start after it an `ObjectDisposedException`. An OPEN lives in
 its broker its connect's time left, and a DATA that carries a credential twice the heartbeat, where
-the adapter offers a message's life. A server's transport
-starts once its broker holds each name it serves and stops once it let each go, its gauge `names`
-its broker's word. `MemoryBroker` offers every capability an adapter may, and copies, holds, drops
-and redelivers a message as a test asks (`Fault`), bounds each subscriber's queue, and loses a link
+the adapter offers a message's life. While its link is up, a server transport waits for the broker
+to acknowledge each subscription at start and each release at stop. Its start fails if a
+subscription is refused. Its stop refuses any OPEN it still holds with 503 `busy`. The `names`
+gauge counts each name from its subscription acknowledgement to its release acknowledgement.
+If the link is lost or the participant stops, a pending start can settle with a name still wanted
+for the next link, and a pending stop can settle without a release acknowledgement.
+
+`MemoryBroker` offers every capability an adapter may, and copies, holds, drops and redelivers a
+message as a test asks (`Fault`), bounds each subscriber's queue, and loses a link
 with its will (`Lose`) or has it taken over (`TakeOver`). Its adapters, as every adapter does,
 refuse as they are asked a publication or a subscription to a topic that is not of tokens (spec
 15.24). The broker cases of
@@ -230,20 +235,19 @@ link's start, by a TLS client certificate (`Tls`, a `TlsOptions`), or with neith
 subscription of QoS 1 and Retain Handling 2 for each topic, a name in a group as its shared
 subscription `$share/<name>/<root>/s/<name>`; each publication of QoS 1, or of QoS 0 where its
 `Delivery` is `AtMostOnce`, counted to its byte by `MqttPackets` before it goes, one of QoS 1 held
-to its CONNACK's Receive Maximum, PUBACK 0x10 read as no subscriber; each acknowledgement read at
-MQTTnet's packet inspector before it decodes it, a code of 0x80 or more refusing its request
-whether or not its table names it, and a code under 0x80 its table does not name, or a count other
-than one, closing the link, no DISCONNECT, in every phase (spec 15.27 to 15.29); each message
-handed on before its PUBACK, which goes once the core settled it; a will of the participant's
-GONE; at a stop, once what it was handed went, an UNSUBSCRIBE of each filter it asked or holds,
-one a packet, their UNSUBACKs awaited within its `ConnectTimeout`, then a DISCONNECT of 0x00
-within one of its own, one of 0x8E read as the link taken over. A guard of its own on MQTTnet's
-channel, `MqttPacketGuard`, reads each packet it receives at its Remaining Length: one past its own
-`MaximumPacketSize` closes the network connection before its body comes, no DISCONNECT (spec 15.29,
-a row of [`docs/support.md`](../../docs/support.md)'s "Leveled down"), its link lost where it was
-up and its start failed where no CONNACK put it up. MQTTnet's automation is off: no reconnection,
-resubscription, offline queue or alias, each incarnation a client of its own. Its handles' type is
-`MQTT`.
+to its CONNACK's Receive Maximum. A PUBACK of 0x10 means no subscriber. MQTTnet's packet inspector
+reads each acknowledgement before it decodes it. A code of 0x80 or more refuses its request whether
+or not its table names it. A code under 0x80 its table does not name, or a count of codes other
+than one where one is required, makes the packet unreadable (spec 15.27 to 15.29). A PUBACK for an
+incoming message goes once the core takes it. The participant's GONE is its Will.
+
+The adapter's `MqttPacketGuard` checks each packet's Remaining Length against its
+`MaximumPacketSize` before reading its body (spec 15.29,
+[`docs/support.md`](../../docs/support.md), "Leveled down"). An unreadable acknowledgement or a
+packet past that bound ends the MQTT link without an MQTT DISCONNECT. Read once a stop's DISCONNECT
+is written, it is dropped and ends nothing. Over an open WebSocket that can still write, the adapter
+starts or answers the closing handshake. The failed start or link loss is told at once. MQTTnet's automation is off: no reconnection, resubscription, offline queue
+or alias, each incarnation a client of its own. Its handles' type is `MQTT`.
 
 ```csharp
 await using var participant = new BrokerParticipant(new MqttBrokerAdapter(new MqttBrokerAdapterOptions
@@ -271,23 +275,32 @@ ends, linked or not: an ask that outlives the `ConnectTimeout` fails that start,
 `TimeoutException`, and one a stop meets an `IOException`, whether or not it hears its token, a
 later answer serving nothing; what it throws fails it, an `IOException` its cause. Its start waits
 `ConnectTimeout`, 30 s by default, for its password, where it asks its provider, and its CONNACK;
-its stop, from its call, for what it was handed and its UNSUBACKs, then for its DISCONNECT.
+a subscription waits for its SUBACK, past which it fails and its UNSUBSCRIBE goes, its link kept.
+
+A stop sends what it was handed and one UNSUBSCRIBE per filter, then awaits the UNSUBACKs and the
+settle of each message it handed on, all within one `ConnectTimeout` of its call. It then sends a
+DISCONNECT of 0x00 and closes its connection, within another `ConnectTimeout`. Over TCP it ends its
+writing and reads until its broker's end. Over a WebSocket it sends a close of 1000 and awaits its
+broker's. Either wait lasts five seconds from the DISCONNECT at most. A message read or settled once
+the DISCONNECT is asked is never acknowledged. A stop asked again settles with the one under way, as
+a dispose does, and a start is refused until then (spec 15.26).
+
 The options' string says whether a password or a provider is set, never its value.
 
-Its link is up as a CONNACK of 0x00, Session Present 0 and a Maximum QoS that is not 0 is read: a
-loss right behind it is told once as its `Down`, a DISCONNECT of 0x8E as its link taken over, and
-its start succeeds all the same. A CONNACK of any other code fails its start, an `IOException`
-naming it, `CONNACK 0x86` say, as does one of Session Present 1 or Maximum QoS 0, and a start that
-fails reads nothing past its CONNACK and sends no DISCONNECT; a stop once MQTTnet says it connected
-sends its DISCONNECT of 0x00, though its start has not settled (spec 15.26), and none once a packet
-its client cannot read ended its link, which ends that stop at once, no down told (spec 15.29). A
-subscription or a publication its token gives up once what it asked may have gone, at either QoS,
-a publication at most once given up before its packet is written among them, retires its link, so
-that nothing of it enters another: what else its link was asked fails with an `IOException` saying
-that what it was asked was given up once it may have gone. A publication that waits on its broker's
-Receive Maximum leaves unsent as its token is cancelled, its link kept. A URI whose IPv6 address is
-followed by anything but its port, `mqtt://[::1]junk:1884` say, is refused as the adapter is built,
-an `ArgumentException` (RFC 3986 §3.2.2).
+Its link is established as a CONNACK of 0x00, Session Present 0 and a Maximum QoS that is not 0 is
+read. A loss right behind it is told once as its `Down`, a DISCONNECT of 0x8E as its link taken
+over, and its start succeeds all the same. A CONNACK of any other code fails its start, an
+`IOException` naming it, `CONNACK 0x86` say, as does one of Session Present 1 or Maximum QoS 0. A
+failed start sends no MQTT DISCONNECT. A stop that finds the MQTT link up can send its DISCONNECT
+before the start settles. If an unreadable packet ends the link before a stop's DISCONNECT is
+written, the stop settles without a down event (spec 15.26, 15.29). A subscription or a publication
+its token gives up once what it asked may have gone, at either QoS, a publication at most once given
+up before its packet is written among them, retires its link, so that nothing of it enters another:
+what else its link was asked fails with an `IOException` saying that what it was asked was given up
+once it may have gone. A publication that waits on its broker's Receive Maximum leaves unsent as its
+token is cancelled, its link kept. A URI whose IPv6 address is followed by anything but its port,
+`mqtt://[::1]junk:1884` say, is refused as the adapter is built, an `ArgumentException` (RFC 3986
+§3.2.2).
 
 `MqttBrokerAdapterTests` play its every packet against a scripted MQTT 5 peer, `MqttScript`, and
 `MqttTransportsTests` the cases over MQTT 5 against the broker a run gives, each participant through
@@ -298,19 +311,22 @@ Client Identifier whatever its URL's query names. It judges `KeepAlive`, `Connec
 and `MaximumPacketSize`, then its URL, `Tls`, authentication and password in the clear, in that
 order (spec 15.26). Its URL opens with a scheme followed by `://`, holds no `\`, and names a
 non-empty authority and a port of ASCII digits from 1 to 65,535, where one is given. An IPv6 literal
-is followed by its port or nothing. No construction refusal names anything of the URL or carries
-a parser's inner exception. Its options print no user information, query or fragment of the URL.
+is followed by its port or nothing. The host it reads must be a host name (spec 13.4). No
+construction refusal names anything of the URL or carries a parser's inner exception. Its options
+print no user information, query or fragment of the URL.
 
 `Bead.Transport.Amqp`'s `AmqpBrokerAdapter` links a participant to a RabbitMQ 4 over AMQP 1.0, on
 AMQPNetLite (spec 15.32 to 15.38, decision 0043): `amqp://` or `amqps://`; one network connection
 opened anew at each start, its container-id the participant's id, authenticated by SASL PLAIN under
 its id, its `Password` as given or what its `PasswordProvider` hands at each link's start, or by
-EXTERNAL under a TLS client certificate (`Tls`, a `TlsOptions`), never ANONYMOUS: the adapter is refused as it is
-built given neither, and its password is given, asked and refused as an MQTT 5 link's is, over
-`amqp` to a host off the loopback unless `SecuredElsewhere` is set, and its URL refused before its scheme when
-it holds user information; its start
-waits `ConnectTimeout` for its password, where it asks its provider, its broker's OPEN and its
-sessions; its idle-time-out its `IdleTimeout`; its inbox an exclusive queue declared through
+EXTERNAL under a TLS client certificate (`Tls`, a `TlsOptions`). It requires one of the two
+mechanisms. Its SASL init names the host it read, without a domain's final dot or an IPv6 address's
+brackets, under PLAIN and EXTERNAL, in the clear and under TLS. Its password is given, asked and
+refused as an MQTT 5 link's is, over `amqp` to a host off the loopback unless `SecuredElsewhere` is
+set. Its URL follows the same host-name rule. It refuses user information before judging the
+scheme. Its start waits `ConnectTimeout` for its password, where it asks its provider, its
+broker's OPEN and its sessions. A name's subscription waits as long for its session and its
+ATTACH's answer. Past that wait it fails, its session ended and its link kept; its idle-time-out its `IdleTimeout`; its inbox an exclusive queue declared through
 RabbitMQ's management on that connection, so that it ends with it, and deleted through it at a
 stop once what it was handed went, the whole stop within its `ConnectTimeout` (`AmqpManagement`); a
 session for
@@ -368,7 +384,8 @@ as Server-Sent Events, paced by what the response takes, a `HEAD` that asks one 
 `GET` begins and ended at its head, its subscription with it. **The route is no guard**: a procedure
 answers its default route whatever rules map it, and what guards it is its admission. Each exchange
 draws one Bead connection, closed as its response ends, its client given the router limits
-`HttpGatewayOptions.Limits` gives. It judges a request by the HTTP transport's own gates, a
+`HttpGatewayOptions.Limits` gives, judged as the gateway is built, before any option of its own,
+and held to spec 12.2's floor for a JWT under `bearer-jwt`. It judges a request by the HTTP transport's own gates, a
 navigation from another site taken only as a `GET` that no `object` or `embed` makes, from one
 `HttpPolicy`, which `HttpTransportServerOptions.Policy` takes too; a member given in the policy and
 beside it, at its default as at any value, is refused. It listens on its own port, or answers in the
@@ -394,9 +411,10 @@ gateway through an `HttpClient` (`transcoding.md` 12) and is disposed with `usin
 `new HelloHttpClient(uri, options)` takes the gateway's base URL, `http` or `https` with no
 userinfo, query or fragment, whose path prefixes each route, and its options an `HttpCallerOptions`
 of `Bead.Transcoding`, a `Handler`, a default `Authorization` and `MaximumBodyBytes`, 16,778,240 by
-default. Each procedure a client calls is a method, `hello.SayHello(request, options)`, the
-TypeScript side's `hello.sayHello` in .NET's case, on its default `POST` route alone, whatever rules
-map it, and one that notifies is also `hello.SubscribeCountDown(request, options)`, an async
+default. The caller checks the base URL's host as it is built (spec 13.4). It refuses a host it
+cannot read or a reading outside a host name. Each procedure a client calls is a method,
+`hello.SayHello(request, options)`, the TypeScript side's `hello.sayHello` in .NET's case, on its
+default `POST` route alone, whatever rules map it. One that notifies is also `hello.SubscribeCountDown(request, options)`, an async
 sequence of `HttpEvent`, its result first, `IsResult` and `Result`, then each `Notification`; ending
 its enumeration releases its response. `HttpCallOptions` takes a `CancellationToken`, an
 `Authorization` of its own and `WithoutAuthorization`, which presents none, its client's default
@@ -542,7 +560,9 @@ the listens, the outboxes and the server's life, under one lock on the C# side.
   to `MaximumUnsentBytes`, the facade's drawn from its router's limits, a client behind either
   dropped, its close unclean, and reported through `Error` as its connection ends, naming the bound
   and its value. Each read of a connection's upgraded stream goes through its frame meter before
-  .NET's reader sees it (spec 15.3, decision 0056). The meter judges each frame at its head: a
+  .NET's reader sees it (spec 15.3, decision 0056). `MaximumMessageBytes` is a whole number up to
+  1,073,741,823, from 64 on a transport built alone and from its router's envelope under a facade,
+  which judges its router's limits first. The meter judges each frame at its head: a
   length that takes its message past `MaximumMessageBytes` fails the connection with 1009, the
   frame past `MaximumMessageFrames`, 16,384, with 1008, and a head RFC 6455 forbids with 1002.
   What a read brought before that frame is handed on; nothing from it on is. The bytes of messages
@@ -590,13 +610,16 @@ the listens, the outboxes and the server's life, under one lock on the C# side.
   parser reads a special scheme's host, whatever its URL's scheme: `127.0.0.1.` and `127.1` connect
   to `127.0.0.1`. A host the parser fails on, `foo.123` say, is refused before any socket opens: by
   a broker adapter or a gateway's `HttpCaller` as it is built, by a transport client at its
-  connect. The broker adapters' and the `HttpCaller`'s URLs are .NET's `Uri`, which refuses a
+  connect. So is a host it reads outside a host name, `-a.localhost` or `a!b.localhost` say
+  (spec 13.4). The broker adapters' and the `HttpCaller`'s URLs are .NET's `Uri`, which refuses a
   percent-escaped host as it parses it. A transport client's host is a string, and a
-  percent-escaped one is read decoded. Its
-  request names the host it read, in its `Host` and in its TLS server name. A connect that fails
-  says where it went: "…; api.localhost names the loopback: connected to 127.0.0.1 and ::1, no
-  resolver asked". Both clients' own handlers, a gateway's `HttpCaller`'s, the MQTT 5 adapter over
-  TCP and over a WebSocket, and the AMQP 1.0
+  percent-escaped one is read decoded. Its request names the host it read in its `Host`, and in
+  its TLS server name without a final dot, as RFC 6066 §3 writes one. Its own handlers lay that
+  TLS in their connect callback, and a handshake that fails there is a `SecureConnectionError`, as
+  the handler's own. Through the platform's proxy on Linux, the handler lays it itself and keeps
+  the dot. A connect that fails says where it went: "…; api.localhost names the loopback:
+  connected to 127.0.0.1 and ::1, no resolver asked". Both clients' own handlers, a gateway's
+  `HttpCaller`'s, the MQTT 5 adapter over TCP and over a WebSocket, and the AMQP 1.0
   adapter connect so; the handlers take a host off the machine through the platform's proxy,
   `HttpClient.DefaultProxy`. A `Handler` given connects as it does: over it, a resolver that sends
   a name under `.localhost` on to its DNS server, or a proxy, takes a credential judged secure
@@ -791,9 +814,14 @@ A request names its authority by its target when the target is in absolute-form,
 as one field line alone, which an HTTP/1.0 request may leave out (RFC 9112 §3.2.2), for which both
 servers set Kestrel's `AllowHostHeaderOverride` and read the authority from the target as it came,
 never as Kestrel's `Uri` normalizes it; over HTTP/2, by its `:authority`, a `host` beside it
-ignored (RFC 9113 §8.3.1), which Kestrel puts in the `Host`; otherwise by its `Host`. Spec 15.12
-reads an absolute-form target's scheme, `http` or `https`, in any case (RFC 3986 §3.1); Kestrel
-reads one in lower case alone, `http://` or `https://`, and answers any other 400 before the
+ignored (RFC 9113 §8.3.1), which Kestrel puts in the `Host`; otherwise by its `Host`. Over HTTP/2, a
+request names no host if its authority is empty, if neither field is present, or if `host` comes in
+two lines without `:authority`. The transport and gateway reset its stream `PROTOCOL_ERROR` before
+judging `Hosts` or answering 417 for an unmet `Expect`. Kestrel drops an empty `:authority` and hands
+on a non-empty `host` beside it for both servers to judge. See "An empty `:authority` beside a
+`host`, over HTTP/2" in [`docs/support.md`](../../docs/support.md#differences).
+Spec 15.12 reads an absolute-form target's scheme, `http` or `https`, in any case (RFC 3986 §3.1).
+Kestrel reads one in lower case alone, `http://` or `https://`, and answers any other 400 before the
 transport runs, and `HostsAndOrigins.TargetAuthorityOf` reads it alike, a row of
 [`docs/support.md`](../../docs/support.md#differences),
 `A target in absolute-form, its scheme's case`. An authority is a host and an optional port of
@@ -810,15 +838,16 @@ literal, and a localhost name is answered with the loopback by the resolvers RFC
 of, so a page cannot rebind its name to any of them. `Hosts` names the hosts it takes besides, each
 a host without its port, compared in any ASCII case as the field carries it, an IDN host in the
 punycode a browser sends: `["bead.example"]` takes
-`bead.example` and `bead.example:8443` alike; none and `[]` take no other. Any other host, an empty
-one and none are refused 403 `host-refused`, whatever the request, a page that rebinds its name to
-the server's address among them. So a server reached by a name names it in `Hosts`: a public one,
-one behind a proxy that keeps the `Host`, as Caddy and Traefik do by default, and a service reached
+`bead.example` and `bead.example:8443` alike; none and `[]` take no other. Other hosts are
+refused 403 `host-refused`, including the name of a page that rebinds to the server's address.
+An empty or absent host gets the same refusal on HTTP/1 requests that reach this check.
+So a server reached by a name names it in `Hosts`: a public one, one behind a proxy that keeps the `Host`, as Caddy and Traefik do by default, and a service reached
 by its in-cluster name, a docker-compose service's or a Kubernetes Service's; behind a proxy that
-writes its upstream's address, as nginx does by default, none is needed. `["*"]` takes every host
-and makes none of their origins the server's own: a page that rebinds its name to the server's
-address passes the host's test, and is refused by the origin's, 403 `origin-refused`, so a page is
-then taken only when `Origins` names it, and an application under `*` that serves its own page
+writes its upstream's address, as nginx does by default, none is needed. At the host check,
+`["*"]` takes every host, including an empty or absent host over HTTP/1. It makes none of their
+origins the server's own. A page that rebinds its name to the server's address passes the host's
+test and is refused by the origin's, 403 `origin-refused`. A page is then taken only when
+`Origins` names it, and an application under `*` that serves its own page
 names that page's host in `Hosts` or its origin in `Origins`. A client that is no browser and
 writes its target as its `Origin` — Python's `websocket-client` does by default — is refused
 alike under `*` by a name `Hosts` does not list: list that name, or have the client write no

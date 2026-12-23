@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>
@@ -398,7 +400,7 @@ internal static class ServiceLayer
 {
     /// <summary>
     /// Holds a descriptor by its address: one the service layer did not describe, and a second at
-    /// one address, are an <see cref="ArgumentException"/>.
+    /// one address, whatever its name and its kind, are an <see cref="ArgumentException"/>.
     /// </summary>
     public static void Hold<TService>(Dictionary<ProcedureAddress, IServiceProcedure<TService>> procedures, IServiceProcedure<TService> procedure)
     {
@@ -411,11 +413,16 @@ internal static class ServiceLayer
                 nameof(procedure));
         }
 
-        if (!procedures.TryAdd(procedure.Procedure.Address, procedure))
+        var address = procedure.Procedure.Address;
+
+        if (!procedures.TryAdd(address, procedure))
         {
+            // ! names the constructors' parameter, the list at fault, whose name this one bears
             throw new ArgumentException(
-                $"{procedure.Procedure.ProcedureName} is at {procedure.Procedure.ServiceId}/{procedure.Procedure.ProcedureId}, where the service holds another",
-                nameof(procedure));
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{procedure.Procedure.ProcedureName} is at {address.ServiceId}/{address.ProcedureId}, where the service holds {procedures[address].Procedure.ProcedureName} already"),
+                nameof(procedures));
         }
     }
 

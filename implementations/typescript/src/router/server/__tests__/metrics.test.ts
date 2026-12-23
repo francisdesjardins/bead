@@ -1,9 +1,9 @@
 // ── Metrics ───────────────────────────────────────────────────────────────────
 
 // Bead's metrics, `spec/metrics.json`, played against the TypeScript side: each exposition on a
-// registry alone, through the surface its routers count with, and each exit on the interop
-// service's server, given a registry, as `conversations.test.ts` plays a conversation. The C# side
-// plays the same file.
+// registry alone, through the surface its routers count with, each ceiling of procedures, and each
+// exit on the interop service's server, as `conversations.test.ts` plays a conversation. The C#
+// side plays the same file.
 
 // dependencies
 
@@ -49,6 +49,14 @@ interface ICount {
   serviceId?: number;
 }
 
+/** A registry's ceiling of procedures, taken or refused as the registry is made (debugging 7.4). */
+interface ICeiling {
+  differs?: { language: string; row: string }[];
+  name: string;
+  outcome: 'refused' | 'taken';
+  value: number;
+}
+
 interface IExposition {
   counts: ICount[];
   declarations: IDeclaration[];
@@ -71,11 +79,18 @@ interface IDeclared {
 const {
   exits: EXITS,
   expositions: EXPOSITIONS,
+  maximumProcedures: CEILINGS,
   mediaType: MEDIA_TYPE,
   wallClock: WALL_CLOCK,
 } = JSON.parse(
   readFileSync(new URL('../../../../../../spec/metrics.json', import.meta.url), 'utf8')
-) as { exits: IConversation[]; expositions: IExposition[]; mediaType: string; wallClock: string };
+) as {
+  exits: IConversation[];
+  expositions: IExposition[];
+  maximumProcedures: ICeiling[];
+  mediaType: string;
+  wallClock: string;
+};
 
 // each reason of the file, by how the TypeScript side's refusal ends
 const REASONS: readonly string[] = [
@@ -264,6 +279,33 @@ test.describe('the expositions', () => {
       expect(written.contentType).toBe(MEDIA_TYPE);
       expect(written.text.split('\n').slice(0, -1)).toEqual(exposition);
       expect(written.text).toBe(exposition.length === 0 ? '' : `${exposition.join('\n')}\n`);
+    });
+  }
+});
+
+// debugging 7.4
+test.describe('the ceilings of procedures', () => {
+  for (const { differs = [], name, outcome, value } of CEILINGS) {
+    const isExcused = differs.some(({ language }) => {
+      return language === 'TypeScript';
+    });
+
+    test(name, () => {
+      test.skip(isExcused, 'a row of the support matrix excuses this side');
+
+      const making = () => {
+        return createMetricsRegistry({ maximumProcedures: value });
+      };
+
+      if (outcome === 'taken') {
+        expect(making).not.toThrow();
+      } else {
+        expect(making).toThrow(
+          new ProgrammerError(
+            `maximumProcedures is a whole number from 1 to 2147483647, not ${String(value)}`
+          )
+        );
+      }
     });
   }
 });

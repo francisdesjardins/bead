@@ -30,17 +30,17 @@ import { assertHeartbeat, createHeartbeat, HEARTBEAT, type IHeartbeat } from '..
 import { bytesOf, createSendQueue, type ISendQueue } from '../shared/send-queue';
 import { createHold } from '../shared/hold';
 import { noop } from '../shared/noop';
+import { connectTargetOf, type IConnectTarget } from '../shared/connect-target';
 import {
   createUndiciDialer,
   isConnectFailure,
-  isLocalhostName,
   type IUndiciDrawn,
   loopbackCreateConnection,
   loopbackSentenceOf,
   watchedOf,
 } from '../shared/loopback';
-import { isLoopbackUrl, isSecureUrl, urlHostOf } from '../shared/secure';
 import { assertTls, isNode, NO_TLS_IN_A_PAGE, nodeTlsOf, tlsOf } from '../shared/tls';
+import { tlsServerNameOf } from '../shared/secure';
 import { pathnameOf, pathnameRefusalOf } from '../shared/url-path';
 import {
   getReadyState,
@@ -51,7 +51,7 @@ import {
   setReadyStateOpen,
 } from '../shared/ready-state';
 import type { Data, ITlsOptions, ITransportMessage } from '../shared/types';
-import { assertCount, MAXIMUM_MESSAGE_FRAMES } from '../server/server-bounds';
+import { assertCount, assertMessageBytes, MAXIMUM_MESSAGE_FRAMES } from '../server/server-bounds';
 import { NORMAL_CLOSURE, POLICY_VIOLATION } from '../shared/websocket-frame';
 import { dispose } from './symbols';
 import {
@@ -168,22 +168,18 @@ const assertWebSocketTls = (WebSocket: IWebSocketConstructor, tls: ITlsOptions):
 };
 
 /**
- * A host as a URL's authority names it, an IPv6 literal bracketed, or its colons would read as the
- * port's.
+ * The URL a connect reaches: its target's host as it was read, at the path its `pathname` writes
+ * (spec 15.40).
  */
-const authorityOf = (host: string): string => {
-  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-};
-
-/** The URL a connect reaches, at the path its `pathname` writes (spec 15.40). */
-const urlOf = ({
-  host,
-  pathname = CONNECT_DEFAULTS.pathname,
-  port,
-  secured = CONNECT_DEFAULTS.secured,
-}: IWebSocketTransportClientConnectOptions): string => {
+const urlOf = (
+  { host, port }: IConnectTarget,
+  {
+    pathname = CONNECT_DEFAULTS.pathname,
+    secured = CONNECT_DEFAULTS.secured,
+  }: IWebSocketTransportClientConnectOptions
+): string => {
   // none only for a pathname its connect refuses
-  return `${secured ? 'wss' : 'ws'}://${authorityOf(host)}:${String(port)}${pathnameOf(pathname) ?? '/'}`;
+  return `${secured ? 'wss' : 'ws'}://${host}:${String(port)}${pathnameOf(pathname) ?? '/'}`;
 };
 
 /** A refused upgrade's status, and the reason it was marked with when it was (spec 15.6). */
@@ -219,7 +215,7 @@ const refusalOf = ({ headers, statusCode }: IUpgradeResponseLike): string => {
  * after the connect.
  *
  * Once open, over `ws`, `error` tells what this side fails its connection for of its own (spec
- * 15.1): a protocol error, `ws`'s own error, or a message past `maxPayload`, a
+ * 15.1): a protocol error, `ws`'s own error, or a message past `maximumMessageBytes`, a
  * `GenericError` "the connection is closed with 1009: a message past its maximumMessageBytes,
  * N bytes" keeping `ws`'s error as its `cause`; each once, as the connection ends, before its
  * unclean `close`, so a listener that throws keeps the close told. A server gone without its
@@ -247,7 +243,7 @@ export const createWebSocketTransportClient = (
     binaryType = TRANSPORT_WEBSOCKET_BINARYTYPE,
     closeTimeout: givenCloseTimeout = CLOSE_TIMEOUT,
     heartbeat: givenHeartbeat = HEARTBEAT,
-    maxPayload = MAXIMUM_MESSAGE_BYTES,
+    maximumMessageBytes: givenMaximumMessageBytes = MAXIMUM_MESSAGE_BYTES,
     maximumMessageFrames = MAXIMUM_MESSAGE_FRAMES,
     WebSocket = globalThis.WebSocket,
   } = {
@@ -259,6 +255,10 @@ export const createWebSocketTransportClient = (
   const clock = options?.clock ?? platform;
   const heartbeat = assertHeartbeat(givenHeartbeat);
 
+  // a message is one envelope: from spec 12.2's smallest envelope to its largest (spec 15.3)
+  const maximumMessageBytes = assertMessageBytes('maximumMessageBytes', {
+    value: givenMaximumMessageBytes,
+  });
   // ! never without end: `ws` reads a `maxFragments` of 0 as none
   assertCount('maximumMessageFrames', { value: maximumMessageFrames });
   const closeTimeout = assertHeld('a close timeout', givenCloseTimeout);
@@ -389,11 +389,20 @@ export const createWebSocketTransportClient = (
             host,
             pathname = CONNECT_DEFAULTS.pathname,
             port,
+            secured = CONNECT_DEFAULTS.secured,
           } = connectOptions;
 
           // what its type requires, and a caller in JavaScript may still leave out
           if (typeof host !== 'string' || typeof port !== 'number') {
             throw new ProgrammerError('a connect names the host and the port it reaches');
+          }
+
+          // * in spec 15.15's order, before anything moves: its port, its host (13.4), its path
+          // (15.40), then its credential, judged on the host it read
+          const target = connectTargetOf(host, port);
+
+          if (pathnameOf(pathname) === undefined) {
+            throw new ConnectError(pathnameRefusalOf(pathname));
           }
 
           if (credential !== undefined || credentialProvider !== undefined) {
@@ -409,10 +418,7 @@ export const createWebSocketTransportClient = (
               );
             }
 
-            const url = urlOf({ ...CONNECT_DEFAULTS, ...connectOptions });
-
-            // * a host no URL can name skips this check; its own refusal comes below
-            if (urlHostOf(url) !== undefined && !isSecureUrl(url)) {
+            if (!secured && !target.isLoopback) {
               throw new ProgrammerError(
                 'a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback'
               );
@@ -423,16 +429,6 @@ export const createWebSocketTransportClient = (
                 "a credential is written on its upgrade by ws's WebSocket alone: a page's, and Node's global, write no field of their caller's choosing, so present a JWT in the envelope"
               );
             }
-          }
-
-          // * before anything moves, a host the URL Standard's parser fails on, then a path that
-          // holds %00, opens no socket (spec 13.4, 15.40); the port is read as the connect dials
-          if (urlHostOf(`http://${authorityOf(host)}/`) === undefined) {
-            throw new ConnectError(`${host} is no host a URL can name`);
-          }
-
-          if (pathnameOf(pathname) === undefined) {
-            throw new ConnectError(pathnameRefusalOf(pathname));
           }
         },
 
@@ -446,12 +442,19 @@ export const createWebSocketTransportClient = (
             credential,
             credentialProvider,
             host,
+            port,
             protocols,
+            secured = CONNECT_DEFAULTS.secured,
             signal,
             timeout = CONNECT_DEFAULTS.timeout,
           } = { ...CONNECT_DEFAULTS, ...connectOptions };
-          const url = urlOf({ ...CONNECT_DEFAULTS, ...connectOptions });
-          const isThroughUndici = isDefault && isNode() && isLoopbackUrl(url);
+          // * its target as `assertConnect` read it, which refused any other: everything below is
+          // judged, dialed, named and handed on from it; its TLS server name drops a final dot
+          // (spec 13.4)
+          const target = connectTargetOf(host, port);
+          const servername = tlsServerNameOf(target.host);
+          const url = urlOf(target, { ...CONNECT_DEFAULTS, ...connectOptions });
+          const isThroughUndici = isDefault && isNode() && target.isLoopback;
           // * what bounds a localhost name's race below `ws`, which hands it no signal and no
           // timeout: this connect's deadline, and its signal or the attempt's end, whichever first
           const deadline = client.clock.performance.now() + timeout;
@@ -476,7 +479,7 @@ export const createWebSocketTransportClient = (
           // this attempt's own, which only it clears: a newer attempt may hold the shared one
           let ownReject: ((reason: Error) => void) | undefined;
 
-          isSecure = isSecureUrl(url);
+          isSecure = secured || target.isLoopback;
           carried = undefined;
 
           try {
@@ -521,15 +524,22 @@ export const createWebSocketTransportClient = (
                                 closeTimeout === Infinity ? LONGEST_TIMER : closeTimeout,
                               // ! never without end: `ws` truncates a count to 32 bits
                               maxFragments: Math.min(maximumMessageFrames, WS_LARGEST_COUNT),
-                              maxPayload,
+                              maxPayload: maximumMessageBytes,
                               // ! no permessage-deflate offer, as the C# client offers none: a
                               // third-party server must not negotiate compression on this side
                               // alone (RFC 7692)
                               perMessageDeflate: false,
                               ...(url.startsWith('wss:') ? nodeTls : {}),
-                              ...(isWsShaped(WebSocket) && isLocalhostName(host)
+                              // * `ws` keeps a server name given, and names a host as its URL
+                              // does otherwise, a final dot and all
+                              ...(url.startsWith('wss:') &&
+                              isWsShaped(WebSocket) &&
+                              servername !== undefined
+                                ? { servername }
+                                : {}),
+                              ...(isWsShaped(WebSocket) && target.isLocalhostName
                                 ? {
-                                    createConnection: loopbackCreateConnection(host, {
+                                    createConnection: loopbackCreateConnection(target.bare, {
                                       clock: platform,
                                       signal: AbortSignal.any([
                                         attempt.controller.signal,
@@ -596,7 +606,7 @@ export const createWebSocketTransportClient = (
                     const said =
                       (drawn !== undefined || isWsShaped(WebSocket)) &&
                       isConnectFailure(watched?.failures[0] ?? lastError)
-                        ? loopbackSentenceOf(host)
+                        ? loopbackSentenceOf(target.bare)
                         : undefined;
                     const message =
                       refused === undefined
@@ -636,9 +646,9 @@ export const createWebSocketTransportClient = (
                     }
 
                     // * what this side fails the connection for of its own, `ws`'s alone: a protocol
-                    // error, or a message past `maxPayload`, told by the bound and its value; a drop
-                    // emits none, and the global `WebSocket`'s bare `error` cannot be told from one
-                    // (spec 15.1)
+                    // error, or a message past `maximumMessageBytes`, told by the bound and its
+                    // value; a drop emits none, and the global `WebSocket`'s bare `error` cannot be
+                    // told from one (spec 15.1)
                     let failure: Error | undefined;
 
                     socket.onerror = (event) => {
@@ -649,7 +659,7 @@ export const createWebSocketTransportClient = (
                           error.code === WS_TOO_BIG_CODE
                             ? tooBigOf('the connection', {
                                 cause: error,
-                                maximumMessageBytes: maxPayload,
+                                maximumMessageBytes,
                               })
                             : error.code === WS_TOO_MANY_FRAMES_CODE &&
                                 error.message === WS_TOO_MANY_FRAMES_MESSAGE

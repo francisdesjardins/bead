@@ -1,6 +1,16 @@
 // the server: its admission hooks, by the names the .proto gives them, and a resolver that asks
 // its caller back before it answers
-const hello = new HelloServer({ admissions: { greeted } });
+const greeted = new Set<string>(); // the connections sayHello greeted
+const hello = new HelloServer({
+  admissions: {
+    greeted: {
+      admits: ({ connectionHandle }) => {
+        return greeted.has(connectionHandle);
+      },
+      detail: 'say hello first',
+    },
+  },
+});
 
 hello.on('sayHello', async ({ connectionHandle, payload }, response) => {
   const name =
@@ -9,6 +19,8 @@ hello.on('sayHello', async ({ connectionHandle, payload }, response) => {
           await hello.command.askName({ question: 'What is your name?' })({ connectionHandle })
         ).name
       : payload.name;
+
+  greeted.add(connectionHandle);
 
   return response({ greeting: `Hello, ${name}!` });
 });

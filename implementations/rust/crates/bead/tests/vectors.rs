@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
+use bead::internal::connect_target::connect_target_of;
+use bead::internal::url_host::tls_server_name_of;
 use bead::internal::url_path::{pathname_of, pathname_refusal_of};
 use bead::internal::{
     LARGEST_PACKET_SIZE, LARGEST_REMAINING_LENGTH, MAXIMUM_DETAIL_BYTES, MqttPacket, MqttPublish,
@@ -13,10 +15,12 @@ use bead::internal::{
 };
 use bead::json::JsonRefusal;
 use bead::testing::instants;
+use bead::testing::is_excused;
 use bead::testing::parcels::{self, ParcelReading, ParcelRefusalVector, ParcelVector};
 use bead::testing::vectors::{
-    self, EnvelopeVector, EscapedDetailVector, FailureRefusalVector, FailureVector, HeaderVector,
-    PathnameRefusalVector, PathnameVector, PrefixVector, ReadVector, RefusalVector,
+    self, ConnectTargetRefusalVector, ConnectTargetVector, EnvelopeVector, EscapedDetailVector,
+    FailureRefusalVector, FailureVector, HeaderVector, PathnameRefusalVector, PathnameVector,
+    PrefixVector, ReadVector, RefusalVector,
 };
 use bead::{
     Failure, FailureOrigin, FailureScope, JwtAgainst, JwtAlgorithm, JwtKey, JwtSessionIdentifier,
@@ -390,6 +394,91 @@ fn pathname_refusals() -> Result<Vec<Trial>, String> {
                 hold(refusal == words, || format!("said {refusal:?}"))
             })
             .with_kind("pathnameRefusals")
+        })
+        .collect())
+}
+
+// the port an entry gives, once no row excuses this side from it
+fn port_of(port: &serde_json::Number) -> Result<u16, Failed> {
+    port.as_u64()
+        .and_then(|port| u16::try_from(port).ok())
+        .ok_or_else(|| format!("{port} is no u16, and no row excuses this side").into())
+}
+
+fn connect_targets() -> Result<Vec<Trial>, String> {
+    let entries: Vec<ConnectTargetVector> = vectors::of("connectTargets")?;
+
+    Ok(entries
+        .into_iter()
+        .filter(|vector| !is_excused(vector.differs.as_deref().unwrap_or_default()))
+        .map(|vector| {
+            Trial::test(
+                format!("reads the connect target {}", vector.name),
+                move || {
+                    let port = port_of(&vector.port)?;
+                    let target = connect_target_of(&vector.host, port)
+                        .map_err(|refused| format!("refused: {refused}"))?;
+                    let bare = vector
+                        .read
+                        .strip_prefix('[')
+                        .and_then(|inner| inner.strip_suffix(']'))
+                        .unwrap_or(&vector.read);
+
+                    hold(target.host == vector.read, || {
+                        format!("read {:?}", target.host)
+                    })?;
+                    hold(target.bare == bare, || format!("bare {:?}", target.bare))?;
+                    hold(target.port == port, || format!("port {}", target.port))?;
+                    hold(target.is_loopback == vector.loopback, || {
+                        format!("on the loopback: {}", target.is_loopback)
+                    })?;
+                    hold(target.is_localhost_name == vector.localhost_name, || {
+                        format!("a localhost name: {}", target.is_localhost_name)
+                    })?;
+
+                    let named = tls_server_name_of(&vector.read);
+
+                    hold(named == vector.tls_server_name.as_deref(), || {
+                        format!("its TLS server name {named:?}")
+                    })
+                },
+            )
+            .with_kind("connectTargets")
+        })
+        .collect())
+}
+
+fn connect_target_refusals() -> Result<Vec<Trial>, String> {
+    let entries: Vec<ConnectTargetRefusalVector> = vectors::of("connectTargetRefusals")?;
+
+    Ok(entries
+        .into_iter()
+        .filter(|vector| !is_excused(vector.differs.as_deref().unwrap_or_default()))
+        .map(|vector| {
+            Trial::test(
+                format!("refuses the connect target {}", vector.name),
+                move || {
+                    // * a u16 holds no port to refuse: each such entry is a row's
+                    hold(vector.refused == "host", || {
+                        format!("refused for its {}", vector.refused)
+                    })?;
+
+                    let refused = connect_target_of(&vector.host, port_of(&vector.port)?);
+                    let Err(bead::TransportError::Connect(error)) = &refused else {
+                        return Err(format!("{refused:?}").into());
+                    };
+
+                    // * the words name nothing of the host, and no reading of it is their cause
+                    hold(
+                        error.message() == "the host given is no host name a client dials",
+                        || format!("said {:?}", error.message()),
+                    )?;
+                    hold(std::error::Error::source(error).is_none(), || {
+                        "caused".to_owned()
+                    })
+                },
+            )
+            .with_kind("connectTargetRefusals")
         })
         .collect())
 }
@@ -1063,6 +1152,8 @@ fn main() -> ExitCode {
         escaped_details(),
         pathnames(),
         pathname_refusals(),
+        connect_targets(),
+        connect_target_refusals(),
         jwt_verdicts(),
         credential_refusals(),
         parcels(),

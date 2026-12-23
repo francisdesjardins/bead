@@ -1,17 +1,25 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { createMemoryTransportServer } from '../../../transport/server/memory-transport-server';
 import { ProgrammerError } from '../../../transport/shared/errors';
+import { createRouterServer, type IJwtKey } from '../../server/router-server';
 import { LIMIT_DEFAULTS } from '../constants';
 import { createRouterCore } from '../router-core';
 import { limitsOf } from '../router-limits';
 import { wholeEnvelopeLimitsOf } from '../whole-envelope-limits';
-import type { IRouterLimits, RouterLimitsOptions } from '../types';
+import type { RouterLimitsOptions } from '../types';
+import { HOLD, type ILimits, isExcused, limitRefusalOf, limitsGivenOf } from './limit-cases';
 import { createPort, limits } from './router-core-fixtures';
 
 // constants
 
-// the words before the rule a router's limits break
-const HOLD = "the router's limits do not hold together:";
+// the audience and the key of a side that takes a JWT
+const AUDIENCE = 'https://bead.example';
+const KEY: IJwtKey = Object.freeze({
+  algorithm: 'HS256',
+  issuer: 'https://issuer.example',
+  jwk: { k: 'A'.repeat(43), kty: 'oct' },
+});
 
 // definition
 
@@ -180,68 +188,50 @@ test('takes the edges of each rule and 0 where 0 means none', () => {
 });
 
 // spec 12.2, 15.11
-test('plays every limit case but those a row of the support matrix excuses this side from', () => {
+test('plays every limit case but those a row of the support matrix excuses this side from', async () => {
   const file = JSON.parse(
     readFileSync(new URL('../../../../../../spec/limits.json', import.meta.url), 'utf8')
-  ) as {
-    cases: {
-      name: string;
-      builder: string;
-      given: Record<string, number | { nan?: boolean; infinity?: boolean; json?: unknown }>;
-      outcome: string;
-      names?: string;
-      rule?: string;
-      held?: Partial<IRouterLimits>;
-    }[];
-  };
-  const rules: Record<string, string> = {
-    chunkWithinEnvelope: "a chunk's envelope is an envelope at most",
-    windowOfTwoChunks:
-      'a window holds two chunks at least, so a sender waits for no credit it is owed',
-    payloadWithinBudget: 'a payload fits in the budget of the transfers received',
-  };
+  ) as ILimits;
+  let played = 0;
 
   for (const entry of file.cases) {
-    const given = Object.fromEntries(
-      Object.entries(entry.given).map(([key, value]) => {
-        return [
-          key,
-          typeof value === 'number'
-            ? value
-            : value.nan
-              ? Number.NaN
-              : value.infinity
-                ? Infinity
-                : value.json,
-        ];
-      })
-    ) as RouterLimitsOptions;
-    const build = () => {
-      return limitsOf(entry.builder === 'wholeEnvelope' ? wholeEnvelopeLimitsOf(given) : given);
+    if ((entry.builder !== 'router' && entry.builder !== 'wholeEnvelope') || isExcused(entry)) {
+      continue;
+    }
+
+    const given = limitsGivenOf(entry);
+    // * a side that takes a JWT is a server's router given keys, its limits judged as it is built
+    const build = async () => {
+      const limits = entry.builder === 'wholeEnvelope' ? wholeEnvelopeLimitsOf(given) : given;
+
+      if (entry.takesJwt !== true) {
+        return limitsOf(limits);
+      }
+
+      await using transport = createMemoryTransportServer();
+      using router = createRouterServer(transport, {
+        credentials: { audience: AUDIENCE, keys: [KEY] },
+        limits,
+      });
+
+      return router.limits;
     };
 
+    played += 1;
+
     if (entry.outcome === 'taken') {
-      expect(build(), entry.name).toMatchObject(entry.held ?? {});
+      expect(await build(), entry.name).toMatchObject(entry.held ?? {});
     } else {
-      let reason: unknown;
-      try {
-        build();
-      } catch (error) {
-        reason = error;
-      }
+      const reason: unknown = await build().catch((error: unknown) => {
+        return error;
+      });
+
+      expect(reason, entry.name).toEqual(new ProgrammerError(limitRefusalOf(file, entry)));
       expect(reason, entry.name).toBeInstanceOf(ProgrammerError);
-      const words = (reason as Error).message;
-      if (entry.rule) {
-        expect(words, entry.name).toBe(`${HOLD} ${rules[entry.rule]}`);
-      } else if (entry.builder === 'wholeEnvelope' && entry.names === 'maximumTransfers') {
-        expect(words, entry.name).toMatch(
-          /^a transport of whole envelopes carries no transfer: maximumTransfers /
-        );
-      } else {
-        expect(words, entry.name).toMatch(new RegExp(`^${entry.names} is a whole number from `));
-      }
     }
   }
+
+  expect(played).toBeGreaterThan(0);
 });
 
 // spec 12.2

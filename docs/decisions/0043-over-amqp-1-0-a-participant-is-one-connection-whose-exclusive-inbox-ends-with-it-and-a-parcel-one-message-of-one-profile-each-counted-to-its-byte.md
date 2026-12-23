@@ -149,15 +149,18 @@ elsewhere, and its URL holding no user information
 ([0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md)),
 or by SASL EXTERNAL under a client certificate RabbitMQ maps to the id's user, its `tls` of
 [0053](0053-a-client-presents-the-tls-certificate-and-trusts-the-authorities-its-application-names-in-one-shape-on-every-side.md)'s type: never both, and never
-ANONYMOUS, which no adapter given neither falls to. Its inbox is an exclusive, classic, not
-durable queue of its name, declared through the management on that connection, 201 or 200, then
-bound to the root's exchange by its own name, 204: so it ends with the connection, and a start that
+ANONYMOUS, which no adapter given neither falls to. The SASL init carries the host it read, with
+one final dot left out of a domain and brackets left out of an address. It carries that name
+under PLAIN and EXTERNAL, in the clear and under TLS (spec 15.33). Its inbox is an exclusive,
+classic, not durable queue of its name, declared through the management on that connection, 201
+or 200, then bound to the root's exchange by its own name, 204. It ends with the connection, and a start that
 fails between the two leaves no queue, since it closes its connection. While another connection of
 the id holds the inbox, the start fails on the 400 and the participant's reconnection tries again:
-the earlier link keeps the id, where MQTT 5's later one does. A link is up once its inbox's receiver
-attached; the end of its connection, of its inbox's session or of its receiver is its link lost,
-and its inbox is never attached again in place, since a receiver detached hands its unsettled
-messages back on the same connection, which the core would read behind later parcels.
+the earlier link keeps the id, where MQTT 5's later one does. A link is established once its OPEN
+came and its inbox's receiver attached; the end of its connection, of its inbox's session or of its
+receiver is its link lost, and its inbox is never attached again in place, since a receiver detached
+hands its unsettled messages back on the same connection, which the core would read behind later
+parcels.
 
 **A stop deletes its inbox** (spec 15.21, 15.24, 15.33): within one `connectTimeout` from its call,
 it takes no new publication, and once what it was handed went, each outcome come, it deletes its
@@ -185,11 +188,25 @@ copy or resets as a second acceptor's (15.18); that refused, or the name lost a 
 same link, is its link lost, so the core's next link wants the name again and reports it unserved
 where its broker still refuses it. While it is attached again, the name is held: a subscription to it is
 held at once, and its unsubscription or a stop lets it go at once, its session ended and its
-receiver never given credit (15.33). A sending session that ends refuses each publication it held, the
-link kept, and the next publication begins another; on the sending side the wall is per session: an
-OPEN to a name its client may not call fails each OPEN in flight beside it. A subscription past the
-OPEN's `channel-max` is refused, naming it, before it begins a session. A link of its own whose
-ATTACH is answered with no terminus of its own is refused (spec 15.33; Transport §2.6.3).
+receiver never given credit (15.33). A sending session that ends, or whose sender its broker
+detaches, which the adapter then ends, refuses each publication it held, the link kept, and the next
+publication begins another; on the sending side the wall is per session: an OPEN to a name its
+client may not call fails each OPEN in flight beside it. A subscription that the names held and
+asked leave no session under the OPEN's `channel-max` is refused at once, naming it. A name's first
+subscription not held within `connectTimeout` fails, its session ended and its receiver never given
+credit, its link kept. A first ATTACH holds nothing yet, so its failure is the name's alone; a
+re-attach's loses the link because the participant counts that name held. Every session counts
+against channel-max from its BEGIN until its broker's END comes, since rhea and AMQPNetLite free its
+channel only then. The management keeps one channel, one session at a time, so that a stop can
+always ask its inbox's deletion. Any other session that finds no channel waits: a name attached
+again first, since its bound passed loses the link; then a sending session; then a name asked, which
+fails alone. A sending session begun after the start has its sender attached within one
+`connectTimeout`, its channel, its BEGIN and its ATTACH's answer awaited, or the link is lost: a
+broker that answers heartbeats and none of those is broken, and a server that can send nothing would
+go on taking OPENs. Credit is how a broker asks a sender to wait, and has no such bound. A link
+takes four sessions beside its names, its inbox's, its two senders' and the one its stop asks its
+inbox's deletion on, so an OPEN that gives fewer fails its start. A link of its
+own whose ATTACH is answered with no terminus of its own is refused (spec 15.33; Transport §2.6.3).
 
 **A subscription is a receiver of its queue, unsettled, `first`, with no `max-message-size`, under
 credit of its own** (spec 15.34): the inbox's `linkCredit`, 1,000 by default, and a name's 1, granted

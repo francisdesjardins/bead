@@ -168,28 +168,28 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
-      "bead.core": {
-        "type": "Project"
-      },
       "bead.interop": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.3, )",
-          "Bead.Protobuf": "[0.18.3, )"
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Protobuf": "[0.19.0, )"
         }
       },
-      "bead.protobuf": {
+      "FrancisDesjardins.Bead.Core": {
+        "type": "Project"
+      },
+      "FrancisDesjardins.Bead.Protobuf": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.3, )",
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
-      "bead.transport.amqp": {
+      "FrancisDesjardins.Bead.Transport.Amqp": {
         "type": "Project",
         "dependencies": {
           "AMQPNetLite.Core": "[2.5.5, )",
-          "Bead.Core": "[0.18.3, )"
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )"
         }
       },
       "AMQPNetLite.Core": {

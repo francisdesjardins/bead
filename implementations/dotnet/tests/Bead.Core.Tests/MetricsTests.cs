@@ -242,6 +242,53 @@ public sealed class MetricsTests
     /// <summary>The names of every exit.</summary>
     public static TheoryData<string> Exits { get; } = NamesOf("exits");
 
+    /// <summary>The names of every ceiling of procedures.</summary>
+    public static TheoryData<string> Ceilings { get; } = NamesOf("maximumProcedures");
+
+    // debugging 7.4
+    [Theory]
+    [MemberData(nameof(Ceilings))]
+    public void Takes_or_refuses_each_ceiling_of_procedures(string name)
+    {
+        var entry = EntryOf(("maximumProcedures", name));
+
+        if (entry.TryGetProperty("differs", out var differs) && differs.EnumerateArray().Any((difference) =>
+        {
+            return difference.GetProperty("language").GetString() == "C#";
+        }))
+        {
+            Assert.Skip("a row of the support matrix excuses this side");
+        }
+
+        var value = entry.GetProperty("value").GetInt32();
+        var culture = CultureInfo.CurrentCulture;
+
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");
+
+            var reason = Record.Exception(() =>
+            {
+                return new MetricsRegistry(new MetricsRegistryOptions { MaximumProcedures = value });
+            });
+
+            if (entry.GetProperty("outcome").GetString() == "taken")
+            {
+                Assert.Null(reason);
+            }
+            else
+            {
+                Assert.Equal(
+                    (typeof(ArgumentException), string.Create(CultureInfo.InvariantCulture, $"MaximumProcedures is a whole number from 1 to 2147483647, not {value}")),
+                    (reason?.GetType(), reason?.Message));
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+    }
+
     [Theory]
     [MemberData(nameof(Exits))]
     public async Task Counts_each_exit_of_the_interop_server_at_its_gates(string name)

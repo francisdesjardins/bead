@@ -24,7 +24,8 @@ repeating it. Commands run from the repository's root unless a step names a fold
 Each gate is a command that fails. CI runs the jobs a change reaches: on a feature branch and a pull
 request into `develop`, those `tools/ci-scope.mjs` maps its changed paths to; on `develop`, `main`,
 a release or a hotfix branch and by hand, every job. `ci-ok` stands for all of them
-([CI](../README.md#ci), [`ci.yml`](../.github/workflows/ci.yml)).
+([CI](../README.md#ci), [`ci.yml`](../.github/workflows/ci.yml)). A failed `scope` or `commits` job
+cancels the run.
 
 | Gate                     | Command                                                                                                            | What it refuses                                                                                                                                                                                                                      | CI job                         |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
@@ -41,7 +42,7 @@ a release or a hotfix branch and by hand, every job. `ci-ok` stands for all of t
 | The root's tools         | `node --test "tools/__tests__/*.test.mjs"`                                                                         | a root tool that fails its own tests                                                                                                                                                                                                 | `commits`                      |
 | Supply chain             | the last three steps of the `commits` job in `ci.yml`, a `grep` then two scanners by Docker                        | an action not pinned by its commit's full sha; a known advisory in a lockfile (OSV-Scanner); a Semgrep finding                                                                                                                       | `commits`                      |
 | Format                   | `node tools/check-format.mjs`                                                                                      | a root file off the TypeScript side's formatter; it needs `yarn install` in `implementations/typescript`                                                                                                                             | `commits`                      |
-| Conformance files        | the eleven generators, `git diff --exit-code -- spec`, then `python spec/check.py`                                 | a conformance file its generator does not write byte for byte; a unit whose text moved unacknowledged; a count or a schema that does not hold                                                                                        | `spec`                         |
+| Conformance files        | the twelve generators, `git diff --exit-code -- spec`, then `python spec/check.py`                                 | a conformance file its generator does not write byte for byte; a unit whose text moved unacknowledged; a count or a schema that does not hold                                                                                        | `spec`                         |
 | Generated code           | `node builder/src/cli.ts generate --check`, `node tools/check-validations.mjs`, `node tools/check-transcoding.mjs` | an interop, a validator or a route table that is not what beadc writes; they need `builder/` installed                                                                                                                               | `builder`                      |
 | Rust descriptor set      | `node tools/check-protobuf.mjs`, from `implementations/rust`; `--write` writes it                                  | a `tests.binpb` of `bead-protobuf` that is not what protoc writes at its pin                                                                                                                                                         | `rust`                         |
 | Examples                 | `node tools/check-examples.mjs`                                                                                    | an example's copy of the house that differs from its source                                                                                                                                                                          | `examples`                     |
@@ -257,9 +258,10 @@ gh run view <id> --log-failed
 ```
 
 Read each run to its end. A failure that may be a flake is run again against the same tree with
-`gh workflow run ci.yml --ref <branch>`, and a failure that comes back is investigated. A run that
-was cancelled is run again with `gh run rerun <id>`. A new Semgrep rule that fails an unchanged
-commit is a finding.
+`gh workflow run ci.yml --ref <branch>`, and a failure that comes back is investigated. After a
+cancelled run, check whether `scope` or `commits` failed. Fix a reproducible gate failure and run CI
+on the corrected commit. To repeat a cancelled run on the same commit, use `gh run rerun <id>`.
+A new Semgrep rule that fails an unchanged commit is a finding.
 
 ### A feature branch, finished
 
@@ -524,7 +526,8 @@ A hotfix starts from `main` with `git flow hotfix start X.Y.Z` and follows the s
 
 ### The benches, compared
 
-`bench.yml` measures each side on every push to a release or hotfix branch, against the newest
+`bench.yml` measures each side on every push to a release or hotfix branch that changes what a
+bench measures, against the newest
 `v*` tag, and compares the two at 25% ([Measurement](../README.md#measurement)):
 
 ```sh

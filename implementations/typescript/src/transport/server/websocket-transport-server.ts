@@ -56,6 +56,7 @@ import {
 import { ignoreExpectations } from './http-server-fields';
 import {
   assertCount,
+  assertMessageBytes,
   BODY_GRACE_PERIOD,
   boundHeadOf,
   createSendPace,
@@ -232,7 +233,7 @@ const upgradeCredentialOf = (request: IIncomingMessageLike): string | undefined 
  *
  * A text message is delivered as a `string` and a binary one per `binaryType`. `error` tells, with
  * a connection's handle (spec 15.1): a protocol error on it; a bound it is dropped behind, or a
- * verdict it is failed for — a message past `maxPayload`, the spec's `maximumMessageBytes`, 1009;
+ * verdict it is failed for — a message past `maximumMessageBytes`, 1009;
  * past `maximumMessageFrames`, or slower than `minimumBodyBytesPerSecond`, 1008; cast off by
  * `messageBytesBudget`, 1013; a frame head RFC 6455 forbids, 1002 — each a `GenericError` naming
  * the bound in the spec's spelling and its value, or the rule; each told once, as its connection
@@ -268,15 +269,15 @@ const upgradeCredentialOf = (request: IIncomingMessageLike): string | undefined 
  *
  * Where `ws` hands it the raw socket of each upgrade, as Node's own upgrade does, a frame meter
  * reads each read of it before `ws` does, taking the place of `ws`'s listener: it judges each frame
- * at its head (spec 15.3) — a message past `maxPayload`, 1009, a frame past
+ * at its head (spec 15.3) — a message past `maximumMessageBytes`, 1009, a frame past
  * `maximumMessageFrames`, 1008, a head RFC 6455 forbids, 1002 — and charges each message partway to
  * `messageBytesBudget` and holds it to `minimumBodyBytesPerSecond` (spec 15.12). What a read brings
  * before the frame a verdict falls at is read as it would be; nothing from that frame on is. A
  * connection a verdict fails sends its close, ends its writing, and reads on, dropping what comes
  * unparsed, to the peer's end or to `closeTimeout`, which `ws` is given too, and drops it then, so
  * its close is unclean whatever the peer answers (RFC 6455 §7.1.7). A `WebSocketServer` that gives
- * no raw socket is held by `ws`'s own bounds alone: `maxPayload` and `maxFragments`, which it is
- * given, and no budget or rate.
+ * no raw socket is held by `ws`'s own bounds alone, its `maxPayload` and `maxFragments`, given
+ * `maximumMessageBytes` and `maximumMessageFrames`, and no budget or rate.
  *
  * A connection its router paused reads no more of its socket, `ws` paused, and holds in order what
  * `ws` still emits of the read under way, one socket read at most; resumed, it hands that on from a
@@ -300,9 +301,9 @@ export const createWebSocketTransportServer = (
     headersTimeout: givenHeadersTimeout = HEADERS_TIMEOUT,
     heartbeat: givenHeartbeat = HEARTBEAT,
     hosts,
-    maxPayload = MAXIMUM_MESSAGE_BYTES,
     maximumConnections = MAXIMUM_CONNECTIONS,
     maximumConnectionsPerAddress = MAXIMUM_CONNECTIONS_PER_ADDRESS,
+    maximumMessageBytes: givenMaximumMessageBytes = MAXIMUM_MESSAGE_BYTES,
     maximumMessageFrames = MAXIMUM_MESSAGE_FRAMES,
     maximumUnsentBytes = MAXIMUM_UNSENT_BYTES,
     messageBytesBudget = MESSAGE_BYTES_BUDGET,
@@ -324,6 +325,10 @@ export const createWebSocketTransportServer = (
   const headersTimeout = assertHeldFinite('headersTimeout', givenHeadersTimeout);
   assertCount('maximumConnections', { value: maximumConnections });
   assertCount('maximumConnectionsPerAddress', { value: maximumConnectionsPerAddress });
+  // a message is one envelope: from spec 12.2's smallest envelope to its largest (spec 15.3)
+  const maximumMessageBytes = assertMessageBytes('maximumMessageBytes', {
+    value: givenMaximumMessageBytes,
+  });
   assertCount('maximumMessageFrames', { value: maximumMessageFrames });
   assertCount('maximumUnsentBytes', { value: maximumUnsentBytes });
   assertCount('messageBytesBudget', { value: messageBytesBudget });
@@ -520,7 +525,7 @@ export const createWebSocketTransportServer = (
         fail(
           socket,
           code === MESSAGE_TOO_BIG
-            ? tooBigOf(connectionHandle, { maximumMessageBytes: maxPayload })
+            ? tooBigOf(connectionHandle, { maximumMessageBytes })
             : closedWithOf(connectionHandle, { code, why })
         );
         void closeSocket(socket, code);
@@ -562,7 +567,7 @@ export const createWebSocketTransportServer = (
       ): IMetered => {
         const timers = server.clock;
         const meter = createFrameMeter({
-          maximumMessageBytes: maxPayload,
+          maximumMessageBytes,
           maximumMessageFrames,
           side: 'server',
         });
@@ -1022,7 +1027,7 @@ export const createWebSocketTransportServer = (
           fail(
             socket,
             (error as NodeJS.ErrnoException).code === WS_TOO_BIG_CODE
-              ? tooBigOf(connectionHandle, { cause: error, maximumMessageBytes: maxPayload })
+              ? tooBigOf(connectionHandle, { cause: error, maximumMessageBytes })
               : error
           );
         });
@@ -1111,7 +1116,7 @@ export const createWebSocketTransportServer = (
                   // behind the frame meter, which judges both first where it reads the socket;
                   // ! never without end: `ws` truncates a count to 32 bits
                   maxFragments: Math.min(maximumMessageFrames, WS_LARGEST_COUNT),
-                  maxPayload,
+                  maxPayload: maximumMessageBytes,
                   server: http,
                 }),
                 stopServing: () => {

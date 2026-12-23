@@ -28,7 +28,7 @@ internal sealed class AmqpScript : IAsyncDisposable
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
 
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly TcpListener _listener;
     private readonly X509Certificate2? _certificate;
     private readonly List<ScriptedConnection> _connections = [];
     private readonly List<ScriptedConnection> _every = [];
@@ -42,9 +42,10 @@ internal sealed class AmqpScript : IAsyncDisposable
         _ = new Open();
     }
 
-    private AmqpScript(X509Certificate2? certificate)
+    private AmqpScript(X509Certificate2? certificate, int port)
     {
         _certificate = certificate;
+        _listener = new TcpListener(IPAddress.Loopback, port);
     }
 
     /// <summary>Where it listens: <c>amqp://127.0.0.1:…</c>, or <c>amqps://127.0.0.1:…</c> under a certificate.</summary>
@@ -88,10 +89,10 @@ internal sealed class AmqpScript : IAsyncDisposable
         return false;
     };
 
-    /// <summary>A script on a port of its own, over TCP, or over TLS under <paramref name="certificate"/>.</summary>
-    public static AmqpScript Start(X509Certificate2? certificate = null)
+    /// <summary>A script on a port of its own, or on <paramref name="port"/>, over TCP, or over TLS under <paramref name="certificate"/>.</summary>
+    public static AmqpScript Start(X509Certificate2? certificate = null, int port = 0)
     {
-        var script = new AmqpScript(certificate);
+        var script = new AmqpScript(certificate, port);
 
         script._listener.Start();
         script.Uri = new Uri($"{(certificate is null ? "amqp" : "amqps")}://127.0.0.1:{((IPEndPoint)script._listener.LocalEndpoint).Port}");
@@ -270,7 +271,8 @@ internal sealed class ScriptedConnection
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TaskCompletionSource _heard = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly HashSet<(ushort Channel, uint Handle)> _detached = [];
-    private readonly HashSet<ushort> _ended = [];
+    // the channels the script's own session is open on: its BEGIN sent, and not yet its END
+    private readonly HashSet<ushort> _begun = [];
     // the channels the adapter's END came on, until a BEGIN opens one anew
     private readonly HashSet<ushort> _endedByAdapter = [];
     private uint _deliveryTag;
@@ -452,6 +454,18 @@ internal sealed class ScriptedConnection
     /// <summary>Writes <paramref name="performative"/> on <paramref name="channel"/>, and what follows it.</summary>
     public async Task Send(ushort channel, DescribedList performative, byte[]? payload = null)
     {
+        lock (_frames)
+        {
+            if (performative is Begin)
+            {
+                _begun.Add(channel);
+            }
+            else if (performative is AmqpEnd)
+            {
+                _begun.Remove(channel);
+            }
+        }
+
         var body = new ByteBuffer(256, true);
 
         performative.Encode(body);
@@ -651,11 +665,6 @@ internal sealed class ScriptedConnection
     /// <summary>Ends a session of the adapter's, as RabbitMQ ends one on an access it refuses.</summary>
     public Task End(ushort channel, Error? error = null)
     {
-        lock (_frames)
-        {
-            _ended.Add(channel);
-        }
-
         return Send(channel, new AmqpEnd { Error = error });
     }
 
@@ -917,14 +926,16 @@ internal sealed class ScriptedConnection
 
                 break;
             case AmqpEnd:
-                bool isEnded;
+                bool isOpen;
 
                 lock (_frames)
                 {
-                    isEnded = _ended.Remove(frame.Channel);
+                    isOpen = _begun.Contains(frame.Channel);
                 }
 
-                if (!isEnded)
+                // ! none where the script ended it first, or withheld its BEGIN: an END on a channel
+                // it never began has the library close the connection (amqp:not-found)
+                if (isOpen)
                 {
                     await Send(frame.Channel, new AmqpEnd());
                 }

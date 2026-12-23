@@ -5,6 +5,7 @@
 //! server in the clear. They guard nothing — anyone may read them here.
 
 use core::net::Ipv4Addr;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -12,12 +13,14 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
-use rustls::server::WebPkiClientVerifier;
+use rustls::server::{ClientHello, ResolvesServerCert, WebPkiClientVerifier};
+use rustls::sign::CertifiedKey;
 use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, ProtocolVersion, RootCertStore,
     ServerConfig, SignatureScheme,
 };
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 
@@ -261,20 +264,70 @@ pub fn pki_server_config(options: &PkiServerOptions) -> Result<Arc<ServerConfig>
     ))
 }
 
+/// Whether `failure`, or a cause along its chain, is a certificate refused for the name it was
+/// checked against, so that a test tells that refusal from any other failure.
+#[must_use]
+pub fn is_refused_for_its_name(failure: &(dyn std::error::Error + 'static)) -> bool {
+    if let Some(refused) = failure.downcast_ref::<rustls::Error>() {
+        return matches!(
+            refused,
+            rustls::Error::InvalidCertificate(
+                CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. }
+            )
+        );
+    }
+
+    // ! an io::Error's source skips the error it wraps, so the wrapped error is read first
+    let wrapped = failure
+        .downcast_ref::<io::Error>()
+        .and_then(io::Error::get_ref)
+        .is_some_and(|wrapped| is_refused_for_its_name(wrapped));
+
+    wrapped || failure.source().is_some_and(is_refused_for_its_name)
+}
+
 // ── Its TLS front ────────────────────────────────────────────────────────────────────────────
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+// the certificate `inner` picks, each `ClientHello`'s server name recorded before it picks one
+#[derive(Debug)]
+struct Recording {
+    inner: Arc<dyn ResolvesServerCert>,
+    server_names: Arc<Mutex<Vec<String>>>,
+}
+
+impl ResolvesServerCert for Recording {
+    fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        if let Some(name) = client_hello.server_name() {
+            locked(&self.server_names).push(name.to_owned());
+        }
+
+        self.inner.resolve(client_hello)
+    }
+}
+
+// what a front records of its connections
+#[derive(Default)]
+struct Records {
+    versions: Mutex<Vec<ProtocolVersion>>,
+    server_names: Arc<Mutex<Vec<String>>>,
+    piped: AtomicUsize,
+    ended: watch::Sender<usize>,
+}
+
 /// A front of TLS before a server in the clear, the test kit's twins' peer.
 ///
 /// As the TypeScript side's over `node:tls` and the C# side's over `SslStream` are, it listens on
 /// 127.0.0.1, takes TLS as a [`pki_server_config`] of its options, and pipes each connection whose
-/// handshake it took to that server's port, both ways; a handshake it refused, it drops.
+/// handshake it took to that server's port, both ways; a handshake it refused, it drops. It selects
+/// no application protocol, and records the server name of each `ClientHello`, the connections it
+/// piped and those that ended.
 pub struct TlsFront {
     port: u16,
-    versions: Arc<Mutex<Vec<ProtocolVersion>>>,
+    records: Arc<Records>,
     tasks: Arc<Mutex<Vec<JoinHandle<()>>>>,
     accepting: JoinHandle<()>,
 }
@@ -289,23 +342,23 @@ impl core::fmt::Debug for TlsFront {
 }
 
 // one connection it took: its handshake, then its bytes piped to `port`, both ways
-async fn piped(
-    (acceptor, near): (TlsAcceptor, TcpStream),
-    (port, versions): (u16, Arc<Mutex<Vec<ProtocolVersion>>>),
-) {
-    // * a handshake it refused is dropped, its client told by its alert
+async fn piped((acceptor, near): (TlsAcceptor, TcpStream), (port, records): (u16, &Records)) {
+    // * a handshake it refused is dropped, its client told by its alert; rustls completes a
+    // server's handshake on its client's Finished, which its client sends once it took the
+    // certificate
     let Ok(mut secured) = acceptor.accept(near).await else {
         return;
     };
 
     if let Some(version) = secured.get_ref().1.protocol_version() {
-        locked(&versions).push(version);
+        locked(&records.versions).push(version);
     }
 
     let Ok(mut far) = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await else {
         return;
     };
 
+    records.piped.fetch_add(1, Ordering::SeqCst);
     tokio::io::copy_bidirectional(&mut secured, &mut far)
         .await
         .ok();
@@ -318,16 +371,31 @@ impl TlsFront {
     ///
     /// Where its config does not build, or where it cannot listen.
     pub async fn to(port: u16, options: &PkiServerOptions) -> io::Result<Self> {
-        let acceptor = TlsAcceptor::from(pki_server_config(options).map_err(io::Error::other)?);
+        let records = Arc::new(Records::default());
+        let given = pki_server_config(options).map_err(io::Error::other)?;
+        let mut config = ServerConfig::clone(&given);
+
+        config.cert_resolver = Arc::new(Recording {
+            inner: Arc::clone(&config.cert_resolver),
+            server_names: Arc::clone(&records.server_names),
+        });
+
+        let acceptor = TlsAcceptor::from(Arc::new(config));
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let local = listener.local_addr()?.port();
-        let versions: Arc<Mutex<Vec<ProtocolVersion>>> = Arc::default();
         let tasks: Arc<Mutex<Vec<JoinHandle<()>>>> = Arc::default();
-        let taken = Arc::clone(&versions);
+        let taken = Arc::clone(&records);
         let held = Arc::clone(&tasks);
         let accepting = spawn(async move {
             while let Ok((near, _)) = listener.accept().await {
-                let piping = spawn(piped((acceptor.clone(), near), (port, Arc::clone(&taken))));
+                let (acceptor, records) = (acceptor.clone(), Arc::clone(&taken));
+                let piping = spawn(async move {
+                    piped((acceptor, near), (port, &records)).await;
+                    // * a connection ends once its handshake was refused or its pipe closed
+                    records
+                        .ended
+                        .send_modify(|ended| *ended = ended.saturating_add(1));
+                });
 
                 locked(&held).push(piping);
             }
@@ -335,7 +403,7 @@ impl TlsFront {
 
         Ok(Self {
             port: local,
-            versions,
+            records,
             tasks,
             accepting,
         })
@@ -350,7 +418,28 @@ impl TlsFront {
     /// The TLS version of each handshake it took, in their order.
     #[must_use]
     pub fn versions(&self) -> Vec<ProtocolVersion> {
-        locked(&self.versions).clone()
+        locked(&self.records.versions).clone()
+    }
+
+    /// The server name of each `ClientHello` that sent one, as it came.
+    #[must_use]
+    pub fn server_names(&self) -> Vec<String> {
+        locked(&self.records.server_names).clone()
+    }
+
+    /// How many of its connections completed their handshake and went on to the server in the
+    /// clear.
+    #[must_use]
+    pub fn piped(&self) -> usize {
+        self.records.piped.load(Ordering::SeqCst)
+    }
+
+    /// Settles once `count` of the connections it accepted have ended.
+    pub async fn ended(&self, count: usize) {
+        let mut ended = self.records.ended.subscribe();
+
+        // * the sender lives as long as the front, so the wait ends only by the count
+        ended.wait_for(|ended| *ended >= count).await.ok();
     }
 
     /// Stops listening, and drops each connection it pipes.

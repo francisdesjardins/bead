@@ -116,6 +116,9 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     private readonly List<(BrokerParcel Open, string Name)> _opens = [];
     // whether it left its names while it holds its bound, served in a group
     private bool _isFull;
+    // ! whether its last start failed: it wants no name from the turn that let them go, before its
+    // ready state says closed, so that a link anew between the two asks none (spec 15.21)
+    private volatile bool _hasGivenUp;
     private long _arrivals;
 
     internal BrokerTransportServer(BrokerParticipant participant, BrokerTransportServerOptions options)
@@ -335,8 +338,24 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
         return _life.Start(async () =>
         {
+            _hasGivenUp = false;
             await _participant.Start();
-            await _participant.Scheduler.Run(Relink);
+            await _participant.Scheduler.Run(async () =>
+            {
+                try
+                {
+                    await Relink();
+                }
+                catch
+                {
+                    // * a start that fails serves nothing: each name its broker granted it, or grants
+                    // it late, let go as its stop lets it go, handed before it fails (spec 15.21)
+                    _hasGivenUp = true;
+                    _ = Leaving(NameLetGoCause.Stop);
+
+                    throw;
+                }
+            });
 
             return new TransportServerAddress(_participant.Id, 0);
         });
@@ -662,8 +681,9 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
             return;
         }
 
-        // * its participant's stop under way: what its broker hands it as it lets its names go is
-        // refused, its adapter still up (spec 15.18, 15.21)
+        // * its participant's stop under way, what its broker hands it as it lets its names go, or
+        // itself not open, a name granted while its start awaits another among them: refused, its
+        // adapter still up (spec 15.18, 15.21)
         if (_participant.IsStopping || _life.ReadyState != ReadyState.Open || !IsPlaceFor(open.Id!))
         {
             Refuse((open, 503, "busy"));
@@ -741,14 +761,25 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         }
     }
 
+    /// <summary>Whether it is started: its names a link anew asks together (spec 15.21).</summary>
+    internal bool IsStarted
+    {
+        get
+        {
+            return _life.ReadyState == ReadyState.Open;
+        }
+    }
+
     /// <summary>
     /// In its participant's turn: its names subscribed, as it starts, a name refused failing its
-    /// start, and as its participant's link connects again, a name refused then reported and left
-    /// unheld until its participant's next link.
+    /// start, and as its participant's link connects again or a rejoin, a name refused by its broker
+    /// or by its adapter, or failed past its adapter's bound, then reported in its adapter's words and
+    /// left unheld until its next start, its group's next rejoin, or its participant's next link
+    /// (spec 15.21).
     /// </summary>
     internal async Task Relink()
     {
-        if (_life.ReadyState is not (ReadyState.Open or ReadyState.Connecting) || _isFull)
+        if (_life.ReadyState is not (ReadyState.Open or ReadyState.Connecting) || _isFull || _hasGivenUp)
         {
             return;
         }
@@ -962,8 +993,8 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     }
 
     // in its participant's turn: its names subscribed, alone or in its group, all asked at once, each
-    // counted once its broker holds it; refused as it starts, its start fails, and at a link anew or
-    // a rejoin, it is reported and left unheld, the gauge saying so
+    // counted once its broker holds it; refused or failed past its adapter's bound as it starts, its
+    // start fails, and at a link anew or a rejoin, it is reported and left unheld, the gauge saying so
     private async Task Join()
     {
         // * a name its broker holds already is asked nothing, one a let-go of it failed to let go
@@ -1004,7 +1035,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         }
         catch (Exception reason) when (_life.ReadyState == ReadyState.Open)
         {
-            Report(new IOException($"the name {name} is not served: its broker refused its subscription, {reason.Message}", reason));
+            Report(new IOException($"the name {name} is not served: {reason.Message}", reason));
         }
     }
 

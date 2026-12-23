@@ -91,8 +91,7 @@ const brokerServers = participants.flatMap((participant) => {
 
 for (const each of [server, httpServer, ...brokerServers]) {
   each.router.on('error', (error, connectionHandle) => {
-    process.stderr.write(`${connectionHandle ?? 'no connection'}: ${error.message}
-`);
+    process.stderr.write(`${connectionHandle ?? 'no connection'}: ${error.message}\n`);
   });
   offerInterop(each);
 }
@@ -113,14 +112,15 @@ const transcoding = await startTranscoding({
   maximumConnectionsPerAddress: 1,
 });
 
-process.stdout.write(`${JSON.stringify({
-  gatewayPort: transcoding.port,
-  httpPort: httpAddress.port,
-  port: address.port,
-  ...(mqttParticipant === undefined ? {} : { mqtt: ['interop-ts', 'interop-both'] }),
-  ...(amqpParticipant === undefined ? {} : { amqp: ['interop-ts', 'interop-both'] }),
-})}
-`);
+process.stdout.write(
+  `${JSON.stringify({
+    gatewayPort: transcoding.port,
+    httpPort: httpAddress.port,
+    port: address.port,
+    ...(mqttParticipant === undefined ? {} : { mqtt: ['interop-ts', 'interop-both'] }),
+    ...(amqpParticipant === undefined ? {} : { amqp: ['interop-ts', 'interop-both'] }),
+  })}\n`
+);
 
 // served until whoever started it lets go of its input
 process.stdin.on('end', () => {

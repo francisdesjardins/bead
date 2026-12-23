@@ -4,7 +4,8 @@
 
 import { BlockList, isIPv6 } from 'node:net';
 import { ProgrammerError } from '../shared/errors';
-import { isIPAddress, isIPv4Address } from './hosts-and-origins';
+import { writtenOf } from '../shared/written-of';
+import { IPV4_MAPPED_PIECES, isIPAddress, isIPv4Address } from './hosts-and-origins';
 
 // types
 
@@ -37,10 +38,6 @@ const IPV4_WITH_PORT = /^(?<address>[^:]*):\d{1,5}$/u;
 
 // an IPv6 address in brackets, followed or not by `:` and a port, as RFC 7239 §6 writes a node
 const IPV6_IN_BRACKETS = /^\[(?<address>[^\]]*)\](?::\d{1,5})?$/u;
-
-// an IPv4-mapped address as the URL Standard serializes it, its IPv4 address in two hexadecimal
-// pieces (RFC 4291 §2.5.5.2)
-const IPV4_MAPPED_PIECES = /^::ffff:(?<high>[\da-f]{1,4}):(?<low>[\da-f]{1,4})$/u;
 
 // the bits of each family's address
 const IPV4_BITS = 32;
@@ -230,7 +227,7 @@ export const assertUnnamedProxies = (count: number | undefined): void => {
     (!Number.isInteger(count) || count < 0 || count > MAXIMUM_UNNAMED_PROXIES)
   ) {
     throw new ProgrammerError(
-      `unnamedProxies is a whole number of proxies from 0 to 8, those trustedProxies does not name: not ${String(count)}`
+      `unnamedProxies is a whole number of proxies from 0 to 8, those trustedProxies does not name: not ${writtenOf(count)}`
     );
   }
 };

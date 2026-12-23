@@ -20,3 +20,4 @@ M:System.Threading.Tasks.Task.Delay(System.TimeSpan);a Task.Delay given the cloc
 M:System.Threading.Tasks.Task.Delay(System.TimeSpan,System.Threading.CancellationToken);a Task.Delay given the clock, or the platform's clock its stack holds
 M:System.Threading.CancellationTokenSource.#ctor(System.Int32);a CancellationTokenSource given the clock, or the platform's clock its stack holds
 M:System.Threading.CancellationTokenSource.#ctor(System.TimeSpan);a CancellationTokenSource given the clock, or the platform's clock its stack holds
+M:System.Net.Http.SocketsHttpHandler.#ctor;a handler of Bead's own is built by OwnHandler.Of, which lays a dotted host's TLS (spec 13.4)

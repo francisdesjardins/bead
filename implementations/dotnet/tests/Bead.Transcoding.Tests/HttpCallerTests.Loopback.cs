@@ -1,3 +1,5 @@
+using System.Net;
+using System.Security.Authentication;
 using System.Text.Json;
 using Bead.Tests;
 using Bead.Transcoding.V1;
@@ -119,6 +121,51 @@ public sealed partial class HttpCallerTests
                 return new Uri("http://x%20.localhost:9");
             });
             Assert.Empty(resolver.Asked);
+        }
+
+        // spec 13.4, 15.39; RFC 6066 §3
+        [Fact]
+        public async Task Calls_over_TLS_naming_its_gateway_without_its_final_dot()
+        {
+            // * localhost. is off the loopback, so a resolver is asked, which answers the loopback
+            using var resolver = new StandInResolver(IPAddress.Loopback);
+            await using var listener = new HeadListener(Answer);
+            using var credentials = Tls.CredentialsOf(new TlsOptions { Authorities = Pki.Read("root.pem") });
+            // * its own handler trusts the root through the seam a test has; a handler given would
+            // leave its own connect out
+            var trusting = new HttpCallerOptions { SslOptions = credentials.SslOptions() };
+            // ! TLS 1.2 beside 1.3: on Windows, after TLS 1.2 to a host, a front of TLS 1.3 alone at that
+            // host refuses a client given authorities alone, its alert ProtocolVersion
+            var serving = new TlsFrontOptions { IsRequiring = false, Protocol = SslProtocols.Tls12 | SslProtocols.Tls13, Serving = "named-server" };
+
+            // * the leaf names localhost alone, which the handshake checked, and its Host keeps the dot
+            await using (var front = TlsFront.Start(listener.Port, serving))
+            {
+                using var client = new TranscodingHttpClient(new Uri($"https://localhost.:{front.Port}"), trusting);
+
+                Assert.Equal(JsonValueKind.Null, (await client.Json(Json("null"))).ValueKind);
+                Assert.Contains($"Host: localhost.:{front.Port}\r\n", Assert.Single(listener.Heads), StringComparison.Ordinal);
+                Assert.Equal(["localhost."], resolver.Asked.Distinct());
+                Assert.Equal(["localhost"], front.ServerNames.Distinct());
+            }
+
+            // * a name the leaf does not hold refused on it, the front reading no request
+            await using (var front = TlsFront.Start(listener.Port, serving))
+            {
+                using var client = new TranscodingHttpClient(new Uri($"https://other.localhost.:{front.Port}"), trusting);
+                var refused = await Assert.ThrowsAnyAsync<Exception>(() =>
+                {
+                    return client.Json(Json("null"));
+                });
+
+                await front.Ended(1).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+                Assert.Contains(TlsRefusals.Of(refused), (message) =>
+                {
+                    return message.Contains("RemoteCertificateNameMismatch", StringComparison.Ordinal);
+                });
+                Assert.Equal(["other.localhost"], front.ServerNames.Distinct());
+                Assert.Equal(0, front.Piped);
+            }
         }
     }
 }

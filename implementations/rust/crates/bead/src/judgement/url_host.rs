@@ -8,9 +8,13 @@
 use std::borrow::Cow;
 
 use idna::AsciiDenyList;
+use idna::uts46::{DnsLength, Hyphens, Uts46};
 
 #[cfg(test)]
 mod tests;
+
+// every printable ASCII mark a label of a host name does not hold: all but `-`, `.` and `_`
+const NOT_IN_A_NAME: AsciiDenyList = AsciiDenyList::new(true, "!\"#$%&'()*+,/:;<=>?@[\\]^`{|}~");
 
 // the largest an IPv4 number need be told from: past it, every address it is part of fails
 const PAST: u64 = 1 << 40;
@@ -361,4 +365,51 @@ pub fn url_host_of(input: &str) -> Option<String> {
     } else {
         Some(domain)
     }
+}
+
+/// Whether `read`, a host as [`url_host_of`] reads it, is a host name, the only host a client dials
+/// (spec 13.4).
+///
+/// An IPv6 address, which the reading writes in brackets, is one. So are labels joined by `.`, an
+/// IPv4 address among them, with at most one final `.`. Each label is 1 to 63 octets of letters,
+/// digits, `-` and `_`, with no `-` at either end, and the name is at most 253 octets without its
+/// final dot: RFC 1123 §2.1's letters, digits and `-`, and RFC 2181 §11's `_` and lengths. A label
+/// in `xn--` decodes to a label with no `-` at either end, and the name decoded reads back to
+/// `read`. This is UTS #46's `ToASCII` run strict, with `_` taken and `-` checked at a label's ends
+/// alone.
+#[must_use]
+pub fn is_host_name(read: &str) -> bool {
+    read.starts_with('[')
+        || Uts46::new()
+            .to_ascii(
+                read.as_bytes(),
+                NOT_IN_A_NAME,
+                Hyphens::CheckFirstLast,
+                DnsLength::VerifyAllowRootDot,
+            )
+            .is_ok_and(|ascii| ascii == read)
+}
+
+// whether `text` is four decimal numbers of one to three digits, joined by `.`
+fn is_dotted_quad(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('.').collect();
+
+    parts.len() == 4
+        && parts.iter().all(|part| {
+            (1..=3).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
+/// The server name a client sends under TLS and checks its server's certificate against (spec 13.4).
+///
+/// `read` is a host as [`url_host_of`] reads it, or that host bare. A name loses one final `.`,
+/// which marks the DNS root's empty label (RFC 1034 §3.1). An IP address gets none, as RFC 6066 §3
+/// asks: a host that opens with `[`, holds `:`, or is four dotted decimal numbers.
+#[must_use]
+pub fn tls_server_name_of(read: &str) -> Option<&str> {
+    if read.starts_with('[') || read.contains(':') || is_dotted_quad(read) {
+        return None;
+    }
+
+    Some(read.strip_suffix('.').unwrap_or(read))
 }

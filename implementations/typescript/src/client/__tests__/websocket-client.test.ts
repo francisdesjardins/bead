@@ -148,7 +148,7 @@ test('takes a message of an envelope at most, more when the transport says so, a
   // envelopes of 256 bytes
   const small = { chunkBytes: 128, maximumEnvelopeBytes: 256, windowBytes: 256 };
 
-  for (const [limits, maxPayload, expected] of [
+  for (const [limits, maximumMessageBytes, expected] of [
     [undefined, undefined, 16_778_240],
     [small, undefined, 256],
     [small, 1_024, 1_024],
@@ -175,7 +175,7 @@ test('takes a message of an envelope at most, more when the transport says so, a
     ) as unknown as typeof FakeWebSocket;
     const client = createWebSocketClient({
       limits,
-      transport: { maxPayload, WebSocket: Recording },
+      transport: { maximumMessageBytes, WebSocket: Recording },
     });
     const connecting = client.connect({ host, port: 8_080 });
 
@@ -194,13 +194,17 @@ test('takes a message of an envelope at most, more when the transport says so, a
   }
 
   // a socket that cuts off what the router would take
-  for (const [limits, maxPayload] of [
-    [undefined, 256],
-    [small, 255],
+  for (const [limits, maximumMessageBytes, minimum] of [
+    [undefined, 256, 16_778_240],
+    [small, 255, 256],
   ] as const) {
     expect(() => {
-      return createWebSocketClient({ limits, transport: { maxPayload } });
-    }).toThrow(`maxPayload is an envelope's limit at least`);
+      return createWebSocketClient({ limits, transport: { maximumMessageBytes } });
+    }).toThrow(
+      new ProgrammerError(
+        `maximumMessageBytes is a whole number from ${String(minimum)} to 1073741823, not ${String(maximumMessageBytes)}`
+      )
+    );
   }
 });
 
@@ -396,7 +400,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         ProgrammerError
       );
       expect(() => {
-        return createWebSocketClient({ transport: { maxPayload: 64 } });
+        return createWebSocketClient({ transport: { maximumMessageBytes: 64 } });
       }).toThrow(ProgrammerError);
     });
 

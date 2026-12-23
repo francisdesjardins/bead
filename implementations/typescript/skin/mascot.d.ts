@@ -19,26 +19,6 @@ export interface IFace {
   readonly g: readonly number[];
 }
 
-/** A section as the reading sees it: where it starts on the page, how tall it is, and its face. */
-export interface ISectionBox {
-  readonly top: number;
-  readonly height: number;
-  readonly face: FaceName | null;
-}
-
-/** A face at a point of the page's axis. */
-export interface IKeyframe {
-  readonly at: number;
-  readonly face: FaceName;
-}
-
-/** The face at the reading line: `t` of the way from `from` to `to`. */
-export interface IReading {
-  readonly from: FaceName;
-  readonly to: FaceName;
-  readonly t: number;
-}
-
 /** How far a blend goes from its first face to its second, from 0 to 1. */
 export interface IBlendOptions {
   readonly by: number;
@@ -117,7 +97,7 @@ export interface ICoronaColours {
 
 /** Where the mascot reads a page, each a selector. */
 export interface IMascotOptions {
-  /** The sections, a face each by `data-bead-face`. */
+  /** The sections: its face shows while the reading line is in one of them. */
   readonly sections?: string;
   /** The text's column: the mascot stands beside it, where the page leaves room. */
   readonly content?: string;
@@ -147,12 +127,6 @@ export declare const MONOCLE: ICircle;
 export declare const CORONA: ICorona;
 export declare const CORONA_LIGHT: ICoronaColours;
 export declare const blend: (from: IFace, to: IFace, options: IBlendOptions) => IFace;
-export declare const keyframesOf: (sections: readonly ISectionBox[]) => IKeyframe[];
-export declare const readingAt: (
-  keyframes: readonly IKeyframe[],
-  line: number,
-  options?: IMotionOptions
-) => IReading;
 export declare const eclipseAt: (elapsed: number, options?: IMotionOptions) => IEclipse;
 export declare const drawFace: (name: FaceName) => SVGSVGElement;
 export declare const mountMascot: (options?: IMascotOptions) => IMascot;

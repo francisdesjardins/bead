@@ -201,7 +201,7 @@ internal static class TrustedProxies
 
         if (length > bits)
         {
-            throw Refused(option, $"a prefix is at most {bits} bits long");
+            throw Refused(option, string.Create(CultureInfo.InvariantCulture, $"a prefix is at most {bits} bits long"));
         }
 
         var bytes = address.GetAddressBytes();
@@ -216,7 +216,7 @@ internal static class TrustedProxies
         // network other than the one written
         if (!masked.SequenceEqual(bytes))
         {
-            throw Refused(option, $"its bits past the prefix are set: write {FormOf(new IPAddress(masked))}/{length}, not {entry}");
+            throw Refused(option, string.Create(CultureInfo.InvariantCulture, $"its bits past the prefix are set: write {FormOf(new IPAddress(masked))}/{length}, not {entry}"));
         }
 
         return new IPNetwork(address, length);

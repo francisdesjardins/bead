@@ -9,7 +9,8 @@ use ::http::uri::Uri;
 
 use crate::judgement::hosts::{
     Authority, HOST_REFUSAL, HostRequest, ORIGIN_REFUSAL, RequestTarget, authority_of,
-    is_authority, is_counted_length, is_transfer_encoding_framed, request_target_of,
+    has_visible_fields, is_authority, is_counted_length, is_transfer_encoding_framed,
+    is_visible_target, request_target_of,
 };
 use crate::judgement::items::{BareItem, parse_item};
 
@@ -277,6 +278,36 @@ impl Request<'_> {
         }
     }
 
+    /// Whether HTTP reads it, its authority aside, `target` its target as [`Self::target`] gives it:
+    /// its fields and its target visible ASCII, its target in a form it takes, and its body framed
+    /// (spec 15.12).
+    pub(crate) fn is_well_formed(&self, target: &str) -> bool {
+        self.raw_fields()
+            .is_some_and(|raw| has_visible_fields(&raw))
+            && is_visible_target(Some(target))
+            && self.has_formed_target()
+            && self.has_one_length()
+            && self.has_counted_length()
+            && self.is_transfer_encoding_framed()
+    }
+
+    /// Whether its target is one a request names (RFC 9112 §3.2, RFC 9113 §8.3.1): over HTTP/1, an
+    /// authority with no scheme is `CONNECT`'s alone, `x:y` and `mailto:a@b` among what hyper reads
+    /// as one; over HTTP/2, an empty `:scheme` is none.
+    pub(crate) fn has_formed_target(&self) -> bool {
+        // ! h2 hands on no :scheme where no :authority comes, so an empty one is served beside a
+        // `host` alone: the row "What a platform's HTTP parser reads its own way" of
+        // docs/support.md
+        self.uri.scheme_str().map_or_else(
+            || {
+                !self.is_http1
+                    || self.method == ::http::Method::CONNECT
+                    || self.uri.authority().is_none()
+            },
+            |scheme| !scheme.is_empty(),
+        )
+    }
+
     /// Whether it says it has a body: a length above 0, as RFC 9110 §8.6 reads its digits, or a
     /// transfer coding.
     pub(crate) fn has_body(&self) -> bool {
@@ -350,16 +381,23 @@ impl Request<'_> {
 
     /// Its authority (spec 15.12): over HTTP/1, as `authority_of` reads its `Host` and `target`;
     /// over HTTP/2, its `:authority`, a `host` beside it ignored, or its `host` where it has none
-    /// (RFC 9113 §8.3.1), of spec 15.12's grammar. None for what HTTP refuses of its own, over HTTP/2
-    /// a request that names no authority among it.
+    /// and it comes in exactly one line (RFC 9113 §8.3.1, RFC 9110 §7.2), of spec 15.12's grammar.
+    /// None for what HTTP refuses of its own, over HTTP/2 a request that names no authority among
+    /// it, an empty one, or a `host` in two lines or more.
     pub(crate) fn authority<'t>(&'t self, target: &'t str) -> Option<Authority<'t>> {
         if !self.is_http1 {
             return self
                 .uri
                 .authority()
                 .map(::http::uri::Authority::as_str)
-                .or_else(|| self.first_line_of("host"))
-                .filter(|authority| is_authority(authority))
+                // ! a `host` is no list (RFC 9110 §7.2): two lines name no host, whatever the first
+                .or_else(|| match self.lines_of("host").as_slice() {
+                    [line] => Some(*line),
+                    _ => None,
+                })
+                // an empty authority is no host over HTTP/2, which has no configured default to
+                // put in its place (RFC 9112 §3.3 gives HTTP/1.1 alone one)
+                .filter(|authority| !authority.is_empty() && is_authority(authority))
                 .map(|authority| Authority {
                     authority: Some(authority),
                 });

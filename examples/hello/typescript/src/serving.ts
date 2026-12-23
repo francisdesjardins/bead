@@ -61,8 +61,7 @@ export const serve = async (port: number): Promise<number> => {
   });
 
   gateway.on('error', (error) => {
-    process.stderr.write(`gateway: ${lineOf(error)}
-`);
+    process.stderr.write(`gateway: ${lineOf(error)}\n`);
   });
 
   await memory.start();

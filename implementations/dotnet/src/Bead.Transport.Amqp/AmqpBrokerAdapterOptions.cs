@@ -81,9 +81,11 @@ public sealed record AmqpBrokerAdapterOptions
     /// <summary>
     /// How long its start waits, from its call, for its password, where it asks its
     /// <see cref="PasswordProvider"/>, its broker's OPEN, its sessions and its inbox, and its inbox's
-    /// deletion; how long a name's let-go waits for what it handed on to be settled and its DETACH
-    /// answered, past which its link is lost; and its stop: 30 seconds unless told, never without end
-    /// (spec 15.34, 15.37).
+    /// deletion; how long a name's subscription waits, from its call, for its session and its
+    /// ATTACH's answer; how long a name's let-go waits for what it handed on to be settled and its DETACH
+    /// answered, past which its link is lost; how long a sending session begun after its start waits
+    /// for its session and its ATTACH's answer, past which its link is lost; and its stop: 30 seconds
+    /// unless told, never without end (spec 15.34, 15.37).
     /// </summary>
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(30);
 

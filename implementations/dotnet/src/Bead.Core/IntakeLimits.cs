@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Bead;
 
 /// <summary>
@@ -36,7 +38,7 @@ public sealed record IntakeLimits
         {
             if (value < 1)
             {
-                throw new ArgumentException($"{name} is a whole number above 0, not {value}");
+                throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"{name} is a whole number above 0, not {value}"));
             }
         }
 

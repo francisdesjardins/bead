@@ -40,28 +40,28 @@
         "resolved": "2.2.0",
         "contentHash": "biITWpwnMR7HUp43lAGU97DWq/4LfyXqqhuOK0Z4IuRP97KjQMOe/GKq3wE1KY21gNrc7OPO9HbAtQUvMKTImA=="
       },
-      "bead.core": {
+      "FrancisDesjardins.Bead.Core": {
         "type": "Project"
       },
-      "bead.protobuf": {
+      "FrancisDesjardins.Bead.Protobuf": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.3, )",
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
-      "bead.transcoding": {
+      "FrancisDesjardins.Bead.Transcoding": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.3, )",
-          "Bead.Protobuf": "[0.18.3, )",
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Protobuf": "[0.19.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
-      "bead.transport.websockets": {
+      "FrancisDesjardins.Bead.Transport.WebSockets": {
         "type": "Project",
         "dependencies": {
-          "Bead.Core": "[0.18.3, )"
+          "FrancisDesjardins.Bead.Core": "[0.19.0, )"
         }
       }
     }

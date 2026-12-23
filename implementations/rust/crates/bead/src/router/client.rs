@@ -16,7 +16,7 @@ use crate::call_session::{Carriage, connection_session_of, presented_credential_
 use crate::clock::SharedClock;
 use crate::constants::{CredentialScheme, ProtocolCode, RouterSide, SERVER_CONNECTION_HANDLE};
 use crate::credentials::{
-    CredentialRequest, CredentialResolver, Credentials, assert_limits_hold_jwt,
+    CredentialRequest, CredentialResolver, Credentials, assert_limits_hold_jwt, takes_jwt,
 };
 use crate::debug::{DebugDirection, TracedEnvelope};
 use crate::envelope::{
@@ -804,6 +804,11 @@ impl RouterClient {
             below: "its transport",
         })?;
         let limits = limits_of(&options.limits.clone().unwrap_or_default())?;
+        if takes_jwt(&options.credentials.clone().unwrap_or_default())
+            || matches!(options.credential, Some(RequestCredential::Jwt(_)))
+        {
+            assert_limits_hold_jwt(&limits)?;
+        }
         let intake = Intake::new(intake_limits_of(
             &options.intake.clone().unwrap_or_default(),
         )?);
@@ -811,11 +816,6 @@ impl RouterClient {
             &options.credentials.clone().unwrap_or_default(),
             (Arc::clone(&clock), runtime.clone()),
         )?;
-
-        // a router that takes a JWT holds its header: its limits hold 1,024 bytes at least
-        if credentials.takes_jwt() {
-            assert_limits_hold_jwt(&limits)?;
-        }
 
         let default = default_credential_of(options.credential.clone(), &limits)?;
         let metrics = options
@@ -1262,6 +1262,10 @@ impl RouterClient {
             )));
         }
 
+        let signal = options
+            .signal
+            .as_ref()
+            .map(|signal| shared.disposal.watch(signal));
         let (reply, answer) = oneshot::channel();
         let default = Arc::clone(&shared.default);
         let listeners = Arc::clone(&shared.listeners);
@@ -1308,6 +1312,7 @@ impl RouterClient {
                         // * its requester's refusal before the router's own
                         refusal: judged.or(refusal),
                         series,
+                        signal,
                         transport_credential: presented.carried,
                     },
                     Box::new(move |outcome: Result<RouterResult, CallError>| {

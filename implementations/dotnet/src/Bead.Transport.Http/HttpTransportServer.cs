@@ -54,7 +54,8 @@ public sealed record HttpTransportServerOptions
     /// host in punycode: none besides when none or empty. A request names its host by its
     /// authority: an absolute-form target's, else its <c>Host</c>, which carries HTTP/2's
     /// <c>:authority</c> (spec 15.12). <c>*</c>, alone, takes every host, an empty one and none,
-    /// but over HTTP/2 a request with neither <c>:authority</c> nor <c>host</c>, whose stream is
+    /// but over HTTP/2 a request with neither <c>:authority</c> nor <c>host</c>, an empty
+    /// authority, or a <c>host</c> in two lines, whose stream is
     /// reset, <c>PROTOCOL_ERROR</c>, under any hosts (RFC 9113 §8.3.1),
     /// and makes none of their origins its own: the server's own origin is its request's authority
     /// only when its host is taken by name, one every server takes or one listed here, so under
@@ -139,12 +140,29 @@ public sealed record HttpTransportServerOptions
         }
     }
 
+    private readonly long _maximumOutboxBytes = 2L * LimitDefaults.MaximumEnvelopeBytes;
+
     /// <summary>
-    /// The bytes one connection's outbox holds: two of the largest envelopes by default; past it, the
-    /// connection is dropped, reported through <see cref="HttpTransportServer.Error"/> naming
+    /// The bytes one connection's outbox holds: two of the largest envelopes by default, and two of
+    /// its router's under an HTTP server, unless given; past it, the connection is dropped, reported through <see cref="HttpTransportServer.Error"/> naming
     /// <c>maximumOutboxBytes</c> and its value (spec 15.9).
     /// </summary>
-    public long MaximumOutboxBytes { get; init; } = 2L * LimitDefaults.MaximumEnvelopeBytes;
+    public long MaximumOutboxBytes
+    {
+        get
+        {
+            return _maximumOutboxBytes;
+        }
+        init
+        {
+            _maximumOutboxBytes = value;
+            IsMaximumOutboxBytesGiven = true;
+        }
+    }
+
+    // whether MaximumOutboxBytes was given, its default among what may be, so the HTTP server takes
+    // two of its router's envelopes for none given
+    internal bool IsMaximumOutboxBytesGiven { get; private init; }
 
     private readonly int _minimumSendBytesPerSecond = ServerBounds.MinimumSendBytesPerSecond;
 
@@ -1108,7 +1126,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             else if (!isAnswer)
             {
                 return Task.FromException(new InvalidOperationException(
-                    $"this connection does not listen: an envelope of kind 0x{(byte)kind:x} goes nowhere"));
+                    string.Create(CultureInfo.InvariantCulture, $"this connection does not listen: an envelope of kind 0x{(byte)kind:x} goes nowhere")));
             }
         }
 
@@ -1456,16 +1474,23 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         // so it is read from the target as it came, and judged as HTTP judges a Host
         var targetAuthority = HttpServerFields.TargetAuthorityOf(context);
 
-        // ! an HTTP/2 request with neither :authority nor host is malformed (RFC 9113 §8.3.1), under
-        // * as under any hosts: its stream reset, PROTOCOL_ERROR, as Node's HTTP/2 resets it before
-        // any listener, where Kestrel hands it on with an empty Host
-        if (HttpProtocol.IsHttp2(request.Protocol) && request.Headers.Host.Count == 0 && HttpServerFields.ResetMalformedFields(context))
+        // ! an HTTP/2 request that names no host, with neither :authority nor host, an empty
+        // authority, or a host in two lines, is malformed (RFC 9113 §8.3.1, spec 15.12), under * as
+        // under any hosts: its stream reset, PROTOCOL_ERROR, as Node's HTTP/2 resets it before any
+        // listener, where Kestrel hands on neither field or an empty one as a Host
+        if (RequestFields.NamesNoHostOverHttp2(request.Protocol, request.Headers.Host) && HttpServerFields.ResetMalformedFields(context))
         {
             return;
         }
 
-        if (!HttpServerFields.IsTakenTarget(context))
+        // ! brackets that hold no IPv6 address, which Kestrel hands on as a Host over either protocol
+        if (!HttpServerFields.IsTakenTarget(context) || !HostsAndOrigins.IsWellFormedHost(request.Headers.Host, (HttpProtocol.IsHttp11(request.Protocol), targetAuthority)))
         {
+            if (HttpServerFields.ResetMalformedFields(context))
+            {
+                return;
+            }
+
             await HttpServerFields.RefuseAsHttp(context, StatusCodes.Status400BadRequest);
 
             return;

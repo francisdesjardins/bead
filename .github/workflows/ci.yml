@@ -35,7 +35,7 @@ env:
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
   # ! the shards the TypeScript side's tests run in: the `typescript` job's matrix lists one entry a
   # shard, and typescript-coverage waits for the coverage of each
-  TYPESCRIPT_SHARDS: 2
+  TYPESCRIPT_SHARDS: 3
   # Rust's builds without incremental state and with line tables for debuginfo: each checkout
   # rebuilds the workspace, so incremental state only fills target/ and its cache. A cold build of
   # the workspace's tests takes 186 s and 2.8 GB of target/ so, 257 s and 13 GB with the defaults.
@@ -56,6 +56,9 @@ jobs:
     name: Scope
     runs-on: ubuntu-26.04
     timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: write
     outputs:
       areas: ${{ steps.areas.outputs.areas }}
     steps:
@@ -69,6 +72,12 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node tools/ci-scope.mjs --github
+      - if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
 
   # ── Spec ─────────────────────────────────────────────────────────────────────
   # The conformance files are what their generators write: regenerated, they must come out
@@ -103,7 +112,7 @@ jobs:
       - run: python spec/generators/make_transports.py
       - run: python spec/generators/make_clocks.py
       - run: python spec/generators/make_durations.py
-          python spec/generators/make_limits.py
+      - run: python spec/generators/make_limits.py
       - run: python spec/generators/make_debug_filters.py
       - run: python spec/generators/make_metrics.py
       - run: python spec/generators/make_codecs.py
@@ -152,7 +161,7 @@ jobs:
   # `typescript`: types, lint and its plugin's cases, format, comment budget, doc examples, the
   # generated `Probe` held to its generator, its public surface held to `surface.txt` with its
   # options parameters, the generated interop's types and lint, the demo's static build and the
-  # DevTools extension's, then its tests, cut into shards by Playwright's `--shard`. On the current
+  # DevTools extension's, then its tests, cut into shards by their folders' time. On the current
   # line and on the floor `engines.node` declares, so the floor holds by a run; on the current line,
   # each shard runs under c8 and hands on the raw V8 coverage it wrote. The interop against the C#
   # server runs in the .NET job, against the Rust one in the interop-rust job.
@@ -171,7 +180,16 @@ jobs:
       matrix:
         node: ['26', '24.9']
         # ! one entry a shard: TYPESCRIPT_SHARDS is its length
-        shard: [1, 2]
+        shard: [1, 2, 3]
+        # ! the first shard takes every file the others do not name; `--shard` cuts by count, and the
+        # transports' tests hold most of the time
+        include:
+          - shard: 1
+            files: '^(?!.*src[\\/]transport[\\/](server|client|shared)[\\/])'
+          - shard: 2
+            files: 'src[\\/]transport[\\/]server[\\/]'
+          - shard: 3
+            files: 'src[\\/]transport[\\/](client|shared)[\\/]'
     defaults:
       run:
         working-directory: implementations/typescript
@@ -203,14 +221,18 @@ jobs:
       - if: matrix.shard == 1
         run: $YARN devtools:build
       - if: matrix.node != '26'
+        env:
+          FILES: ${{ matrix.files }}
         run: >-
-          $YARN test --shard "${{ matrix.shard }}/$TYPESCRIPT_SHARDS"
+          $YARN test "$FILES"
           --grep-invert "the (C#|Rust) server of the interop service"
       # On the current line, the same tests under c8, which writes no report: the raw V8 coverage of
       # each process, in coverage/tmp/, goes to typescript-coverage.
       - if: matrix.node == '26'
+        env:
+          FILES: ${{ matrix.files }}
         run: >-
-          $YARN c8 --reporter none playwright test --shard "${{ matrix.shard }}/$TYPESCRIPT_SHARDS"
+          $YARN c8 --reporter none playwright test "$FILES"
           --grep-invert "the (C#|Rust) server of the interop service"
       - if: matrix.node == '26'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -357,7 +379,8 @@ jobs:
 
   # ── .NET ─────────────────────────────────────────────────────────────────────
   # The C# side's gate — `dotnet format --verify-no-changes` holds the layout, the code style and
-  # the analyzers, the generated folders left to their generator; `dotnet build` builds every
+  # the analyzers, the generated folders left to their generator, in dotnet-format beside this job;
+  # `dotnet build` builds every
   # project with every warning an error, the builder's C# goldens among them, which `Bead.Goldens`
   # compiles under this side's rules as a consumer compiles them, and holds each `src` project's
   # public surface to its `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` by
@@ -402,7 +425,6 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - run: $YARN install --immutable
         working-directory: implementations/typescript
-      - run: dotnet format Bead.slnx --verify-no-changes --exclude ../../builder/test/golden/csharp interop/Bead.Interop/Generated tests/Bead.Protobuf.Tests/Generated
       # every project, which `dotnet test` does not: it builds the test projects alone
       - run: dotnet build Bead.slnx
       # the bench, outside Bead.slnx, built so that a release's measure finds it whole
@@ -429,6 +451,24 @@ jobs:
         working-directory: implementations/typescript
       - run: $YARN test:browser
         working-directory: implementations/typescript
+
+  dotnet-format:
+    name: .NET's format
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.areas), 'dotnet')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: implementations/dotnet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: implementations/dotnet/global.json
+          cache: true
+          cache-dependency-path: implementations/dotnet/**/packages.lock.json
+      - run: dotnet format Bead.slnx --verify-no-changes --exclude ../../builder/test/golden/csharp interop/Bead.Interop/Generated tests/Bead.Protobuf.Tests/Generated
 
   # ── Rust ─────────────────────────────────────────────────────────────────────
   # The Rust side's own gate (decision 0044): its toolchain from its rust-toolchain.toml, a warning
@@ -1297,7 +1337,7 @@ jobs:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.areas), 'init')
     runs-on: ${{ matrix.os }}
-    # every row landed, each Rust row built in a target of its own, and each run over a broker
+    # every row landed, the Rust rows built in one target, and each run over a broker
     # bringing it up and down: about 10 minutes on a desktop
     timeout-minutes: 45
     strategy:
@@ -1578,6 +1618,9 @@ jobs:
     name: Commits
     runs-on: ubuntu-26.04
     timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1730,6 +1773,12 @@ jobs:
           --exclude spec/pki/server.key --exclude spec/pki/stranger-client.key
           --exclude spec/pki/stranger-server.key --exclude spec/pki/named-server.key
           --exclude spec/pki/addressed-server.key
+      - if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
 
   # ── Site ─────────────────────────────────────────────────────────────────────
   # The page beadproto.dev serves and its not-found page, as committed, laid out in Chromium by
@@ -1785,6 +1834,7 @@ jobs:
         typescript-apps,
         typescript-coverage,
         dotnet,
+        dotnet-format,
         rust,
         rust-lints,
         rust-coverage,

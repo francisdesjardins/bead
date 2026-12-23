@@ -44,12 +44,16 @@ import { isOfTokens, isToken } from './broker-parcel';
 import { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_AMQP } from './constants';
 import { createEmitter } from './emitter';
 import { byteCountOf, GenericError, ProgrammerError, toCancelError, toError } from './errors';
+import { laterTask } from './later-task';
 import { isConnectFailure, isLocalhostName, loopbackSentenceOf, raceLoopback } from './loopback';
+import { noop } from './noop';
 import {
   holdsUserInformation,
+  isHostName,
   isBrokerUrlWellFormed,
   isSecureUrl,
   schemeOf,
+  tlsServerNameOf,
   urlHostOf,
 } from './secure';
 import { assertTls, builtinOf, isNode, nodeTlsOf, tlsOf } from './tls';
@@ -64,6 +68,7 @@ import type {
   IBrokerSubscription,
   ITlsOptions,
 } from './types';
+import { writtenOf } from './written-of';
 
 export { MAXIMUM_MESSAGE_SIZE } from './amqp-messages';
 export { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_AMQP } from './constants';
@@ -88,9 +93,11 @@ export interface IAmqpBrokerAdapterOptions {
   /**
    * How long its start waits for its password, where it asks its provider, its broker's OPEN and its
    * sessions, its inbox's subscription for its declaration, its binding and its receiver, and its
-   * inbox's deletion; how long a name's let-go waits for what it handed on to be settled and its
-   * DETACH answered, past which its link is lost; and its stop; in milliseconds (spec 15.34, 15.37).
-   * Defaults to {@link CONNECT_TIMEOUT}.
+   * inbox's deletion; how long a name's subscription waits for its session and its ATTACH's answer,
+   * past which it fails, its link kept; how long a name's let-go waits for what it handed on to be
+   * settled and its DETACH answered, past which its link is lost; how long a sending session begun
+   * after its start waits for its session and its ATTACH's answer, past which its link is lost; and
+   * its stop; in milliseconds (spec 15.34, 15.37). Defaults to {@link CONNECT_TIMEOUT}.
    */
   connectTimeout?: number | undefined;
   /** At least once by default, each transfer unsettled; at most once, each settled (spec 15.35). */
@@ -194,18 +201,38 @@ interface ISending {
     Delivery,
     (outcome: { error?: Error; published?: BrokerPublished }) => void
   >;
-  readonly sender: Sender;
+  /** None until its session began. */
+  sender: Sender | undefined;
   /** The transfers it asked of rhea, written or not. */
   sent: number;
-  readonly session: Session;
-  /** Its publications waiting on its credit, in their order. */
-  readonly waiting: { readonly fail: (error: Error) => void; readonly send: () => void }[];
+  /** None while it waits for a channel. */
+  session: Session | undefined;
+  /** What ends its link once its sender was not attached in time; none on its link's start. */
+  timer: TimeoutId | undefined;
+  /** Its publications waiting on its session or its credit, in their order. */
+  readonly waiting: {
+    readonly fail: (error: Error) => void;
+    readonly send: (sender: Sender) => void;
+  }[];
+}
+
+// what waits for a channel of its connection
+interface IWaiting {
+  /** Whether it still wants one as its turn comes. */
+  readonly isWanted: () => boolean;
+  /** Takes the session it is given, to begin. */
+  readonly use: (session: Session) => void;
 }
 
 // one network connection, from its OPEN to its end: every callback of a former one does nothing
 interface IIncarnation {
   /** Its broker's OPEN's channel-max: its sessions number one more at most. */
   channelMax: number;
+  /**
+   * Its sessions but its management's, each from its BEGIN until rhea freed its channel, once its
+   * broker's END came: each counts against channel-max until then (AMQP 1.0 §2.7.1).
+   */
+  readonly channels: Set<Session>;
   readonly connection: Connection;
   /** Told, while its stop drains it, each time a publication settles. */
   drained: (() => void) | undefined;
@@ -221,10 +248,18 @@ interface IIncarnation {
   isUp: boolean;
   /** Each name's receiver, by its topic. */
   readonly names: Map<string, IReceiving>;
+  /** The names' sessions among `channels`. */
+  readonly nameChannels: Set<Session>;
   /** Each name's subscription under way, by its topic, until its ATTACH is answered. */
   readonly pending: Map<
     string,
-    { readonly attached: Promise<void>; isGivenUp: boolean; readonly receiving: IReceiving }
+    {
+      readonly attached: Promise<void>;
+      isGivenUp: boolean;
+      /** Gives up on it before its session began. */
+      readonly leave: () => void;
+      readonly receiving: IReceiving;
+    }
   >;
   /** The names whose receiver its broker ended and it attached again: a second loss is the link's. */
   readonly reattached: Set<string>;
@@ -232,13 +267,15 @@ interface IIncarnation {
   readonly sending: { inboxes: ISending | undefined; names: ISending | undefined };
   /** Its stop under way, which a later stop shares. */
   stopping: Promise<void> | undefined;
+  /** What waits for a channel, first in, first out: a held name attached again, a sending session, a name asked. */
+  readonly waiting: Record<'again' | 'asked' | 'sending', IWaiting[]>;
 }
 
 type SendingKind = keyof IIncarnation['sending'];
 
 // constants
 
-/** How long a start waits for its password, where it asks its provider, its broker's OPEN and its sessions, by default: 30 seconds (spec 15.37). */
+/** How long a start waits for its password, where it asks its provider, its broker's OPEN and its sessions, and a name's subscription for its session and its ATTACH's answer, by default: 30 seconds (spec 15.37). */
 export const CONNECT_TIMEOUT = 30_000;
 
 /** Its idle-time-out, by default: 30 seconds, its link counted lost silent for twice it (spec 15.37). */
@@ -267,6 +304,16 @@ const SECTION_PROTOTYPE = Object.getPrototypeOf(
 ) as object;
 
 // helpers
+
+// what a wait past its bound adds to its words where its session never began
+const unfreed = (
+  { channelMax }: IIncarnation,
+  { session }: { readonly session: Session | undefined }
+): string => {
+  return session === undefined
+    ? `, no session of its link freed a channel under its broker's channel-max, ${String(channelMax)}`
+    : '';
+};
 
 // the condition and description an ended endpoint carries, as a refusal names it
 const conditionOf = (error: unknown): string => {
@@ -324,7 +371,7 @@ const boundOf = (named: unknown): number => {
 const assertCount = (name: string, { largest, value }: { largest: number; value: unknown }) => {
   if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > largest) {
     throw new ProgrammerError(
-      `${name} is a whole number from 1 to ${String(largest)}, not ${String(value)}`
+      `${name} is a whole number from 1 to ${String(largest)}, not ${writtenOf(value)}`
     );
   }
 
@@ -541,7 +588,11 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
   const read = urlHostOf(url);
 
-  if ((parsed.protocol !== 'amqp:' && parsed.protocol !== 'amqps:') || read === undefined) {
+  if (
+    (parsed.protocol !== 'amqp:' && parsed.protocol !== 'amqps:') ||
+    read === undefined ||
+    !isHostName(read)
+  ) {
     throw new ProgrammerError(
       'an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host'
     );
@@ -576,8 +627,8 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
   const isAtMostOnce = delivery === BROKER_DELIVERIES.AT_MOST_ONCE;
   const isTls = parsed.protocol === 'amqps:';
   const host = read.replace(/^\[(.*)\]$/, '$1');
-  // the parser writes an IPv6 address in brackets and an IPv4 one as four decimal numbers
-  const isAddress = read.startsWith('[') || /^\d+\.\d+\.\d+\.\d+$/.test(host);
+  // * a name without its final dot, none for an address (spec 13.4)
+  const serverName = tlsServerNameOf(read);
   const port = parsed.port === '' ? (isTls ? 5671 : 5672) : Number(parsed.port);
   // * a localhost name connected to the loopback itself, asking no resolver; rhea reads no proxy
   const loopbackSaid = loopbackSentenceOf(host);
@@ -623,6 +674,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     }
 
     sending.isEnded = true;
+    platform.clearTimeout(sending.timer);
 
     for (const { fail } of sending.waiting.splice(0)) {
       fail(error);
@@ -880,6 +932,60 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     });
   };
 
+  // a session to begin at once, counted until rhea freed its channel
+  const sessionOf = (incarnation: IIncarnation, { isName }: { isName: boolean }): Session => {
+    const { channels, connection, nameChannels } = incarnation;
+    const session = connection.create_session();
+
+    channels.add(session);
+
+    if (isName) {
+      nameChannels.add(session);
+    }
+
+    session.once('session_close', () => {
+      // ! rhea frees its channel two ticks after it tells its END: a session made before then would
+      // take the next one
+      laterTask(() => {
+        channels.delete(session);
+        nameChannels.delete(session);
+        admit(incarnation);
+      });
+    });
+
+    return session;
+  };
+
+  // * each session that waits given its channel, in its queue's order, while its broker's channel-max
+  // leaves one (spec 15.34)
+  const admit = (incarnation: IIncarnation): void => {
+    const { channelMax, channels, nameChannels, waiting } = incarnation;
+
+    // ! one channel kept for its management's session, which counts apart
+    while (!incarnation.isRetired && channels.size < channelMax) {
+      // * no name's session once its stop was called, a sending one still, for what it was handed
+      const isNameLeft =
+        incarnation.stopping === undefined &&
+        nameChannels.size + SESSIONS_BESIDE_NAMES <= channelMax;
+      const queue = [
+        ...(isNameLeft ? [waiting.again] : []),
+        waiting.sending,
+        ...(isNameLeft ? [waiting.asked] : []),
+      ].find(({ length }) => {
+        return length > 0;
+      });
+      const next = queue?.shift();
+
+      if (next === undefined) {
+        return;
+      }
+
+      if (next.isWanted()) {
+        next.use(sessionOf(incarnation, { isName: queue !== waiting.sending }));
+      }
+    }
+  };
+
   // a session begun, settled once its broker's BEGIN came, failed as it ends first
   const begun = (session: Session): Promise<void> => {
     return new Promise<void>((resolve, reject) => {
@@ -910,35 +1016,33 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
   // * the next publications its credit frees, in their order
   const release = (sending: ISending): void => {
+    const { sender } = sending;
+
     while (
+      sender !== undefined &&
       !sending.isEnded &&
       sending.isAttached &&
       sending.waiting.length > 0 &&
       creditOf(sending) > 0 &&
-      sending.sender.sendable()
+      sender.sendable()
     ) {
-      sending.waiting.shift()?.send();
+      sending.waiting.shift()?.send(sender);
     }
   };
 
-  // a sending session and its sender to the anonymous terminus, begun; its end refuses what it held
+  // a sending session and its sender to the anonymous terminus, begun once a channel is free; its end
+  // refuses what it held
   const openSending = (incarnation: IIncarnation, kind: SendingKind): ISending => {
-    const session = incarnation.connection.create_session();
-    const sender = session.open_sender({
-      rcv_settle_mode: 0,
-      snd_settle_mode: isAtMostOnce ? 1 : 0,
-      target: {},
-      treat_modified_as_released: false,
-    });
     const sending: ISending = {
       isAttached: false,
       isEnded: false,
       isRefused: false,
       maximumMessageSize: LARGEST_UINT,
       pending: new Map(),
-      sender,
+      sender: undefined,
       sent: 0,
-      session,
+      session: undefined,
+      timer: undefined,
       waiting: [],
     };
     const ended = (context: EventContext): void => {
@@ -960,7 +1064,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       );
 
       try {
-        session.close();
+        sending.session?.close();
       } catch {
         // its connection ended
       }
@@ -998,30 +1102,68 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     };
 
     incarnation.sending[kind] = sending;
-    session.on('session_close', ended);
-    sender.on('sender_close', ended);
-    for (const state of ['accepted', 'modified', 'rejected', 'released'] as const) {
-      sender.on(state, outcome(state));
+
+    // ! one asked after its link's start has its sender attached within one connectTimeout, or its link
+    // is lost: a server that could send nothing would go on taking OPENs and answer none (spec 15.34)
+    if (incarnation.isLinked) {
+      sending.timer = platform.setTimeout(
+        () => {
+          // * from its stop's call, that stop's own bound holds it
+          if (incarnation.stopping === undefined) {
+            retire(
+              incarnation,
+              new GenericError(
+                `the link of ${id} was lost: its sender to ${kind} was not attached within ${String(connectTimeout)} ms, its connectTimeout${unfreed(incarnation, sending)}`
+              )
+            );
+          }
+        },
+        Math.min(connectTimeout, LONGEST_TIMER)
+      );
     }
 
-    sender.once('sender_open', () => {
-      // * an ATTACH that names no target is a refusal, its DETACH to follow (AMQP 1.0 §2.6.3):
-      // nothing goes on it, and its end refuses what waits
-      if (isNone(terminusOf(sender, 'target'))) {
-        sending.isRefused = true;
+    incarnation.waiting.sending.push({
+      isWanted: () => {
+        return !sending.isEnded;
+      },
+      use: (session) => {
+        const sender = session.open_sender({
+          rcv_settle_mode: 0,
+          snd_settle_mode: isAtMostOnce ? 1 : 0,
+          target: {},
+          treat_modified_as_released: false,
+        });
 
-        return;
-      }
+        sending.session = session;
+        sending.sender = sender;
+        session.on('session_close', ended);
+        sender.on('sender_close', ended);
+        for (const state of ['accepted', 'modified', 'rejected', 'released'] as const) {
+          sender.on(state, outcome(state));
+        }
 
-      sending.isAttached = true;
-      sending.maximumMessageSize = boundOf(sender.max_message_size);
-      lastBounds[kind] = sending.maximumMessageSize;
-      release(sending);
+        sender.once('sender_open', () => {
+          // * an ATTACH that names no target is a refusal, its DETACH to follow (AMQP 1.0 §2.6.3):
+          // nothing goes on it, and its end refuses what waits
+          if (isNone(terminusOf(sender, 'target'))) {
+            sending.isRefused = true;
+
+            return;
+          }
+
+          sending.isAttached = true;
+          platform.clearTimeout(sending.timer);
+          sending.maximumMessageSize = boundOf(sender.max_message_size);
+          lastBounds[kind] = sending.maximumMessageSize;
+          release(sending);
+        });
+        sender.on('sendable', () => {
+          release(sending);
+        });
+        session.begin();
+      },
     });
-    sender.on('sendable', () => {
-      release(sending);
-    });
-    session.begin();
+    admit(incarnation);
 
     return sending;
   };
@@ -1213,23 +1355,22 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
       incarnation.reattached.add(key);
       receiving.isReattaching = true;
+      receiving.session = undefined;
 
-      const session = incarnation.connection.create_session();
       // * within one connectTimeout, past which its link is lost
       const timer = platform.setTimeout(
         () => {
           if (
             receiving.isReattaching &&
-            receiving.session === session &&
             !receiving.isLeaving &&
             !incarnation.isRetired &&
             incarnation.stopping === undefined
           ) {
-            endSession(session);
+            endSession(receiving.session);
             retire(
               incarnation,
               new GenericError(
-                `the link of ${id} could not attach the name ${key} again within ${String(connectTimeout)} ms, its connectTimeout`
+                `the link of ${id} could not attach the name ${key} again within ${String(connectTimeout)} ms, its connectTimeout${unfreed(incarnation, receiving)}`
               )
             );
           }
@@ -1243,24 +1384,33 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       };
 
       incarnation.failures.add(cleared);
-      session.begin();
-      // ! a name let go meanwhile is never attached again: its let-go ended this session, which is
-      // no loss
-      attach(incarnation, { onLost: lostName(incarnation, receiving), receiving, session }).then(
-        cleared,
-        (reason: unknown) => {
-          cleared();
+      incarnation.waiting.again.push({
+        // ! a name let go meanwhile is never attached again
+        isWanted: () => {
+          return !receiving.isLeaving;
+        },
+        use: (session) => {
+          session.begin();
+          // ! one let go as it attaches is none either: its let-go ended this session, no loss
+          attach(incarnation, {
+            onLost: lostName(incarnation, receiving),
+            receiving,
+            session,
+          }).then(cleared, (reason: unknown) => {
+            cleared();
 
-          if (!receiving.isLeaving) {
-            retire(
-              incarnation,
-              new GenericError(
-                `the link of ${id} could not attach the name ${key} again: ${toError(reason).message}`
-              )
-            );
-          }
-        }
-      );
+            if (!receiving.isLeaving) {
+              retire(
+                incarnation,
+                new GenericError(
+                  `the link of ${id} could not attach the name ${key} again: ${toError(reason).message}`
+                )
+              );
+            }
+          });
+        },
+      });
+      admit(incarnation);
     };
   };
 
@@ -1406,11 +1556,13 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       });
     }
 
-    // ! past its broker's channel-max no session begins: refused before one is asked
-    if (
-      incarnation.names.size + incarnation.pending.size + SESSIONS_BESIDE_NAMES >=
-      incarnation.channelMax + 1
-    ) {
+    // ! a name that the names it holds and asks leave no session is refused at once; one whose channel
+    // an ended session holds waits for it (spec 15.34)
+    const asked = [...incarnation.pending.values()].filter((entry) => {
+      return !entry.receiving.isLeaving;
+    });
+
+    if (incarnation.names.size + asked.length + SESSIONS_BESIDE_NAMES > incarnation.channelMax) {
       return Promise.reject(
         new GenericError(
           `the broker of ${id} gives ${String(incarnation.channelMax + 1)} sessions a connection, its channel-max ${String(incarnation.channelMax)}, so no session for ${key}`
@@ -1428,7 +1580,6 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       session: undefined,
       topic,
     };
-    const session = incarnation.connection.create_session();
     const settled = (): void => {
       if (incarnation.pending.get(key)?.receiving === receiving) {
         incarnation.pending.delete(key);
@@ -1437,35 +1588,85 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     const forget = (): void => {
       settled();
       receiving.isLeaving = true;
-      endSession(session);
+      endSession(receiving.session);
+    };
+    let leave = noop;
+    let timer: TimeoutId | undefined;
+    // its bound cleared as it settles, or as its link ends
+    const cleared = (): void => {
+      platform.clearTimeout(timer);
+      incarnation.failures.delete(cleared);
     };
     const attached = awaited<void>(incarnation, {
       begin: ({ reject, resolve }) => {
-        session.begin();
-        attach(incarnation, { onLost: lostName(incarnation, receiving), receiving, session }).then(
+        incarnation.failures.add(cleared);
+        // * let go before its session began: at once, nothing of it asked
+        leave = () => {
+          cleared();
+          forget();
+          reject(metOf(key));
+        };
+        // * held within connectTimeout of its asking, its session's BEGIN and its ATTACH's answer,
+        // past which it fails, its link kept: its session ended then, or once it begins, and its
+        // receiver never given credit (spec 15.34)
+        timer = platform.setTimeout(
           () => {
-            settled();
-
-            // * one an unsubscription met as it attached is that unsubscription's to let go
-            if (!receiving.isLeaving) {
-              incarnation.names.set(key, receiving);
+            // ! its stop under way fails it in its own words once what it was handed went, as it
+            // fails what else that link awaits
+            if (incarnation.stopping !== undefined) {
+              return;
             }
 
-            resolve();
-          },
-          (reason: unknown) => {
+            cleared();
+            reject(
+              new GenericError(
+                `the subscription of ${id} to ${key} was not held within ${String(connectTimeout)} ms, its connectTimeout${unfreed(incarnation, receiving)}`
+              )
+            );
             forget();
-            reject(toError(reason));
-          }
+          },
+          Math.min(connectTimeout, LONGEST_TIMER)
         );
+        incarnation.waiting.asked.push({
+          isWanted: () => {
+            return !receiving.isLeaving;
+          },
+          use: (session) => {
+            session.begin();
+            attach(incarnation, {
+              onLost: lostName(incarnation, receiving),
+              receiving,
+              session,
+            }).then(
+              () => {
+                cleared();
+                settled();
+
+                // * one an unsubscription met as it attached is that unsubscription's to let go
+                if (!receiving.isLeaving) {
+                  incarnation.names.set(key, receiving);
+                }
+
+                resolve();
+              },
+              (reason: unknown) => {
+                cleared();
+                forget();
+                reject(toError(reason));
+              }
+            );
+          },
+        });
+        admit(incarnation);
       },
       onAbort: () => {
+        cleared();
         entry.isGivenUp = true;
         forget();
       },
       signal,
     });
-    const entry = { attached, isGivenUp: false, receiving };
+    const entry = { attached, isGivenUp: false, leave, receiving };
 
     if (!incarnation.isRetired && signal?.aborted !== true) {
       incarnation.pending.set(key, entry);
@@ -1703,13 +1904,16 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       port,
       reconnect: false,
       ...(virtualHost === undefined ? {} : { hostname: `vhost:${virtualHost}` }),
+      // * its SASL init's hostname, in the clear as under TLS: its server name, or an address as
+      // read without brackets (spec 15.33); rhea would put its host there as given
+      sasl_init_hostname: serverName ?? host,
       ...(raced === undefined ? {} : { connect: loopbackConnectOf(raced) }),
       ...(isTls
         ? {
             // ! an address is no server name (RFC 6066 §3), and Node refuses one: an empty name sends
             // none, where rhea would put the host in place of none, and Node checks the certificate
             // against the host
-            servername: isAddress ? '' : host,
+            servername: serverName ?? '',
             transport: 'tls' as const,
             ...nodeTlsOf(tls),
             ...(tls?.certificate === undefined ? {} : { enable_sasl_external: true }),
@@ -1723,6 +1927,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
     const connection = container.connect(connectionOptions);
     const held: IIncarnation = {
       channelMax: 65_535,
+      channels: new Set(),
       connection,
       drained: undefined,
       failures: new Set(),
@@ -1732,10 +1937,12 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       isRetired: false,
       isUp: false,
       names: new Map(),
+      nameChannels: new Set(),
       pending: new Map(),
       reattached: new Set(),
       sending: { inboxes: undefined, names: undefined },
       stopping: undefined,
+      waiting: { again: [], asked: [], sending: [] },
     };
 
     current = held;
@@ -1789,7 +1996,19 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
 
           held.channelMax = typeof remote === 'number' ? remote : 65_535;
 
-          const inboxSession = connection.create_session();
+          // ! its stop asks its inbox's deletion on a session of its management's: a link of three
+          // could never ask it
+          if (held.channelMax + 1 < SESSIONS_BESIDE_NAMES) {
+            fail(
+              new GenericError(
+                `the broker of ${id} gives ${String(held.channelMax + 1)} sessions a connection, its channel-max ${String(held.channelMax)}, and its link takes ${String(SESSIONS_BESIDE_NAMES)}`
+              )
+            );
+
+            return;
+          }
+
+          const inboxSession = sessionOf(held, { isName: false });
 
           held.inboxSession = inboxSession;
           // * its inbox's session ended is its link lost
@@ -1815,12 +2034,12 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
                   return;
                 }
 
-                sending.sender.once('sender_open', () => {
+                sending.sender?.once('sender_open', () => {
                   if (sending.isAttached) {
                     attached();
                   }
                 });
-                sending.sender.once('sender_close', (context: EventContext) => {
+                sending.sender?.once('sender_close', (context: EventContext) => {
                   if (sending.isRefused) {
                     refused(
                       new GenericError(
@@ -1829,7 +2048,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
                     );
                   }
                 });
-                sending.session.once('session_close', (context: EventContext) => {
+                sending.session?.once('session_close', (context: EventContext) => {
                   refused(
                     new GenericError(
                       `a sending session of ${id} ended as it began: ${conditionOf(context.session?.error)}`
@@ -1972,7 +2191,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           fail: (error: Error) => {
             settle({ error });
           },
-          send: () => {
+          send: (sender: Sender) => {
             isSent = true;
 
             const refused = pastOf(sending.maximumMessageSize);
@@ -1984,7 +2203,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
             }
 
             sending.sent += 1;
-            sent = sending.sender.send(Buffer.from(bytes), undefined, 0);
+            sent = sender.send(Buffer.from(bytes), undefined, 0);
 
             if (isAtMostOnce) {
               settle({ published: BROKER_PUBLISHED.TAKEN });
@@ -2167,6 +2386,12 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
       } else {
         // * a subscription under way, met: never held, and let go once its ATTACH is answered
         pending.receiving.isLeaving = true;
+
+        // * its session still waits for a channel: nothing to detach
+        if (pending.receiving.session === undefined) {
+          pending.leave();
+        }
+
         leaving = pending.attached.then(
           () => {
             return letGo(incarnation, { losing, receiving: pending.receiving });

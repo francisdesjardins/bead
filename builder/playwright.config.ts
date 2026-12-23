@@ -10,5 +10,6 @@ export default defineConfig({
   ...playwrightBase(),
   testDir: './src',
   testMatch: ['**/__tests__/**/*.test.ts'],
+  preserveOutput: 'failures-only',
   projects: [{ name: 'unit' }],
 });

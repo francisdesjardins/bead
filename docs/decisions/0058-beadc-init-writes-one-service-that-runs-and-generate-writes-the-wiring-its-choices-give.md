@@ -80,8 +80,9 @@ omission a compile error on every side: C# 11's `required` members (CS9035), Typ
 - **Closing before letting go**: WebSocket's Close of 1000
   ([RFC 6455 §7.1.2](https://www.rfc-editor.org/rfc/rfc6455#section-7.1.2)), MQTT 5.0's DISCONNECT
   of Reason Code 0x00, which leaves the Will unpublished (§3.14.2.1), and AMQP 1.0's `close`
-  performative (Part 2, §2.4.3). A peer then sees a clean end, and a broker publishes no GONE (spec
-  15.21).
+  performative (Part 2, §2.4.3). Over an MQTT 5 WebSocket, the binding follows its DISCONNECT with
+  a WebSocket close of 1000 (spec 15.26). A peer then sees a clean end, and a broker publishes no
+  GONE (spec 15.21).
 - **Disposing every resource whatever one threw**: ECMA-262's explicit resource management,
   `AsyncDisposableStack`, disposes every resource of a stack when one throws, then throws; .NET's
   "Implement a DisposeAsync method" asks that a dispose run to its end.
@@ -282,18 +283,18 @@ clean: true
 Init plans its files from the choices and the contract's blueprint, generates, then moves every file
 into place, all or nothing. beadc's own files go under `gen/`, Rust's under `src/generated`.
 
-| File                   | TypeScript                                                                                                                            | C#                                                                                                                                                       | Rust                                                                                       |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| manifest               | `package.json`: `type: module`; `start: node --env-file-if-exists=.env src/main.ts`; `check: tsc --noEmit`; `engines.node: >=24.9`    | `<Name>.csproj`: `net10.0`, `Nullable`, `ImplicitUsings`, `TreatWarningsAsErrors`; `nuget.config`: `bead-release/`, with `packageSourceMapping` `Bead.*` | `Cargo.toml`: edition 2024, `rust-version = "1.99.1"`, no `[lints]` table                  |
-| toolchain pin          | none                                                                                                                                  | none, no `global.json`                                                                                                                                   | none, no `rust-toolchain.toml`                                                             |
-| compiler settings      | `tsconfig.json`: Node's own, `module: nodenext`, `allowImportingTsExtensions`, `erasableSyntaxOnly`, `verbatimModuleSyntax`, `noEmit` | in the `.csproj`                                                                                                                                         | in `Cargo.toml`                                                                            |
-| main, written once     | `src/main.ts`                                                                                                                         | `Program.cs`                                                                                                                                             | `src/main.rs`                                                                              |
-| resolvers, `file`      | `src/resolvers.ts`                                                                                                                    | `Resolvers.cs`                                                                                                                                           | `src/resolvers.rs`                                                                         |
-| resolvers, `procedure` | `src/resolvers/<service>/<procedure>.ts`, `…/index.ts`                                                                                | `Resolvers/<Service>/<Procedure>.cs`, `…/<Service>ResolversOf.cs`                                                                                        | `src/resolvers.rs`, `src/resolvers/<service>.rs`, `src/resolvers/<service>/<procedure>.rs` |
-| command resolvers      | `src/commands.ts`, or a folder as above                                                                                               | `Commands.cs`, or a folder                                                                                                                               | `src/commands.rs`, or a folder                                                             |
-| calls                  | `src/calls.ts`                                                                                                                        | `Calls.cs`                                                                                                                                               | `src/calls.rs`                                                                             |
-| git lines              | `node_modules/`, `bead-release/`, `.beadc/`, `.env`                                                                                   | `bin/`, `obj/`, `bead-release/`, `.beadc/`, `.env`                                                                                                       | `/target/`, `.beadc/`, `.env`                                                              |
-| `BEADC-TODO.md`        | written and printed, git-ignored                                                                                                      | the same                                                                                                                                                 | the same                                                                                   |
+| File                   | TypeScript                                                                                                                            | C#                                                                                                                                                                         | Rust                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| manifest               | `package.json`: `type: module`; `start: node --env-file-if-exists=.env src/main.ts`; `check: tsc --noEmit`; `engines.node: >=24.9`    | `<Name>.csproj`: `net10.0`, `Nullable`, `ImplicitUsings`, `TreatWarningsAsErrors`; `nuget.config`: `bead-release/`, with `packageSourceMapping` `FrancisDesjardins.Bead.*` | `Cargo.toml`: edition 2024, `rust-version = "1.99.1"`, no `[lints]` table                  |
+| toolchain pin          | none                                                                                                                                  | none, no `global.json`                                                                                                                                                     | none, no `rust-toolchain.toml`                                                             |
+| compiler settings      | `tsconfig.json`: Node's own, `module: nodenext`, `allowImportingTsExtensions`, `erasableSyntaxOnly`, `verbatimModuleSyntax`, `noEmit` | in the `.csproj`                                                                                                                                                           | in `Cargo.toml`                                                                            |
+| main, written once     | `src/main.ts`                                                                                                                         | `Program.cs`                                                                                                                                                               | `src/main.rs`                                                                              |
+| resolvers, `file`      | `src/resolvers.ts`                                                                                                                    | `Resolvers.cs`                                                                                                                                                             | `src/resolvers.rs`                                                                         |
+| resolvers, `procedure` | `src/resolvers/<service>/<procedure>.ts`, `…/index.ts`                                                                                | `Resolvers/<Service>/<Procedure>.cs`, `…/<Service>ResolversOf.cs`                                                                                                          | `src/resolvers.rs`, `src/resolvers/<service>.rs`, `src/resolvers/<service>/<procedure>.rs` |
+| command resolvers      | `src/commands.ts`, or a folder as above                                                                                               | `Commands.cs`, or a folder                                                                                                                                                 | `src/commands.rs`, or a folder                                                             |
+| calls                  | `src/calls.ts`                                                                                                                        | `Calls.cs`                                                                                                                                                                 | `src/calls.rs`                                                                             |
+| git lines              | `node_modules/`, `bead-release/`, `.beadc/`, `.env`                                                                                   | `bin/`, `obj/`, `bead-release/`, `.beadc/`, `.env`                                                                                                                         | `/target/`, `.beadc/`, `.env`                                                              |
+| `BEADC-TODO.md`        | written and printed, git-ignored                                                                                                      | the same                                                                                                                                                                   | the same                                                                                   |
 
 **Each dependency is the least the choices need**, at the floor its side states, which
 `tools/check-examples.mjs` holds to that side's manifest:
@@ -306,7 +307,7 @@ into place, all or nothing. beadc's own files go under `gen/`, Rust's under `src
 | `websocket` client | `ws` and `@types/ws`, as the server; `main` hands `ws` as the transport's `WebSocket`                                                                                    | `Bead.Transport.WebSockets`                                                             | the feature `websocket`                                                                                                                       |
 | `http` server      | none: `node:http`                                                                                                                                                        | `Bead.Transport.Http`, which brings the `FrameworkReference` `Microsoft.AspNetCore.App` | the feature `http`                                                                                                                            |
 | `http` client      | `undici` `^8`, a peer                                                                                                                                                    | `Bead.Transport.Http`                                                                   | the feature `http`                                                                                                                            |
-| `mqtt`             | `mqtt` `^5.16.1`, a peer                                                                                                                                                 | `Bead.Transport.Mqtt`                                                                   | the feature `mqtt`                                                                                                                            |
+| `mqtt`             | `mqtt` `^5.17.0`, a peer                                                                                                                                                 | `Bead.Transport.Mqtt`                                                                   | the feature `mqtt`                                                                                                                            |
 | `amqp`             | `rhea` `^3.0.5`, a peer                                                                                                                                                  | `Bead.Transport.Amqp`                                                                   | none: `WIRING_UNGENERATED`                                                                                                                    |
 | `--gateway`        | `@bufbuild/protobuf` `^2.17.0`                                                                                                                                           | `Bead.Transcoding.Http`                                                                 | the feature `gateway`; `bead-protobuf`'s `transcoding`                                                                                        |
 
@@ -511,25 +512,24 @@ Its options hold a record of services and a record of transports, both required,
 the transports required, and its keys under `server` and `client` alone. Where it serves, the
 wiring also takes the server's options as the optional member `server`, less their clock on the
 TypeScript side, and passes them to the server. Their limits bound the router alone: main sets
-each socket transport's message, body and unsent bounds, the exchanges an HTTP connection may hold
-waiting, and the gateway's limits and body bound beside them. HTTP carries no transfer, so over
-HTTP the router takes a request and sends an answer whole up to its chunk alone, 1 MiB by default.
-To carry more over HTTP, main raises the chunk to the envelope's bound and the window to twice the
-chunk, as the HTTP facade does, and sets every client of the wiring's other transports alike (spec
-12.2). A service takes its server's options, a factory of its `<Name>Resolvers` over its server
-class, a factory of its
-`<Name>CommandResolvers` over its client class where its client holds a command, and its client's
-options. On the TypeScript side, `createWiring<Data>(options: IWiringOptions<Data>):
-IWiring<Data>`, an `AsyncDisposable` holding `server`, `services`, `clients`, `start` and `stop`. On
-the C# side, `new BeadWiring<TData>(BeadWiringOptions<TData>)` holds `Server`, `Services`, `Clients`,
-`Start()`, `Stop()` and `DisposeAsync()`. Its service and transport records are sealed classes of
-`required` members. On the Rust side, `Wiring::new(&WiringOptions)`, which gives a
-`::bead::ProgrammerError`; `start`, which gives a `WiringStartError`, `Start` a server transport's,
-the gateway's or the in-memory transport's `RouterError`, or `Connect` a client's
-`TransportError`; and `stop`, which gives a `RouterError`. `WiringOptions` is `#[non_exhaustive]`,
-made by `const fn new(services, transports)`; a service's factories are
-`Arc<dyn Fn(&HelloServer) -> HelloResolvers + Send + Sync>` and the same over `&HelloClient`;
-every option type taken by `&` is `Clone`.
+each socket transport's message, body, outbox and unsent bounds, the exchanges an HTTP connection
+may hold waiting, and the gateway's limits, body bound and unsent bound beside them. HTTP carries no
+transfer, so over HTTP the router takes a request and sends an answer whole up to its chunk alone, 1
+MiB by default. To carry more over HTTP, main raises the chunk to the envelope's bound and the
+window to twice the chunk, as the HTTP facade does, and sets every client of the wiring's other
+transports alike (spec 12.2). A service takes its server's options, a factory of its
+`<Name>Resolvers` over its server class, a factory of its `<Name>CommandResolvers` over its client
+class where its client holds a command, and its client's options. On the TypeScript side,
+`createWiring<Data>(options: IWiringOptions<Data>): IWiring<Data>`, an `AsyncDisposable` holding
+`server`, `services`, `clients`, `start` and `stop`. On the C# side, `new
+BeadWiring<TData>(BeadWiringOptions<TData>)` holds `Server`, `Services`, `Clients`, `Start()`,
+`Stop()` and `DisposeAsync()`. Its service and transport records are sealed classes of `required`
+members. On the Rust side, `Wiring::new(&WiringOptions)`, which gives a `::bead::ProgrammerError`;
+`start`, which gives a `WiringStartError`, `Start` a server transport's, the gateway's or the
+in-memory transport's `RouterError`, or `Connect` a client's `TransportError`; and `stop`, which
+gives a `RouterError`. `WiringOptions` is `#[non_exhaustive]`, made by `const fn new(services,
+transports)`; a service's factories are `Arc<dyn Fn(&HelloServer) -> HelloResolvers + Send + Sync>`
+and the same over `&HelloClient`; every option type taken by `&` is `Clone`.
 
 The records, by kind. `<Key>` is the key in PascalCase, and `?` marks an optional member: C#'s
 nullable without `required`, TypeScript's optional property, Rust's plain field with its

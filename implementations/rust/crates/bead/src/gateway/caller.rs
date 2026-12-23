@@ -36,7 +36,7 @@ use crate::http::server::MAXIMUM_BODY_BYTES;
 use crate::http::wire::Spawner;
 use crate::json::{self, integer_of};
 use crate::judgement::security::is_secure;
-use crate::judgement::url_host::url_host_of;
+use crate::judgement::url_host::{is_host_name, url_host_of};
 use crate::net::bounds::hold_count;
 use crate::net::listening::unless_cancelled;
 use crate::net::racing::{RacingOptions, Resolve};
@@ -168,8 +168,21 @@ impl fmt::Debug for HttpCaller {
     }
 }
 
+// whether what follows a host is its port, or nothing: a `:` alone is the scheme's port, and any
+// other text is a whole number of 0 to 65,535, its leading zeros aside (RFC 3986 §3.2.3)
+fn is_port(after: &str) -> bool {
+    let Some(digits) = after.strip_prefix(':') else {
+        return after.is_empty();
+    };
+    let number = digits.trim_start_matches('0');
+
+    digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (number.is_empty() || number.parse::<u16>().is_ok())
+}
+
 // an authority, its host read as the URL Standard's host parser reads it and its port as given:
-// what it judges, connects to and names in its `Host` (spec 13.4); none for a host it fails on
+// what it judges, connects to and names in its `Host` (spec 13.4); none for a host it fails on or
+// reads outside a host name, and for a port that is none
 fn authority_of(authority: &str) -> Option<String> {
     let (host, port) = if authority.starts_with('[') {
         let end = authority.find(']')?.saturating_add(1);
@@ -180,9 +193,11 @@ fn authority_of(authority: &str) -> Option<String> {
             .rfind(':')
             .map_or((authority, ""), |at| authority.split_at(at))
     };
-    let host = url_host_of(host)?;
+    let host = url_host_of(host).filter(|host| is_host_name(host))?;
 
-    Some(format!("{host}{port}"))
+    // ! http's `Uri` takes any text here, and its connector then dials the scheme's port, the
+    // caller's credential with it
+    is_port(port).then(|| format!("{host}{port}"))
 }
 
 // a URL's scheme, authority and path, as a base: its path ending in `/`
@@ -201,7 +216,8 @@ fn base_of(url: &str) -> Option<(String, String, String)> {
     }
 
     // ! its host read once: `127.0.0.1.` and `127.1` are `127.0.0.1`, and a host the parser fails
-    // on, `foo.123` among them, is refused as it is built
+    // on, `foo.123` among them, or reads outside a host name, `-a.example`, is refused as it is
+    // built
     let authority = authority_of(authority)?;
     // ! the whole URL as http reads it: a host it holds, its characters a URI's
     let uri = Uri::try_from(format!("{scheme}://{authority}{path}")).ok()?;
