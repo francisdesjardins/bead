@@ -455,8 +455,8 @@ for a browser.
 
 A module's unit tests are beside it, `src/envelope.rs`'s in `src/envelope/tests.rs`. A test the other sides
 hold too is named by the same sentence, in snake case, under a comment that names the section of the spec it
-holds, `// spec 15.13`. The conformance players are in each crate's `tests/`, with one trial for each entry of
-a file, named after it.
+holds, `// spec 15.13`. The conformance players are in the `tests/` of `crates/bead` and
+`crates/bead-protobuf`, with one trial for each entry of a file, named after it.
 
 `bead::testing` is the kit those tests share: a clock to step, the readers of the conformance files, scripted
 transports, and the spawns and waits a test may use. What the players, the benches and the fuzz targets reach
