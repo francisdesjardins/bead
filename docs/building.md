@@ -105,6 +105,14 @@ node src/cli.ts blueprint --check ../spec/interop-blueprint.json
 
 The last two lines hold the interop service's blueprint to beadc's rules and to its written form.
 
+A test that needs protoc or protoc-gen-buffa skips when beadc does not find it. It fails instead under
+`BEADC_PROTOC_REQUIRED=1` or `BEADC_PROTOC_GEN_BUFFA_REQUIRED=1`, as in CI.
+
+The goldens, `builder/test/golden/`, are what the targets write. After a change to a target,
+`BEADC_WRITE_GOLDEN=1 yarn test` writes them again. `yarn type-check` compiles the TypeScript ones, the C#
+solution its own, and the Rust workspace's `bead-goldens` the Rust ones. `yarn options:generate` writes the
+code that reads the options, and `yarn unicode:generate` the Unicode tables of a `pattern`.
+
 Each side's interop code is generated from that blueprint, as the root's [`beadc.yaml`](../beadc.yaml)
 says. From the root, this checks that the committed code is what beadc writes. Without `--check`, it
 writes it. It needs neither protoc nor protoc-gen-buffa.
@@ -113,7 +121,7 @@ writes it. It needs neither protoc nor protoc-gen-buffa.
 node builder/src/cli.ts generate --check
 ```
 
-The [builder's README](../builder/README.md) has the commands, the rules, the three targets and the image.
+The [builder's README](../builder/README.md) has the commands, the rules, the three targets, the image and how to build it.
 
 ## The example
 

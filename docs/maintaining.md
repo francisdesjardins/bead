@@ -577,6 +577,19 @@ A few pins move by hand, and `dependabot.yml` names each with its reason: beadc'
 and protoc, the Rust toolchain, and a .NET major. Such an update lands like any change, on a
 `feature/deps-…` branch with one `build(deps): …` commit each.
 
+`builder/` and `implementations/typescript` share their tools and `@bufbuild/protobuf`, at the same versions:
+an upgrade moves both `package.json` and both lockfiles in one change. A new protoc moves
+`builder/protoc.json` whole, its version, its Google.Protobuf and its sums, and the C# goldens are written
+again. A new Buffa moves `builder/protoc-gen-buffa.json` and the Rust workspace's requirement together, and
+the Rust goldens.
+
+### A breaking change to a contract
+
+CI runs `beadc breaking` on the interop's blueprint and on `examples/hello`, against the last release. A
+change that is meant to break gets its waiver on that line of `ci.yml`, `--except <RULE>@<subject>`, for its
+one subject. The release that carries the change takes the waiver out. If a branch behind that release fails
+on such a waiver, merge `develop` into it.
+
 ### Platform drift
 
 [`drift.yml`](../.github/workflows/drift.yml) runs every Thursday at 09:43 UTC and by hand. It
