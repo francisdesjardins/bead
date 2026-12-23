@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { noop } from '../../transport/shared/noop';
-import { type IncomingMessage, request } from 'node:http';
+import { createServer as createHTTP, type IncomingMessage, request } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
 import { WebSocketServer } from 'ws';
@@ -43,6 +43,9 @@ import {
   type IServerOptions,
   type IServerTransportLike,
 } from '../server';
+import { createHTTPServer } from '../http-server';
+import { createWebSocketServer } from '../websocket-server';
+import { createWorkerServer } from '../worker-server';
 
 // helpers
 
@@ -1625,4 +1628,29 @@ test.describe('createServer', () => {
       await server[Symbol.asyncDispose]();
     });
   });
+});
+
+test('each server built with its transport gives its router the intake its options give', () => {
+  const intake = { maximumUntakenEnvelopes: 0 };
+
+  for (const build of [
+    () => {
+      return createWebSocketServer({ intake, transport: { WebSocketServer } });
+    },
+    () => {
+      return createHTTPServer({
+        intake,
+        transport: {
+          createServer: (listener) => {
+            return createHTTP(listener);
+          },
+        },
+      });
+    },
+    () => {
+      return createWorkerServer({ intake, transport: { scope: new MessageChannel().port1 } });
+    },
+  ]) {
+    expect(build).toThrow(ProgrammerError);
+  }
 });

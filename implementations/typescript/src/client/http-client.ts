@@ -68,12 +68,6 @@ export const createHTTPClient = (options?: IHTTPClientOptions): HTTPClient => {
         maximumBodyBytes: limits.maximumEnvelopeBytes,
       }),
     },
-    {
-      credential: options?.credential,
-      credentials: options?.credentials,
-      devtools: options?.devtools,
-      limits,
-      metricsRegistry: options?.metricsRegistry,
-    }
+    { ...options, limits }
   );
 };

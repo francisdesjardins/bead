@@ -100,14 +100,6 @@ export const createWebSocketServer = <Data = unknown>(
         maximumUnsentBytes,
       }),
     },
-    {
-      closeOnCommandTimeout: options.closeOnCommandTimeout,
-      connectionInactivityTimeout: options.connectionInactivityTimeout,
-      credentials: options.credentials,
-      limits,
-      metricsRegistry: options.metricsRegistry,
-      pacing: options.pacing,
-      relay: options.relay,
-    }
+    { ...options, limits }
   );
 };

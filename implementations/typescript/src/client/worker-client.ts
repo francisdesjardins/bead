@@ -45,12 +45,6 @@ export const createWorkerClient = (options: IWorkerClientOptions): WorkerClient 
       services: options.services,
       transport: createWorkerTransportClient(options.transport),
     },
-    {
-      credential: options.credential,
-      credentials: options.credentials,
-      devtools: options.devtools,
-      limits: options.limits,
-      metricsRegistry: options.metricsRegistry,
-    }
+    options
   );
 };
