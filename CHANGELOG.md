@@ -36,9 +36,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   document at `/openapi.json` among them. ASP.NET Core answered them with a bare 404.
 - `beadc --help` lists `init`'s flag `--gateway` and the four kinds of transport `--server` and `--client`
   take.
-- On the C# side, a publication under way over MQTT over WebSocket as its broker ends the connection
-  fails with the `IOException` of a lost link. It could fail with an `OperationCanceledException`
-  that its caller never asked for.
+- On the C# side, a publication, a subscription or an unsubscription under way over MQTT as its broker
+  ends the connection fails with the `IOException` of a lost link. It could fail with an
+  `OperationCanceledException` that its caller never asked for.
 - On the C# side, a broker client disposed as its connect opens leaves no connection open behind it.
   A dispose that came between the two could leave its server a connection nobody would close.
 
