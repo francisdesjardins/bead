@@ -166,17 +166,23 @@ frame it is writing goes whole before its close or its answer, within the same 5
 from its link's loss or its start's failure, or, at its stop, from the moment its DISCONNECT is
 written. A close its broker sends once its stop asked its DISCONNECT is answered with that
 stop's 1000. From the moment its link is lost, before its down is told, it starts no data frame, so
-a packet it never began to write fails with the link. The value is spec 15.3's default close
-timeout, taken as a fixed bound. Over TCP, its stop ends its writing once its DISCONNECT is written
-and reads on to its broker's end, handing nothing on, within the same 5 seconds and its DISCONNECT's
-`connectTimeout`, so that nothing its broker sends until then resets it and drops its tail or its
-DISCONNECT (RFC 9293 §3.6.1). Every other end over TCP closes its connection at once and asks for no
-reset, but on Rust where a packet is left unwritten (`docs/support.md`, Differences). The system
-resets a connection by itself where its broker's bytes are unread as it closes, or come after it.
-Past a stop's bound, over either transport, or at such an end, a broker that still writes can then
-lose what it has not read: on Windows all of it, on Linux its last part, a stop's DISCONNECT among
-it, its will then published. A broker that reads as it goes loses nothing of a stop. Ending the
-writing first does not prevent that loss. What it reads after its DISCONNECT ends nothing, but on
+a packet it never began to write fails with the link. On C#, a send its caller gave up goes on
+without that caller, since `ClientWebSocket` aborts a socket whose send is cancelled and then sends
+no close; a packet with no payload, which MQTTnet writes from a buffer it uses again for the next,
+is copied before it is sent. The value is spec 15.3's default close timeout, taken as a fixed bound.
+Over TCP, its stop ends its writing once its DISCONNECT is written and reads on to its broker's end,
+handing nothing on, within the same 5 seconds and its DISCONNECT's `connectTimeout`, so that nothing
+its broker sends until then resets it and drops its tail or its DISCONNECT (RFC 9293 §3.6.1). Every
+other end over TCP closes its connection at once and asks for no reset, but on Rust where a packet
+is left unwritten (`docs/support.md`, Differences). The system resets a connection by itself where
+its broker's bytes are unread as it closes, or come after it. Past a stop's bound, over either
+transport, or at such an end, a broker that still writes can then lose what it has not read: on
+Windows all of it, on Linux its last part, a stop's DISCONNECT among it, its will then published. A
+broker that reads as it goes loses nothing of a stop. Ending the writing first does not prevent that
+loss. On C#, a publication its link's loss cuts short fails with that loss, once the down is told.
+MQTTnet ends its client only as a read fails, so where a write failed and nothing the link reads
+tells its end within one `connectTimeout`, the adapter ends the link itself, unless its stop is
+under way, whose own bounds end it. What it reads after its DISCONNECT ends nothing, but on
 TypeScript over TCP, where MQTT.js destroys its stream on three packets: a PUBLISH with a Topic
 Alias, a PUBREL and a second CONNACK. Such an end closes the stop at once. MQTT 5 lets no broker
 send this client any of the three: its CONNECT names no Topic Alias Maximum ([MQTT-3.1.2-27]), it

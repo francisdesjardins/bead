@@ -383,7 +383,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   resets such a link lost on its Keep Alive, on a packet it cannot read or on its broker's end,
   writes nothing it queued once its link is lost, and lets go at once of a connection its broker
   does not read. The TypeScript side turns Nagle's algorithm off on its link's socket, as the others
-  do. A C# publication cut short by its link's loss fails with that loss's `IOException`.
+  do. A C# publication cut short by its link's loss fails with that loss's `IOException`, once the
+  down is told, where a failed write threw MQTTnet's own exception. A C# link whose write failed,
+  with nothing it reads telling its end, is lost after one `ConnectTimeout`, where it stayed up.
 - The C# MQTT 5 adapter leaves its socket buffers and its linger to the system. At MQTTnet's 8 KiB,
   a link over TCP carried about 1.4 MB/s over the loopback on Linux.
 - On Windows, the Rust side's MQTT 5 link keeps no second handle on its socket. A process started as

@@ -241,8 +241,13 @@ whether or not its table names it, and a code under 0x80 its table does not name
 than one, closing the link, no DISCONNECT, in every phase (spec 15.27 to 15.29); each message
 handed on before its PUBACK, which goes once the core settled it; a will of the participant's
 GONE; at a stop, once what it was handed went, an UNSUBSCRIBE of each filter it asked or holds,
-one a packet, their UNSUBACKs awaited within its `ConnectTimeout`, then a DISCONNECT of 0x00
-within one of its own, one of 0x8E read as the link taken over. A guard of its own on MQTTnet's
+one a packet, their UNSUBACKs and the settle of each message it handed on awaited within its
+`ConnectTimeout`, then a DISCONNECT of 0x00 and the close of its connection within one of its own.
+Over TCP it ends its writing and reads until its broker's end, 5 seconds from its DISCONNECT at
+most; over a WebSocket it closes with 1000 and awaits its broker's close as long. A message read or
+settled once its DISCONNECT is asked is never acknowledged. A stop asked again settles with the one
+under way, a dispose does too, and a start is refused until then (spec 15.26). A DISCONNECT of 0x8E
+is read as the link taken over. A guard of its own on MQTTnet's
 channel, `MqttPacketGuard`, reads each packet it receives at its Remaining Length: one past its own
 `MaximumPacketSize` closes the network connection before its body comes, no DISCONNECT (spec 15.29,
 a row of [`docs/support.md`](../../docs/support.md)'s "Leveled down"), its link lost where it was
@@ -277,7 +282,8 @@ ends, linked or not: an ask that outlives the `ConnectTimeout` fails that start,
 later answer serving nothing; what it throws fails it, an `IOException` its cause. Its start waits
 `ConnectTimeout`, 30 s by default, for its password, where it asks its provider, and its CONNACK;
 a subscription, for its SUBACK, past which it fails and its UNSUBSCRIBE goes, its link kept; its
-stop, from its call, for what it was handed and its UNSUBACKs, then for its DISCONNECT.
+stop, from its call, for what it was handed, its UNSUBACKs and the settle of each message it handed
+on, then for its DISCONNECT and the close of its connection.
 The options' string says whether a password or a provider is set, never its value.
 
 Its link is up as a CONNACK of 0x00, Session Present 0 and a Maximum QoS that is not 0 is read: a

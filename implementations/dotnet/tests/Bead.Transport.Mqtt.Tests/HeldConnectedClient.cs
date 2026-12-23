@@ -6,7 +6,8 @@ namespace Bead.Transport.Mqtt.Tests;
 /// <summary>
 /// MQTTnet's client, which a test can hold saying it connected once its link is lost: the moment
 /// MQTTnet itself says so, between failing what awaits that link and marking it disconnected,
-/// held as long as the test asks. It counts the DISCONNECTs it was asked.
+/// held as long as the test asks; and whose sends a test can have fail. It counts the DISCONNECTs it
+/// was asked.
 /// </summary>
 internal sealed class HeldConnectedClient(IMqttClient inner) : IMqttClient
 {
@@ -75,6 +76,9 @@ internal sealed class HeldConnectedClient(IMqttClient inner) : IMqttClient
     /// <summary>Whether it says it connected whatever MQTTnet says.</summary>
     public bool IsHeld { get; set; }
 
+    /// <summary>What each publication's send fails with, none written; none unless told.</summary>
+    public Exception? SendFailure { get; set; }
+
     /// <summary>The DISCONNECTs it was asked.</summary>
     public int Disconnects
     {
@@ -119,7 +123,7 @@ internal sealed class HeldConnectedClient(IMqttClient inner) : IMqttClient
 
     public Task<MqttClientPublishResult> PublishAsync(MqttApplicationMessage applicationMessage, CancellationToken cancellationToken = default)
     {
-        return inner.PublishAsync(applicationMessage, cancellationToken);
+        return SendFailure is { } failure ? Task.FromException<MqttClientPublishResult>(failure) : inner.PublishAsync(applicationMessage, cancellationToken);
     }
 
     public Task SendEnhancedAuthenticationExchangeDataAsync(MqttEnhancedAuthenticationExchangeData data, CancellationToken cancellationToken = default)
