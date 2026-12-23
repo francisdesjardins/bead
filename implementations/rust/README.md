@@ -113,8 +113,11 @@ features are additive:
 - `http`: the HTTP transport, server and client (RFC 9110, 9112), on hyper, HTTP/2 beside HTTP/1.1
   under TLS on the server (RFC 9113); `HttpServer` and `HttpClient` over them;
 - `mqtt`: MQTT 5 over a broker (decision 0041), a client of Bead's own over TCP, TLS or a WebSocket
-  of subprotocol `mqtt`, its upgrade and its frames its own; `MqttBrokerAdapter` over it, and its
-  defaults, `MQTT_CONNECT_TIMEOUT` among them;
+  of subprotocol `mqtt`, its upgrade and its frames its own. The adapter ends an open WebSocket
+  link with one close when it can still write. A failed start or a lost link settles while the
+  socket closes. A stop waits for the connection to end, up to five seconds or the time left for
+  its DISCONNECT, whichever comes first. `MqttBrokerAdapter` and its defaults, including
+  `MQTT_CONNECT_TIMEOUT`, are part of the feature;
 - `transcoding`: what a gateway reads and writes, with no socket and no dependency of its own: a
   route's templates and its table, `HttpMethod`, `HttpRouteInit` and `route_of`, its problems and
   its events, and the trait `MessageForm` a message's JSON form fills;

@@ -1222,8 +1222,8 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         // its DISCONNECT and within its connectTimeout, nothing it reads handed on (spec 15.26); over
         // a WebSocket, its hold does
         if (incarnation.hold === undefined) {
-          // ! MQTT.js parses what comes meanwhile, and destroys its stream on a Topic Alias, a PUBREL
-          // or a second CONNACK, which ends the stop there
+          // ! MQTT.js parses what comes meanwhile, and destroys its stream on a Topic Alias, a PUBREL,
+          // a second CONNACK or an AUTH, which ends the stop there
           incarnation.client.stream.once('finish', () => {
             bound = platform.setTimeout(end, MQTT_CLOSE_TIMEOUT);
           });

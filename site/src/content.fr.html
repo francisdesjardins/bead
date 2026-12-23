@@ -63,8 +63,8 @@
     reçoit son résultat ou son échec, un abonnement ses notifications, et le serveur peut appeler
     son client à son tour. Une grosse charge part en morceaux, et un appel s’annule en cours de
     route. Chaque enveloppe s’ouvre sur le même préfixe de 8 octets. Le préfixe donne la longueur
-    de l’en-tête, jamais celle de l’enveloppe, si bien que tout transport qui délimite ses messages
-    peut la porter. Voici une requête entière, octet par octet.
+    de l’en-tête, jamais celle de l’enveloppe : c’est le transport qui délimite chaque enveloppe.
+    Voici une requête entière, octet par octet.
   </p>
   {{bytes of="request" hero="true"}}
   <ul class="legend" aria-label="Légende des octets">
@@ -118,7 +118,8 @@
       ><span>Sur un WebSocket ou en simple HTTP, sans mandataire qui traduise, une page reçoit les
         appels du serveur lui-même et y répond, et suit des abonnements à son propre rythme. Sur un
         WebSocket, elle envoie aussi de grosses charges en morceaux, sous le crédit du
-        récepteur.</span>
+        récepteur. Avec SignalR aussi, un serveur peut appeler son client et attendre sa
+        réponse.</span>
     </li>
     <li>
       <strong>Un courtier est un transport de plus</strong
@@ -140,10 +141,11 @@
   <p class="space">
     Le guide d’architecture place Bead
     <a href="{{blob path="docs/guides/architecture-overview.md"}}#bead-beside-grpc-web-connect-and-signalr">à côté de gRPC-Web, Connect et SignalR</a>.
-    Son tableau cite ou résume les pages propres aux trois autres projets. Ce qui manque à Bead à côté
-    d’eux : aucun registre de paquets ne porte ses bibliothèques, et il parle moins de langages que
-    Connect. Chaque version joint les bibliothèques TypeScript et C# à sa GitHub Release, et le côté
-    Rust se prend par son tag Git.
+    Son tableau cite ou résume les pages propres aux trois autres projets. Parmi ce qui manque à Bead à
+    côté d’eux : aucun registre de paquets ne porte ses bibliothèques, et il parle moins de langages
+    que Connect. Chaque version joint les bibliothèques TypeScript et C# à sa GitHub Release, et le
+    côté Rust se prend par son tag Git. Après une connexion perdue, l’application demande la
+    reconnexion, puis se réabonne ; le client de SignalR peut se reconnecter seul.
   </p>
 </section>
 
@@ -157,10 +159,10 @@
   </p>
   <p>
     Une équipe écrit le <code>.proto</code> avec les options de Bead, un <code>beadc.yaml</code>,
-    les résolveurs, les admissions et les appels. Pour commencer, <code>beadc init</code> écrit un service qui
-    compile, démarre et répond. Le contrat qu’il écrit a une seule procédure, <code>Echo</code>,
+    les résolveurs, les admissions et les appels. Pour commencer, <code>beadc init</code> écrit, dans
+    le langage et sur le transport qu’on lui donne, un service qui compile, démarre et répond. Le contrat qu’il écrit a une seule procédure, <code>Echo</code>,
     qui répond par le texte de sa requête. Pour toute autre procédure, comme celles d’un contrat que
-    l’équipe nomme avec <code>--contract</code>, il écrit un résolveur qui fait échouer son appel
+    l’équipe nomme avec <code class="flag">--contract</code>, il écrit un résolveur qui fait échouer son appel
     tant que l’équipe ne l’a pas écrit. <code>beadc</code> écrit le reste, dans chaque langage : les messages, le serveur et le client
     typés, les validateurs et le câblage qui les joint à leurs transports. Pour une passerelle, il
     écrit aussi la table des routes, le document OpenAPI et le client HTTP.
@@ -182,8 +184,8 @@
     blueprint. Le blueprint est un fichier JSON qui décrit l’API sans dépendre d’aucun langage.
     <code>beadc check</code> le juge par ses règles, et place chaque refus à sa ligne et sa colonne
     dans le <code>.proto</code>. La cible de chaque langage écrit ensuite son code à partir du
-    blueprint, et <code>beadc breaking</code> le tient à <a href="#versions">une version sortie
-    précédente</a>. <code>beadc</code> tourne dans une image Docker. Chaque version la publie sur le
+    blueprint, et <code>beadc breaking</code> le tient à <a href="#versions">une version
+    antérieure</a>. <code>beadc</code> tourne dans une image Docker. Chaque version la publie sur le
     registre de conteneurs de GitHub, attestée et signée. Un contrat donne plusieurs paquets, chacun avec sa sélection de procédures.
     <a href="/playground/#packages">L’onglet Packages de la démo</a> découpe un blueprint en
     paquets avec le code même de <code>beadc</code>.
@@ -256,7 +258,8 @@
     <p>
       Le chemin se lit brut, sans normalisation. Quand deux routes correspondent, un littéral passe
       avant <code>*</code>, et <code>*</code> avant <code>**</code>. Une requête se lie de ses
-      variables, de sa chaîne de requête et de son corps, et un champ posé deux fois est refusé.
+      variables, de sa chaîne de requête et de son corps, et un champ que posent deux d’entre eux est
+      refusé.
       Une route dont le corps est la requête entière, comme le <code>POST</code> d’une route par
       défaut, ne prend aucun paramètre de requête. Une requête à une règle <code>PATCH</code> dont le
       corps nomme un champ message reçoit un <code>update_mask</code> des clés de ce corps quand
@@ -291,6 +294,11 @@
   </p>
   {{statuses}}
   <p class="space">
+    La passerelle refuse aussi des requêtes avant leur appel, et marque ce refus dans le champ
+    <code>bead-refusal</code> de la réponse, avec sa raison. Un refus marqué est un problème sans
+    <code>code</code>, de statut 400, 403, 404, 405, 408, 413, 415 ou 503.
+  </p>
+  <p class="space">
     Un <code>PAYLOAD_INVALID</code> donne un 422 dont <code>errors</code> place chaque violation :
     <code>pointer</code> dans le corps, ou <code>parameter</code> pour une variable du chemin ou de
     la chaîne de requête. La requête ci-dessous appelle la route <code>/v1/ruled/{title}</code> du
@@ -302,8 +310,8 @@
   {{code of="problem" language="json"}}
   <h3 id="transcodage-flux">Les notifications, en Server-Sent Events</h3>
   <p>
-    Une requête qui demande <code>text/event-stream</code> dans son <code>accept</code> ouvre un
-    abonnement. Le résultat part en premier, <code>event: result</code>. Chaque notification suit
+    Une requête à une procédure qui notifie ouvre un abonnement quand son <code>accept</code>
+    demande <code>text/event-stream</code>. Le résultat part en premier, <code>event: result</code>. Chaque notification suit
     sans nom d’évènement, pour qu’un <code>EventSource</code> l’entende sur
     <code>onmessage</code>. L’échec qui finit l’abonnement part en <code>event: failure</code>. La
     passerelle cadence l’abonnement au rythme où le lecteur prend les évènements, et un lecteur en
@@ -341,8 +349,8 @@
   </p>
   <h3 id="versions-contrat">Votre contrat</h3>
   <p>
-    <code>beadc breaking</code> tient un <code>.proto</code> à la version sortie précédente que
-    nomme <code>--against</code>, et liste
+    <code>beadc breaking</code> tient un <code>.proto</code> à la version antérieure que
+    nomme <code class="flag">--against</code>, et liste
     ce qui casse : une procédure supprimée, un message remplacé par un autre, une admission
     resserrée, une route masquée. Sous <code>WIRE</code>, un pair bâti sur la version précédente
     doit encore parler avec un pair bâti sur la courante. Sous <code>API</code>, la catégorie par
@@ -422,8 +430,7 @@
     la cite. Chaque côté joue ces fichiers depuis <code>spec/</code>,
     et les trois s’appellent les uns les autres dans la CI. La liaison AMQP 1.0 du côté Rust est
     à venir, et avec elle les cas d’AMQP 1.0 de ces fichiers. Là où les côtés diffèrent encore,
-    chaque écart est une ligne de la matrice de support, qui nomme le test qui le montre là où il
-    y en a un.
+    chaque écart est une ligne de la matrice de support, avec son test s’il en a un.
   </p>
   <p>
     TypeScript et C# sont à parité de comportement. Chaque écart entre eux est une ligne de la
@@ -465,7 +472,8 @@
         groupes. Ils tiennent les octets des en-têtes, des enveloppes et des échecs, et ce qu’un
         lecteur en refuse ; le détail d’un échec tel que chaque côté l’échappe dans le message de
         son erreur ; le chemin qu’un transport écrit d’un <code>pathname</code>, et chaque
-        <code>pathname</code> qu’il refuse ; les verdicts d’un JWT et les justificatifs refusés ;
+        <code>pathname</code> qu’il refuse ; l’hôte auquel un client se connecte, tel qu’il le lit,
+        et chaque hôte ou port qu’il refuse ; les verdicts d’un JWT et les justificatifs refusés ;
         les parcelles d’un courtier ; la PUBLISH de MQTT 5 et le message d’AMQP 1.0 qui portent une
         parcelle, comptés à l’octet ; les drapeaux et les propriétés d’un CONNECT de MQTT 5 ; et les
         Reason Codes que nomme chaque accusé de MQTT 5.</li>
@@ -477,8 +485,9 @@
         durée, et ce que chacun fait de {{fact of="durationInputs"}} entrées.</li>
       <li><strong>Les limites</strong> : {{fact of="limits"}} cas des {{fact of="limitRanges"}}
         bornes d’octets et compteurs avec lesquels un routeur se construit : la plage de chacun,
-        l’ordre dans lequel un routeur les vérifie, les règles qui les font tenir ensemble, et les
-        limites que pose un côté HTTP, où une charge est ce que tient une seule enveloppe.</li>
+        l’ordre dans lequel un routeur les vérifie, les règles qui les font tenir ensemble, la
+        borne d’un message d’un côté WebSocket, et les limites que pose un côté HTTP, où une charge
+        est ce que tient une seule enveloppe.</li>
       <li><strong>Les charges</strong> : {{fact of="payloads"}} charges lues et
         {{fact of="values"}} valeurs écrites, en <code>raw</code>, <code>text</code>,
         <code>json</code> et <code>proto</code>.</li>
@@ -742,7 +751,7 @@
         </tr>
         <tr>
           <td>L’admission</td>
-          <td>Un appelant sans le droit d’appeler cette procédure, ou qui n’a présenté aucun justificatif là où la procédure veut une session</td>
+          <td>Un appelant sans le droit d’appeler cette procédure, ou un appel sans justificatif ni session là où la procédure veut une session</td>
           <td><code>ACCESS_DENIED</code> (33), comme un 403, ou <code>SESSION_REQUIRED</code> (32), comme un 401</td>
         </tr>
         <tr>
@@ -812,8 +821,10 @@
   <p>
     Un client hors d’une page prend de son application les autorités
     auxquelles il se fie et un certificat avec sa clé, et présente ce certificat quand son serveur en
-    demande un. Il ne prend le certificat de son serveur que si ce certificat nomme l’hôte
-    demandé. Le TLS d’une page est celui de son navigateur.
+    demande un. Quand Bead gère TLS directement, il ne prend le certificat du serveur que si ce
+    certificat nomme l’hôte demandé par le client. Le TLS d’une page est celui de son
+    navigateur. Un connecteur fourni par l’application ou la plateforme suit ses propres règles
+    TLS.
   </p>
   <p>
     Un certificat de client authentifie son client auprès de ce qui termine TLS, jamais une
@@ -825,13 +836,15 @@
   <ul class="rules">
     <li>
       <strong>Le chiffrement</strong
-      ><span>C’est TLS : <code>wss</code> ou <code>https</code> vers un serveur, <code>mqtts</code> ou
-        <code>amqps</code> vers un courtier, ou un mandataire devant le serveur.</span>
+      ><span>C’est TLS : <code>https</code> vers un serveur HTTP, <code>https</code> ou <code>wss</code>
+        vers un mandataire devant le serveur, <code>mqtts</code>, <code>amqps</code> ou
+        <code>wss</code> vers un courtier.</span>
     </li>
     <li>
       <strong>L’autorisation</strong
       ><span>Elle revient à l’admission de chaque procédure, que l’application écrit.
-        <code>beadc check</code> refuse un service qui n’en déclare aucune.</span>
+        <code>beadc check</code> refuse un service quand ni lui ni son fichier n’en déclare
+        une.</span>
     </li>
     <li>
       <strong>Le débit</strong
@@ -859,7 +872,8 @@
     <summary>Comment un appel présente son justificatif</summary>
     <p>
       Chaque appel porte le sien, si bien que deux appels d’une même connexion peuvent parler au nom
-      de deux personnes. Un justificatif porteur ne part jamais en clair hors de la machine.
+      de deux personnes. Un client refuse d’envoyer un justificatif porteur en clair à un hôte qu’il
+      juge, à son nom, hors de sa machine.
       <a href="#sessions-client">Le justificatif du client</a> détaille le défaut, son retrait et
       la règle de TLS.
     </p>
@@ -879,8 +893,8 @@
       Le serveur HTTP applique le protocole CORS du Fetch Standard aux origines que nomme
       <code>origins</code>, et à nulle autre. Aucune réponse ne porte
       <code>Access-Control-Allow-Credentials</code> : le justificatif de Bead n’est jamais un
-      cookie. Aucun navigateur ne demande CORS pour une poignée de main WebSocket, et
-      <code>origins</code> la juge seule. Un mandataire devant le serveur qui ajoute ses propres
+      cookie. Aucun navigateur ne demande CORS pour une poignée de main WebSocket : là, c’est
+      <code>origins</code> qui refuse une page dont le serveur ne prend pas l’origine. Un mandataire devant le serveur qui ajoute ses propres
       champs CORS casse chaque page listée.
     </p>
   </details>
@@ -1183,7 +1197,8 @@
   <h2 id="callid-h">Le callId apparie tout</h2>
   <p class="gist">
     Chaque réponse, notification, morceau, crédit ou annulation porte le callId de son appel. Un
-    callId impair vient d’un appel ouvert par le client, un pair d’un appel ouvert par le serveur.
+    callId impair vient d’un appel ouvert par le client, un callId pair d’un appel ouvert par le
+    serveur.
     Les deux côtés tirent ainsi dans deux moitiés distinctes, et le serveur peut lui aussi appeler
     son client. Un tel appel se nomme une commande.
   </p>
@@ -1217,7 +1232,7 @@
 <section id="echecs" data-toc="Les échecs">
   <h2 id="echecs-h">Un échec voyage une fois</h2>
   <p class="gist">
-    Un échec est la charge d’une FAILURE, et nulle part ailleurs. Il tient un code sur 2 octets, le
+    Sur le fil, un échec voyage dans la charge d’une FAILURE, et nulle part ailleurs. Il tient un code sur 2 octets, le
     nombre de relais traversés, un octet de drapeaux, puis un détail lisible en UTF-8.
   </p>
   <p>
@@ -1232,8 +1247,8 @@
   <p class="space">
     Les codes du protocole vont par blocs de 16, selon l’étape atteinte : l’enveloppe, la route,
     l’admission, la charge, la procédure. Un pair qui ne connaît pas un code en connaît au moins
-    l’étape. Chaque échec connaît l’un de cinq sorts. Un code marqué de plusieurs en connaît un,
-    selon le côté qui le lève et ce qu’il refuse.
+    l’étape. Un échec a cinq sorts possibles. Un code marqué de plusieurs en connaît un, ou est à la
+    fois répondu et signalé, selon le côté qui le lève et ce qu’il refuse.
   </p>
   <ul class="fates" aria-label="Le sort d’un échec">
     <li><span class="fate fate-answered">répondu</span>envoyé au pair, sur le callId de la requête</li>
@@ -1264,8 +1279,8 @@
     quelqu’un d’autre, alors tout passe par une seule porte (§9.6).
   </p>
   <p>
-    Une REQUEST dont le préfixe se lit, de la parité du pair et sur un callId libre, reçoit une
-    FAILURE sur ce callId. Quand un RESULT ou une FAILURE de la disposition <code>0xA1</code> ne se
+    Une REQUEST qui ne se lit pas reçoit une FAILURE sur son callId si son préfixe se lit, et si ce
+    callId est libre et de la parité du pair. Quand un RESULT ou une FAILURE de la disposition <code>0xA1</code> ne se
     lit pas, l’appel qui l’attend échoue, et le pair reçoit un CANCEL. Un CHUNK illisible de cette
     disposition met fin à son transfert avec <code>CHUNK_INVALID</code>. Ce qui arrive en retard,
     sur un callId réservé ou pour un transfert déjà fini, est ignoré en silence. Tout le reste est
@@ -1349,8 +1364,9 @@
     abonnement, ou quand il ne peut prendre la réponse : une réponse illisible, ou un transfert
     qu’il refuse. L’autre bout oublie l’appel, défait l’abonnement et interrompt le signal de son
     résolveur. Le demandeur réserve le callId en même temps qu’il envoie le CANCEL. La réservation
-    dure le délai de l’appel, ou 5 s s’il n’en avait pas, et ce qui arrive en retard sur ce callId
-    est ignoré. C’est le <code>RST_STREAM</code> de HTTP/2, restreint au demandeur. Celui qui
+    dure le délai de l’appel, ou 5 s s’il n’en avait pas. Si l’appel recevait déjà son résultat en
+    transfert, elle dure au moins 30 s par défaut. Ce qui arrive en retard sur ce callId est ignoré.
+    Un CANCEL est le <code>RST_STREAM</code> de HTTP/2, restreint au demandeur. Celui qui
     répond termine un appel par une FAILURE, qui porte un code, et n’a donc pas besoin de CANCEL.
   </p>
   <figure class="figure">
@@ -1366,8 +1382,8 @@
     serveur notifie ensuite sous son callId (§11).
   </p>
   <p>
-    La requête dit son intention, comme un GET de CoAP ne s’inscrit qu’avec son option Observe.
-    Une requête ordinaire vers la même procédure n’ouvre aucun abonnement. Le client écoute le
+    La requête dit son intention : une requête ordinaire vers la même procédure n’ouvre aucun
+    abonnement. Le client écoute le
     callId avant
     d’envoyer la requête, si bien qu’une notification arrivée avant le RESULT est entendue.
     L’abonnement finit au désabonnement, à l’annulation, à la fermeture de la connexion, à la fin
@@ -1382,8 +1398,8 @@
     ses rappels ont fini avec la précédente. Avec une fenêtre plus large, il accorde aussi loin que la fenêtre
     porte au-delà de ce qu’ils ont fini, et accorde de nouveau
     chaque fois qu’ils ont fini une demi-fenêtre de plus. Il
-    accorde par un CREDIT qui porte PACED. Ce crédit compte des notifications, comme le
-    <code>REQUEST_N</code> de RSocket. Mais il est absolu, comme le crédit d’un transfert.
+    accorde par un CREDIT qui porte PACED. Ce crédit compte des notifications, et il est
+    absolu, comme le crédit d’un transfert.
   </p>
   <p>
     Au-delà de son crédit, une notification attend dans une file. Le serveur peut lui donner une
@@ -1424,7 +1440,7 @@
   </p>
   <p>
     Il y en a deux sortes. La <em>session d’une connexion</em> s’ouvre par une requête, une
-    procédure de connexion par exemple, et le serveur la garde avec un jeton de 128 bits tiré au
+    procédure d’authentification par exemple, et le serveur la garde avec un jeton de 128 bits tiré au
     hasard. La <em>session d’un justificatif</em> est ce qu’un vérificateur tire d’un JWT ou d’un
     justificatif porté par le transport. Un appel sans justificatif tourne dans la session de sa
     connexion, s’il y en a une.
@@ -1535,7 +1551,8 @@
     <summary>Un jeu de clés, en plus des clés</summary>
     <p>
       Une application peut donner un jeu de clés pour certains émetteurs. Bead le demande quand
-      aucune clé connue ne porte le <code>kid</code> du jeton. Il le demande au plus une fois par
+      le <code>kid</code> du jeton ne nomme aucune clé valable de son émetteur, ou quand le jeton n’a
+      pas de <code>kid</code> et que son émetteur n’a aucune clé valable. Il le demande au plus une fois par
       minute et par émetteur, si bien qu’aucun pair ne peut le faire interroger à sa guise. Les clés
       reçues valent dix minutes. Par défaut, au plus 64 appels d’un émetteur attendent sa prochaine
       demande, et l’appel suivant reçoit <code>CAPACITY_EXCEEDED</code>. Un appel qui attend une
@@ -1561,7 +1578,8 @@
     propre à un appel. Un appel peut aussi n’en présenter aucun. ELSEWHERE laisse le justificatif
     au transport : le champ <code>Authorization</code> de chaque <code>POST</code> sur HTTP, celui
     de la poignée de main d’un client WebSocket hors navigateur, la parcelle qui porte une requête
-    sur un courtier, ou ce qu’un client en mémoire remet avec chaque requête.
+    sur un courtier, ou ce qu’un client en mémoire remet avec chaque requête. Sur WebSocket, le
+    client TypeScript n’écrit le champ <code>Authorization</code> que par <code>ws</code>.
   </p>
   <p>
     Quand un appel qui présentait le défaut reçoit <code>SESSION_REQUIRED</code>, le client retire
@@ -1581,8 +1599,8 @@
     mandataire TLS se déclare sûr par l’option <code>secure</code>.
   </p>
   <p>
-    Le client juge la boucle locale à l’hôte qu’il nomme, jamais à l’adresse vers laquelle ce nom
-    se résout. Il connecte un nom <code>localhost</code> à la boucle locale elle-même, sans rien
+    Le client lit l’hôte et vérifie qu’il s’agit d’un nom d’hôte. Il juge la boucle locale à ce
+    seul nom. Il connecte un nom <code>localhost</code> à la boucle locale elle-même, sans rien
     demander à un résolveur, et joint un hôte de la boucle locale sans passer par un mandataire.
     Dans une page, c’est le navigateur qui établit cette connexion. Dans Node sans undici, les
     clients WebSocket et HTTP du côté TypeScript laissent cette connexion à Node. Node demande
@@ -1611,8 +1629,9 @@
     L’expéditeur envoie des CHUNK, chacun avec sa position sur 8 octets et MORE sur tous sauf le
     dernier. Chaque morceau est exactement plein, sauf le dernier. Le récepteur les place dans
     n’importe quel ordre, jette ce qu’il a déjà, puis remet la charge entière à la procédure ou au
-    demandeur. Un transfert de 20 Mio part ainsi en une ouverture, dix-neuf morceaux pleins et un
-    dernier de 324 octets.
+    demandeur. Un transfert de 20 Mio demande que les deux bouts portent
+    <code>maximumPayloadBytes</code>, 16 Mio par défaut, à 20 Mio au moins. Il part en une ouverture,
+    dix-neuf morceaux pleins et un dernier de 324 octets.
   </p>
   <p>
     Un transfert est refusé avant que sa masse ne passe. Son ouverture passe la route, le
@@ -1839,7 +1858,7 @@
     sans un mot est ainsi coupé. Le <code>WebSocket</code> global, celui d’une
     page ou de Node, n’en envoie aucun, et les pings du serveur en tiennent lieu. Un client qui utilise le <code>WebSocket</code> de sa plateforme, comme la page ou le client Node par défaut, suit les limites de messages et de trames de cette plateforme.
     Là où Bead applique ses propres limites, un message au-delà de <code>maximumMessageBytes</code> ferme la connexion
-    avec le code 1009 (RFC 6455), un message au-delà de <code>maximumMessageFrames</code> avec 1008, et une trame que la RFC 6455 interdit avec 1002. Chaque bout lit la tête de chaque trame là où sa plateforme le permet, et la juge là.
+    avec le code 1009 (RFC 6455), un message au-delà de <code>maximumMessageFrames</code> avec 1008, et une trame que la RFC 6455 interdit avec 1002. Là où sa plateforme lui montre la tête d’une trame, un bout juge la trame à ce moment, avant que sa charge arrive.
   </p>
   <p>
     Un <code>POST</code> sans corps connecte. Le serveur répond 201 avec un jeton de 16 octets dans
@@ -1976,8 +1995,8 @@
     <code>0xB1</code>. Chaque bout numérote ce qu’il envoie. Une copie que le courtier a remise deux
     fois est jetée avant le routeur, et une perte fait tomber la connexion. Une enveloppe trop
     grande pour la boîte du pair se découpe en parts. Bead garde ses propres règles par-dessus : le
-    crédit d’un abonnement, le justificatif d’une requête, envoyé au serveur seul, et un battement
-    sur une connexion silencieuse.
+    crédit d’un abonnement, un battement sur une connexion silencieuse, et le justificatif d’une
+    requête, qui ne va qu’au serveur.
   </p>
   <details class="more">
     <summary>Les deux liaisons, MQTT 5 et AMQP 1.0</summary>
@@ -1993,6 +2012,13 @@
       cœur. Un lien passe par TCP, TLS ou un WebSocket. Les trois côtés sont joués contre Mosquitto
       sur TCP et sur un WebSocket, et sous TLS contre un pair scripté. Mosquitto sous TLS est à
       venir.
+    </p>
+    <p>
+      Un arrêt envoie le DISCONNECT de MQTT, si bien que le courtier ne publie pas le testament.
+      Sur un WebSocket, une trame de fermeture de code 1000 le suit. Quel que soit le transport du
+      lien, l’arrêt attend ensuite la fin de la connexion, dans la limite de cinq secondes et du
+      temps qui reste au DISCONNECT. Un échec du démarrage ou une perte du lien est signalé
+      aussitôt.
     </p>
     <h3 id="courtier-amqp">Sur AMQP 1.0</h3>
     <p>

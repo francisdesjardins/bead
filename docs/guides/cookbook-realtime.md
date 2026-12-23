@@ -13,8 +13,10 @@ a page's calls. Each builds on `StationService` and its C# server over WebSocket
 
 ## Authenticate calls with a JWT and admission hooks
 
-Bead authenticates a **call**, not a connection: a request presents a credential in its own
-envelope, the server verifies it, and the call runs in the session it resolves to. A `JWT` is
+Bead authenticates a **call**, not a connection: a request presents a credential, the server
+verifies it, and the call runs in the session it resolves to. A `JWT` travels in the request's own
+envelope. The scheme `ELSEWHERE` stands for the credential the transport carries beside the envelope,
+such as the `Authorization` a client outside a browser writes on its WebSocket upgrade. A `JWT` is
 verified as an access token of RFC 9068's profile, by keys the server is given, each with its
 issuer and its one algorithm, `ES256` or `HS256`, for the audience the server names.
 
@@ -158,16 +160,19 @@ A connection's life, on the client:
   global `WebSocket` cannot ping, in a page or in Node; it answers the server's pings by itself, so
   the server's heartbeat covers it.
 - **The server closes a connection that breaks its bounds.** A message past `MaximumMessageBytes`
-  closes its connection with 1009, and one past 16,384 frames closes it with 1008. A message
-  slower than 240 bytes a second, once its first 5 seconds have passed, closes it with 1008 too.
-  The messages still arriving are charged to `MessageBytesBudget`, 256 MiB across the connections.
-  Past it, the server closes the connection whose message holds the most, with 1013. It reports
+  closes its connection with 1009, and one past `MaximumMessageFrames`, 16,384 by default, closes it
+  with 1008. A message slower than `MinimumBodyBytesPerSecond`, 240 by default, once
+  `BodyGracePeriod`, 5 seconds by default, has passed, closes it with 1008 too. The messages still
+  arriving are charged to `MessageBytesBudget`, 256 MiB across the connections by default. Past it,
+  the server closes as few connections as bring the sum back under it, with 1013: the one whose
+  message holds the most first and, between equals, the one whose message began first. It reports
   each close through `server.Transport.Error`, naming the bound and its value.
 
-The TypeScript transport names its message bound `maximumMessageBytes`; the C# transport names it
-`MaximumMessageBytes`. A transport's default is 16,778,240 bytes. Its message bound is a whole number from 64 to
-1,073,741,823 bytes. A facade takes its router's envelope bound by default and refuses a message
-bound below it. It judges its router limits before its other options.
+On both sides, the bound on a message is 16,778,240 bytes by default, and a whole number from 64 to
+1,073,741,823. A TypeScript client takes it as its transport's option `maximumMessageBytes`, for use
+with `ws`; over the global `WebSocket`, its platform's bounds apply. `createWebSocketClient`, which
+builds its own router, refuses one below that router's `maximumEnvelopeBytes`, the largest envelope
+it takes.
 
 This client, added to the getting-started project as `typescript/src/reconnect.ts`, was run
 against its server on port 8080 while that server was killed and started again. It reconnected,
@@ -306,8 +311,8 @@ var metrics = new MetricsRegistry();
 
 await using var webSocket = new WebSocketTransportServer(new WebSocketTransportServerOptions
 {
-    // ! a page's upgrade is refused 403 unless its Origin is listed here, exactly; a client
-    // outside a browser sends none
+    // ! a page's upgrade is refused 403 unless its Origin is the server's own or one listed here,
+    // exactly; a client outside a browser sends none
     Origins = ["http://localhost:5173"],
 });
 await using var server = new Server<string>(webSocket, new ServerOptions { MetricsRegistry = metrics });
@@ -438,5 +443,6 @@ What to know:
 
 For traces outside the panel, a client's `client.services.on('debug', …)` and its router's
 `client.router.on('debug', …)` tell each call's steps and envelopes, kept by `filterDebug` and
-`filterEnvelopeDebug`; the C# side has `RouterServer.Debug` and `DebugFilters.FilterDebug`
+`filterEnvelopeDebug`. On the C# side, `server.Services.Debug` takes a listener kept by
+`DebugFilters.FilterDebug`, and `server.Router.Debug` one kept by `DebugFilters.FilterEnvelopeDebug`
 ([Debugging and metrics](../../implementations/typescript/README.md#debugging-and-metrics)).

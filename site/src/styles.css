@@ -420,6 +420,11 @@ h3 code,
   overflow-wrap: anywhere;
 }
 
+/* a command's option, which a line would break between its two hyphens */
+code.flag {
+  white-space: nowrap;
+}
+
 .gist {
   font-size: var(--app-text-base);
   line-height: 1.55;
