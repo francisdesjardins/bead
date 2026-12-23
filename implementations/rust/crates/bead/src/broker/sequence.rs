@@ -6,13 +6,14 @@
 use core::fmt;
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use bytes::{Bytes, BytesMut};
 
 use crate::broker::parcel::{PREFIX_BYTES, codes};
 use crate::clock::{Schedule, SharedClock, Timer};
 use crate::failure::byte_count_of;
+use crate::lock::locked;
 
 /// What a parcel taken in one direction is to its sequence (spec 15.19).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -405,12 +406,7 @@ impl Parts {
         let timer = self.bounds.clock.arm(
             Schedule::Once(due),
             Box::new(move || {
-                if fired
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take()
-                    .is_some()
-                {
+                if locked(&fired).take().is_some() {
                     late();
                 }
             }),
