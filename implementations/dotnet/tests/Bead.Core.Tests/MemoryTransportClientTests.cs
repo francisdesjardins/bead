@@ -2053,6 +2053,70 @@ public sealed class MemoryTransportClientTests
 
     // spec 15.15
     [Fact]
+    public async Task Refuses_what_a_connect_is_given_in_15_15_s_order_the_first_that_fails()
+    {
+        await using var server = new MemoryTransportServer();
+        await using var other = new MemoryTransportServer();
+        var signal = new CancellationToken(true);
+        var every = new MemoryTransportClientConnectOptions { Server = null!, Address = "a b", Port = 65_536, Timeout = TimeSpan.Zero, CancellationToken = signal };
+
+        await server.Start();
+        await other.Start();
+
+        (MemoryTransportClientConnectOptions Given, string Refusal)[] checks =
+        [
+            // its dispose before its timeout
+            (every, "the transport client is disposed"),
+
+            // its timeout before its server
+            (every, "a connect's timeout is a number of milliseconds from 1 to 2147483647, or infinite for never, not 0 (Parameter 'Timeout')"),
+
+            // its server before its address
+            (every with { Timeout = TimeSpan.FromSeconds(1) }, "Value cannot be null. (Parameter 'given')"),
+
+            // its address before its port
+            (every with { Timeout = TimeSpan.FromSeconds(1), Server = other }, "an in-memory connect's address is visible ASCII but ';', at least one character (Parameter 'options')"),
+
+            // its port before its state
+            (new MemoryTransportClientConnectOptions { Server = other, Port = 65_536, CancellationToken = signal }, "a port is from 0 to 65535, not 65536 (Parameter 'options')"),
+
+            // its state before its signal
+            (new MemoryTransportClientConnectOptions { Server = other, CancellationToken = signal }, "the transport client is already open"),
+        ];
+
+        foreach (var (given, refusal) in checks)
+        {
+            await using var client = new MemoryTransportClient();
+
+            await client.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
+
+            if (refusal == "the transport client is disposed")
+            {
+                await client.DisposeAsync();
+            }
+
+            Assert.Equal(refusal, (await Assert.ThrowsAnyAsync<Exception>(() =>
+            {
+                return client.Connect(given);
+            })).Message);
+        }
+
+        // * its signal, on a client that connected before: its state and its kept target as they were
+        await using var last = new MemoryTransportClient();
+
+        await last.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
+        await last.CloseConnection();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return last.Connect(new MemoryTransportClientConnectOptions { Server = other, CancellationToken = signal });
+        });
+        Assert.Equal(ReadyState.Closed, last.ReadyState);
+        await last.Reconnect(new TransportClientReconnectOptions { Delay = new TransportClientReconnectDelay(TimeSpan.Zero), CancellationToken = Cancelled });
+        Assert.Equal((ReadyState.Open, 1, 0), (last.ReadyState, server.Clients.Count, other.Clients.Count));
+    }
+
+    // spec 15.15
+    [Fact]
     public async Task Refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconnect_told()
     {
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);

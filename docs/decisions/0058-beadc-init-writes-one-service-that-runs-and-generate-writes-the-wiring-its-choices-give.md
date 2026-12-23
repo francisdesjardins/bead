@@ -80,8 +80,9 @@ omission a compile error on every side: C# 11's `required` members (CS9035), Typ
 - **Closing before letting go**: WebSocket's Close of 1000
   ([RFC 6455 §7.1.2](https://www.rfc-editor.org/rfc/rfc6455#section-7.1.2)), MQTT 5.0's DISCONNECT
   of Reason Code 0x00, which leaves the Will unpublished (§3.14.2.1), and AMQP 1.0's `close`
-  performative (Part 2, §2.4.3). A peer then sees a clean end, and a broker publishes no GONE (spec
-  15.21).
+  performative (Part 2, §2.4.3). Over an MQTT 5 WebSocket, the binding follows its DISCONNECT with
+  a WebSocket close of 1000 (spec 15.26). A peer then sees a clean end, and a broker publishes no
+  GONE (spec 15.21).
 - **Disposing every resource whatever one threw**: ECMA-262's explicit resource management,
   `AsyncDisposableStack`, disposes every resource of a stack when one throws, then throws; .NET's
   "Implement a DisposeAsync method" asks that a dispose run to its end.
@@ -306,7 +307,7 @@ into place, all or nothing. beadc's own files go under `gen/`, Rust's under `src
 | `websocket` client | `ws` and `@types/ws`, as the server; `main` hands `ws` as the transport's `WebSocket`                                                                                    | `Bead.Transport.WebSockets`                                                             | the feature `websocket`                                                                                                                       |
 | `http` server      | none: `node:http`                                                                                                                                                        | `Bead.Transport.Http`, which brings the `FrameworkReference` `Microsoft.AspNetCore.App` | the feature `http`                                                                                                                            |
 | `http` client      | `undici` `^8`, a peer                                                                                                                                                    | `Bead.Transport.Http`                                                                   | the feature `http`                                                                                                                            |
-| `mqtt`             | `mqtt` `^5.16.1`, a peer                                                                                                                                                 | `Bead.Transport.Mqtt`                                                                   | the feature `mqtt`                                                                                                                            |
+| `mqtt`             | `mqtt` `^5.17.0`, a peer                                                                                                                                                 | `Bead.Transport.Mqtt`                                                                   | the feature `mqtt`                                                                                                                            |
 | `amqp`             | `rhea` `^3.0.5`, a peer                                                                                                                                                  | `Bead.Transport.Amqp`                                                                   | none: `WIRING_UNGENERATED`                                                                                                                    |
 | `--gateway`        | `@bufbuild/protobuf` `^2.17.0`                                                                                                                                           | `Bead.Transcoding.Http`                                                                 | the feature `gateway`; `bead-protobuf`'s `transcoding`                                                                                        |
 

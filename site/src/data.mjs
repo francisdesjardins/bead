@@ -913,7 +913,7 @@ export const TRANSPORTS = Object.freeze([
     where: ['Where WebSocket cannot pass', 'Là où WebSocket ne passe pas'],
     name: [
       'HTTP, a long poll for what the server sends',
-      'HTTP, une longue écoute pour ce qu’envoie le serveur',
+      'HTTP, une écoute longue pour ce qu’envoie le serveur',
     ],
     rows: ['HTTP/1.1'],
     sides: ['TypeScript', 'C#', 'Rust'],

@@ -119,9 +119,10 @@ folder's with the warning NU1603, an error under `TreatWarningsAsErrors`.
 archives against the release's `SHA256SUMS`, which shows the download whole. The root README's
 check shows who made them.
 
-**The packages keep their projects' names.** The C# packages are named after their projects,
-`Bead.Core` among them, and the tarball after the TypeScript package; a first publication on NuGet
-gives qualified ids ([0008](0008-three-version-axes-and-names-qualified-by-their-owner.md)).
+**The packages carry names qualified by their owner.** Each C# package's ID is
+`FrancisDesjardins.` and its project's name, `FrancisDesjardins.Bead.Core` say, and its assembly is
+named `Bead.Core`. The tarball carries the TypeScript package's name, `@francisdesjardins/bead`
+([0008](0008-three-version-axes-and-names-qualified-by-their-owner.md)).
 
 ## Consequences
 

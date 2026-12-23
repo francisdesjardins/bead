@@ -14,6 +14,7 @@ import rhea, {
   type Session,
 } from 'rhea';
 import { GenericError, toCancelError } from './errors';
+import { laterTask } from './later-task';
 
 // interfaces
 
@@ -104,6 +105,10 @@ export const endSession = (session: Session | undefined): void => {
   }
 };
 
+// ! one session of the management at a time on a connection, the one channel its broker's channel-max
+// keeps for it: each connection's last request, settled once rhea freed its session's channel
+const channels = new WeakMap<Connection, Promise<void>>();
+
 // each request's message-id, which its answer's correlation-id names: one counter for every pair
 let requests = 0;
 
@@ -117,8 +122,10 @@ let requests = 0;
  * pair is taken by another. Since rhea keys a session's links by their name alone, a receiver opened
  * beside its same-named sender would replace it in that index: so the sender's ATTACH is answered
  * before the receiver's goes, and the session ends after each request, no entry it evicted
- * outliving it. Nothing is settled but `accepted`, since rhea batches adjacent dispositions of
- * mixed outcomes under the first.
+ * outliving it. One session of it at a time on a connection: a request made while the last one's
+ * channel is held waits for its broker's END, given up by its signal or its connection's end (spec
+ * 15.34). Nothing is settled but `accepted`, since rhea batches adjacent dispositions of mixed
+ * outcomes under the first.
  */
 export const requestOf = (
   connection: Connection,
@@ -137,7 +144,11 @@ export const requestOf = (
       return;
     }
 
-    const session = connection.create_session();
+    const former = channels.get(connection);
+    const { promise: freed, resolve: free } = Promise.withResolvers<void>();
+
+    channels.set(connection, freed);
+
     const common = {
       name: PAIR_NAME,
       properties: { paired: true },
@@ -148,6 +159,8 @@ export const requestOf = (
     };
     let isSettled = false;
     let refused: string | undefined;
+    // its session, none while it waits for the last one's channel
+    let current: Session | undefined;
 
     const detach = (): void => {
       connection.removeListener('disconnected', lost);
@@ -156,7 +169,12 @@ export const requestOf = (
     };
     // * the session ended, whatever came: what it held goes with it
     const end = (): void => {
-      endSession(session);
+      if (current === undefined) {
+        // * given up before it began: the next waits for the one before it alone
+        void former?.then(free);
+      } else {
+        endSession(current);
+      }
     };
     const fail = (error: Error): void => {
       if (isSettled) {
@@ -200,74 +218,101 @@ export const requestOf = (
 
       return true;
     };
-    const send = (): void => {
+    const begin = (): void => {
       if (isSettled) {
         return;
       }
 
-      sender.send({
-        body,
-        message_id: messageId,
-        reply_to: '$me',
-        subject: method,
-        to: path,
+      // ! no BEGIN behind its connection's CLOSE, which went as it waited
+      if (!connection.is_open()) {
+        lost();
+
+        return;
+      }
+
+      const session = connection.create_session();
+
+      current = session;
+      session.on('session_error', ended('session'));
+      session.on('session_close', ended('session'));
+      session.once('session_close', () => {
+        // ! rhea frees its channel two ticks after it tells its END: a session made before then would
+        // take the next one
+        laterTask(free);
+      });
+      session.begin();
+
+      const sender: Sender = session.open_sender(common);
+      const send = (): void => {
+        if (isSettled) {
+          return;
+        }
+
+        sender.send({
+          body,
+          message_id: messageId,
+          reply_to: '$me',
+          subject: method,
+          to: path,
+        });
+      };
+
+      sender.on('sender_error', ended('sender'));
+      sender.on('sender_close', ended('sender'));
+      // * the receiver opened once the sender's ATTACH was answered, never beside it
+      sender.once('sender_open', () => {
+        if (isSettled || isRefused(sender, 'sender')) {
+          return;
+        }
+
+        const receiver = session.open_receiver({ ...common, autoaccept: false, credit_window: 0 });
+
+        // ! its credit granted with its ATTACH, before its request goes: rhea writes a session's
+        // transfers before its links' FLOWs, and RabbitMQ ends a session asked with none
+        receiver.add_credit(1);
+        receiver.on('receiver_error', ended('receiver'));
+        receiver.on('receiver_close', ended('receiver'));
+        receiver.once('receiver_open', () => {
+          if (isRefused(receiver, 'receiver')) {
+            return;
+          }
+
+          if (sender.sendable()) {
+            send();
+          } else {
+            sender.once('sendable', send);
+          }
+        });
+        receiver.on('message', (context: EventContext) => {
+          const { delivery, message } = context;
+          const answered = message?.correlation_id;
+
+          delivery?.accept();
+
+          // ! an answer to another request is none of this one's
+          if (isSettled || answered !== messageId) {
+            receiver.add_credit(1);
+
+            return;
+          }
+
+          isSettled = true;
+          detach();
+          end();
+          resolve({ body: message?.body, status: Number(message?.subject) });
+        });
       });
     };
 
     connection.on('disconnected', lost);
     connection.on('connection_close', lost);
     signal?.addEventListener('abort', abort, { once: true });
-    session.on('session_error', ended('session'));
-    session.on('session_close', ended('session'));
-    session.begin();
 
-    const sender: Sender = session.open_sender(common);
-
-    sender.on('sender_error', ended('sender'));
-    sender.on('sender_close', ended('sender'));
-    // * the receiver opened once the sender's ATTACH was answered, never beside it
-    sender.once('sender_open', () => {
-      if (isSettled || isRefused(sender, 'sender')) {
-        return;
-      }
-
-      const receiver = session.open_receiver({ ...common, autoaccept: false, credit_window: 0 });
-
-      // ! its credit granted with its ATTACH, before its request goes: rhea writes a session's
-      // transfers before its links' FLOWs, and RabbitMQ ends a session asked with none
-      receiver.add_credit(1);
-      receiver.on('receiver_error', ended('receiver'));
-      receiver.on('receiver_close', ended('receiver'));
-      receiver.once('receiver_open', () => {
-        if (isRefused(receiver, 'receiver')) {
-          return;
-        }
-
-        if (sender.sendable()) {
-          send();
-        } else {
-          sender.once('sendable', send);
-        }
-      });
-      receiver.on('message', (context: EventContext) => {
-        const { delivery, message } = context;
-        const answered = message?.correlation_id;
-
-        delivery?.accept();
-
-        // ! an answer to another request is none of this one's
-        if (isSettled || answered !== messageId) {
-          receiver.add_credit(1);
-
-          return;
-        }
-
-        isSettled = true;
-        detach();
-        end();
-        resolve({ body: message?.body, status: Number(message?.subject) });
-      });
-    });
+    if (former === undefined) {
+      begin();
+    } else {
+      void former.then(begin);
+    }
   });
 };
 

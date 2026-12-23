@@ -644,6 +644,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   let linking: Promise<void> | undefined;
   // its reconnection under way, which its fence gives up
   let relinking: AbortController | undefined;
+  // whether a loss is being told, its next link not yet begun, a takeover aside
+  let isGoingDown = false;
   let isLinked = false;
   // ! disposed: final, a call since is its application's misuse
   let isDisposed = false;
@@ -656,6 +658,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   // then its link's own, and each name held then kept for its `up`, in its broker's order
   let isDrawn = false;
   const heldForUp: string[] = [];
+  // ! its stop letting its names go, until its link reads down: a name asked meanwhile, as a full
+  // group's room its CLOSEs free, is kept for its next link, unasked (spec 15.18, 15.21)
+  let isLettingAll = false;
   // ! a stop of a link not up: what its broker answers of that link's names tells nothing until
   // that stop settles (debugging 13.5)
   let isNamesQuiet = false;
@@ -1070,6 +1075,10 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
     if (!isWanted) {
       return letGo(name, entry, {});
+    }
+
+    if (isLettingAll) {
+      return Promise.resolve();
     }
 
     // ! one asked while an operation of its name is under way waits for it, unhanded (spec 15.21)
@@ -2150,6 +2159,14 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       return Promise.resolve();
     }
 
+    // ! called from a `close` its link's loss tells: judged once that loss is over, since the
+    // attempt shared until then is the lost link's
+    if (isGoingDown) {
+      return Promise.resolve().then(() => {
+        return linked(linkOptions);
+      });
+    }
+
     // * a start while its link links anew after a loss settles as its first start did, a connect
     // awaiting its up (spec 15.21)
     if (isStart && started !== undefined) {
@@ -2298,7 +2315,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     report(new GenericError(`the link of ${id} was taken over by another link of its id`));
   };
 
-  const down = (event?: IBrokerDown): void => {
+  const lose = (event?: IBrokerDown): void => {
     // * a loss heard, whether or not a stop is under way: what its names' operations asked of that
     // link is that link's, read as that loss (spec 15.21)
     nameLink += 1;
@@ -2408,6 +2425,16 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     reconnection = reconnecting;
   };
 
+  const down = (event?: IBrokerDown): void => {
+    isGoingDown = event?.isTakenOver !== true;
+
+    try {
+      lose(event);
+    } finally {
+      isGoingDown = false;
+    }
+  };
+
   // * its link ended in place with what is under way, its adapter stopped once its start under way
   // settled and its broker let each name go, which sends each CLOSE first; shared until its next
   // link starts (spec 15.21)
@@ -2431,6 +2458,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       // * in its turn, before its CLOSEs and before it reads its link down: each name its broker
       // holds or was asked to hold let go, one under way joined, each kept wanted for its next link
       // (spec 15.18, 15.21)
+      isLettingAll = true;
+
       const letting = isLinked
         ? [...names].map(([name, entry]) => {
             return letGo(name, entry, { isStop: true });
@@ -2457,6 +2486,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       record.isMarked = true;
       epoch += 1;
       isLinked = false;
+      isLettingAll = false;
       isDrawn = false;
       heldForUp.length = 0;
       // * its adapter's start under way, given up, settles before its stop: the two never overlap,

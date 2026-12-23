@@ -231,15 +231,16 @@ The example uses the runtimes from this checkout. The TypeScript half uses Yarn'
 protocol. The C# half uses a `ProjectReference` for each assembly it needs, including
 `Bead.Transcoding.Http` for its gateway and `Bead.Protobuf` for the check its generated `proto`
 codecs call. The Rust half uses a `path` for each crate it needs. A project outside the repository
-references packages by name and version. TypeScript uses `"@francisdesjardins/bead": "<version>"`.
-C# uses
+takes the release's files, as [the root README](../../README.md#install) says: the checked tarball, a
+folder of `.nupkg` files that its `nuget.config` names, and the Git tag. TypeScript uses
+`"@francisdesjardins/bead": "file:<path>/francisdesjardins-bead-<version>.tgz"`. C# uses
 `<PackageReference Include="FrancisDesjardins.Bead.Transport.WebSockets" Version="<version>" />`,
 `<PackageReference Include="FrancisDesjardins.Bead.Transcoding.Http" Version="<version>" />` and
 `<PackageReference Include="FrancisDesjardins.Bead.Protobuf" Version="<version>" />`.
-Rust uses `bead = { package = "francisdesjardins-bead", version = "<version>", features = ["websocket", "gateway"] }`,
-`bead-protobuf = { package = "francisdesjardins-bead-protobuf", version = "<version>", features = ["transcoding"] }`, Buffa's
+Rust uses `bead = { package = "francisdesjardins-bead", git = "https://github.com/francisdesjardins/bead", tag = "v<version>", features = ["websocket", "gateway"] }`,
+`bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "https://github.com/francisdesjardins/bead", tag = "v<version>", features = ["transcoding"] }`, Buffa's
 `buffa` and `buffa-descriptor` at the one version its messages are generated for, `=0.9.2`, and,
-for messages its build writes, `bead-protobuf-build = { package = "francisdesjardins-bead-protobuf-build", version = "<version>" }`
+for messages its build writes, `bead-protobuf-build = { package = "francisdesjardins-bead-protobuf-build", git = "https://github.com/francisdesjardins/bead", tag = "v<version>" }`
 among its build dependencies.
 
 The Rust half mounts each output by its root, `#[path = "generated/generate/mod.rs"] pub mod generated;`,

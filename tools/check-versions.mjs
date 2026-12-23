@@ -1092,13 +1092,13 @@ const judgeGuideVersions = (tree, product) => {
     /\bbeadc:? ?(\d+\.\d+\.\d+)\b/g,
     /\bbead-release-(\d+\.\d+\.\d+)\b/g,
     /\bfrancisdesjardins-bead-(\d+\.\d+\.\d+)\.tgz\b/g,
-    /\bBead\.[A-Za-z.]+\.(\d+\.\d+\.\d+)\.nupkg\b/g,
+    /\bFrancisDesjardins\.Bead\.[A-Za-z.]+\.(\d+\.\d+\.\d+)\.nupkg\b/g,
     /--branch\s+["']?v(\d+\.\d+\.\d+)\b/g,
     /\btag\s*=\s*["']v(\d+\.\d+\.\d+)\b/g,
     /\bgh release download\s+["']?v(\d+\.\d+\.\d+)\b/g,
     /\brefs\/tags\/v(\d+\.\d+\.\d+)\b/g,
     /\/releases\/download\/v(\d+\.\d+\.\d+)\b/g,
-    /\bdotnet add package Bead\.[\w.]+\s+--version\s+["']?(\d+\.\d+\.\d+)\b/g,
+    /\bdotnet add package FrancisDesjardins\.Bead\.[\w.]+\s+--version\s+["']?(\d+\.\d+\.\d+)\b/g,
   ];
   for (const path of paths) {
     let install = path !== 'README.md';

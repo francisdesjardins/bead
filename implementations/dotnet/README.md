@@ -235,20 +235,19 @@ link's start, by a TLS client certificate (`Tls`, a `TlsOptions`), or with neith
 subscription of QoS 1 and Retain Handling 2 for each topic, a name in a group as its shared
 subscription `$share/<name>/<root>/s/<name>`; each publication of QoS 1, or of QoS 0 where its
 `Delivery` is `AtMostOnce`, counted to its byte by `MqttPackets` before it goes, one of QoS 1 held
-to its CONNACK's Receive Maximum, PUBACK 0x10 read as no subscriber; each acknowledgement read at
-MQTTnet's packet inspector before it decodes it, a code of 0x80 or more refusing its request
-whether or not its table names it, and a code under 0x80 its table does not name, or a count other
-than one, closing the link, no DISCONNECT, in every phase (spec 15.27 to 15.29); each message
-handed on before its PUBACK, which goes once the core settled it; a will of the participant's
-GONE; at a stop, once what it was handed went, an UNSUBSCRIBE of each filter it asked or holds,
-one a packet, their UNSUBACKs awaited within its `ConnectTimeout`, then a DISCONNECT of 0x00
-within one of its own, one of 0x8E read as the link taken over. A guard of its own on MQTTnet's
-channel, `MqttPacketGuard`, reads each packet it receives at its Remaining Length: one past its own
-`MaximumPacketSize` closes the network connection before its body comes, no DISCONNECT (spec 15.29,
-a row of [`docs/support.md`](../../docs/support.md)'s "Leveled down"), its link lost where it was
-up and its start failed where no CONNACK put it up. MQTTnet's automation is off: no reconnection,
-resubscription, offline queue or alias, each incarnation a client of its own. Its handles' type is
-`MQTT`.
+to its CONNACK's Receive Maximum. A PUBACK of 0x10 means no subscriber. MQTTnet's packet inspector
+reads each acknowledgement before it decodes it. A code of 0x80 or more refuses its request whether
+or not its table names it. A code under 0x80 its table does not name, or a count of codes other
+than one where one is required, makes the packet unreadable (spec 15.27 to 15.29). A PUBACK for an
+incoming message goes once the core takes it. The participant's GONE is its Will.
+
+The adapter's `MqttPacketGuard` checks each packet's Remaining Length against its
+`MaximumPacketSize` before reading its body (spec 15.29,
+[`docs/support.md`](../../docs/support.md), "Leveled down"). An unreadable acknowledgement or a
+packet past that bound ends the MQTT link without an MQTT DISCONNECT. Read once a stop's DISCONNECT
+is written, it is dropped and ends nothing. Over an open WebSocket that can still write, the adapter
+starts or answers the closing handshake. The failed start or link loss is told at once. MQTTnet's automation is off: no reconnection, resubscription, offline queue
+or alias, each incarnation a client of its own. Its handles' type is `MQTT`.
 
 ```csharp
 await using var participant = new BrokerParticipant(new MqttBrokerAdapter(new MqttBrokerAdapterOptions
@@ -276,24 +275,32 @@ ends, linked or not: an ask that outlives the `ConnectTimeout` fails that start,
 `TimeoutException`, and one a stop meets an `IOException`, whether or not it hears its token, a
 later answer serving nothing; what it throws fails it, an `IOException` its cause. Its start waits
 `ConnectTimeout`, 30 s by default, for its password, where it asks its provider, and its CONNACK;
-a subscription, for its SUBACK, past which it fails and its UNSUBSCRIBE goes, its link kept; its
-stop, from its call, for what it was handed and its UNSUBACKs, then for its DISCONNECT.
+a subscription waits for its SUBACK, past which it fails and its UNSUBSCRIBE goes, its link kept.
+
+A stop sends what it was handed and one UNSUBSCRIBE per filter, then awaits the UNSUBACKs and the
+settle of each message it handed on, all within one `ConnectTimeout` of its call. It then sends a
+DISCONNECT of 0x00 and closes its connection, within another `ConnectTimeout`. Over TCP it ends its
+writing and reads until its broker's end. Over a WebSocket it sends a close of 1000 and awaits its
+broker's. Either wait lasts five seconds from the DISCONNECT at most. A message read or settled once
+the DISCONNECT is asked is never acknowledged. A stop asked again settles with the one under way, as
+a dispose does, and a start is refused until then (spec 15.26).
+
 The options' string says whether a password or a provider is set, never its value.
 
-Its link is up as a CONNACK of 0x00, Session Present 0 and a Maximum QoS that is not 0 is read: a
-loss right behind it is told once as its `Down`, a DISCONNECT of 0x8E as its link taken over, and
-its start succeeds all the same. A CONNACK of any other code fails its start, an `IOException`
-naming it, `CONNACK 0x86` say, as does one of Session Present 1 or Maximum QoS 0, and a start that
-fails reads nothing past its CONNACK and sends no DISCONNECT; a stop once MQTTnet says it connected
-sends its DISCONNECT of 0x00, though its start has not settled (spec 15.26), and none once a packet
-its client cannot read ended its link, which ends that stop at once, no down told (spec 15.29). A
-subscription or a publication its token gives up once what it asked may have gone, at either QoS,
-a publication at most once given up before its packet is written among them, retires its link, so
-that nothing of it enters another: what else its link was asked fails with an `IOException` saying
-that what it was asked was given up once it may have gone. A publication that waits on its broker's
-Receive Maximum leaves unsent as its token is cancelled, its link kept. A URI whose IPv6 address is
-followed by anything but its port, `mqtt://[::1]junk:1884` say, is refused as the adapter is built,
-an `ArgumentException` (RFC 3986 §3.2.2).
+Its link is established as a CONNACK of 0x00, Session Present 0 and a Maximum QoS that is not 0 is
+read. A loss right behind it is told once as its `Down`, a DISCONNECT of 0x8E as its link taken
+over, and its start succeeds all the same. A CONNACK of any other code fails its start, an
+`IOException` naming it, `CONNACK 0x86` say, as does one of Session Present 1 or Maximum QoS 0. A
+failed start sends no MQTT DISCONNECT. A stop that finds the MQTT link up can send its DISCONNECT
+before the start settles. If an unreadable packet ends the link before a stop's DISCONNECT is
+written, the stop settles without a down event (spec 15.26, 15.29). A subscription or a publication
+its token gives up once what it asked may have gone, at either QoS, a publication at most once given
+up before its packet is written among them, retires its link, so that nothing of it enters another:
+what else its link was asked fails with an `IOException` saying that what it was asked was given up
+once it may have gone. A publication that waits on its broker's Receive Maximum leaves unsent as its
+token is cancelled, its link kept. A URI whose IPv6 address is followed by anything but its port,
+`mqtt://[::1]junk:1884` say, is refused as the adapter is built, an `ArgumentException` (RFC 3986
+§3.2.2).
 
 `MqttBrokerAdapterTests` play its every packet against a scripted MQTT 5 peer, `MqttScript`, and
 `MqttTransportsTests` the cases over MQTT 5 against the broker a run gives, each participant through
@@ -304,20 +311,22 @@ Client Identifier whatever its URL's query names. It judges `KeepAlive`, `Connec
 and `MaximumPacketSize`, then its URL, `Tls`, authentication and password in the clear, in that
 order (spec 15.26). Its URL opens with a scheme followed by `://`, holds no `\`, and names a
 non-empty authority and a port of ASCII digits from 1 to 65,535, where one is given. An IPv6 literal
-is followed by its port or nothing. No construction refusal names anything of the URL or carries
-a parser's inner exception. Its options print no user information, query or fragment of the URL.
+is followed by its port or nothing. The host it reads must be a host name (spec 13.4). No
+construction refusal names anything of the URL or carries a parser's inner exception. Its options
+print no user information, query or fragment of the URL.
 
 `Bead.Transport.Amqp`'s `AmqpBrokerAdapter` links a participant to a RabbitMQ 4 over AMQP 1.0, on
 AMQPNetLite (spec 15.32 to 15.38, decision 0043): `amqp://` or `amqps://`; one network connection
 opened anew at each start, its container-id the participant's id, authenticated by SASL PLAIN under
 its id, its `Password` as given or what its `PasswordProvider` hands at each link's start, or by
-EXTERNAL under a TLS client certificate (`Tls`, a `TlsOptions`), never ANONYMOUS: the adapter is refused as it is
-built given neither, and its password is given, asked and refused as an MQTT 5 link's is, over
-`amqp` to a host off the loopback unless `SecuredElsewhere` is set, and its URL refused before its scheme when
-it holds user information; its start
-waits `ConnectTimeout` for its password, where it asks its provider, its broker's OPEN and its
-sessions; a name's subscription waits it for its session and its ATTACH's answer, past which it
-fails, its session ended and its link kept; its idle-time-out its `IdleTimeout`; its inbox an exclusive queue declared through
+EXTERNAL under a TLS client certificate (`Tls`, a `TlsOptions`). It requires one of the two
+mechanisms. Its SASL init names the host it read, without a domain's final dot or an IPv6 address's
+brackets, under PLAIN and EXTERNAL, in the clear and under TLS. Its password is given, asked and
+refused as an MQTT 5 link's is, over `amqp` to a host off the loopback unless `SecuredElsewhere` is
+set. Its URL follows the same host-name rule. It refuses user information before judging the
+scheme. Its start waits `ConnectTimeout` for its password, where it asks its provider, its
+broker's OPEN and its sessions. A name's subscription waits as long for its session and its
+ATTACH's answer. Past that wait it fails, its session ended and its link kept; its idle-time-out its `IdleTimeout`; its inbox an exclusive queue declared through
 RabbitMQ's management on that connection, so that it ends with it, and deleted through it at a
 stop once what it was handed went, the whole stop within its `ConnectTimeout` (`AmqpManagement`); a
 session for
@@ -402,9 +411,10 @@ gateway through an `HttpClient` (`transcoding.md` 12) and is disposed with `usin
 `new HelloHttpClient(uri, options)` takes the gateway's base URL, `http` or `https` with no
 userinfo, query or fragment, whose path prefixes each route, and its options an `HttpCallerOptions`
 of `Bead.Transcoding`, a `Handler`, a default `Authorization` and `MaximumBodyBytes`, 16,778,240 by
-default. Each procedure a client calls is a method, `hello.SayHello(request, options)`, the
-TypeScript side's `hello.sayHello` in .NET's case, on its default `POST` route alone, whatever rules
-map it, and one that notifies is also `hello.SubscribeCountDown(request, options)`, an async
+default. The caller checks the base URL's host as it is built (spec 13.4). It refuses a host it
+cannot read or a reading outside a host name. Each procedure a client calls is a method,
+`hello.SayHello(request, options)`, the TypeScript side's `hello.sayHello` in .NET's case, on its
+default `POST` route alone, whatever rules map it. One that notifies is also `hello.SubscribeCountDown(request, options)`, an async
 sequence of `HttpEvent`, its result first, `IsResult` and `Result`, then each `Notification`; ending
 its enumeration releases its response. `HttpCallOptions` takes a `CancellationToken`, an
 `Authorization` of its own and `WithoutAuthorization`, which presents none, its client's default

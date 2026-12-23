@@ -1646,7 +1646,7 @@ test("a second init adds a choice's files alone, to beadc.yaml and .env, and giv
   expect(todo).toContain('`src/main.ts`:');
   expect(todo).toContain("      mqtt: { name: env['BEAD_MQTT_NAME'] ?? 'demo' },");
   expect(todo).toContain('`package.json`:');
-  expect(todo).toContain('"mqtt": "^5.16.1"');
+  expect(todo).toContain('"mqtt": "^5.17.0"');
 
   // * the same choices again: nothing to add
   expect(

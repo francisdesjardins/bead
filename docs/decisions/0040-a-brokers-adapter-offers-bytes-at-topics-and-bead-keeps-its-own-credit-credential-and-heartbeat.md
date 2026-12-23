@@ -68,9 +68,10 @@ The options weighed:
 **An adapter brings one broker's client and offers bytes at topics** (spec 15.24), the same members
 on every side, name for name, each in its language's case: its handles' type, `BROKER` in memory;
 the id its broker authenticates its link by; to start a link that keeps no broker session, with its
-will where it takes one; to subscribe a topic, alone or in a group, said held once its broker holds
-it; to let one go, said let go once its broker did, within a bound of its own, what it handed on of
-it first; to publish a payload to a topic, said taken once
+will where it takes one; to subscribe a topic, alone or in a group, said held or refused by its
+broker within a bound of the adapter's own, past which it fails and the adapter asks its broker to
+let the topic go; to let one go, said let go once its broker did, within a bound of its own, what it
+handed on of it first; to publish a payload to a topic, said taken once
 its broker took it, or as it goes at most once, or refused, `no-subscriber` where its broker says
 so; each message, with its topic, its payload and its acknowledgement; its link lost, and whether
 another link of its id took it over; the largest payload a message to a topic carries, asked by the
@@ -220,9 +221,9 @@ Standard's basic URL parser does. It opens with a scheme followed by `://` ([RFC
 §3](https://www.rfc-editor.org/rfc/rfc3986#section-3)), holds no `\`, and names a non-empty
 authority. An IP literal is followed by its port or nothing ([§3.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2));
 a port is absent, empty, or ASCII digits naming 1 to 65,535 ([§3.2.3](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.3)).
-Then its scheme is judged, and its host read once as spec 13.4 reads a client's. AMQP 1.0 judges a
-`ws` or `wss` scheme from the text before its form. No construction refusal names anything of its
-URL or carries a parser's cause. Its URL's words are constants:
+Then it judges the scheme, reads the host once and holds that reading to a host name (spec 13.4).
+AMQP 1.0 judges a `ws` or `wss` scheme from the text before its form. No construction refusal
+names anything of the URL or carries a parser's cause. Its URL's words are constants:
 
 - `an MQTT 5 broker is reached by a URL of mqtt, mqtts, ws or wss naming its host`;
 - `an AMQP 1.0 broker is reached by a URL of amqp or amqps naming its host`;

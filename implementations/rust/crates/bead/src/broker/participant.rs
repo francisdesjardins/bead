@@ -47,6 +47,7 @@ use crate::broker::parcel::{
 use crate::broker::sequence::{Budget, PartTaking, Parts, PartsBounds, Sequence, Taking, cut};
 use crate::broker::server::{
     BrokerTransportServer, BrokerTransportServerOptions, NameRecords, ServerInner, end_names,
+    first_refused,
 };
 use crate::clock::{SharedClock, SystemClock};
 use crate::debug::DebugDirection;
@@ -2177,10 +2178,16 @@ impl ParticipantState {
                 return;
             }
 
+            // ! no reconnection: the start that is over is shared no more as soon as its link is
+            // down, or a connect made as its connections close would await a link nothing starts
+            if !config.reconnects && !down.is_taken_over {
+                status.starting = None;
+            }
+
+            config.live.send_replace(false);
+
             Arc::clone(&status.record)
         };
-
-        config.live.send_replace(false);
 
         let peers: Vec<(String, Pair)> = self
             .connections
@@ -2225,7 +2232,6 @@ impl ParticipantState {
 
         // * no reconnection: it stays down, said so, and the next start or connect links it anew
         if !config.reconnects {
-            locked(&config.status).starting = None;
             config.report(&reported(format!("the link of {} went down", config.id)));
 
             return;
@@ -2604,11 +2610,11 @@ async fn link(inner: &Arc<ParticipantInner>, record: &Arc<StopRecord>) -> Result
     }
 
     if let Err(failed) = subscribed {
-        return Err(unlinked(config, (record, failed)).await);
+        return Err(unlinked(inner, (record, failed)).await);
     }
 
     if let Err(failed) = relink_servers(config).await {
-        return Err(unlinked(config, (record, failed)).await);
+        return Err(unlinked(inner, (record, failed)).await);
     }
 
     let captured = Arc::clone(record);
@@ -2667,13 +2673,13 @@ async fn link(inner: &Arc<ParticipantInner>, record: &Arc<StopRecord>) -> Result
         .map_err(|_gone| BrokerError::failed("the participant is gone"))?;
 
     match linked {
-        Err(failed) if !record.is_marked() => Err(unlinked(config, (record, failed)).await),
+        Err(failed) if !record.is_marked() => Err(unlinked(inner, (record, failed)).await),
         linked => linked,
     }
 }
 
-// as its link connects, the names of its servers' transports asked again: each start under way's
-// first, one server at a time, then the started servers' together; the first failure fails it
+// as its link connects, the names of its servers' transports asked again: every start under way's
+// together, then the started servers' together; the first failure fails it, no other answer awaited
 async fn relink_servers(config: &Config) -> Result<(), BrokerError> {
     // * read once, in this task rather than a turn: a server's ready state is written by the caller
     // of its start and its stop, and its relink reads it again, so no turn orders it; a server
@@ -2683,28 +2689,26 @@ async fn relink_servers(config: &Config) -> Result<(), BrokerError> {
         .into_iter()
         .partition(|server| server.is_started());
 
-    // * a start under way's names go first, one server at a time, since its refusal fails this
-    // attempt: no started server's name is then granted only to be dropped by its adapter's stop
-    for server in others {
-        server.relink().await?;
-    }
+    // * the names of the starts under way go first, asked together, since a refusal of one fails
+    // this attempt: no started server's name is then granted only to be dropped by its adapter's
+    // stop
+    first_refused(others.iter().map(ServerInner::relink).collect()).await?;
 
     // * the started servers' names asked together, in the order they were made, each job posted as
     // its relink is called; up waits for each to settle (spec 15.21)
-    let relinking: Vec<_> = started.iter().map(ServerInner::relink).collect();
-
-    for relinked in relinking {
-        relinked.await?;
-    }
-
-    Ok(())
+    first_refused(started.iter().map(ServerInner::relink).collect()).await
 }
 
 // * an attempt that fails once its adapter's start settled ends that link by its adapter's stop,
-// within that stop's bounds, before it fails, so that its next attempt or start links anew; a stop
-// called meanwhile waits for that end, and one marked before it stops its adapter itself (spec
-// 15.21)
-async fn unlinked(config: &Config, (record, failed): (&StopRecord, BrokerError)) -> BrokerError {
+// within that stop's bounds, before it fails, so that its next attempt or start links anew, and
+// holds no name it was granted; a stop called meanwhile waits for that end, and one marked before it
+// stops its adapter itself (spec 15.21)
+async fn unlinked(
+    inner: &ParticipantInner,
+    (record, failed): (&StopRecord, BrokerError),
+) -> BrokerError {
+    let config = &*inner.config;
+
     // ! counted under the status lock, where its stop is marked: a stop either finds it counted and
     // waits it out, or came first and ends that link itself
     let Ok(under_way) = UnderWay::of((config, record)) else {
@@ -2713,6 +2717,14 @@ async fn unlinked(config: &Config, (record, failed): (&StopRecord, BrokerError))
 
     locked(&config.status).is_adapter_up = false;
     config.adapter.stop().await;
+
+    // ! before it fails: a server's start that fails with it would otherwise let its names go
+    // through an adapter already stopped
+    inner
+        .owner
+        .run(|state| end_names(&state.config, true))
+        .await
+        .ok();
     drop(under_way);
 
     failed
@@ -3221,7 +3233,11 @@ impl BrokerParticipant {
                     status.starting = Some(Arc::clone(&starting));
                     drop(status);
                     self.inner.owner.cover(async move {
-                        let linked = link(&inner, &record).await;
+                        // * begun once the turn under way is over, which may be its last link's loss
+                        let linked = match inner.owner.run(|_state| ()).await {
+                            Ok(()) => link(&inner, &record).await,
+                            Err(_gone) => Err(BrokerError::failed("the participant is gone")),
+                        };
 
                         reply.outcome.send_replace(Some(linked));
                     });

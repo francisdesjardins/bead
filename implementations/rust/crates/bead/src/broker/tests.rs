@@ -200,8 +200,9 @@ pub(super) async fn peer_of(
 /// refused or taken by no subscriber; each parcel of a kind `holds_kinds` names held so too, its kind
 /// written down in `held_kinds`, each of a kind `refuses_kinds` names as it goes refused at once and
 /// written down in `refused`, each of a kind `unheard_kinds` names answered at once no subscriber,
-/// and `at_ping` called as a PING goes, when given; and when `scripts_inboxes` is, each publication to an inbox
-/// never handed on, the one to `ada` refused and any other answered no subscriber. When
+/// `at_ping` called as a PING goes and `at_let_go` as a server's name is let go of, when given; and
+/// when `scripts_inboxes` is, each publication to an inbox never handed on, the one to `ada` refused
+/// and any other answered no subscriber. When
 /// `fails_at_stop` is, its stop fails each subscription to a server's name it holds unanswered, as
 /// an adapter whose stop fails what its link awaited; each name `fails_names` lists fails its next
 /// subscription at once in the words given beside it, its broker holding nothing of it; the next
@@ -244,6 +245,7 @@ pub(super) struct Calling {
     pub(super) refused: Mutex<Vec<Parcel>>,
     pub(super) unheard_kinds: Vec<u8>,
     pub(super) at_ping: Mutex<Option<AtPing>>,
+    pub(super) at_let_go: Mutex<Option<AtPing>>,
     pub(super) calls: Mutex<Vec<String>>,
     pub(super) lives: Mutex<Vec<(&'static str, Option<Duration>)>>,
     pub(super) held: Mutex<Vec<tokio::sync::oneshot::Sender<()>>>,
@@ -264,7 +266,8 @@ pub(super) struct Calling {
     pub(super) refuses_departures: Vec<String>,
 }
 
-/// What a test's adapter calls as a PING goes, once, before it holds, refuses or hands it on.
+/// What a test's adapter calls as a PING goes, or as a server's name is let go of, once, before it
+/// holds, refuses or hands it on.
 pub(super) struct AtPing(pub(super) Box<dyn FnOnce() + Send>);
 
 impl core::fmt::Debug for AtPing {
@@ -298,6 +301,7 @@ impl Calling {
             refused: Mutex::default(),
             unheard_kinds: Vec::new(),
             at_ping: Mutex::new(None),
+            at_let_go: Mutex::new(None),
             calls: Mutex::default(),
             lives: Mutex::default(),
             held: Mutex::default(),
@@ -699,6 +703,12 @@ impl BrokerAdapter for Calling {
         topic: &[String],
     ) -> crate::router::types::BoxFuture<Result<(), BrokerError>> {
         locked(&self.calls).push(format!("unsubscribe {}", topic.join("/")));
+
+        if topic.get(1).is_some_and(|place| place == "s")
+            && let Some(AtPing(called)) = locked(&self.at_let_go).take()
+        {
+            called();
+        }
 
         if self.holds_unsubscribes && topic.get(1).is_some_and(|place| place == "s") {
             let (settle, settled) = tokio::sync::oneshot::channel();
