@@ -11,9 +11,9 @@ reproduce it, and what it lets someone do.
 ## What to expect
 
 Bead is a personal project, kept at its author's pace. It comes with no warranty (see the
-[licence](LICENSE)), and I cannot promise an answer or a fix by any date. Reports are read. A fix lands on
-`develop` and goes out in the next release, for the libraries and for `beadc`'s image. Earlier releases do
-not get it.
+[licence](LICENSE)) and no promise of an answer or a fix by any date. Reports are read. A fix, when there is
+one, lands on `develop` and goes out in the next release, for the libraries and for `beadc`'s image. Earlier
+releases do not get it.
 
 ## What Bead already holds
 

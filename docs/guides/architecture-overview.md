@@ -148,5 +148,4 @@ that asks its client something in the middle of a call, a large upload beside ot
 broker that already joins your services and devices. A browser speaks it directly, with no translating
 proxy.
 
-If plain requests and answers are all you need, the others have packages on public registries and years of
-use behind them. Bead has not run in production.
+Bead has not run in production, and it has no package on npm, NuGet or crates.io.

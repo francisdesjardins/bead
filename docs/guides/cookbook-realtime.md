@@ -11,12 +11,12 @@ happens when a connection drops, how to watch the server, and how to see a page'
 ## Authenticate calls with a JWT and admission hooks
 
 In Bead each call presents its credential, and the server verifies it and finds the session it belongs to.
-The connection itself has no identity. A `JWT` travels in the request's own envelope. It is verified as an
+A `JWT` travels in the request's own envelope. It is verified as an
 access token of RFC 9068's profile, for the audience the server names, by keys you give the server. Each key
 has its issuer and one algorithm, `ES256` or `HS256`.
 
 A client outside a browser can also write an `Authorization` header on its WebSocket upgrade. The scheme
-`ELSEWHERE` stands for a credential that comes that way.
+`ELSEWHERE` stands for a credential the transport carries like that, beside the envelope.
 
 **The server verifies.** `ServerOptions.Credentials` holds the keys and the audience. This
 compiles against the 0.19.0 packages, beside the getting-started project's `MetricsRegistry`:
@@ -150,9 +150,9 @@ A connection's life, on the client:
   anew: the application subscribes again, and reads the state anew.
 - **A command resolver stays.** What `station.on('promptOperator', …)` registered answers on the
   new connection too.
-- **A peer gone without a word** is noticed by heartbeats. An end that pings does so when the connection has
-  been silent for 30 s, and drops it when no answer comes within another 30 s. Timers may run late, so allow
-  four heartbeats at most ([the specification](../../spec/spec.md#websocket), 15.3). The C# server pings. A
+- **A peer gone without a word** is dropped by an end that pings. That end pings when the connection has been
+  silent for a heartbeat, 30 s by default, and drops it when no answer comes within another. Timers may run
+  late, so the drop comes within four heartbeats at most ([the specification](../../spec/spec.md#websocket), 15.3). The C# server pings. A
   client on the global `WebSocket`, in a page or in Node, cannot ping, but it answers the server's.
 - **The server closes a connection that breaks its bounds**, and reports it through
   `server.Transport.Error` with the bound and its value:
