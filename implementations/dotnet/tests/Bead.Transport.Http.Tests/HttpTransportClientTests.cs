@@ -4588,6 +4588,36 @@ public sealed partial class HttpTransportClientTests
         })).Message);
     }
 
+    [Fact]
+    public async Task Cancels_a_reconnection_before_its_first_attempt_when_its_start_listener_cancels()
+    {
+        await using var started = await Started.Start();
+        await using var client = new HttpTransportClient(NotListening);
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var closes = ClosesOf(client);
+        var reconnects = 0;
+
+        ((IRouterClientTransport)client).Reconnect += source.Cancel;
+        ((IRouterClientTransport)client).Reconnect += () =>
+        {
+            Interlocked.Increment(ref reconnects);
+        };
+        await client.Connect(started.Target() with { CancellationToken = Cancelled });
+
+        var replaced = await Next(started.Connections);
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return client.Reconnect(new TransportClientReconnectOptions { MaximumAttempts = 1, CancellationToken = source.Token }).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal("the reconnection was cancelled", cancelled.Message);
+        Assert.Equal((ReadyState.Closed, 1), (client.ReadyState, reconnects));
+        // the connection it replaced let go of, no attempt made, no close told
+        Assert.Equal(replaced, (await Next(started.Closes)).ConnectionHandle);
+        Assert.Empty(started.Server.ConnectionHandles);
+        Assert.Equal((0, 0), (started.Connections.Reader.Count, closes.Reader.Count));
+    }
+
     // a connect's timeout disposal runs after its state becomes Open and before its task settles.
     private sealed class DisposingClock : TimeProvider
     {

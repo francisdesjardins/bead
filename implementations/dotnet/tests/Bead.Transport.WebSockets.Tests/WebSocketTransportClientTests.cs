@@ -5122,6 +5122,78 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         Assert.False(listener.IsPending);
     }
 
+    // spec 1.4
+    [Fact]
+    public async Task Refuses_a_fixed_delay_out_of_bounds_as_reconnect_is_called_nothing_changed()
+    {
+        var closes = ClosesOf(_client);
+        var reconnects = 0;
+
+        await _client.Connect(Target with { CancellationToken = Cancelled });
+        await Next(_connections);
+        ((IRouterClientTransport)_client).Reconnect += () =>
+        {
+            Interlocked.Increment(ref reconnects);
+        };
+
+        // * refused as it is called: after its state's guards, before its token
+        foreach (var (delay, written) in new[]
+        {
+            (TimeSpan.FromTicks(4_000), "0.4"),
+            (TimeSpan.FromMilliseconds(2_147_483_648), "2147483648"),
+            (Timeout.InfiniteTimeSpan, "infinite"),
+        })
+        {
+            var refused = await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            {
+                return _client.Reconnect(new TransportClientReconnectOptions { Delay = DelayOf(delay), CancellationToken = new CancellationToken(true) });
+            });
+
+            Assert.Equal($"a delay is 0 for at once, or a number of milliseconds from 1 to 2147483647, not {written} (Parameter 'Delay')", refused.Message);
+        }
+
+        // nothing changed: open, no connection drawn, no reconnect told and no close
+        Assert.Equal((ReadyState.Open, 0), (_client.ReadyState, reconnects));
+        Assert.Single(_server.ConnectionHandles);
+        Assert.Equal((0, 0), (_connections.Reader.Count, closes.Reader.Count));
+
+        // its state's guards first: a client never connected says so
+        await using var never = new WebSocketTransportClient();
+
+        Assert.Equal("the transport client was never connected", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return never.Reconnect(new TransportClientReconnectOptions { Delay = DelayOf(Timeout.InfiniteTimeSpan) });
+        })).Message);
+    }
+
+    [Fact]
+    public async Task Cancels_a_reconnection_before_its_first_attempt_when_its_start_listener_cancels()
+    {
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var closes = ClosesOf(_client);
+        var reconnects = 0;
+
+        ((IRouterClientTransport)_client).Reconnect += source.Cancel;
+        ((IRouterClientTransport)_client).Reconnect += () =>
+        {
+            Interlocked.Increment(ref reconnects);
+        };
+        await _client.Connect(Target with { CancellationToken = Cancelled });
+
+        var replaced = await Next(_connections);
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return _client.Reconnect(new TransportClientReconnectOptions { MaximumAttempts = 1, CancellationToken = source.Token }).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.Equal("the reconnection was cancelled", cancelled.Message);
+        Assert.Equal((ReadyState.Closed, 1), (_client.ReadyState, reconnects));
+        // the connection it replaced let go of, no attempt made, no close told
+        Assert.Equal(replaced, (await Next(_closes)).ConnectionHandle);
+        Assert.Empty(_server.ConnectionHandles);
+        Assert.Equal((0, 0), (_connections.Reader.Count, closes.Reader.Count));
+    }
+
     [Fact]
     public async Task Cancels_the_attempt_in_flight_when_its_token_is_cancelled()
     {

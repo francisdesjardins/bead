@@ -1019,6 +1019,23 @@ test.describe('createBrokerTransportClient', () => {
     await participant.stop();
   });
 
+  // spec 15.21, 1.4
+  test('refuses a reconnect for its participant disposed, before a fixed delay out of bounds or a signal cancelled', async () => {
+    const broker = createMemoryBroker();
+    const { participant, server } = await servingOf(broker);
+    const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
+    const client = ada.transportClient();
+
+    await client.connect({ server: 'interop' });
+    await ada[Symbol.asyncDispose]();
+    await expect(
+      client.reconnect({ delay: Infinity, signal: AbortSignal.abort() })
+    ).rejects.toThrow(new ProgrammerError('the participant ada is disposed'));
+
+    await server.stop();
+    await participant.stop();
+  });
+
   // spec 15.15
   test("refuses what a connect is given in 15.15's order, the first that fails", async () => {
     const broker = createMemoryBroker();
@@ -1092,6 +1109,74 @@ test.describe('createBrokerTransportClient', () => {
     await ada[Symbol.asyncDispose]();
     await server.stop();
     await participant.stop();
+  });
+
+  test('cancels a reconnection before its first attempt when its start listener cancels', async () => {
+    const broker = createMemoryBroker();
+    const { participant, server } = await servingOf(broker);
+    const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
+    const client = ada.transportClient();
+    const cancelling = new AbortController();
+    const told: string[] = [];
+    let opened = 0;
+
+    server.on('connection', () => {
+      opened += 1;
+    });
+    client.on('close', () => {
+      told.push('close');
+    });
+    client.on('reconnect', () => {
+      told.push('reconnect');
+      cancelling.abort();
+    });
+    await client.connect({ server: 'interop' });
+    await expect(
+      client.reconnect({ maximumAttempts: 1, signal: cancelling.signal })
+    ).rejects.toMatchObject({ message: 'the reconnection was cancelled', name: 'CancelError' });
+    // the connection it replaced let go of, which its server hears
+    await until(() => {
+      return server.clients.length === 0;
+    }, 'its server hears the reset');
+
+    // its start told and no close, no attempt made
+    expect([client.isClosed(), told, opened]).toEqual([true, ['reconnect'], 1]);
+
+    await Promise.all([participant.stop(), ada.stop()]);
+  });
+
+  // ! the dispose comes in the turn its wait ends: the attempt its wait wakes finds a client closed
+  // (spec 15.15)
+  test('a dispose made as the wait of a reconnection ends reopens no connection', async () => {
+    const clock = createTestClock();
+    const broker = createMemoryBroker({ clock });
+    const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }), clock });
+    const client = ada.transportClient();
+    const { options, tapped } = tapping();
+
+    // its first attempt refused: nothing serves the name yet
+    await expect(client.connect({ server: 'interop' })).rejects.toBeInstanceOf(ConnectError);
+
+    const reconnecting = client.reconnect(options).catch((reason: unknown) => {
+      return reason;
+    });
+
+    await until(() => {
+      return tapped.length === 1;
+    }, 'waiting');
+
+    const { heard } = await peerOf(broker);
+
+    clock.tick(60_000);
+    await client[Symbol.asyncDispose]();
+
+    expect(await reconnecting).toMatchObject({
+      message: 'the reconnection was cancelled',
+      name: 'CancelError',
+    });
+    await turn();
+    expect([heard, client.isClosed()], 'no OPEN went, closed').toEqual([[], true]);
+    await ada.stop();
   });
 
   // spec 15.15, 15.21

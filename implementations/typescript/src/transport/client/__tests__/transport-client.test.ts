@@ -15,6 +15,7 @@ import {
   setReadyStateClosing,
   setReadyStateConnecting,
   setReadyStateOpen,
+  setReadyStateReconnecting,
 } from '../transport-client';
 import * as clocks from '../../shared/clock';
 import * as constants from '../../shared/constants';
@@ -514,6 +515,43 @@ test.describe('createTransportClient #reconnect', () => {
 
     await first;
     expect(client.isOpen()).toBe(true);
+  });
+
+  test('refuses a reconnect once disposed, then under way, then never connected, then while it connects or closes', async () => {
+    const never = createStubClient();
+    const connected = createStubClient();
+
+    await connected.client.connect(target);
+
+    for (const [{ client }, setReadyState, words] of [
+      [never, setReadyStateReconnecting, 'the transport client is already reconnecting'],
+      [never, setReadyStateConnecting, 'the transport client was never connected'],
+      [
+        connected,
+        setReadyStateConnecting,
+        'the transport client cannot reconnect while connecting',
+      ],
+      [connected, setReadyStateClosing, 'the transport client cannot reconnect while closing'],
+    ] as const) {
+      setReadyState(client);
+      await expect(client.reconnect(), words).rejects.toThrow(new ProgrammerError(words));
+    }
+
+    // open or closed, let through to its target
+    for (const setReadyState of [setReadyStateOpen, setReadyStateClosed]) {
+      setReadyState(connected.client);
+      await connected.client.reconnect({ delay: 0 });
+    }
+
+    expect(connected.calls).toEqual(['connect:1', 'dispose', 'connect:1', 'connect:1']);
+
+    // * its dispose first
+    await never.client[Symbol.asyncDispose]();
+    setReadyStateReconnecting(never.client);
+    await expect(never.client.reconnect()).rejects.toThrow(
+      new ProgrammerError('the transport client is disposed')
+    );
+    expect(never.calls).toEqual(['dispose']);
   });
 
   test('refuses a connect while it waits to attempt again', async () => {
