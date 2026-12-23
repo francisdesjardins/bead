@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `BEAD_INTEROP_REQUIRED=1` asks for the whole interop. The TypeScript and C# tests against the Rust
   server fail where they skipped when `BEAD_INTEROP_RUST_SERVER` names no server, and the Rust
   client's trials run. `BEAD_INTEROP_RUST`, which asked for those trials, is gone.
+  `tools/ci-scope.mjs --run` sets the variable where CI's job does.
 
 ## [0.19.0] - 2026-12-23
 

@@ -1289,8 +1289,11 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
   reaches, against its merge base with `origin/develop` by default, the working tree included, the
   `commits` job's first, each from its folder; `--gates` leaves out the whole suites, and `--all`
   gives every job's, for a release and a merge into `develop`. `--run` takes the same options and
-  prints and runs each command from its folder, with the caller's environment, stopping at the
-  first failure with its exit code and the command named; it exits 0 when every command passes.
+  prints and runs each command from its folder, stopping at the first failure with its exit code and
+  the command named; it exits 0 when every command passes. A command has the caller's environment,
+  but for `BEAD_INTEROP_REQUIRED`: set where its job sets it, and unset for the Rust side's own
+  suite. `--local` prints it under the job's heading. So a run that reaches the cases against the Rust
+  server fails them where `BEAD_INTEROP_RUST_SERVER` names none.
   `--quiet` holds what each command prints: a line for one that passes, with its time, and the
   last 150 lines of one that fails. `--paths [<base> [<head>]]` lists each changed path and the
   jobs it reaches, and `--explain <path>…` each given path, its jobs and its rule's reason.

@@ -61,7 +61,8 @@ Each side's own gates and suites are its section of the README: [TypeScript](../
 
 1. `node tools/ci-scope.mjs --local`, which prints the commands of the jobs the branch's changes
    reach, against its merge base with `origin/develop`, the working tree included: the `commits`
-   job's checks first, then each job's, each from its folder. `check-citations.mjs` and
+   job's checks first, then each job's, each from its folder, a variable to set or to unset for them
+   under the job's heading. `check-citations.mjs` and
    `check-details.mjs` read the files git lists, so a new file counts once it is tracked
    (`git add -N <file>`).
 2. Run them in their order; `--gates` leaves out the whole suites, for a branch that leaves them to
