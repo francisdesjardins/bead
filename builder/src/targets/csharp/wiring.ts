@@ -493,7 +493,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
 
       const link = [
         {
-          summary: "Its adapter's options: the broker's URI, the user, its password, TLS.",
+          summary: "Its adapter's options: the broker's URL, the user, its password, TLS.",
           declaration: `public required ${adapter}Options Adapter { get; init; }`,
         },
         {
@@ -625,7 +625,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       ...classOf(
         {
           type: typeOf('Participants'),
-          summary: "Each broker kind's participants, a side each: their reports.",
+          summary: "Each broker kind's participants, a side each: their reports, their gauges.",
         },
         model.brokers.map(({ kind, name }) => {
           return {

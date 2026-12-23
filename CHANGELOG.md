@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The TypeScript wiring beadc writes no longer requires a WebSocket client's options: `client` is
+  optional there, as it is over HTTP and in the C# and Rust wirings.
+
 ## [0.19.0] - 2026-12-23
 
 ### Added
