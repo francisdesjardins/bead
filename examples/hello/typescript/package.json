@@ -37,7 +37,7 @@
     "@types/ws": "^8.18.2",
     "esbuild": "0.28.2",
     "oxfmt": "0.82.0",
-    "oxlint": "^1.97.0",
+    "oxlint": "^1.98.0",
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2"
   },
