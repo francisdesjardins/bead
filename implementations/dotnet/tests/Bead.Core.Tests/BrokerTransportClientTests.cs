@@ -1346,7 +1346,6 @@ public sealed class BrokerTransportClientTests
             },
             "the server tells the connection closed");
 
-        // past 1 s on the test's clock
         await clock.Advance(TimeSpan.FromMilliseconds(1_001));
         await ada.Scheduler.WhenIdle();
         await clocked.Serving.Scheduler.WhenIdle();

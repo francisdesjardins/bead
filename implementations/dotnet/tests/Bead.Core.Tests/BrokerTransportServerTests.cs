@@ -1653,7 +1653,6 @@ public sealed class BrokerTransportServerTests
         return 0xB0_00_00_00_00_00_00_00UL + (uint)index;
     }
 
-    // the kinds of the parcels read, in their order
     private static byte[] KindsOf(IEnumerable<BrokerParcel> parcels)
     {
         return [.. parcels.Select((parcel) =>

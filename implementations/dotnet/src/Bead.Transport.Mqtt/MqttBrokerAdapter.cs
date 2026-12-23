@@ -1160,7 +1160,6 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
     }
 
-    // a QoS by the delivery its application asks
     private static int QosOf(BrokerDelivery delivery)
     {
         return delivery == BrokerDelivery.AtLeastOnce ? 1 : 0;
@@ -1516,7 +1515,6 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         }
     }
 
-    // whether its stop was asked
     private bool IsStopping(Link link)
     {
         lock (_gate)

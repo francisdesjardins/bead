@@ -3523,7 +3523,6 @@ public sealed class BrokerParticipantTests
     private const string NameLetGo = "unsubscribe bead/s/interop";
     private const string LetGoRefused = "its broker refused to let bead/s/interop go: 0x80";
 
-    // how many times its adapter was asked `call`
     private static int CallsOf(CallingAdapter calling, string call)
     {
         return calling.Calls.Count((each) =>
@@ -4652,7 +4651,6 @@ public sealed class BrokerParticipantTests
         return links;
     }
 
-    // the starts its adapter was called for
     private static int StartsOf(CallingAdapter calling)
     {
         return calling.Calls.Count((call) =>
@@ -4670,7 +4668,6 @@ public sealed class BrokerParticipantTests
         })];
     }
 
-    // the words of each report
     private static string[] WordsOf(ConcurrentQueue<Exception> reported)
     {
         return [.. reported.Select((reason) =>
@@ -6606,7 +6603,6 @@ public sealed class BrokerParticipantTests
         });
     }
 
-    // a server's transport's connections and its half-open ones
     private static (long Connections, long HalfOpen) HalvesOf(BrokerTransportServer server)
     {
         var counts = server.Gauges().Counts;
@@ -6614,7 +6610,6 @@ public sealed class BrokerParticipantTests
         return (counts["connections"], counts["halfOpen"]);
     }
 
-    // the `link` events its trace told since `mark`
     private static ParticipantDebugEvent[] LinkEventsSince(LinkingPair pair, int mark)
     {
         return [.. pair.Events.Skip(mark).Where((debugEvent) =>
@@ -6623,7 +6618,6 @@ public sealed class BrokerParticipantTests
         })];
     }
 
-    // the states its link told since `mark`
     private static string[] LinksSince(LinkingPair pair, int mark)
     {
         return [.. LinkEventsSince(pair, mark).Select((debugEvent) =>
@@ -6632,7 +6626,6 @@ public sealed class BrokerParticipantTests
         })];
     }
 
-    // the `names` events its trace told since `mark`
     private static string[] NamesSince(LinkingPair pair, int mark)
     {
         return [.. ToldSince(pair, mark).Where((told) =>

@@ -371,7 +371,6 @@ internal static class BrokerParcels
         return $"{(name[0] is 'A' or 'E' or 'I' or 'O' or 'U' ? "an" : "a")} {name}";
     }
 
-    // the flags each kind takes
     private static byte FlagsOf(byte kind)
     {
         return kind switch
