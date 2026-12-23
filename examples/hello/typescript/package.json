@@ -28,7 +28,7 @@
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
     "@francisdesjardins/bead": "portal:../../../implementations/typescript",
-    "ws": "^8.23.3"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@bufbuild/buf": "1.76.0",

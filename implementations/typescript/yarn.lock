@@ -352,14 +352,14 @@ __metadata:
     rhea: "npm:3.0.5"
     typescript-7: "npm:typescript@7.0.2"
     undici: "npm:8.12.4"
-    ws: "npm:^8.23.3"
+    ws: "npm:^8.23.4"
     yaml: "npm:2.9.1"
   peerDependencies:
     "@bufbuild/protobuf": ^2.17.0
     mqtt: ^5.17.0
     rhea: ^3.0.5
     undici: ^8.12.4
-    ws: ^8.23.3
+    ws: ^8.23.4
   dependenciesMeta:
     "@bufbuild/buf":
       built: true
@@ -2143,9 +2143,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ws@npm:^8.23.3":
-  version: 8.23.3
-  resolution: "ws@npm:8.23.3"
+"ws@npm:^8.23.4":
+  version: 8.23.4
+  resolution: "ws@npm:8.23.4"
   peerDependencies:
     bufferutil: ^4.0.1
     utf-8-validate: ">=5.0.2"
@@ -2154,7 +2154,7 @@ __metadata:
       optional: true
     utf-8-validate:
       optional: true
-  checksum: 10c0/ca3dae11b6a6d2f053b094c5bf3d5ecf870b6ffb871229a0e7222a52859e0e6fc67724e45c357ada3dc8a08bddcee85b38d7551be56df28516926adb4a6e1d75
+  checksum: 10c0/81233c045521475503b5d7a36d60103bdafbdbb9640ef2c6413e1f11002cc0c88271ddfe0a0df1370e4d8d2021cffeaf25bab16c01eb4b7946f1b1ab0f31b836
   languageName: node
   linkType: hard
 
