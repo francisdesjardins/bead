@@ -37,8 +37,8 @@ use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMe
 use crate::transport::{
     CONNECT_CANCELLED, CONNECT_DISPOSED, CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect,
     Listeners, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport, Sent,
-    TransportClientDisconnectOptions, TransportClientReconnectOptions, attempting, first_of,
-    hold_reconnection, is_field_value, joined, refused_unless_open, report_client, tell_client,
+    TransportClientDisconnectOptions, TransportClientReconnectOptions, admit_attempts, attempting,
+    first_of, is_field_value, joined, refused_unless_open, report_client, tell_client,
 };
 
 /// What may wait on a connection for its broker, by default: a WebSocket's own bound, since a
@@ -695,29 +695,15 @@ impl BrokerTransportClient {
         let (attempt, reply) = {
             let mut state = locked(&inner.state);
 
-            // ! again under its lock: what a connect let through after its dispose opens, nothing
-            // would let go of
-            inner.life.admit(state.is_attempting)?;
-            let is_refused = if state.is_attempting {
-                state.ready != ReadyState::Reconnecting
-            } else {
-                !matches!(state.ready, ReadyState::Uninitialized | ReadyState::Closed)
-            };
-
-            if is_refused {
-                return Err(TransportError::Refused(ProgrammerError::new(format!(
-                    "the transport client is already {}",
-                    state.ready.said()
-                ))));
+            // ! its state refuses the attempt of a client disposed meanwhile: its signal is joined
+            // with its participant's stop, and what joins it runs after the dispose
+            if state.is_attempting && state.ready != ReadyState::Reconnecting {
+                return Err(ClientLife::already(state.ready));
             }
 
-            if options
-                .signal
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled)
-            {
-                return Err(TransportError::cancelled(CONNECT_CANCELLED));
-            }
+            inner
+                .life
+                .admit_connect((state.ready, state.is_attempting), options.signal.as_ref())?;
 
             // without its signal: a reconnection brings its own
             state.last_connect = Some(BrokerTransportClientConnectOptions {
@@ -1073,28 +1059,9 @@ impl ClientTransport for BrokerTransportClient {
         let (target, replaced) = {
             let mut state = locked(&inner.state);
 
-            if inner.life.is_disposed() {
-                return Err(ClientLife::refused());
-            }
-
-            if state.ready == ReadyState::Reconnecting {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client is already reconnecting",
-                )));
-            }
-
-            let Some(target) = state.last_connect.clone() else {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client was never connected",
-                )));
-            };
-
-            if matches!(state.ready, ReadyState::Connecting | ReadyState::Closing) {
-                return Err(TransportError::Refused(ProgrammerError::new(format!(
-                    "the transport client cannot reconnect while {}",
-                    state.ready.said()
-                ))));
-            }
+            let target = inner
+                .life
+                .admit_reconnect((state.ready, state.last_connect.as_ref()))?;
 
             // * its participant disposed: a misuse, no reconnect told, nothing moved
             if inner.participant.is_disposed() {
@@ -1103,16 +1070,7 @@ impl ClientTransport for BrokerTransportClient {
                 ));
             }
 
-            // * a fixed delay out of bounds refused as it is given, before anything moves
-            hold_reconnection(options)?;
-
-            if options
-                .signal
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled)
-            {
-                return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
-            }
+            admit_attempts(options)?;
 
             let replaced = state.held.take();
 

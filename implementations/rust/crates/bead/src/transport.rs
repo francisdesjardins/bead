@@ -864,6 +864,28 @@ pub(crate) fn hold_reconnection(
     }
 }
 
+/// Holds what a reconnection's `options` give before anything moves: its delay, as
+/// [`hold_reconnection`] does, then its signal, cancelled already.
+///
+/// # Errors
+///
+/// What refuses it, the first that does.
+pub(crate) fn admit_attempts(
+    options: &TransportClientReconnectOptions,
+) -> Result<(), TransportError> {
+    hold_reconnection(options)?;
+
+    if options
+        .signal
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
+    }
+
+    Ok(())
+}
+
 /// Whether `first` settles before `second`.
 pub(crate) async fn first_of<A: Future, B: Future>((first, second): (A, B)) -> bool {
     let mut first = core::pin::pin!(first);

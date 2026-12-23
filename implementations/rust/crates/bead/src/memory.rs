@@ -31,7 +31,7 @@ use crate::transport::{
     CONNECT_CANCELLED, CONNECT_DISPOSED, CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect,
     Listeners, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport, Sent, ServerListener,
     ServerTransport, TransportClientDisconnectOptions, TransportClientReconnectOptions,
-    TransportServerAddress, TransportServerClient, attempting, first_of, hold_reconnection,
+    TransportServerAddress, TransportServerClient, admit_attempts, attempting, first_of,
     is_field_value, refused_unless_open, tell_client, tell_server,
 };
 
@@ -1056,26 +1056,9 @@ impl MemoryTransportClient {
         let (attempt, reply) = {
             let mut state = locked(&inner.state);
 
-            // ! again under its lock: what a connect let through after its dispose opens, nothing
-            // would let go of
-            inner.life.admit(state.is_attempting)?;
-
-            if !state.is_attempting
-                && !matches!(state.ready, ReadyState::Uninitialized | ReadyState::Closed)
-            {
-                return Err(TransportError::Refused(ProgrammerError::new(format!(
-                    "the transport client is already {}",
-                    state.ready.said()
-                ))));
-            }
-
-            if options
-                .signal
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled)
-            {
-                return Err(TransportError::cancelled(CONNECT_CANCELLED));
-            }
+            inner
+                .life
+                .admit_connect((state.ready, state.is_attempting), options.signal.as_ref())?;
 
             // without its signal: a reconnection brings its own
             state.last_connect = Some(MemoryTransportClientConnectOptions {
@@ -1408,43 +1391,15 @@ impl ClientTransport for MemoryTransportClient {
         let target = {
             let state = locked(&inner.state);
 
-            if inner.life.is_disposed() {
-                return Err(ClientLife::refused());
-            }
+            let target = inner
+                .life
+                .admit_reconnect((state.ready, state.last_connect.as_ref()))?;
 
-            if state.ready == ReadyState::Reconnecting {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client is already reconnecting",
-                )));
-            }
-
-            let Some(target) = state.last_connect.clone() else {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client was never connected",
-                )));
-            };
-
-            if matches!(state.ready, ReadyState::Connecting | ReadyState::Closing) {
-                return Err(TransportError::Refused(ProgrammerError::new(format!(
-                    "the transport client cannot reconnect while {}",
-                    state.ready.said()
-                ))));
-            }
-
-            // * a fixed delay out of bounds refused as it is given, before anything moves
-            hold_reconnection(options)?;
+            admit_attempts(options)?;
             drop(state);
 
             target
         };
-
-        if options
-            .signal
-            .as_ref()
-            .is_some_and(CancellationToken::is_cancelled)
-        {
-            return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
-        }
 
         inner.tell(|listener: &dyn ClientListener| listener.on_reconnect());
 

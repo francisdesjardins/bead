@@ -5,9 +5,10 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
-use super::Life;
-use crate::errors::ProgrammerError;
+use super::{ClientLife, Life};
+use crate::errors::{ProgrammerError, TransportError};
 use crate::router::types::{BoxFuture, RouterError};
 use crate::testing::spawn;
 use crate::transport::{ReadyState, TransportServerAddress};
@@ -431,4 +432,117 @@ async fn lifecycle_diagnostics_name_the_ready_state_and_follow_its_start_and_sto
         .await
         .expect("stopped");
     assert_eq!(format!("{life:?}"), "Life { ready: Closed, .. }");
+}
+
+// ── A transport client's guards ──────────────────────────────────────────────────────────────
+
+fn client_life() -> ClientLife {
+    ClientLife::new(Box::new(|future| {
+        drop(spawn(future));
+    }))
+}
+
+// what each guard refuses with, by its words
+fn words_of<T>(outcome: Result<T, TransportError>) -> Option<String> {
+    outcome.err().map(|refused| refused.to_string())
+}
+
+// spec 15.15: the dispose is read again as the transport holds its lock, first
+#[tokio::test]
+async fn refuses_a_connect_once_disposed_then_for_its_state_then_for_its_signal_an_attempt_for_its_signal_alone()
+ {
+    let life = client_life();
+    let cancelled = CancellationToken::new();
+    let connect = |ready, signal| words_of(life.admit_connect((ready, false), signal));
+    let attempt = |ready, signal| words_of(life.admit_connect((ready, true), signal));
+
+    cancelled.cancel();
+
+    for (ready, words) in [
+        (ReadyState::Uninitialized, "the connect was cancelled"),
+        (ReadyState::Closed, "the connect was cancelled"),
+        (
+            ReadyState::Connecting,
+            "the transport client is already connecting",
+        ),
+        (ReadyState::Open, "the transport client is already open"),
+        (
+            ReadyState::Closing,
+            "the transport client is already closing",
+        ),
+        (
+            ReadyState::Reconnecting,
+            "the transport client is already reconnecting",
+        ),
+    ] {
+        assert_eq!(connect(ready, Some(&cancelled)).as_deref(), Some(words));
+    }
+
+    assert_eq!(connect(ReadyState::Closed, None), None, "let through");
+    assert_eq!(attempt(ReadyState::Reconnecting, None), None, "attempted");
+
+    life.dispose(|| Box::pin(async { Ok(()) }))
+        .await
+        .expect("disposed");
+
+    assert_eq!(
+        connect(ReadyState::Open, Some(&cancelled)).as_deref(),
+        Some("the transport client is disposed"),
+        "its dispose first"
+    );
+    assert_eq!(
+        attempt(ReadyState::Closed, Some(&cancelled)).as_deref(),
+        Some("the connect was cancelled"),
+        "its signal alone"
+    );
+}
+
+#[tokio::test]
+async fn refuses_a_reconnect_once_disposed_then_under_way_then_never_connected_then_while_it_connects_or_closes()
+ {
+    let life = client_life();
+    let reconnect = |ready, target: Option<&u8>| words_of(life.admit_reconnect((ready, target)));
+
+    for (ready, target, words) in [
+        (
+            ReadyState::Reconnecting,
+            None,
+            "the transport client is already reconnecting",
+        ),
+        (
+            ReadyState::Connecting,
+            None,
+            "the transport client was never connected",
+        ),
+        (
+            ReadyState::Connecting,
+            Some(&1),
+            "the transport client cannot reconnect while connecting",
+        ),
+        (
+            ReadyState::Closing,
+            Some(&1),
+            "the transport client cannot reconnect while closing",
+        ),
+    ] {
+        assert_eq!(reconnect(ready, target).as_deref(), Some(words));
+    }
+
+    for ready in [ReadyState::Open, ReadyState::Closed] {
+        assert_eq!(
+            life.admit_reconnect((ready, Some(&1))).expect("admitted"),
+            1,
+            "its target"
+        );
+    }
+
+    life.dispose(|| Box::pin(async { Ok(()) }))
+        .await
+        .expect("disposed");
+
+    assert_eq!(
+        reconnect(ReadyState::Reconnecting, None).as_deref(),
+        Some("the transport client is disposed"),
+        "its dispose first"
+    );
 }

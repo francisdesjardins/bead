@@ -42,9 +42,8 @@ use crate::router::types::{BoxFuture, RouterError, TransportMessage};
 use crate::transport::{
     CONNECT_CANCELLED as CANCELLED, CONNECT_DISPOSED as DISPOSED, ClientListener, ClientTransport,
     Connect, Listeners, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport, Sent,
-    TransportClientDisconnectOptions, TransportClientReconnectOptions, attempting, caught,
-    caught_future, hold_reconnection, is_field_value, refused_unless_open, report_client,
-    tell_client,
+    TransportClientDisconnectOptions, TransportClientReconnectOptions, admit_attempts, attempting,
+    caught, caught_future, is_field_value, refused_unless_open, report_client, tell_client,
 };
 use crate::websocket::connection::{
     CLOSE_TIMEOUT, Commands, Connection, ConnectionBounds, ConnectionHooks, Ended, Failed,
@@ -1074,26 +1073,9 @@ impl WebSocketTransportClient {
         let attempt = {
             let mut state = locked(&inner.state);
 
-            // ! again under its lock: what a connect let through after its dispose opens, nothing
-            // would let go of
-            inner.life.admit(state.is_attempting)?;
-
-            if !state.is_attempting
-                && !matches!(state.ready, ReadyState::Uninitialized | ReadyState::Closed)
-            {
-                return Err(TransportError::Refused(ProgrammerError::new(format!(
-                    "the transport client is already {}",
-                    state.ready.said()
-                ))));
-            }
-
-            if options
-                .signal
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled)
-            {
-                return Err(TransportError::cancelled(CANCELLED));
-            }
+            inner
+                .life
+                .admit_connect((state.ready, state.is_attempting), options.signal.as_ref())?;
 
             // without its signal: a reconnection brings its own
             state.last_connect = Some(WebSocketTransportClientConnectOptions {
@@ -1351,40 +1333,11 @@ impl ClientTransport for WebSocketTransportClient {
         let (target, replaced) = {
             let mut state = locked(&inner.state);
 
-            if inner.life.is_disposed() {
-                return Err(ClientLife::refused());
-            }
+            let target = inner
+                .life
+                .admit_reconnect((state.ready, state.last_connect.as_ref()))?;
 
-            if state.ready == ReadyState::Reconnecting {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client is already reconnecting",
-                )));
-            }
-
-            let Some(target) = state.last_connect.clone() else {
-                return Err(TransportError::Refused(ProgrammerError::new(
-                    "the transport client was never connected",
-                )));
-            };
-
-            if matches!(state.ready, ReadyState::Connecting | ReadyState::Closing) {
-                return Err(TransportError::Refused(ProgrammerError::new(format!(
-                    "the transport client cannot reconnect while {}",
-                    state.ready.said()
-                ))));
-            }
-
-            // * a fixed delay out of bounds refused as it is given, before anything moves
-            hold_reconnection(options)?;
-
-            // before the drop below, so a signal cancelled already leaves an open connection alone
-            if options
-                .signal
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled)
-            {
-                return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
-            }
+            admit_attempts(options)?;
 
             // taken out as it turns to reconnecting, so its end, however soon, tells nothing
             let replaced = state.current.take();
