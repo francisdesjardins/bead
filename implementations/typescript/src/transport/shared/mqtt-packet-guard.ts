@@ -8,6 +8,7 @@ import {
   ACKNOWLEDGEMENT_VERDICTS,
   type AcknowledgementType,
   acknowledgementVerdictOf,
+  CONNACK_TYPE,
   CONTINUATION_BIT,
   DIGIT_MASK,
   DIGIT_RADIX,
@@ -34,6 +35,11 @@ export interface IAcknowledgementRefusal {
 }
 
 export interface IPacketGuardOptions {
+  /**
+   * Whether each byte is dropped as it comes, nothing of it judged or handed on, its stream read on
+   * to its end: `false` unless told. Once `true`, it stays so.
+   */
+  isDropping?: (() => boolean) | undefined;
   /** The largest packet it lets through, in bytes: its participant's own Maximum Packet Size. */
   maximumPacketSize: number;
   /** Told each refusal its table does not name, before its packet is handed on. */
@@ -205,8 +211,9 @@ const stepOf = (
 // definition
 
 /**
- * `stream`, each packet it receives judged as it comes (spec 15.29), holding no byte and splitting
- * no chunk:
+ * `stream`, each packet it receives judged as it comes (spec 15.29), holding no byte and splitting a
+ * chunk only behind a CONNACK, so that its library handles that CONNACK before it parses what
+ * follows (spec 15.26):
  *
  * - at its fixed header's Remaining Length, before any byte of its body, its size counted
  *   `1 + v(R) + R` as spec 15.30 counts one: one past `maximumPacketSize`, of whatever kind, trips;
@@ -223,7 +230,7 @@ const stepOf = (
  * `push(null)`, always passes.
  */
 export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOptions): void => {
-  const { maximumPacketSize, onRefusal, onTripped } = options;
+  const { isDropping, maximumPacketSize, onRefusal, onTripped } = options;
   const push = stream.push.bind(stream);
   // * MQTT 5.0 §2.1.4: a first byte, then a Remaining Length of one to four bytes (§1.5.5), then
   // that many bytes
@@ -233,6 +240,8 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
   // the bytes of a body still to pass, and the acknowledgement it is, while one is judged
   let body = 0;
   let judged: IAcknowledgementBody | undefined;
+  // whether the body still to pass is a CONNACK's
+  let isConnack = false;
   let isTripped = false;
   let isJudging = true;
 
@@ -244,6 +253,11 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
       return push(null);
     }
 
+    // ! `false` would stop the socket's reads, and a link that is stopping reads its broker's end
+    if (isDropping?.() === true) {
+      return true;
+    }
+
     if (isTripped) {
       return false;
     }
@@ -252,19 +266,24 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
       return push(chunk, encoding);
     }
 
-    // where, in this chunk, the packet whose fixed header is read began
+    // where, in this chunk, the packet whose fixed header is read began, and what is not yet
+    // handed on
     let start = 0;
+    let from = 0;
     let at = 0;
     const trip = (reason: string): boolean => {
       isTripped = true;
 
-      if (start > 0) {
-        push(chunk.subarray(0, start), encoding);
+      if (start > from) {
+        push(chunk.subarray(from, start), encoding);
       }
 
       onTripped(reason);
 
       return false;
+    };
+    const rest = (): boolean => {
+      return push(from === 0 ? chunk : chunk.subarray(from), encoding);
     };
 
     while (at < chunk.length) {
@@ -293,7 +312,7 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
           if (said.kind === 'unjudged') {
             isJudging = false;
 
-            return push(chunk, encoding);
+            return rest();
           }
 
           if (said.kind === 'judged') {
@@ -322,7 +341,7 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
           if (header - 1 === LONGEST_VARIABLE_BYTE_INTEGER) {
             isJudging = false;
 
-            return push(chunk, encoding);
+            return rest();
           }
         } else {
           const size = header + length;
@@ -338,6 +357,7 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
 
           body = length;
           judged = undefined;
+          isConnack = type === CONNACK_TYPE;
 
           if (isAcknowledgement(type)) {
             if (type === ACKNOWLEDGEMENT_TYPES.PUBACK) {
@@ -355,8 +375,17 @@ export const guardPackets = (stream: IGuardedStream, options: IPacketGuardOption
           }
         }
       }
+
+      // ! MQTT.js drops every packet it parsed in a read once its parser refuses one behind
+      // them, a CONNACK among them: handed on alone, that CONNACK is handled before what follows it
+      // is parsed, its packets judged in the order they came (spec 15.26)
+      if (isConnack && header === 0 && body === 0 && at < chunk.length) {
+        isConnack = false;
+        push(chunk.subarray(from, at), encoding);
+        from = at;
+      }
     }
 
-    return push(chunk, encoding);
+    return rest();
   };
 };

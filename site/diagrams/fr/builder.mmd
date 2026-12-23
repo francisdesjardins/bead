@@ -1,5 +1,5 @@
 flowchart TB
-  proto[".proto<br/>ses options bead.* et buf.validate"] --> buf["buf<br/>compile en une image"]
+  proto[".proto<br/>ses options bead.* et buf.validate"] --> buf["buf<br/>le compile en une image"]
   buf --> fe["le front-end<br/>lit les services, les options,<br/>les règles des requêtes<br/>et les routes google.api.http"]
   fe --> bp["le blueprint<br/>bead-blueprint/1, JSON"]
   bp --> chk{"beadc check<br/>ses règles"}

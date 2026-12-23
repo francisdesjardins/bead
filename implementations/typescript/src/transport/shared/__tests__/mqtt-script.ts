@@ -37,6 +37,8 @@ export interface IScriptedLink {
   write(bytes: Uint8Array): void;
   /** Resolves once the adapter's end closed. */
   readonly closed: Promise<void>;
+  /** Resolves as the adapter's end of writing is read, a FIN, or as it resets, its own side open or not. */
+  readonly ended: Promise<'fin' | 'reset'>;
 }
 
 /** The script: its address, each link as it comes, and what closes it. */
@@ -80,7 +82,20 @@ const scriptedLinkOf = (socket: Socket): IScriptedLink => {
     // the adapter's end cut it
   });
 
-  const closed = once(socket, 'close').then(() => {
+  const ended = new Promise<'fin' | 'reset'>((resolve) => {
+    socket.once('end', () => {
+      resolve('fin');
+    });
+    socket.once('error', () => {
+      resolve('reset');
+    });
+  });
+  // ! by its own event, never by `once`, which rejects on the error of a reset
+  const closed = new Promise<void>((resolve) => {
+    socket.once('close', () => {
+      resolve();
+    });
+  }).then(() => {
     isClosed = true;
 
     for (const wake of waiting.splice(0)) {
@@ -90,6 +105,7 @@ const scriptedLinkOf = (socket: Socket): IScriptedLink => {
 
   return {
     closed,
+    ended,
     get isClosed() {
       return isClosed;
     },
@@ -155,8 +171,10 @@ const scriptedLinkOf = (socket: Socket): IScriptedLink => {
  * certificate, `mqtts://localhost`.
  */
 export const createMqttScript = async (options?: {
+  /** Its own side of a link kept open past the adapter's end of writing, until the case ends it. */
+  isHalfOpen?: boolean | undefined;
   port?: number;
-  tls?: { cert: string; key: string } | undefined;
+  tls?: { cert: string; key: string; maxVersion?: 'TLSv1.2' | 'TLSv1.3' | undefined } | undefined;
 }): Promise<IMqttScript> => {
   const links: (IScriptedLink & { connect: Packet })[] = [];
   const pending: IScriptedLink[] = [];
@@ -186,10 +204,14 @@ export const createMqttScript = async (options?: {
     );
   };
   const tls = options?.tls;
+  const allowHalfOpen = options?.isHalfOpen === true;
   const server =
     tls === undefined
-      ? createServer(accept)
-      : createTLSServer({ cert: tls.cert, key: tls.key }, accept);
+      ? createServer({ allowHalfOpen }, accept)
+      : createTLSServer(
+          { allowHalfOpen, cert: tls.cert, key: tls.key, maxVersion: tls.maxVersion },
+          accept
+        );
 
   server.listen(options?.port ?? 0, '127.0.0.1');
   await once(server, 'listening');

@@ -1185,6 +1185,52 @@ test.describe('createBrokerTransportClient', () => {
   });
 
   // spec 15.21
+  test('connects over its participant’s next link where it connects again as its link’s loss closes it, whether or not that participant reconnects by itself', async () => {
+    for (const reconnects of [false, true]) {
+      const broker = createMemoryBroker();
+      const serving = await servingOf(broker);
+      const adapter = broker.adapter({ id: 'ada' });
+      let starts = 0;
+      const counting = Object.assign(Object.create(adapter) as IBrokerAdapter, {
+        start: (options?: Parameters<IBrokerAdapter['start']>[0]) => {
+          starts += 1;
+
+          return adapter.start(options);
+        },
+      });
+      const participant = createBrokerParticipant({ adapter: counting, reconnects });
+      const client = participant.transportClient();
+      const again: Promise<unknown>[] = [];
+
+      participant.on('error', noop);
+      await client.connect({ server: 'interop' });
+      client.on('close', () => {
+        again.push(
+          client.connect({ server: 'interop' }).then(noop, (reason: unknown) => {
+            return reason;
+          })
+        );
+      });
+      adapter.lose();
+      await until(
+        () => {
+          return again.length === 1;
+        },
+        `closed, reconnects: ${String(reconnects)}`
+      );
+
+      expect([await again[0], client.isOpen()], 'open again').toEqual([undefined, true]);
+
+      // * a start called now shares that link
+      await participant.start();
+      expect([participant.isLinked, starts], 'linked twice in all').toEqual([true, 2]);
+      await participant.stop();
+      await serving.server.stop();
+      await serving.participant.stop();
+    }
+  });
+
+  // spec 15.21
   test('retries its connect when its adapter refuses its link’s start, as its participant’s own reconnection does', async () => {
     const broker = createMemoryBroker();
     const { participant, server } = await servingOf(broker);

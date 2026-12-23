@@ -33,6 +33,7 @@ export const UNSPECIFIED_ERROR = 0x80;
 
 /** The Reason Codes of MQTT 5.0 Table 2-6 this side reads apart. */
 export const REASON = Object.freeze({
+  MALFORMED_PACKET: 0x81,
   NO_MATCHING_SUBSCRIBERS: 0x10,
   NO_SUBSCRIPTION_EXISTED: 0x11,
   SESSION_TAKEN_OVER: 0x8e,
@@ -48,6 +49,9 @@ export const LARGEST_PACKET_SIZE = 1 + LONGEST_VARIABLE_BYTE_INTEGER + LARGEST_R
 
 /** A participant's Maximum Packet Size, its CONNECT's, by default: 16 MiB (spec 15.30). */
 export const MAXIMUM_PACKET_SIZE = 16_777_216;
+
+/** MQTT 5.0 §2.1.2: CONNACK's packet type. */
+export const CONNACK_TYPE = 2;
 
 /** The packet types an acknowledgement of a request is: PUBACK, SUBACK and UNSUBACK (MQTT 5.0 §2.1.2). */
 export const ACKNOWLEDGEMENT_TYPES = Object.freeze({ PUBACK: 4, SUBACK: 9, UNSUBACK: 11 });

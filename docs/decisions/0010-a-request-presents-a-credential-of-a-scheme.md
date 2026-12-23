@@ -338,12 +338,12 @@ process, as RFC 6750 §5.3 requires of every bearer token.
 The sender holds it, the client and a relay's leg B alike, since a server behind a terminator of TLS
 cannot tell. A server's transport judges a connection by what it listens on, unless its application
 says what stands in front of it, `secure`, `Secure`: TLS terminated before it, or a proxy that
-serves the network in the clear, believed whatever it listens on. A host is on the loopback as the
-WHATWG URL Standard's host parser reads it, the one by which Secure Contexts judges an origin, on
-every side alike: `127.0.0.1.` is on it, and a host the parser fails on is not. A client connects a
-host it judges on the loopback to the loopback itself, through no proxy, and asks no resolver for a
-localhost name, on every dialer it owns; over one it does not own, its application's, a page's or
-its platform's own, it judges the host by its name
+serves the network in the clear, believed whatever it listens on. A client reads its host by the
+WHATWG URL Standard's host parser and holds the reading to a host name (spec 13.4). It judges the
+loopback by that name. The host `127.0.0.1.` reads as `127.0.0.1` and is on the loopback. A client
+connects a host it judges on the loopback to the loopback itself, through no proxy, and asks no
+resolver for a localhost name, on every dialer it owns. Over a dialer it does not own, it judges
+the host by its name
 ([0054](0054-a-client-connects-the-loopbacks-names-to-the-loopback-itself-through-no-resolver-and-no-proxy.md)).
 
 **A client certificate authenticates the TLS peer, and a credential the call.** A client's

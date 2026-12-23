@@ -12,11 +12,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rustls::ServerConfig;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 
+use crate::net::resettable::{Resettable, Resetter};
 use crate::testing::{Instant, patience, spawn};
 
 /// How long a wait of a script's lasts unless told: five seconds.
@@ -686,8 +687,7 @@ pub struct ScriptedLink {
     heard: Arc<Mutex<Heard>>,
     notify: Arc<Notify>,
     orders: mpsc::UnboundedSender<Order>,
-    // ! let go as it is cut: a handle of its own keeps its socket open
-    resetter: Mutex<Option<socket2::Socket>>,
+    resetter: Resetter,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -808,11 +808,7 @@ impl ScriptedLink {
 
     /// Ends it at once, as a broker that drops a link does: its socket reset.
     pub fn cut(&self) {
-        let resetter = locked(&self.resetter).take();
-
-        if let Some(resetter) = resetter {
-            resetter.set_linger(Some(Duration::ZERO)).ok();
-        }
+        self.resetter.ready();
 
         for task in &self.tasks {
             task.abort();
@@ -830,8 +826,8 @@ impl Drop for ScriptedLink {
 
 // a link's two halves: its reader hearing each packet, its writer following its orders
 fn link_of<S: AsyncRead + AsyncWrite + Send + 'static>(
-    (socket, resetter): (S, Option<socket2::Socket>),
-    links: &Arc<Links>,
+    (socket, resetter): (S, Resetter),
+    (links, is_half_open): (&Arc<Links>, bool),
 ) {
     let heard = Arc::new(Mutex::new(Heard::default()));
     let notify = Arc::new(Notify::new());
@@ -839,6 +835,7 @@ fn link_of<S: AsyncRead + AsyncWrite + Send + 'static>(
     let (mut reading, mut writing) = tokio::io::split(socket);
     let reader_heard = Arc::clone(&heard);
     let reader_notify = Arc::clone(&notify);
+    let ending = orders.clone();
     let reader = spawn(async move {
         let mut buffer = Vec::new();
         let mut chunk = vec![0_u8; 65_536];
@@ -849,6 +846,11 @@ fn link_of<S: AsyncRead + AsyncWrite + Send + 'static>(
             if read == 0 {
                 locked(&reader_heard).is_closed = true;
                 reader_notify.notify_waiters();
+
+                // * as Mosquitto does once it reads its client's end
+                if !is_half_open {
+                    ending.send(Order::End).ok();
+                }
 
                 return;
             }
@@ -900,7 +902,7 @@ struct Pending {
     heard: Arc<Mutex<Heard>>,
     notify: Arc<Notify>,
     orders: mpsc::UnboundedSender<Order>,
-    resetter: Option<socket2::Socket>,
+    resetter: Resetter,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -916,6 +918,8 @@ struct Links {
 pub struct MqttScriptOptions {
     /// The TLS it serves under, `mqtts://localhost`: in the clear, `mqtt://127.0.0.1`, when none.
     pub tls: Option<Arc<ServerConfig>>,
+    /// Whether its side stays open once it reads its adapter's end; it ends its own then when not.
+    pub is_half_open: Option<bool>,
 }
 
 /// The script: its address, each link as it comes, and what closes it.
@@ -934,10 +938,6 @@ impl core::fmt::Debug for MqttScript {
     }
 }
 
-fn resetter_of(socket: &TcpStream) -> Option<socket2::Socket> {
-    socket2::SockRef::from(socket).try_clone().ok()
-}
-
 impl MqttScript {
     /// A scripted MQTT 5 peer on 127.0.0.1, on a port of its own: over TCP, or over TLS under
     /// `options`' config, `mqtts://localhost`.
@@ -951,19 +951,21 @@ impl MqttScript {
         let links = Arc::new(Links::default());
         let accepted = Arc::clone(&links);
         let acceptor = options.tls.clone().map(TlsAcceptor::from);
+        let is_half_open = options.is_half_open.unwrap_or_default();
         let accepting = spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
-                let resetter = resetter_of(&socket);
+                let socket = Resettable::new(socket);
+                let resetter = socket.resetter();
 
                 match &acceptor {
-                    None => link_of((socket, resetter), &accepted),
+                    None => link_of((socket, resetter), (&accepted, is_half_open)),
                     Some(acceptor) => {
                         let acceptor = acceptor.clone();
                         let accepted = Arc::clone(&accepted);
 
                         drop(spawn(async move {
                             if let Ok(secured) = acceptor.accept(socket).await {
-                                link_of((secured, resetter), &accepted);
+                                link_of((secured, resetter), (&accepted, is_half_open));
                             }
                         }));
                     }
@@ -1042,7 +1044,7 @@ impl MqttScript {
                 heard: link.heard,
                 notify: link.notify,
                 orders: link.orders,
-                resetter: Mutex::new(link.resetter),
+                resetter: link.resetter,
                 tasks: link.tasks,
             }),
             _ => None,
