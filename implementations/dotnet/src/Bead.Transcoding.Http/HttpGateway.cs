@@ -2194,6 +2194,8 @@ public static class HttpGatewayEndpoints
         ArgumentNullException.ThrowIfNull(endpoints);
         ArgumentNullException.ThrowIfNull(gateway);
 
-        return endpoints.MapFallback(gateway.Answer);
+        // ! the pattern said: MapFallback's own leaves out a path whose last segment has a dot, the
+        // gateway's document among them
+        return endpoints.MapFallback("{*path}", gateway.Answer);
     }
 }
