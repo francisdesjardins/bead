@@ -32,6 +32,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# side, a publication under way over MQTT over WebSocket as its broker ends the connection
   fails with the `IOException` of a lost link. It could fail with an `OperationCanceledException`
   that its caller never asked for.
+- On the C# side, a broker client disposed as its connect opens leaves no connection open behind it.
+  A dispose that came between the two could leave its server a connection nobody would close.
 
 ## [0.19.0] - 2026-12-23
 
