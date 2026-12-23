@@ -115,11 +115,10 @@ a record per kind. A value or the failure that refuses it, a transfer opened or 
 of the two inside the side, the one given and the other none, and on its surface a record
 ([0047](0047-every-side-shows-one-public-surface.md)); an outcome that may be a refusal says so among its own
 values, as `ChunkOutcome.Refused` does. A send on a connection not open throws a
-`DisconnectException`; an error's `cause` is its `InnerException`; a programmer's error is an
-`ArgumentException`, or an `InvalidOperationException` where the state, not an argument, is wrong,
-an `ObjectDisposedException`, one still, for a member used after its owner's dispose, its message
-the side's own words (the Framework Design Guidelines' Dispose pattern), and a failure a
-`FailureException`. Data alike, which the TypeScript side compares by their
+`DisconnectException`; an error's `cause` is its `InnerException`; a programmer's error is .NET's
+own exception, by [0047](0047-every-side-shows-one-public-surface.md)'s table, an
+`ObjectDisposedException`'s message the side's own words (the Framework Design Guidelines' Dispose
+pattern); and a failure is a `FailureException`. Data alike, which the TypeScript side compares by their
 structure, is the data's own `Equals`, or the comparer `SessionManagerOptions.DataComparer` names. A
 field that may be absent, `null` or a value, as a header's credential, is a nullable `Credential`, a
 record of its `CredentialScheme` and what that scheme holds — an `OPAQUE` one's `SessionToken`, a
