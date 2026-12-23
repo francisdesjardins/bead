@@ -13,7 +13,7 @@ use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
@@ -30,6 +30,7 @@ use crate::envelope::{
 };
 use crate::errors::{CallError, CapacityError, ProgrammerError, ResolverError};
 use crate::failure::{Failure, ProcedureAddress, byte_count_of};
+use crate::lock::locked;
 use crate::metrics::{CallEnding, ProcedureSeries, ResolverSeries, RouterMetrics};
 use crate::owner::{Deferral, Job, Owned, WeakOwner};
 use crate::router::parts::{
@@ -211,10 +212,6 @@ pub(crate) struct Dispatch {
     /// Whether this side answered its call `PROCEDURE_FAILED`, its own failure: what its resolver
     /// fails with is then reported, whatever tells it after (spec 9.0).
     pub(crate) is_failed_answered: AtomicBool,
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub(crate) mod sealed {

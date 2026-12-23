@@ -4,10 +4,11 @@
 
 use core::fmt;
 use core::time::Duration;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use crate::clock::{Schedule, SharedClock, Timer};
 use crate::errors::ProgrammerError;
+use crate::lock::locked;
 use crate::router::types::RouterError;
 
 #[cfg(test)]
@@ -38,10 +39,6 @@ pub(crate) const LINGER: Duration = Duration::from_secs(2);
 
 /// How often what waits for a socket is judged against its deadline.
 pub(crate) const CHECK: Duration = Duration::from_secs(1);
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// `value` held as a count of the option `name`: a whole number above 0.
 ///

@@ -6,7 +6,7 @@ use core::fmt;
 use core::time::Duration;
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 use tokio::runtime::Handle;
@@ -26,6 +26,7 @@ use crate::envelope::{
 use crate::errors::{CallError, ProgrammerError};
 use crate::failure::{Failure, FailureOrigin};
 use crate::identity::{DeclarationWay, Procedure, check_declaration, check_procedure_kind};
+use crate::lock::locked;
 use crate::metrics::{MetricsRegistry, NotificationSeries, ProcedureSeries, RouterMetrics};
 use crate::owner::{Owner, WeakOwner};
 use crate::router::core::{
@@ -150,10 +151,6 @@ struct ClientListeners {
     debug: Listened<ClientEnvelopeListener>,
     activity: Listened<ClientActivityListener>,
     withdrawn: Listened<WithdrawnListener>,
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl ClientListeners {
@@ -900,20 +897,12 @@ impl RouterClient {
 
     #[cfg(test)]
     pub(crate) fn observe_requester(&self, probe: crate::testing::scripted::RequesterProbe) {
-        *self
-            .shared
-            .requester_probe
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(probe);
+        *locked(&self.shared.requester_probe) = Some(probe);
     }
 
     #[cfg(test)]
     fn requester_probe(&self) -> Option<crate::testing::scripted::RequesterProbe> {
-        self.shared
-            .requester_probe
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        locked(&self.shared.requester_probe).clone()
     }
 
     /// What a relay's destination names to call through it.

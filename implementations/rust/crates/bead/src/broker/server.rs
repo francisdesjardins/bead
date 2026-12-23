@@ -20,7 +20,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::Poll;
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::SystemTime;
 
 use tokio::sync::oneshot;
@@ -42,6 +42,7 @@ use crate::errors::ProgrammerError;
 use crate::failure::{ProcedureAddress, byte_count_of};
 use crate::identity::procedures_taken_of;
 use crate::life::Life;
+use crate::lock::locked;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 use crate::transport::{
     Listeners, ReadyState, Sent, ServerListener, ServerTransport, TransportServerAddress,
@@ -57,10 +58,6 @@ pub const MAXIMUM_CONNECTIONS_PER_ADDRESS: u64 = 64;
 
 /// How long a half-open connection waits for its client's first parcel by default (spec 15.23).
 pub const ACCEPT_TIMEOUT: Duration = Duration::from_secs(30);
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// How a broker's server transport is built (spec 15.12, 15.18, 15.23).
 #[derive(Debug, Clone)]

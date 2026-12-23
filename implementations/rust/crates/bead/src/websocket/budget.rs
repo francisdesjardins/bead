@@ -24,10 +24,11 @@ use core::fmt;
 use core::time::Duration;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use crate::clock::{Schedule, SharedClock, Timer};
 use crate::duration::LONGEST_TIMER;
+use crate::lock::locked;
 
 #[cfg(test)]
 mod tests;
@@ -37,10 +38,6 @@ const NONE: u64 = u64::MAX;
 
 // what hears what comes to a connection from outside its reads
 type Signal = Box<dyn Fn(Outside) + Send + Sync>;
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 fn nanoseconds_of(reading: Duration) -> u64 {
     u64::try_from(reading.as_nanos()).unwrap_or(NONE.saturating_sub(1))

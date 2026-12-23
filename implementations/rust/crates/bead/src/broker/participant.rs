@@ -26,7 +26,7 @@ use core::future::Future;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use core::time::Duration;
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 use tokio::runtime::Handle;
@@ -55,6 +55,7 @@ use crate::debug::participant::{ParcelVerdict, ParticipantDebugEvent, Participan
 use crate::duration::{NEVER, hold, hold_finite};
 use crate::errors::{ConnectError, ProgrammerError, TransportError};
 use crate::failure::byte_count_of;
+use crate::lock::locked;
 use crate::owner::{Owner, WeakOwner};
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 use crate::transport::{
@@ -86,10 +87,6 @@ pub(crate) type Pair = (u64, u64);
 
 /// What hears what a participant reports of its own.
 pub type ParticipantErrorListener = Arc<dyn Fn(&RouterError) + Send + Sync>;
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// What a participant reports: an error of its own, its message as the other sides word it.
 pub(crate) fn reported(message: String) -> RouterError {
