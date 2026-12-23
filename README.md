@@ -108,9 +108,9 @@ with Bead beside gRPC-Web, Connect and SignalR.
 
 ## Next to the alternatives
 
-gRPC-Web and Connect carry unary calls and server streaming to a browser, neither a client's stream
-nor the server's own calls to the client; Bead carries both, and subscriptions the client paces,
-over a WebSocket or plain HTTP.
+gRPC-Web carries unary calls and server streaming to a browser. Connect adds a client's stream, over
+a WebSocket. Neither documents a server's own call to its client. Bead carries all of these, and
+subscriptions the client paces, over a WebSocket or plain HTTP.
 
 ## Why Bead
 

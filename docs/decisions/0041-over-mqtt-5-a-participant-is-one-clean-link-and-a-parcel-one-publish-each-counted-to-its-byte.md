@@ -5,8 +5,8 @@
   [`spec/spec.md`](../../spec/spec.md), section 15's `### MQTT 5`, 15.25 to 15.31, and what it asks
   of the core in 15.18, 15.19, 15.21, 15.22 and 15.24; the cases of
   [`spec/transports.json`](../../spec/transports.json) over `mqtt`, the broker cases 37 to 44, and
-  its `brokers.mqtt`; the groups `mqttPublishBounds` and `mqttAcknowledgementCodes` of
-  [`spec/vectors.json`](../../spec/vectors.json); the places `mqttBrokerAdapter.keepAlive` and
+  its `brokers.mqtt`; the groups `mqttPublishBounds`, `mqttAcknowledgementCodes` and `mqttConnect`
+  of [`spec/vectors.json`](../../spec/vectors.json); the places `mqttBrokerAdapter.keepAlive` and
   `mqttBrokerAdapter.connectTimeout` of [`spec/durations.json`](../../spec/durations.json);
   [`tools/mqtt-broker.mjs`](../../tools/mqtt-broker.mjs), the broker every run plays against; the
   adapters over MQTT.js and MQTTnet, the Rust side's own client
@@ -116,12 +116,12 @@ broker counts by the Server Keep Alive its CONNACK names, and not at all under 0
 going on no silence. A start waits `connectTimeout`, 30 s by default, for
 its password, where it asks its provider, and its CONNACK, which fails it on a reason but 0x00, on a
 Session Present of 1, which its broker gives no Clean Start 1 ([MQTT-3.2.2-2]), and on a Maximum QoS
-of 0. A link is up as that CONNACK is read, in its packets' order (MQTT 5.0 §4.2, RFC 9293 §3.7):
-what ends it after, but its stop, in the same read or before its start settles, is its link lost,
-its start succeeding and its down told once; a start that fails sends no DISCONNECT, and its adapter
-reads nothing past the CONNACK that failed it. A Session Present of 1 under Clean Start 1 is a
-Protocol Error, for which MQTT 5.0 §4.13.1 asks a DISCONNECT of 0x82; every side ends that start as
-it ends any failed start, sending nothing, and a DISCONNECT of 0x82 there on every side is ahead.
+of 0. A link is established as that CONNACK is read, in its packets' order (MQTT 5.0 §4.2, RFC 9293
+§3.7): what ends it after, but its stop, in the same read or before its start settles, is its link
+lost, its start succeeding and its down told once; a start that fails sends no DISCONNECT, and its
+adapter reads nothing past the CONNACK that failed it. A Session Present of 1 under Clean Start 1 is
+a Protocol Error, for which MQTT 5.0 §4.13.1 asks a DISCONNECT of 0x82; every side ends that start
+as it ends any failed start, sending nothing, and a DISCONNECT of 0x82 there on every side is ahead.
 The TypeScript adapter judges the CONNACK as MQTT.js reads it, and hands MQTT.js a failing code for
 one of Session Present 1 or Maximum QoS 0, so that MQTT.js's own refusal reads nothing more; the
 Rust side's client in the turn that reads it, and the C# adapter as MQTTnet's connect returns, its
@@ -183,13 +183,14 @@ loss. On C#, a publication its link's loss cuts short fails with that loss, once
 MQTTnet ends its client only as a read fails, so where a write failed and nothing the link reads
 tells its end within one `connectTimeout`, the adapter ends the link itself, unless its stop is
 under way, whose own bounds end it. What it reads after its DISCONNECT ends nothing, but on
-TypeScript over TCP, where MQTT.js destroys its stream on three packets: a PUBLISH with a Topic
-Alias, a PUBREL and a second CONNACK. Such an end closes the stop at once. MQTT 5 lets no broker
-send this client any of the three: its CONNECT names no Topic Alias Maximum ([MQTT-3.1.2-27]), it
-subscribes at QoS 1, so no PUBLISH of QoS 2 reaches it whose exchange a PUBREL would close
-([MQTT-3.8.4-8]), and a broker sends one CONNACK a connection ([MQTT-3.2.0-2]). Where one does, and
-more bytes follow, the close is a reset, which can drop the stop's last publications and its
-DISCONNECT, its will then published. Brokers other than Mosquitto are to be tried.
+TypeScript over TCP, where MQTT.js destroys its stream on four packets: a PUBLISH with a Topic
+Alias, a PUBREL, a second CONNACK and an AUTH. Such an end closes the stop at once. MQTT 5 lets no
+broker send this client any of the four: its CONNECT names no Topic Alias Maximum ([MQTT-3.1.2-27])
+and no Authentication Method ([MQTT-4.12.0-6]), it subscribes at QoS 1, so no PUBLISH of QoS 2
+reaches it whose exchange a PUBREL would close ([MQTT-3.8.4-8]), and a broker sends one CONNACK a
+connection ([MQTT-3.2.0-2]). Where one does, and more bytes follow, the close is a reset, which can
+drop the stop's last publications and its DISCONNECT, its will then published. Brokers other than
+Mosquitto are to be tried.
 
 **A participant's stop lets each name it serves go first** (spec 15.18, 15.21, 15.24, 15.27): in its
 turn it hands its adapter one UNSUBSCRIBE of each name its link holds or asked, each kept wanted for
@@ -245,15 +246,18 @@ refusing one past its CONNACK's bound; and refuses what is asked while its link 
 PUBACK goes once the core took the message** (spec 15.29), always 0x00, since one of 0x80 or more
 would discard it for every member of a group ([MQTT-4.8.2-6]); a message whose RETAIN is 1 is
 dropped and acknowledged. A packet past its own bound, or one its client cannot read, closes its
-network connection with no DISCONNECT, its link lost, on every side, in every phase, its adapter's
-stop ended where it stopped and its start failed before its CONNACK; a packet its client cannot read
-is also, on every side, a PUBACK, a SUBACK or an UNSUBACK of a Reason Code under 0x80 its packet's
-table does not name, or a SUBACK or an UNSUBACK whose count of codes is not one, awaited or not,
-which the TypeScript adapter's guard judges on MQTT.js's stream ahead of its parser, the C# adapter
-at MQTTnet's packet inspector before it decodes, and the Rust side's reader, the count in its
-adapter as it reads it; what each side's client cannot read parting them in rows of Differences; the
-one exception is an AUTH no CONNECT asked for ([MQTT-4.12.0-6]), which the C# adapter answers with
-MQTTnet's DISCONNECT of 0x83, the row `An MQTT 5 AUTH its CONNECT never asked for`.
+network connection with no DISCONNECT, on every side, in every phase until its adapter's stop has
+written its own: its start failed before its CONNACK, its link lost once established, that stop
+ended where it stopped. Read once that DISCONNECT is written, the packet is dropped and ends
+nothing, but for the four on which MQTT.js ends its stream over TCP, named above. A packet its
+client cannot read is also, on every side, a PUBACK, a SUBACK or an UNSUBACK of a Reason Code under
+0x80 its packet's table does not name, or a SUBACK or an UNSUBACK whose count of codes is not one,
+awaited or not, which the TypeScript adapter's guard judges on MQTT.js's stream ahead of its parser,
+the C# adapter at MQTTnet's packet inspector before it decodes, and the Rust side's reader, the
+count in its adapter as it reads it; what each side's client cannot read parting them in rows of
+Differences; the one exception is an AUTH no CONNECT asked for ([MQTT-4.12.0-6]), which the C#
+adapter answers with MQTTnet's DISCONNECT of 0x83, the row
+`An MQTT 5 AUTH its CONNECT never asked for`.
 
 **Every bound is counted to the byte by one formula** (spec 15.30): `S = 1 + v(R) + R`,
 `R = 2 + T + Q + v(P) + P + N`, a Message Expiry Interval's five bytes counted whatever the
@@ -334,14 +338,16 @@ messages by `max_packet_size`, which its CONNACK carries and every side counts b
 goes (spec 15.30), as Mosquitto itself recommends over `message_size_limit`.
 
 **A broker that sends an acknowledgement under 0x80 its table does not name, or of a count other
-than one, ends the link and publishes the will**, at a participant's stop and its adapter's stop as
-at any other time: one rule in every phase, as for any packet its client cannot read, and no broker
-known sends one. A broker that answers each SUBSCRIBE so never keeps a link, its participant's
-reconnection bounding the attempts.
+than one, ends the link and publishes the will**, at a participant's stop as at any other time,
+until its adapter's stop has written its DISCONNECT: one rule in every phase before that, as for any
+packet its client cannot read, and no broker known sends one. Read later, such an acknowledgement
+is dropped (spec 15.29). A broker that answers each SUBSCRIBE so never keeps a link, its
+participant's reconnection bounding the attempts.
 
 **At its adapter's stop, a packet its client cannot read, or one past its bound, ends the link with
-no DISCONNECT**, its will going: MQTTnet closes its channel on a packet it cannot decode before the
-stop's DISCONNECT could go, and every side keeps to it, a row of "Leveled down".
+no DISCONNECT while that stop's is unwritten**, its will going: MQTTnet closes its channel on a
+packet it cannot decode before the stop's DISCONNECT could go, and every side keeps to it, a row of
+"Leveled down".
 
 **A participant can end another's link through Mosquitto's undercount**, publishing a packet of
 its own past the other's bound: a deployment's access control lets only its participants publish

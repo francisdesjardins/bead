@@ -178,13 +178,16 @@ TLS 1.3 a client's first request may already be written as its server's refusal 
 that connect fails as a connect all the same, never as a connection drawn and then lost, since it
 awaits its answer and none comes.
 
-**Under its authorities or its platform's roots, a client takes its server's certificate only where
-it names the host its URL names**, as 13.4 reads that host: a name in a `dNSName` of its
-subjectAltName, an address in an `iPAddress`, byte for byte, never its subject's common name
-([RFC 9525 §6](https://www.rfc-editor.org/rfc/rfc9525#section-6)). Under its authorities it checks
-no revocation ([RFC 5280 §6.1.3](https://www.rfc-editor.org/rfc/rfc5280#section-6.1.3)); under its
-platform's roots, revocation is its verifier's. A certificate it refuses, chained to none of its
-anchors or naming another host, fails the connect as a handshake its server refuses does.
+**Under its authorities or its platform's roots, a client checks its server's certificate.**
+Where Bead handles TLS directly, it checks a domain against the certificate's `dNSName`, with one
+final dot left out of the name it read. It checks an address against an `iPAddress`, byte for byte.
+The subject's common name is never the identity (spec 15.39,
+[RFC 9525 §6](https://www.rfc-editor.org/rfc/rfc9525#section-6)). A TLS handshake handled by a
+dialer supplied by the application or the platform follows that dialer's rules. Under its
+authorities the client checks no revocation
+([RFC 5280 §6.1.3](https://www.rfc-editor.org/rfc/rfc5280#section-6.1.3)). Under its platform's
+roots, revocation is its verifier's. A certificate it refuses, chained to none of its anchors or
+naming another host, fails the connect as a handshake its server refuses does.
 
 **In the clear, a client holds `tls` and uses it on a secured connect alone**, on every side:
 `secured` is a connect's, `tls` its client's. A client certificate is no bearer credential, so 13.4
