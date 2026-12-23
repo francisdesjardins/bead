@@ -16,6 +16,11 @@ pub(crate) mod listening;
 #[cfg(any(feature = "websocket", feature = "http"))]
 pub(crate) mod loopbacks;
 pub(crate) mod racing;
+#[cfg(any(
+    feature = "mqtt",
+    all(feature = "testing", any(feature = "websocket", feature = "http"))
+))]
+pub(crate) mod resettable;
 #[cfg(any(feature = "websocket", feature = "http"))]
 pub(crate) mod target;
 pub(crate) mod tls;

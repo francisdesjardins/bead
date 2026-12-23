@@ -762,6 +762,19 @@ test.describe('createAmqpBrokerAdapter', () => {
     }
   });
 
+  test('reads its link down from its AMQP 1.0 stop’s call', async () => {
+    const adapter = adapterOf(script);
+
+    await inboxUp({ adapter, script });
+    expect(adapter.isLinked).toBe(true);
+
+    const stopping = adapter.stop();
+
+    expect(adapter.isLinked).toBe(false);
+    await stopping;
+    expect(adapter.isLinked).toBe(false);
+  });
+
   test('fails its queued publications and pending name subscription when stopped and lets none reach its next link', async () => {
     script.policy.credit = 1;
 

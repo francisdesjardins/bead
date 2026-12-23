@@ -478,9 +478,9 @@ places = [
     # Server Keep Alive replacing it (spec 15.26), and the wait for its password, where it asks its
     # provider, and its CONNACK, from its start's call; a subscription's, for its SUBACK from its
     # SUBSCRIBE; a subscription let go's, for its UNSUBACK from its UNSUBSCRIBE; and its stop's, for
-    # what it was handed and its UNSUBACKs from its call, then for its DISCONNECT, each observed by its
-    # refusal alone; a Keep Alive is held in whole seconds,
-    # 65,535 at most, a ceiling of its own below 1.4's
+    # what it was handed, its UNSUBACKs and the settle of what it handed on from its call, then for its
+    # DISCONNECT and its close, each observed by its refusal alone; a Keep Alive is held in whole
+    # seconds, 65,535 at most, a ceiling of its own below 1.4's
     {
         'id': 'mqttBrokerAdapter.keepAlive',
         'name': "an MQTT 5 adapter's Keep Alive, its CONNECT's, which its broker counts its link lost by where its CONNACK names no Server Keep Alive",
@@ -493,7 +493,7 @@ places = [
     },
     {
         'id': 'mqttBrokerAdapter.connectTimeout',
-        'name': "how long an MQTT 5 adapter waits: its start, for its password, where it asks its provider, and its CONNACK; a subscription, for its SUBACK; a subscription let go, for its UNSUBACK; and its stop, for what it was handed and its UNSUBACKs, then for its DISCONNECT",
+        'name': "how long an MQTT 5 adapter waits: its start, for its password, where it asks its provider, and its CONNACK; a subscription, for its SUBACK; a subscription let go, for its UNSUBACK; and its stop, for what it was handed, its UNSUBACKs and the settle of what it handed on, then for its DISCONNECT and its close",
         'kind': 'timeout',
         'never': 'refused',
         'neverClause': '15.30',
