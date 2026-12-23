@@ -39,6 +39,8 @@ Rules every stage holds:
 - Temporary files and the proving project live under ${OUT}/, never in the repository; the toolchain: ${TOOLCHAIN}. Run \`node .claude/local/check.mjs <file>\` from ${REPO} over every file you write, and never write a protected word.
 - Do not stage, commit, branch or push.
 - ! A hook's refusal ends that command: say so in your answer, and never run it again from a script file or reshape it to get past the hook.
+- Every command you run carries a short plain description in French, waits included (what is awaited, and why): it is all the user sees of your work.
+- ! A command, a probe or a test that starts processes in a loop is bounded: at most 20 alive at once and 200 in all, each waited for by its parent, the whole under a minute. Without a bound, a few minutes exhaust Windows and end the session.
 - Stop every process and watcher you started before you answer: a server, a broker's container, a browser, a Monitor; \`dotnet build-server shutdown\` after a C# build.
 The scenario the guides build: ${SCENARIO}
 ${ARGS.notes ? `${ARGS.notes}\n` : ''}`;

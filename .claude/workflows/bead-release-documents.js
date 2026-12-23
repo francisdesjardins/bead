@@ -68,6 +68,8 @@ You work on Bead, at ${REPO}, on its release branch for ${VERSION}, checked out.
 - ! A hook's refusal ends that command: say so in your answer, and never run it again from a script file or reshape it to get past the hook.
 - Run \`node .claude/local/check.mjs <file>\` over every file you write, and never write a protected word.
 - Run a gate in the foreground, with a timeout that fits it (up to ten minutes); a run in the background only beside another you run at once, then one Monitor until-loop that waits on both, never sleeping and reading their output again and again.
+- Every command you run carries a short plain description in French, waits included (what is awaited, and why): it is all the user sees of your work.
+- ! A command, a probe or a test that starts processes in a loop is bounded: at most 20 alive at once and 200 in all, each waited for by its parent, the whole under a minute. Without a bound, a few minutes exhaust Windows and end the session.
 - Stop every process and watcher you started before you answer: a server, a broker's container, a browser, a Monitor; \`dotnet build-server shutdown\` after a C# build.
 - The released sections of \`CHANGELOG.md\` stay as they shipped (\`tools/check-versions.mjs\` holds them): an old number there is never changed.
 ${args.notes ? `${args.notes}\n` : ''}`;

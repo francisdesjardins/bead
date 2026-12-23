@@ -12,7 +12,7 @@ export const meta = {
 };
 
 // args: { slug, design, branch, parts?, stages?, first?, together?, repo?, scratch?, venv?, toolchain?,
-//         specEffort?, series?, suites?, notes?, integrationNote? }
+//         specEffort?, series?, suites?, notes?, integrationNote?, integrateOnly? }
 // - repo, scratch, venv, toolchain: the clone, a folder outside it, the Python of `spec/check.py`
 //   and what goes first on PATH, this machine's by default;
 // - design: the path of the settled design, its `design.md`: a part every stage shares under
@@ -40,7 +40,9 @@ export const meta = {
 //   runs and the tests of what changed;
 // - notes: what the stages need beyond the design, in a few lines.
 // - integrationNote: a word for the integration alone, so that a resumed run replays the stages
-//   and runs the integration again (a stage finished apart from the run, say).
+//   and runs the integration again (a stage finished apart from the run, say);
+// - integrateOnly: true runs the integration alone, over the working tree and the reports the stages
+//   left: a run that died once they had finished.
 const required = (name) => {
   if (!args || !args[name]) {
     throw new Error(`args.${name} is required`);
@@ -87,8 +89,11 @@ You work on Bead, at ${REPO}, on the branch \`${BRANCH}\`, checked out. You impl
 - Read little of what a tool prints: \`node tools/ci-scope.mjs --run --quiet\` shows a line for each gate that passes and the end of one that fails; while you build and fix, \`cargo build|clippy|test -q --message-format short\`, \`dotnet build -v q -clp:NoSummary\` and \`yarn test <files> --reporter=dot\`, the whole output read only for a failure they do not explain.
 - Run a gate in the foreground, with a timeout that fits it (up to ten minutes); a run in the background only beside another you run at once, then one Monitor until-loop that waits on both, never sleeping and reading their output again and again. ! Never answer while a run or its Monitor goes on: what runs in the background dies with your answer, and the run is lost.
 - Stop every process and watcher you started before you answer: a server, a broker's container, a browser, a Monitor; \`dotnet build-server shutdown\` after a C# build.
+- Every command you run carries a short plain description in French, waits included (what is awaited, and why): it is all the user sees of your work.
+- ! A command, a probe or a test that starts processes in a loop is bounded: at most 20 alive at once and 200 in all, each waited for by its parent, the whole under a minute. Without a bound, a few minutes exhaust Windows and end the session.
 - Parity: a test on one side has its twin on the other, named by the same sentence (\`Underscored_sentence\` in C#, \`snake_case_sentence\` in Rust); a difference that remains is a row of \`docs/support.md\` with the test that shows it.
 - A test that asserts something does not happen waits past the bound, the spec's window for its effect and every platform's granularity (Node's one-second check, Kestrel's heartbeat), so that it can fail on every side; a wait under one of them is a finding, raised in your report.
+- A test never takes a pause for the proof that something was written, read or taken: it waits for what shows it, a peer's read or a gauge. What its peer leaves unread stays far under what a platform's socket buffers hold, 128 KiB both ends together on Windows, or a write behind it waits for good.
 - A test that reads a file outside its own project (another project's \`node_modules\`, \`examples/\`, \`spec/\`) holds only where its CI job has that file: read what that job installs in \`.github/workflows/ci.yml\`, and what the Dockerfile's \`test\` stage copies where the image runs the tests. A clone with every project installed hides the gap. Take the file from the project's own dependencies, or have the job and the stage carry it.
 - A gate whose Linux run checks what Windows cannot (a process stopped by SIGTERM, a signal, a permission) is run on Linux before it is called done, through the replay \`.claude/local/tools/\` keeps (Docker) or a probe in a Linux image, never left as a finding for CI: Windows ends the process and sees no race between the signal and its handler.
 ${args.notes ? `${args.notes}\n` : ''}`;
@@ -147,11 +152,12 @@ const run = (key, phaseTitle, beside) => {
   });
 };
 
-const FIRST = args.together
-  ? []
-  : (args.first || ['spec']).filter((key) => {
-      return PARTS.includes(key);
-    });
+const FIRST =
+  args.together || args.integrateOnly
+    ? []
+    : (args.first || ['spec']).filter((key) => {
+        return PARTS.includes(key);
+      });
 const BESIDE = 'Other agents edit other parts of the tree at the same time: touch only your files.';
 
 if (FIRST.length > 0) {
@@ -161,10 +167,14 @@ for (const key of FIRST) {
   await run(key, 'First', '');
 }
 
-phase('Sides');
-const others = PARTS.filter((key) => {
-  return !FIRST.includes(key);
-});
+const others = args.integrateOnly
+  ? []
+  : PARTS.filter((key) => {
+      return !FIRST.includes(key);
+    });
+if (others.length > 0) {
+  phase('Sides');
+}
 await parallel(
   others.map((key) => {
     return () => {
