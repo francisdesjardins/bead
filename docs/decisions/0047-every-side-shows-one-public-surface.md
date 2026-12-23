@@ -138,11 +138,9 @@ Each side pins its surface, members included, to a list its gate holds
 
 A term renamed on one side is renamed on every side where it applies.
 
-**A misuse is refused in one family of errors, each language's own.** The name comes from Joyent's
-guide _Error Handling in Node.js_, which sets programmer errors apart from operational ones. A
-programmer's error is a bug in the code that calls Bead, and the same call made again meets it
-again. Every other error is operational: a peer, a network or a limit at run time gave it, and an
-application handles it.
+**A misuse is refused in one family of errors, each language's own.** A misuse is a bug in the code
+that calls Bead, and the same call made again meets it again. Every other error comes from a peer, a
+network or a limit at run time, and an application handles it.
 
 | What is wrong                             | TypeScript        | C#                                                                                 | Rust              |
 | ----------------------------------------- | ----------------- | ---------------------------------------------------------------------------------- | ----------------- |
@@ -150,7 +148,9 @@ application handles it.
 | The state of what is called               | `ProgrammerError` | `InvalidOperationException`                                                        | `ProgrammerError` |
 | A member called after its owner's dispose | `ProgrammerError` | `ObjectDisposedException`, an `InvalidOperationException` too                      | `ProgrammerError` |
 
-.NET has these types already, so the C# side adds none of its own. The Rust side returns the error,
+.NET has these types already, so the C# side adds none of its own for them. A call that a transport
+client's ready state does not allow has its own type on every side, which holds the state found and
+the one expected: `ReadyStateError`, and `ReadyStateException` in C#. The Rust side returns the error,
 alone or inside the error of the operation, as `TransportError::Refused` holds it, and never panics;
 where a conformance file derives a reason, `ProgrammerError` carries it as a value. Other records
 name the misuse they refuse and leave its type to this table.
