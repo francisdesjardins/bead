@@ -686,20 +686,24 @@ pub(crate) fn tell_client<C: Fn(&dyn ClientListener)>(
 
     listeners.each((
         |listener: &(dyn ClientListener + 'static)| call(listener),
-        |error: RouterError| report_to((&heard, &error)),
+        |error: RouterError| {
+            for listener in &heard {
+                report_to((&**listener, &error));
+            }
+        },
     ));
 }
 
 /// Reports `error` to each of a transport client's `listeners`.
 pub(crate) fn report_client(listeners: &Listeners<dyn ClientListener>, error: &RouterError) {
-    report_to((&listeners.all(), error));
+    for listener in listeners.all() {
+        report_to((&*listener, error));
+    }
 }
 
-fn report_to((heard, error): (&[Arc<dyn ClientListener>], &RouterError)) {
-    for listener in heard {
-        // ! a listener of errors that panics would loop: its panic is dropped (spec 15.1)
-        catch_unwind(AssertUnwindSafe(|| listener.on_error(error))).ok();
-    }
+fn report_to((listener, error): (&dyn ClientListener, &RouterError)) {
+    // ! a listener of errors that panics would loop: its panic is dropped (spec 15.1)
+    catch_unwind(AssertUnwindSafe(|| listener.on_error(error))).ok();
 }
 
 /// What the application's code panicked with, as an error a side reports: what panicked, and its
