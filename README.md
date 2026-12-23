@@ -678,8 +678,8 @@ other's over AMQP 1.0 too
   skip, saying so;
 - the Rust client against each side's server, its own among them: the trials of
   `bead-interop-server`, `cargo test -p francisdesjardins-bead-interop-server --test interop`,
-  under `BEAD_INTEROP_RUST=1`, start the TypeScript server with Node, the C# one with `dotnet run`
-  and the Rust one from `BEAD_INTEROP_RUST_SERVER`, else the binary the package builds; without
+  under `BEAD_INTEROP_REQUIRED=1`, start the TypeScript server with Node, the C# one with
+  `dotnet run` and the Rust one from `BEAD_INTEROP_RUST_SERVER`, else the binary the package builds; without
   it, they are ignored, saying so. A trial is a case, a transport and a server, named by the
   TypeScript side's sentence in snake case.
 
@@ -692,15 +692,16 @@ server of the interop service` and the Rust server's; `HttpInteropTests.cs`, und
 too; the Rust client's gateway trials of `bead-interop-server`)
 ([0052](docs/decisions/0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md)).
 
-Where the other runtime is missing, each skips its interop, saying so. `BEAD_INTEROP_REQUIRED=1`
-turns that skip into a failure, as the CI sets it: there, a skip could only be a path to the other
-side gone wrong.
+Where the other runtime is missing, or no Rust server is named, each skips its interop, saying so.
+`BEAD_INTEROP_REQUIRED=1` turns that skip into a failure, as the CI sets it: there, a skip could
+only be a path to the other side gone wrong. A run with no Rust server leaves its cases out by a filter,
+as the first two commands do.
 
 ```sh
-cd implementations/typescript && BEAD_INTEROP_REQUIRED=1 yarn test:interop
-cd implementations/dotnet && BEAD_INTEROP_REQUIRED=1 dotnet test --project tests/Bead.Interop.Tests
+cd implementations/typescript && BEAD_INTEROP_REQUIRED=1 yarn test:interop --grep-invert "the Rust server"
+cd implementations/dotnet && BEAD_INTEROP_REQUIRED=1 dotnet test --project tests/Bead.Interop.Tests --filter-not-trait "server=Rust"
 cd implementations/rust && cargo build -p francisdesjardins-bead-interop-server --locked
-cd implementations/rust && BEAD_INTEROP_RUST=1 cargo test -p francisdesjardins-bead-interop-server --test interop --locked
+cd implementations/rust && BEAD_INTEROP_REQUIRED=1 cargo test -p francisdesjardins-bead-interop-server --test interop --locked
 export BEAD_INTEROP_RUST_SERVER="$PWD/implementations/rust/target/debug/bead-interop-server"
 cd implementations/typescript && BEAD_INTEROP_REQUIRED=1 yarn test:interop --grep "the Rust server"
 cd implementations/dotnet && BEAD_INTEROP_REQUIRED=1 dotnet test --project tests/Bead.Interop.Tests --filter-trait "server=Rust"
@@ -720,8 +721,8 @@ adapter's twins, the fixture's among them, `--lib mqtt::`, under the features `t
 its interop server serves over MQTT 5 too where `BEAD_MQTT_URL` names a broker, which the TypeScript
 and C# clients call, `yarn test:interop --grep "the Rust server.*over MQTT 5"` and
 `Bead.Interop.Tests` filtered to `server=Rust` and `transport=MQTT`; and its client's trials over
-MQTT 5, `-- ::mqtt::` under `BEAD_INTEROP_RUST=1`, call each side's server through the broker. Where
-`BEAD_MQTT_URL` or `BEAD_AMQP_URL` names no broker, each skips, saying so; `BEAD_MQTT_REQUIRED=1`
+MQTT 5, `-- ::mqtt::` under `BEAD_INTEROP_REQUIRED=1`, call each side's server through the broker.
+Where `BEAD_MQTT_URL` or `BEAD_AMQP_URL` names no broker, each skips, saying so; `BEAD_MQTT_REQUIRED=1`
 and `BEAD_AMQP_REQUIRED=1` turn that skip into a failure, as CI's jobs `mqtt` and `amqp` set them.
 
 ```sh
@@ -731,9 +732,9 @@ cd implementations/dotnet && node ../../tools/mqtt-broker.mjs run -- dotnet test
 cd implementations/dotnet && node ../../tools/amqp-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-trait "transport=AMQP"
 cd implementations/rust && node ../../tools/mqtt-broker.mjs run -- cargo test -p francisdesjardins-bead --features testing,mqtt --locked --test transports
 cd implementations/rust && node ../../tools/mqtt-broker.mjs run -- cargo test -p francisdesjardins-bead --features testing,mqtt --locked --lib mqtt::
-cd implementations/rust && BEAD_INTEROP_RUST=1 node ../../tools/mqtt-broker.mjs run -- cargo test -p francisdesjardins-bead-interop-server --locked --test interop -- ::mqtt::
-cd implementations/typescript && node ../../tools/mqtt-broker.mjs run -- yarn test:interop --grep "the Rust server.*over MQTT 5"
-cd implementations/dotnet && node ../../tools/mqtt-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-query "/[(server=Rust)&(transport=MQTT)]"
+cd implementations/rust && BEAD_INTEROP_REQUIRED=1 node ../../tools/mqtt-broker.mjs run -- cargo test -p francisdesjardins-bead-interop-server --locked --test interop -- ::mqtt::
+cd implementations/typescript && BEAD_INTEROP_REQUIRED=1 node ../../tools/mqtt-broker.mjs run -- yarn test:interop --grep "the Rust server.*over MQTT 5"
+cd implementations/dotnet && BEAD_INTEROP_REQUIRED=1 node ../../tools/mqtt-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-query "/[(server=Rust)&(transport=MQTT)]"
 ```
 
 The last two start the Rust server from `BEAD_INTEROP_RUST_SERVER`, as above.
@@ -754,6 +755,9 @@ cd implementations/typescript
 yarn playwright install chromium
 BEAD_INTEROP_REQUIRED=1 yarn test:browser
 ```
+
+That run needs `BEAD_INTEROP_RUST_SERVER` too, as above; `--grep-invert "the Rust server"` leaves the
+Rust half out.
 
 ## The demo
 

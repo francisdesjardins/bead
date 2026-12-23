@@ -18,6 +18,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   update of one moves the other.
 - The TypeScript wiring beadc writes no longer requires a WebSocket client's options: `client` is
   optional there, as it is over HTTP and in the C# and Rust wirings.
+- `BEAD_INTEROP_REQUIRED=1` asks for the whole interop. The TypeScript and C# tests against the Rust
+  server fail where they skipped when `BEAD_INTEROP_RUST_SERVER` names no server, and the Rust
+  client's trials run. `BEAD_INTEROP_RUST`, which asked for those trials, is gone.
 
 ## [0.19.0] - 2026-12-23
 

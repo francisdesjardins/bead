@@ -84,9 +84,10 @@ Each side finds
 the others from the directory that holds `spec/spec.md`, and starts their servers. Where another
 runtime is missing, the interop is skipped, saying so; `BEAD_INTEROP_REQUIRED=1` turns the skip
 into a failure, and CI sets it. The Rust server is the binary `BEAD_INTEROP_RUST_SERVER` names,
-which the other sides call where it names one and skip, saying so, where it names none; the Rust
-client's trials run where `BEAD_INTEROP_RUST=1` asks, and fail where they cannot start a server; CI's
-`interop-rust` sets both, and `mqtt` sets them for its trials over MQTT 5. Over a broker, where
+which the other sides call; where it names none, they skip or fail alike, so a job with no Rust
+server leaves its cases out by their filter. The Rust client's trials run where
+`BEAD_INTEROP_REQUIRED=1` asks, and fail where they cannot start a server. CI's `interop-rust` runs
+both, and `mqtt-rust` both over MQTT 5. Over a broker, where
 `BEAD_MQTT_URL` or `BEAD_AMQP_URL` names none, it is skipped alike, and `BEAD_MQTT_REQUIRED=1` and
 `BEAD_AMQP_REQUIRED=1`, which CI sets, fail it instead.
 

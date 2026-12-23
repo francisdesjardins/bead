@@ -449,7 +449,7 @@ jobs:
           retention-days: 14
       - run: $YARN test:interop --grep-invert "the Rust server"
         working-directory: implementations/typescript
-      - run: $YARN test:browser
+      - run: $YARN test:browser --grep-invert "the Rust server"
         working-directory: implementations/typescript
 
   dotnet-format:
@@ -723,8 +723,8 @@ jobs:
   # TypeScript side installed as the .NET job has them, for the servers the trials start and for
   # the clients against the Rust one, the C# server built first so that no trial waits on its build.
   #
-  # `BEAD_INTEROP_REQUIRED=1` turns an interop that would skip into one that fails, and
-  # `BEAD_INTEROP_RUST=1` asks for the Rust trials, which are ignored otherwise.
+  # `BEAD_INTEROP_REQUIRED=1` turns an interop that would skip into one that fails,
+  # the Rust client's trials among them.
   interop-rust:
     name: Interop with the Rust side
     needs: [scope, playwright, rust]
@@ -737,7 +737,6 @@ jobs:
       options: --ipc=host
     env:
       BEAD_INTEROP_REQUIRED: 1
-      BEAD_INTEROP_RUST: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -822,14 +821,14 @@ jobs:
       - name: Mosquitto 2.1.2 by its digest, a password drawn for this run
         run: node tools/mqtt-broker.mjs start --github-env
       # the cases over MQTT 5, the adapter over WebSocket, and the TypeScript client over MQTT 5
-      - run: $YARN test:mqtt
+      - run: $YARN test:mqtt --grep-invert "the Rust server"
         working-directory: implementations/typescript
       # the internal demo's server and its page's client over MQTT 5, as `?transport=mqtt` links them
       - run: $YARN test:demo --project unit --grep "over MQTT 5"
         working-directory: implementations/typescript
       - run: dotnet test --project tests/Bead.Transport.Mqtt.Tests
         working-directory: implementations/dotnet
-      - run: dotnet test --project tests/Bead.Interop.Tests --filter-trait "transport=MQTT"
+      - run: dotnet test --project tests/Bead.Interop.Tests --filter-query "/[(server!=Rust)&(transport=MQTT)]"
         working-directory: implementations/dotnet
       - run: $YARN playwright install --with-deps chromium && $YARN test:browser --grep "MQTT 5"
         working-directory: implementations/typescript
@@ -911,8 +910,6 @@ jobs:
         run: >-
           cargo test -p francisdesjardins-bead-interop-server --locked --test interop -- ::mqtt::
         working-directory: implementations/rust
-        env:
-          BEAD_INTEROP_RUST: 1
       # the TypeScript and C# clients against the Rust server, over MQTT 5 alone
       - run: $YARN test:interop --grep "the Rust server.*over MQTT 5"
         working-directory: implementations/typescript

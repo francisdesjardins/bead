@@ -31,10 +31,11 @@ namespace Bead.Interop.Tests;
 /// (<c>node tools/amqp-broker.mjs run -- dotnet test</c>), or fail where <c>BEAD_AMQP_REQUIRED=1</c>.
 /// Against the Rust server too, over WebSocket and over HTTP, the cases of the trait
 /// <c>server=Rust</c>, where <c>BEAD_INTEROP_RUST_SERVER</c> names its built binary; skipped,
-/// saying so, where it names none. Over MQTT 5 as well, where both it and <c>BEAD_MQTT_URL</c> are
-/// given: the Rust server's participant <c>rs-server</c>, linked with the run's password, serves
-/// <c>interop-rs</c>, which <c>cs-client</c> calls, and <c>interop-both</c> in the group; those cases
-/// carry <c>transport=MQTT</c> too, and are skipped, saying so, where either is missing.
+/// saying so, where it names none, or failed where the interop is required. Over MQTT 5 as well,
+/// where both it and <c>BEAD_MQTT_URL</c> are given: the Rust server's participant <c>rs-server</c>,
+/// linked with the run's password, serves <c>interop-rs</c>, which <c>cs-client</c> calls, and
+/// <c>interop-both</c> in the group; those cases carry <c>transport=MQTT</c> too, and are skipped,
+/// saying so, where either is missing.
 /// </summary>
 public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTests.MqttSide mqtt, InteropTests.AmqpSide amqp, InteropTests.RustServer rust) : IClassFixture<InteropTests.MqttSide>, IClassFixture<InteropTests.AmqpSide>
 {
@@ -120,12 +121,15 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         }
     }
 
-    /// <summary>Whether the interop runs against the Rust server: <c>BEAD_INTEROP_RUST_SERVER</c> names one.</summary>
+    /// <summary>
+    /// Whether the interop runs against the Rust server: <c>BEAD_INTEROP_RUST_SERVER</c> names one,
+    /// or the interop is required, and then a run given none fails.
+    /// </summary>
     public static bool IsRustInterop
     {
         get
         {
-            return RustServer.Path is not null;
+            return RustServer.Path is not null || IsRequired;
         }
     }
 
@@ -1515,6 +1519,9 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         /// <summary>Why its cases are skipped where no Rust server is named.</summary>
         public const string Reason = "no Rust server: BEAD_INTEROP_RUST_SERVER names no bead-interop-server built";
 
+        /// <summary>Why its cases fail where the interop is required and no Rust server is named.</summary>
+        public const string Unnamed = "BEAD_INTEROP_REQUIRED=1 asks for the interop, and " + Reason;
+
         private readonly SemaphoreSlim _starting = new(1, 1);
         private Process? _process;
         private (int Port, int HttpPort) _ports;
@@ -1539,7 +1546,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
             {
                 if (_process is null)
                 {
-                    var process = Process.Start(new ProcessStartInfo(Path ?? throw new InvalidOperationException(Reason))
+                    var process = Process.Start(new ProcessStartInfo(Path ?? throw new InvalidOperationException(Unnamed))
                     {
                         RedirectStandardInput = true,
                         RedirectStandardOutput = true,

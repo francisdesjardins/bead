@@ -139,14 +139,16 @@ version off the tag. CI's init job, which packs them from the working tree and b
 project from them, is the gate.
 
 **A gate guards itself against finding nothing.** A floor says what it must have found: the comment
-budget fails under 40 blocks in 10 files; Microsoft.Testing.Platform fails a run where no test ran,
-with exit code 8, and Playwright one that found no test; `BEAD_INTEROP_REQUIRED=1` turns an interop
-that would skip into one that fails, `BEAD_MQTT_REQUIRED=1` and `BEAD_AMQP_REQUIRED=1` a case over
+budget fails under 40 blocks in 10 files; Microsoft.Testing.Platform fails a run where no test
+matched, with exit code 8, and Playwright one that found no test. Neither fails a run whose tests
+all skipped, nor does libtest-mimic one whose trials are all ignored, so a job that supplies what
+its tests need asks for them: `BEAD_INTEROP_REQUIRED=1` turns an interop that would skip into one
+that fails, the Rust client's trials among them, `BEAD_MQTT_REQUIRED=1` and
+`BEAD_AMQP_REQUIRED=1` a case over
 MQTT 5 or AMQP 1.0 that would skip without a broker, `BEADC_PROTOC_REQUIRED=1` a builder test that
 would skip without protoc, `BEADC_WRAPPERS_REQUIRED=1` a wrapper's test that would skip without
 bash, PowerShell 7.6 or, on Windows, the right to make a symbolic link, and `BEADC_IMAGE_REQUIRED=1`
-one that would skip without beadc's image; `BEAD_INTEROP_RUST=1` asks for the Rust client's trials,
-which fail where they cannot start a server; the TypeScript and C# sides' envelope fuzz tests fail
+one that would skip without beadc's image; the TypeScript and C# sides' envelope fuzz tests fail
 where `spec/vectors.json` gives them 100 seeds or fewer, and every side's mutation tests where their
 seeds' count, or the digests of their seeds and of their first inputs, part from those every side
 asserts; `tools/check-versions.mjs` fails where no `v*` is reached and where a released section of

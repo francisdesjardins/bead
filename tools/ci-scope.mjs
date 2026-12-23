@@ -864,7 +864,10 @@ export const LOCAL = Object.freeze({
       return step(RUST, `cargo deny --manifest-path ${manifest} --locked check`);
     }),
     step(RUST, 'node tools/check-protobuf.mjs'),
-    step(RUST, 'cargo test --workspace --all-features --locked', { suite: true }),
+    step(RUST, 'cargo test --workspace --all-features --locked', {
+      suite: true,
+      note: "BEAD_INTEROP_REQUIRED unset, here and under coverage: it plays the interop's trials, which CI's floor does not count",
+    }),
     step(
       RUST,
       String.raw`cargo llvm-cov --workspace --all-features --locked --json --summary-only --ignore-filename-regex '([/\\]tests\.rs|[/\\]tests[/\\].*|[/\\]testing\.rs|[/\\]testing[/\\].*|[/\\]generated[/\\].*|[/\\]crates[/\\]bead-goldens[/\\].*)$' --output-path coverage/rust.json`,
@@ -883,7 +886,7 @@ export const LOCAL = Object.freeze({
     step(RUST, 'cargo build -p francisdesjardins-bead-interop-server --locked'),
     step(RUST, 'cargo test -p francisdesjardins-bead-interop-server --test interop --locked', {
       suite: true,
-      note: 'BEAD_INTEROP_RUST=1, and BEAD_INTEROP_RUST_SERVER the binary built above, in the environment',
+      note: 'BEAD_INTEROP_REQUIRED=1, and BEAD_INTEROP_RUST_SERVER the binary built above, in the environment',
     }),
     step(TYPESCRIPT, 'yarn test:interop --grep "the Rust server"', { suite: true }),
     step(DOTNET, 'dotnet test --project tests/Bead.Interop.Tests --filter-trait "server=Rust"', {
@@ -892,10 +895,14 @@ export const LOCAL = Object.freeze({
     step(TYPESCRIPT, 'yarn test:browser', { suite: true }),
   ],
   mqtt: [
-    step(TYPESCRIPT, 'node ../../tools/mqtt-broker.mjs run -- yarn test:mqtt', {
-      suite: true,
-      unless: APPS_ALONE,
-    }),
+    step(
+      TYPESCRIPT,
+      'node ../../tools/mqtt-broker.mjs run -- yarn test:mqtt --grep-invert "the Rust server"',
+      {
+        suite: true,
+        unless: APPS_ALONE,
+      }
+    ),
     step(
       TYPESCRIPT,
       'node ../../tools/mqtt-broker.mjs run -- yarn test:demo --project unit --grep "over MQTT 5"',
@@ -908,7 +915,7 @@ export const LOCAL = Object.freeze({
     ),
     step(
       DOTNET,
-      'node ../../tools/mqtt-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-trait "transport=MQTT"',
+      'node ../../tools/mqtt-broker.mjs run -- dotnet test --project tests/Bead.Interop.Tests --filter-query "/[(server!=Rust)&(transport=MQTT)]"',
       { suite: true, unless: APPS_ALONE }
     ),
     step(TYPESCRIPT, 'node ../../tools/mqtt-broker.mjs run -- yarn test:browser --grep "MQTT 5"', {
@@ -944,7 +951,7 @@ export const LOCAL = Object.freeze({
     step(
       RUST,
       'node ../../tools/mqtt-broker.mjs run -- cargo test -p francisdesjardins-bead-interop-server --locked --test interop -- ::mqtt::',
-      { suite: true, unless: APPS_ALONE, note: 'BEAD_INTEROP_RUST=1 in the environment' }
+      { suite: true, unless: APPS_ALONE, note: 'BEAD_INTEROP_REQUIRED=1 in the environment' }
     ),
     step(
       TYPESCRIPT,
@@ -952,7 +959,7 @@ export const LOCAL = Object.freeze({
       {
         suite: true,
         unless: APPS_ALONE,
-        note: 'BEAD_INTEROP_RUST_SERVER the Rust interop server, as cargo builds it, in the environment',
+        note: 'BEAD_INTEROP_REQUIRED=1, and BEAD_INTEROP_RUST_SERVER the Rust interop server, as cargo builds it, in the environment',
       }
     ),
     step(
