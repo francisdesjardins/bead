@@ -202,7 +202,7 @@ test.describe('filterDebug', () => {
   });
 
   // debugging 6.8
-  test('refuses a filter given whole in the grammar’s names, as it is made', () => {
+  test("refuses a filter given whole in the grammar's names, as it is made", () => {
     const none = () => {
       return undefined;
     };

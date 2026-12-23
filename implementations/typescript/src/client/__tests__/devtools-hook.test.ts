@@ -172,7 +172,7 @@ test.describe('announceToDevtools', () => {
     expect(DEVTOOLS_HOOK_KEY).toBe(Symbol.for('@francisdesjardins/bead/devtools-hook'));
   });
 
-  test('announces a client to the page’s hook, a frozen source of protocol 1 that holds no part of the client', async () => {
+  test("announces a client to the page's hook, a frozen source of protocol 1 that holds no part of the client", async () => {
     const { sources } = defineHook();
     const client = createClient({ transport: createEchoTransport() });
     const [source] = sources;
@@ -190,7 +190,7 @@ test.describe('announceToDevtools', () => {
     await client[Symbol.asyncDispose]();
   });
 
-  test('attaches nothing until it is watched, and a watch’s stop takes its listeners away', async () => {
+  test("attaches nothing until it is watched, and a watch's stop takes its listeners away", async () => {
     const { sources } = defineHook();
     const client = createClient({ transport: createEchoTransport() });
     const echo = client.services.getRequest(ECHO, { serializer });
@@ -226,7 +226,7 @@ test.describe('announceToDevtools', () => {
     await client[Symbol.asyncDispose]();
   });
 
-  test('hears alike in two watches, and one’s stop leaves the other listening', async () => {
+  test("hears alike in two watches, and one's stop leaves the other listening", async () => {
     const { sources } = defineHook();
     const client = createClient({ transport: createEchoTransport() });
     const echo = client.services.getRequest(ECHO, { serializer });
@@ -245,7 +245,7 @@ test.describe('announceToDevtools', () => {
     await client[Symbol.asyncDispose]();
   });
 
-  test('gives its registry’s exposition, and undefined when the client was given none', async () => {
+  test("gives its registry's exposition, and undefined when the client was given none", async () => {
     const { sources } = defineHook();
     const metricsRegistry = createMetricsRegistry();
     const counted = createClient({ transport: createEchoTransport() }, { metricsRegistry });

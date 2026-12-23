@@ -218,7 +218,7 @@ describe('membersOf', () => {
     ]);
   });
 
-  test('reads a TypeScript member or parameter typed number whose name is a duration’s, never a boolean', () => {
+  test("reads a TypeScript member or parameter typed number whose name is a duration's, never a boolean", () => {
     assert.deepEqual(membersOf(LISTS).typescript, [
       'IBrokerParticipantOptions.heartbeat',
       'ITransportClientConnectOptions.timeout',
@@ -228,7 +228,7 @@ describe('membersOf', () => {
     ]);
   });
 
-  test('applies a C# Unshipped list’s removals', () => {
+  test("applies a C# Unshipped list's removals", () => {
     const shipped = membersOf({ ...LISTS, csharp: publicLinesOf(CSHARP_SHIPPED) }).csharp;
 
     assert.ok(shipped.includes('Bead.TransportReconnectOptions.Wait'));
@@ -270,7 +270,7 @@ describe('carriersOf', () => {
     assert.deepEqual([...none.typescript], []);
   });
 
-  test('asks a row of a member typed by a carrier, a parameter’s too', () => {
+  test("asks a row of a member typed by a carrier, a parameter's too", () => {
     const surface = surfaceOf(LISTS);
     const asked = askedOf(surface, carriersOf(rowsOf(fileOf()), surface));
 
@@ -286,7 +286,7 @@ describe('carriersOf', () => {
     assert.ok(!asked.csharp.has('Bead.TransportClientReconnectOptions.MaximumAttempts'));
   });
 
-  test('finds R9’s miss: a new owner’s member typed by the reconnection’s options, on no row', () => {
+  test("finds R9's miss: a new owner's member typed by the reconnection's options, on no row", () => {
     const rows = with_('brokerParticipant.reconnectionDelay\tnumber', [
       'ITransportClientReconnectOptions.delay, TransportClientReconnectDelay',
       'Bead.TransportClientReconnectOptions.Delay, Bead.TransportClientReconnectDelay.TransportClientReconnectDelay(delay)',
@@ -490,7 +490,7 @@ describe('problemsOf', () => {
 });
 
 describe('seed', () => {
-  test('places a member by its C# twin’s name in each case, and leaves the rest for a reading', () => {
+  test("places a member by its C# twin's name in each case, and leaves the rest for a reading", () => {
     const lines = seedOf(inputsWith()).split('\n');
 
     assert.ok(

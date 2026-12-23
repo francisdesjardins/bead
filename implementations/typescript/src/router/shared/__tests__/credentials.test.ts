@@ -441,7 +441,7 @@ test.describe('createCredentialResolver', () => {
     ).toEqual([[CredentialScheme.JWT, CredentialScheme.ELSEWHERE], true]);
   });
 
-  test('resolves a JWT that verifies to its credential’s session — its claims, its identifier with its scheme, its end exp plus 60 s — and one that does not to none', async () => {
+  test("resolves a JWT that verifies to its credential's session — its claims, its identifier with its scheme, its end exp plus 60 s — and one that does not to none", async () => {
     const clock = createTestClock(NOW);
     const resolver = createCredentialResolver({ audience: AUDIENCE, keys: [KEY] }, { clock });
     const signal = new AbortController().signal;
@@ -572,7 +572,7 @@ test.describe('createCredentialResolver', () => {
     expect(asks).toHaveLength(1);
   });
 
-  test('lets a call’s cancel end its own wait, never the ask the others wait on', async () => {
+  test("lets a call's cancel end its own wait, never the ask the others wait on", async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
@@ -702,7 +702,7 @@ test.describe('createCredentialResolver', () => {
     expect(asked).toBe(2);
   });
 
-  test('aborts the signal it gives its key set’s ask at the ask’s deadline, a minute after it went, and not before, failing the calls that wait on it', async () => {
+  test("aborts the signal it gives its key set's ask at the ask's deadline, a minute after it went, and not before, failing the calls that wait on it", async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
@@ -824,7 +824,7 @@ test.describe('createCredentialResolver', () => {
     expect(await stale).toMatchObject({ identifier: { sub: 'grace' } });
   });
 
-  test('refuses at once, asking nothing, a token of an issuer its key set does not name, the application’s own among them, whose kid another issuer’s held key names', async () => {
+  test("refuses at once, asking nothing, a token of an issuer its key set does not name, the application's own among them, whose kid another issuer's held key names", async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
@@ -906,7 +906,7 @@ test.describe('createCredentialResolver', () => {
     expect([onRead.current, asks.length]).toEqual([undefined, 1]);
   });
 
-  test('has a token without a kid wait on its issuer’s keys at a cold start, and counts the keys held toward its issuer’s one key', async () => {
+  test("has a token without a kid wait on its issuer's keys at a cold start, and counts the keys held toward its issuer's one key", async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver({ audience: AUDIENCE, keySet }, { clock });
@@ -965,7 +965,7 @@ test.describe('createCredentialResolver', () => {
     expect(await twoKeyed.resolve(jwtOf(tokenOf(claimsOf(SET_ISSUER))), signal)).toBeUndefined();
   });
 
-  test('has a token without a kid wait for nothing when its issuer has a key of the application’s, and for the deadline and the ask then after an answer that gave its issuer none', async () => {
+  test("has a token without a kid wait for nothing when its issuer has a key of the application's, and for the deadline and the ask then after an answer that gave its issuer none", async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
@@ -1022,7 +1022,7 @@ test.describe('createCredentialResolver', () => {
       .toMatchObject({ identifier: { sub: 'grace' } });
   });
 
-  test('takes the application’s copy of a key its key set answers again beside another, under its kid, and refuses a token without a kid there', async () => {
+  test("takes the application's copy of a key its key set answers again beside another, under its kid, and refuses a token without a kid there", async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
@@ -1053,7 +1053,7 @@ test.describe('createCredentialResolver', () => {
     expect(asks).toHaveLength(1);
   });
 
-  test('takes a token without a kid once its key set answers the application’s key alone again, under another kid', async () => {
+  test("takes a token without a kid once its key set answers the application's key alone again, under another kid", async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
@@ -1108,7 +1108,7 @@ test.describe('createCredentialResolver', () => {
     }
   });
 
-  test('lets as many calls wait for an issuer’s deadline as maximumWaitingCalls says, 64 when not given, and refuses one more CAPACITY_EXCEEDED at once, asking nothing more', async () => {
+  test("lets as many calls wait for an issuer's deadline as maximumWaitingCalls says, 64 when not given, and refuses one more CAPACITY_EXCEEDED at once, asking nothing more", async () => {
     const signal = new AbortController().signal;
     const unnamed = jwtOf(tokenOf(claimsOf(SET_ISSUER), { key: SET_KEY_BYTES, kid: 'set-2' }));
 
@@ -1295,7 +1295,7 @@ test.describe('createCredentialResolver', () => {
       .toBe(2);
   });
 
-  test('gives a call a place as an answer moves it from its issuer’s ask onto the deadline, refusing one that comes past the bound then, and frees it as the call leaves', async () => {
+  test("gives a call a place as an answer moves it from its issuer's ask onto the deadline, refusing one that comes past the bound then, and frees it as the call leaves", async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
@@ -1360,7 +1360,7 @@ test.describe('createCredentialResolver', () => {
       .toMatchObject({ identifier: { sub: 'grace' } });
   });
 
-  test('counts the calls that wait for each issuer’s deadline apart', async () => {
+  test("counts the calls that wait for each issuer's deadline apart", async () => {
     const clock = createTestClock(NOW);
     const { asks, keySet } = createKeySet();
     const resolver = createCredentialResolver(
@@ -1486,7 +1486,7 @@ test.describe('createCredentialResolver', () => {
       .toBe(3);
   });
 
-  test('drops an answer that comes as the reading reaches its ask’s deadline, its timer yet to fire: the calls that wait on it fail, nothing is held, and the late timer does nothing more', async () => {
+  test("drops an answer that comes as the reading reaches its ask's deadline, its timer yet to fire: the calls that wait on it fail, nothing is held, and the late timer does nothing more", async () => {
     const clock = createTestClock(NOW);
     const late = createLateClock(clock);
     const { asks, keySet } = createKeySet();
@@ -1582,7 +1582,7 @@ test.describe('createCredentialResolver', () => {
     expect(await resolver.resolve(named, signal)).toMatchObject({ identifier: { sub: 'grace' } });
   });
 
-  test('lets the deadline’s ask go as a call comes past it, its timer yet to fire, and refuses that call at once once that ask’s answer does not name its kid; the late timer does nothing more', async () => {
+  test("lets the deadline's ask go as a call comes past it, its timer yet to fire, and refuses that call at once once that ask's answer does not name its kid; the late timer does nothing more", async () => {
     const clock = createTestClock(NOW);
     const late = createLateClock(clock);
     const { asks, keySet } = createKeySet();
@@ -1730,7 +1730,7 @@ test.describe('createCredentialResolver', () => {
     expect(asks).toHaveLength(1);
   });
 
-  test('asks the ELSEWHERE verifier once with exactly what its transport carried and the call’s signal, and never for one that carried nothing', async () => {
+  test("asks the ELSEWHERE verifier once with exactly what its transport carried and the call's signal, and never for one that carried nothing", async () => {
     const clock = createTestClock(NOW);
     const asked: unknown[] = [];
     const controller = new AbortController();
@@ -1904,7 +1904,7 @@ test.describe('createCredentialResolver', () => {
 });
 
 test.describe('assertLimitsHoldJwt', () => {
-  test('holds a JWT’s header in a chunk and an envelope of 1,024 bytes at least', () => {
+  test("holds a JWT's header in a chunk and an envelope of 1,024 bytes at least", () => {
     expect(JWT_LIMIT_BYTES).toBe(1_024);
 
     expect(() => {

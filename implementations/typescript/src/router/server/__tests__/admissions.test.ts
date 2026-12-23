@@ -29,7 +29,7 @@ const CREDENTIALS: readonly (Credential | undefined)[] = [
 // definition
 
 test.describe('requireSession', () => {
-  test('admits a call with a session, its call’s, whatever its header presents, and refuses one in none, SESSION_REQUIRED', () => {
+  test("admits a call with a session, its call's, whatever its header presents, and refuses one in none, SESSION_REQUIRED", () => {
     expect(
       CREDENTIALS.map((credential) => {
         const header = headerOf(credential);

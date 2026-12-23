@@ -1821,7 +1821,7 @@ footer {
     <div id="page" data-lang="en">
 <a class="skip" href="#main">Skip to the content</a>
 <header class="topbar">
-  <a class="brand" href="/" title="Bead’s page"><svg class="mark" viewBox="2.6 4.7 25 25" aria-hidden="true"><circle class="moon" cx="14" cy="18" r="10.5" /><path class="rim" d="M 15.82 7.66 A 10.5 10.5 0 0 1 24.19 15.46" /><circle class="bead" cx="15.94" cy="6.97" r="1.8" /><circle class="bead" cx="21.64" cy="9.81" r="2.5" /><circle class="bead" cx="24.87" cy="15.29" r="1.5" /></svg>Bead</a>
+  <a class="brand" href="/" title="Bead's page"><svg class="mark" viewBox="2.6 4.7 25 25" aria-hidden="true"><circle class="moon" cx="14" cy="18" r="10.5" /><path class="rim" d="M 15.82 7.66 A 10.5 10.5 0 0 1 24.19 15.46" /><circle class="bead" cx="15.94" cy="6.97" r="1.8" /><circle class="bead" cx="21.64" cy="9.81" r="2.5" /><circle class="bead" cx="24.87" cy="15.29" r="1.5" /></svg>Bead</a>
   <button type="button" class="reading" data-action="menu" aria-expanded="false" aria-controls="toc"><span class="visually-hidden">Contents: </span><span class="reading-title" data-reading>Bead</span><span class="reading-caret" aria-hidden="true">▾</span></button>
   <span class="tools">
     <a class="tool demo" href="/playground/">Demo</a>
@@ -1842,7 +1842,7 @@ footer {
 <header class="hero">
   <p class="eyebrow">Bead DevTools · privacy policy</p>
   <h1>Bead DevTools and your data</h1>
-  <p class="lede">The extension shows what a page’s Bead clients do. It sends nothing anywhere.</p>
+  <p class="lede">The extension shows what a page's Bead clients do. It sends nothing anywhere.</p>
 </header>
 
 <section id="short">
@@ -1852,8 +1852,8 @@ footer {
     calls, envelopes, metrics and broker parcels of the Bead clients built by the page you inspect.
   </p>
   <ul>
-    <li>It reads only what a page’s Bead clients tell its hook, and Bead’s own HTTP exchanges.</li>
-    <li>It keeps what it reads in the panel’s memory, until the panel closes or you clear it.</li>
+    <li>It reads only what a page's Bead clients tell its hook, and Bead's own HTTP exchanges.</li>
+    <li>It keeps what it reads in the panel's memory, until the panel closes or you clear it.</li>
     <li>
       It sends nothing out of your browser. It has no server, no analytics, no ads, and it runs no
       code that is not in its package.
@@ -1865,24 +1865,24 @@ footer {
 <section id="reads">
   <h2>What it reads</h2>
   <p>
-    On every page, before the page’s own scripts run, the extension defines a hook. A Bead client
+    On every page, before the page's own scripts run, the extension defines a hook. A Bead client
     built in that page announces itself to the hook. Until a Bead panel is open on the tab, the
     hook passes on nothing but that a client announced itself, and its kind.
   </p>
   <p>While a Bead panel is open on the tab, the hook and the panel read:</p>
   <ul>
     <li>
-      each call the page’s Bead clients make or answer: its procedure, its timings, its status, and
+      each call the page's Bead clients make or answer: its procedure, its timings, its status, and
       its payloads as text and as a tree;
     </li>
-    <li>each envelope those clients send and receive, and each client’s metrics;</li>
+    <li>each envelope those clients send and receive, and each client's metrics;</li>
     <li>the parcels, link changes and reports of each Bead broker participant the page builds;</li>
     <li>
-      the stack of the code that made each call, its scripts’ addresses and lines, so the panel can
+      the stack of the code that made each call, its scripts' addresses and lines, so the panel can
       open it in Sources;
     </li>
     <li>
-      in the Network panel, only the exchanges whose content type is Bead’s,
+      in the Network panel, only the exchanges whose content type is Bead's,
       <code>application/prs.bead</code>, and their bodies. It skips every other exchange.
     </li>
   </ul>
@@ -1900,15 +1900,15 @@ footer {
     DevTools stays open. The extension writes none of it to your disk.
   </p>
   <p>
-    The panel keeps two choices of yours in the extension’s own storage, on your device: where it
-    places a call’s detail, and the share of the split between the list and the detail. It keeps
+    The panel keeps two choices of yours in the extension's own storage, on your device: where it
+    places a call's detail, and the share of the split between the list and the detail. It keeps
     nothing else there.
   </p>
   <p>Three actions write or read a file, and each only when you ask:</p>
   <ul>
     <li>Export saves the records the panel holds as a JSON file, where your browser saves files.</li>
     <li>Import reads a JSON file you choose, in the panel alone.</li>
-    <li>A call’s menu copies its request, its answer or a snippet to your clipboard.</li>
+    <li>A call's menu copies its request, its answer or a snippet to your clipboard.</li>
   </ul>
 </section>
 
@@ -1920,8 +1920,8 @@ footer {
     Chrome Web Store distributes, and it loads no remote code.
   </p>
   <p>
-    The records travel inside the browser alone: from the hook, in the page, to the extension’s
-    bridge, then to its service worker, then to the panel on the same tab, by Chrome’s own
+    The records travel inside the browser alone: from the hook, in the page, to the extension's
+    bridge, then to its service worker, then to the panel on the same tab, by Chrome's own
     messaging.
   </p>
   <p>
@@ -1933,21 +1933,21 @@ footer {
 <section id="permissions">
   <h2>Its permissions</h2>
   <p>
-    The extension’s manifest names no permission and no host permission. It declares four parts:
+    The extension's manifest names no permission and no host permission. It declares four parts:
   </p>
   <ul>
     <li>
       two content scripts on every address, <code>&lt;all_urls&gt;</code>, at
-      <code>document_start</code>: the hook, in the page’s own world, which must be in place before
-      the page’s Bead client loads; and the bridge, in the extension’s
-      isolated world, which carries the hook’s records to the panel;
+      <code>document_start</code>: the hook, in the page's own world, which must be in place before
+      the page's Bead client loads; and the bridge, in the extension's
+      isolated world, which carries the hook's records to the panel;
     </li>
     <li>a DevTools page, which adds the Bead panel to DevTools;</li>
     <li>a service worker, which pairs each tab with the panel open on it.</li>
   </ul>
   <p>
     Chrome warns that such content scripts can read and change your data on every site. The hook
-    reads only what a page’s Bead clients give it, and keeps it within your browser.
+    reads only what a page's Bead clients give it, and keeps it within your browser.
   </p>
 </section>
 
@@ -1956,7 +1956,7 @@ footer {
   <p>
     This page states what the extension does in its current version. A version that changes what
     it reads, keeps or sends changes this page with it. The code is open, under the Apache-2.0
-    licence, in <a href="https://github.com/francisdesjardins/bead">Bead’s repository</a>. Ask a
+    licence, in <a href="https://github.com/francisdesjardins/bead">Bead's repository</a>. Ask a
     question or report a problem in its
     <a href="https://github.com/francisdesjardins/bead/issues">issues</a>.
   </p>
@@ -1965,7 +1965,7 @@ footer {
 <footer>
   <p>
     Bead DevTools is made by <a href="https://francisdesjardins.ca/?lng=en">Francis Desjardins</a>.
-    <a href="/?lng=en">Bead’s page</a> presents the protocol.
+    <a href="/?lng=en">Bead's page</a> presents the protocol.
   </p>
 </footer>
 
@@ -1986,7 +1986,7 @@ footer {
 <div class="layout">
   <nav class="toc" id="toc" aria-label="Sommaire">
     <p class="toc-title">Sommaire</p>
-    <ol><li><a href="#short">En bref</a></li><li><a href="#reads">Ce qu’elle lit</a></li><li><a href="#keeps">Ce qu’elle garde</a></li><li><a href="#sends">Ce qu’elle envoie</a></li><li><a href="#permissions">Ses permissions</a></li><li><a href="#contact">Contact</a></li></ol>
+    <ol><li><a href="#short">En bref</a></li><li><a href="#reads">Ce qu'elle lit</a></li><li><a href="#keeps">Ce qu'elle garde</a></li><li><a href="#sends">Ce qu'elle envoie</a></li><li><a href="#permissions">Ses permissions</a></li><li><a href="#contact">Contact</a></li></ol>
     <ul class="toc-languages" aria-label="Langue">
       <li><a href="?lng=en" hreflang="en" lang="en" data-action="language" data-lang="en">English</a></li>
       <li><a href="?lng=fr" hreflang="fr" lang="fr" data-action="language" data-lang="fr" aria-current="true">Français</a></li>
@@ -1997,7 +1997,7 @@ footer {
   <p class="eyebrow">Bead DevTools · politique de confidentialité</p>
   <h1>Bead DevTools et vos données</h1>
   <p class="lede">
-    L’extension montre ce que font les clients Bead d’une page. Elle n’envoie rien nulle part.
+    L'extension montre ce que font les clients Bead d'une page. Elle n'envoie rien nulle part.
   </p>
 </header>
 
@@ -2006,34 +2006,34 @@ footer {
   <p>
     Bead DevTools est une extension de Chrome qui ajoute un panneau Bead aux DevTools. Le panneau
     montre les appels, les enveloppes et les métriques des clients Bead que construit la page que
-    vous inspectez, et les parcelles des participants d’un courtier qu’elle construit.
+    vous inspectez, et les parcelles des participants d'un courtier qu'elle construit.
   </p>
   <ul>
     <li>
-      Elle ne lit que ce que les clients Bead d’une page disent à son crochet, et les échanges HTTP
+      Elle ne lit que ce que les clients Bead d'une page disent à son crochet, et les échanges HTTP
       propres à Bead.
     </li>
     <li>
-      Elle garde ce qu’elle lit dans la mémoire du panneau, jusqu’à ce qu’il se ferme ou que vous le
+      Elle garde ce qu'elle lit dans la mémoire du panneau, jusqu'à ce qu'il se ferme ou que vous le
       vidiez.
     </li>
     <li>
-      Elle n’envoie rien hors de votre navigateur. Elle n’a ni serveur, ni mesure d’audience, ni
-      publicité, et n’exécute aucun code qui ne soit dans son paquet.
+      Elle n'envoie rien hors de votre navigateur. Elle n'a ni serveur, ni mesure d'audience, ni
+      publicité, et n'exécute aucun code qui ne soit dans son paquet.
     </li>
     <li>Elle ne demande aucune permission à Chrome. Elle ne vend ni ne partage aucune donnée.</li>
   </ul>
 </section>
 
 <section id="reads">
-  <h2>Ce qu’elle lit</h2>
+  <h2>Ce qu'elle lit</h2>
   <p>
-    Sur chaque page, avant que ses propres scripts ne s’exécutent, l’extension définit un crochet.
-    Un client Bead construit dans cette page s’annonce à ce crochet. Tant qu’aucun panneau Bead
-    n’est ouvert sur l’onglet, le crochet ne transmet rien d’autre que l’annonce d’un client et son
+    Sur chaque page, avant que ses propres scripts ne s'exécutent, l'extension définit un crochet.
+    Un client Bead construit dans cette page s'annonce à ce crochet. Tant qu'aucun panneau Bead
+    n'est ouvert sur l'onglet, le crochet ne transmet rien d'autre que l'annonce d'un client et son
     genre.
   </p>
-  <p>Pendant qu’un panneau Bead est ouvert sur l’onglet, le crochet et le panneau lisent :</p>
+  <p>Pendant qu'un panneau Bead est ouvert sur l'onglet, le crochet et le panneau lisent :</p>
   <ul>
     <li>
       chaque appel que font ou que servent les clients Bead de la page : sa procédure, ses temps,
@@ -2041,37 +2041,37 @@ footer {
     </li>
     <li>chaque enveloppe que ces clients envoient et reçoivent, et les métriques de chacun ;</li>
     <li>
-      les parcelles, les changements de lien et les rapports de chaque participant d’un courtier que
+      les parcelles, les changements de lien et les rapports de chaque participant d'un courtier que
       la page construit ;
     </li>
     <li>
       la pile du code qui a fait chaque appel, les adresses et les lignes de ses scripts, pour que
-      le panneau puisse l’ouvrir dans Sources ;
+      le panneau puisse l'ouvrir dans Sources ;
     </li>
     <li>
-      dans l’onglet Réseau, seulement les échanges dont le type de contenu est celui de Bead,
+      dans l'onglet Réseau, seulement les échanges dont le type de contenu est celui de Bead,
       <code>application/prs.bead</code>, et leurs corps. Il ignore tout autre échange.
     </li>
   </ul>
   <p>
-    Un justificatif que porte un appel n’est noté que par son schéma, jamais par son jeton. Une page
-    ou une application peut tenir ses clients à l’écart du panneau en leur donnant
+    Un justificatif que porte un appel n'est noté que par son schéma, jamais par son jeton. Une page
+    ou une application peut tenir ses clients à l'écart du panneau en leur donnant
     <code>devtools: false</code>.
   </p>
 </section>
 
 <section id="keeps">
-  <h2>Ce qu’elle garde</h2>
+  <h2>Ce qu'elle garde</h2>
   <p>
     Ce que lit le panneau reste dans sa mémoire. Il disparaît quand le panneau se ferme, quand les
-    DevTools se ferment, ou quand vous le videz. Avec Preserve log, il reste d’un rechargement de la
-    page à l’autre, tant que les DevTools restent ouverts. L’extension n’en écrit rien sur votre
+    DevTools se ferment, ou quand vous le videz. Avec Preserve log, il reste d'un rechargement de la
+    page à l'autre, tant que les DevTools restent ouverts. L'extension n'en écrit rien sur votre
     disque.
   </p>
   <p>
-    Le panneau garde deux de vos choix dans le stockage propre à l’extension, sur votre appareil :
-    où il place le détail d’un appel, et la part de la séparation entre la liste et le détail. Il
-    n’y garde rien d’autre.
+    Le panneau garde deux de vos choix dans le stockage propre à l'extension, sur votre appareil :
+    où il place le détail d'un appel, et la part de la séparation entre la liste et le détail. Il
+    n'y garde rien d'autre.
   </p>
   <p>Trois actions écrivent ou lisent un fichier, chacune seulement à votre demande :</p>
   <ul>
@@ -2081,26 +2081,26 @@ footer {
     </li>
     <li>Import lit un fichier JSON que vous choisissez, dans le panneau seul.</li>
     <li>
-      Le menu d’un appel copie sa requête, sa réponse ou un extrait de code dans votre
+      Le menu d'un appel copie sa requête, sa réponse ou un extrait de code dans votre
       presse-papiers.
     </li>
   </ul>
 </section>
 
 <section id="sends">
-  <h2>Ce qu’elle envoie</h2>
+  <h2>Ce qu'elle envoie</h2>
   <p>
-    Rien ne quitte votre navigateur. L’extension ne fait aucune requête réseau à elle. Elle n’a ni
-    mesure d’audience, ni télémétrie, ni rapport de plantage, ni compte. Tout son code est dans le
+    Rien ne quitte votre navigateur. L'extension ne fait aucune requête réseau à elle. Elle n'a ni
+    mesure d'audience, ni télémétrie, ni rapport de plantage, ni compte. Tout son code est dans le
     paquet que distribue le Chrome Web Store, et elle ne charge aucun code distant.
   </p>
   <p>
     Les enregistrements ne voyagent que dans le navigateur : du crochet, dans la page, au pont de
-    l’extension, puis à son service worker, puis au panneau du même onglet, par la messagerie de
+    l'extension, puis à son service worker, puis au panneau du même onglet, par la messagerie de
     Chrome.
   </p>
   <p>
-    L’extension ne change rien à la page que le crochet qu’elle définit. Elle ne recharge la page
+    L'extension ne change rien à la page que le crochet qu'elle définit. Elle ne recharge la page
     que si vous le lui demandez.
   </p>
 </section>
@@ -2108,7 +2108,7 @@ footer {
 <section id="permissions">
   <h2>Ses permissions</h2>
   <p>
-    Le manifeste de l’extension ne nomme aucune permission et aucune permission d’hôte. Il déclare
+    Le manifeste de l'extension ne nomme aucune permission et aucune permission d'hôte. Il déclare
     quatre parties :
   </p>
   <ul>
@@ -2116,14 +2116,14 @@ footer {
       deux scripts de contenu sur toute adresse, <code>&lt;all_urls&gt;</code>, à
       <code>document_start</code> : le crochet, dans le monde propre de la page, qui doit être en
       place avant que le client Bead de la page ne se charge ; et le pont, dans le monde isolé de
-      l’extension, qui porte les enregistrements du crochet jusqu’au panneau ;
+      l'extension, qui porte les enregistrements du crochet jusqu'au panneau ;
     </li>
     <li>une page DevTools, qui ajoute le panneau Bead aux DevTools ;</li>
     <li>un service worker, qui associe chaque onglet au panneau ouvert sur lui.</li>
   </ul>
   <p>
     Chrome prévient que de tels scripts de contenu peuvent lire et modifier vos données sur tous les
-    sites. Le crochet ne lit que ce que lui donnent les clients Bead d’une page, et le garde dans
+    sites. Le crochet ne lit que ce que lui donnent les clients Bead d'une page, et le garde dans
     votre navigateur.
   </p>
 </section>
@@ -2131,8 +2131,8 @@ footer {
 <section id="contact">
   <h2>Contact</h2>
   <p>
-    Cette page dit ce que fait l’extension dans sa version actuelle. Une version qui change ce
-    qu’elle lit, garde ou envoie change cette page avec elle. Le code est ouvert, sous la licence
+    Cette page dit ce que fait l'extension dans sa version actuelle. Une version qui change ce
+    qu'elle lit, garde ou envoie change cette page avec elle. Le code est ouvert, sous la licence
     Apache-2.0, dans <a href="https://github.com/francisdesjardins/bead">le dépôt de Bead</a>.
     Posez une question ou signalez un problème dans ses
     <a href="https://github.com/francisdesjardins/bead/issues">issues</a>.
@@ -2150,7 +2150,7 @@ footer {
   </main>
 </div>
     </template>
-    <script type="application/json" id="heads">{"en":{"title":"Bead DevTools: privacy policy","description":"What the Bead DevTools extension reads, keeps and sends: it reads the Bead debug records of the page you inspect, keeps them in its panel, and sends nothing out of your browser.","canonical":"https://beadproto.dev/privacy/"},"fr":{"title":"Bead DevTools : politique de confidentialité","description":"Ce que lit, garde et envoie l’extension Bead DevTools : elle lit les enregistrements de débogage Bead de la page que vous inspectez, les garde dans son panneau, et n’envoie rien hors de votre navigateur.","canonical":"https://beadproto.dev/privacy/?lng=fr"}}</script>
+    <script type="application/json" id="heads">{"en":{"title":"Bead DevTools: privacy policy","description":"What the Bead DevTools extension reads, keeps and sends: it reads the Bead debug records of the page you inspect, keeps them in its panel, and sends nothing out of your browser.","canonical":"https://beadproto.dev/privacy/"},"fr":{"title":"Bead DevTools : politique de confidentialité","description":"Ce que lit, garde et envoie l'extension Bead DevTools : elle lit les enregistrements de débogage Bead de la page que vous inspectez, les garde dans son panneau, et n'envoie rien hors de votre navigateur.","canonical":"https://beadproto.dev/privacy/?lng=fr"}}</script>
     <script>
 // At the end of the body: the language swapped in, its head, the table of contents, the menu, and a
 // folded block opened when a link lands in it. The theme's toggle is `skin/theme.js`'s.

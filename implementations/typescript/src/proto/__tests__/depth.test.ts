@@ -105,7 +105,7 @@ test.describe("a proto writer's depth pass", () => {
   });
 
   // no counterpart: protobuf-es alone holds a wrapper of a singular field as its scalar
-  test('counts a wrapper held as its scalar as the message it is on the wire, and a scalar’s list or map item as none', () => {
+  test("counts a wrapper held as its scalar as the message it is on the wire, and a scalar's list or map item as none", () => {
     const edges = (count: number, deepest: Parameters<typeof create<typeof EdgesSchema>>[1]) => {
       let held = create(EdgesSchema, deepest);
 

@@ -1964,7 +1964,7 @@ test.describe('broker participant', () => {
     await participant.stop();
   });
 
-  test('counts its connections, half-open among them, what they hold in parts and what waits for its broker, by the same keys on its own face and its server transport’s', async () => {
+  test("counts its connections, half-open among them, what they hold in parts and what waits for its broker, by the same keys on its own face and its server transport's", async () => {
     const broker = createMemoryBroker();
     const participant = createBrokerParticipant({
       adapter: broker.adapter({ id: 'server' }),
@@ -2235,7 +2235,7 @@ test.describe('broker participant', () => {
     await participant[Symbol.asyncDispose]();
   });
 
-  test('fails a start its stop overtakes, what its adapter’s start failed with as its cause', async () => {
+  test("fails a start its stop overtakes, what its adapter's start failed with as its cause", async () => {
     const broker = createMemoryBroker();
     const calls: string[] = [];
     const ada = broker.adapter({ id: 'ada' });
@@ -2278,7 +2278,7 @@ test.describe('broker participant', () => {
     expect(calls, 'its adapter stopped once').toEqual(['start', 'stop']);
   });
 
-  test('closes a connection with 1002 for a parcel of a layout to come, an ACCEPT on it open, or another kind between an envelope’s parts, and with 4000 at a gap a kind to come leaves', async () => {
+  test("closes a connection with 1002 for a parcel of a layout to come, an ACCEPT on it open, or another kind between an envelope's parts, and with 4000 at a gap a kind to come leaves", async () => {
     const opened = { acceptor: HALF, sequence: 2 };
     const part = {
       ...opened,
@@ -2400,7 +2400,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('ends a connection unclean once its broker refuses a parcel to its peer’s inbox, reporting the refusal, or says no subscriber takes it, reporting nothing', async () => {
+  test("ends a connection unclean once its broker refuses a parcel to its peer's inbox, reporting the refusal, or says no subscriber takes it, reporting nothing", async () => {
     for (const isRefused of [false, true]) {
       const broker = createMemoryBroker();
       const peer = await peerOf(broker, { id: 'acceptor', isServing: true });
@@ -2511,7 +2511,7 @@ test.describe('broker participant', () => {
   });
 
   // spec 15.1, 15.21
-  test('reports a CLOSE its broker refuses once its client let its connection go, and nothing where no subscriber takes it, its stop or its link’s loss fails it, or another connection took its place', async () => {
+  test("reports a CLOSE its broker refuses once its client let its connection go, and nothing where no subscriber takes it, its stop or its link's loss fails it, or another connection took its place", async () => {
     for (const outcome of [
       'refused',
       'no subscriber',
@@ -3491,7 +3491,7 @@ test.describe('broker participant', () => {
     await participant.stop();
   });
 
-  test('reports its link given up on once its reconnection’s attempts run out', async () => {
+  test("reports its link given up on once its reconnection's attempts run out", async () => {
     const broker = createMemoryBroker();
     const adapter = broker.adapter({ id: 'ada' });
     const participant = createBrokerParticipant({
@@ -3545,7 +3545,7 @@ test.describe('broker participant', () => {
   });
 
   // spec 1.4, 15.21
-  test('refuses a fixed reconnection delay out of bounds as it is built, and ends its reconnection, reported, on a function’s answer out of bounds', async () => {
+  test("refuses a fixed reconnection delay out of bounds as it is built, and ends its reconnection, reported, on a function's answer out of bounds", async () => {
     const broker = createMemoryBroker();
     const adapter = broker.adapter({ id: 'ada' });
 
@@ -4304,7 +4304,7 @@ test.describe('broker participant', () => {
 
   // ── a stop in place, its next link, and a dispose (spec 15.21) ──
 
-  test('stops in place and starts again as another incarnation, its server transports’ names served again and its listeners kept, no will gone (spec 15.21)', async () => {
+  test("stops in place and starts again as another incarnation, its server transports' names served again and its listeners kept, no will gone (spec 15.21)", async () => {
     const broker = createMemoryBroker();
     const watching = await peerOf(broker, { id: 'watching' });
     const adapter = broker.adapter({ id: 'server' });
@@ -4373,7 +4373,7 @@ test.describe('broker participant', () => {
     await participant[Symbol.asyncDispose]();
   });
 
-  test('refuses a start while its stop is under way, and links anew at a start, a connect or a server’s start once that stop settled (spec 15.21)', async () => {
+  test("refuses a start while its stop is under way, and links anew at a start, a connect or a server's start once that stop settled (spec 15.21)", async () => {
     const broker = createMemoryBroker();
     const serving = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
 
@@ -4578,7 +4578,7 @@ test.describe('broker participant', () => {
     await serving[Symbol.asyncDispose]();
   });
 
-  test('sends each connection’s CLOSE of 1001 before its adapter’s DISCONNECT, past its broker’s Receive Maximum (spec 15.21)', async () => {
+  test("sends each connection's CLOSE of 1001 before its adapter's DISCONNECT, past its broker's Receive Maximum (spec 15.21)", async () => {
     await using scripted = await scriptedServerOf({ connectTimeout: 5_000, count: 3 });
 
     // * its broker holds its PUBACKs as the stop begins, as one a round trip away does, then gives
@@ -4759,7 +4759,7 @@ test.describe('broker participant', () => {
 
   // ── a stop that lets each name go first (spec 15.18, 15.21) ──
 
-  test('a participant’s stop lets each name go and closes each connection with 1001 at its call, then stops its adapter once its broker let each go, each served again at its next link (spec 15.21)', async () => {
+  test("a participant's stop lets each name go and closes each connection with 1001 at its call, then stops its adapter once its broker let each go, each served again at its next link (spec 15.21)", async () => {
     const broker = createMemoryBroker();
     const letting = lettingOf(broker.adapter({ id: 'server' }));
     const { clients, participant, server, told } = await lettingServerOf(broker, letting);
@@ -5105,7 +5105,7 @@ test.describe('broker participant', () => {
 
   // ── a name its server's transport lets go, against its broker's words (spec 15.18, 15.21) ──
 
-  test('reports no name its broker refuses to let go as its server’s transport stops once its link was lost (spec 15.21)', async () => {
+  test("reports no name its broker refuses to let go as its server's transport stops once its link was lost (spec 15.21)", async () => {
     for (const [isLost, error] of [
       [true, REFUSED],
       [true, PAST_BOUND],
@@ -5161,7 +5161,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('reports once a name its broker refuses to let go as its server’s transport stops, keeps it held as its connections end, and lets it go at its participant’s stop (spec 15.21)', async () => {
+  test("reports once a name its broker refuses to let go as its server's transport stops, keeps it held as its connections end, and lets it go at its participant's stop (spec 15.21)", async () => {
     for (const leg of ['no connection', 'one connection open', 'in a group'] as const) {
       const control = createNameControl();
       const controlled = await controlledOf(control, { isGroup: leg === 'in a group' });
@@ -5406,7 +5406,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('waits at its start for a name’s subscription its stop met, then asks that name again (spec 15.21)', async () => {
+  test("waits at its start for a name's subscription its stop met, then asks that name again (spec 15.21)", async () => {
     for (const isGranted of [true, false]) {
       const what = isGranted ? 'its SUBACK granted' : 'its SUBACK refused';
       const control = createNameControl();
@@ -5466,7 +5466,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('reports once a name its broker refuses to let go as its server’s transport stops while its participant links anew (spec 15.21)', async () => {
+  test("reports once a name its broker refuses to let go as its server's transport stops while its participant links anew (spec 15.21)", async () => {
     for (const isGranted of [true, false]) {
       const what = isGranted ? 'its SUBACK granted' : 'its SUBACK refused';
       const control = createNameControl();
@@ -5520,7 +5520,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('asks again the let-go of a name its stopped server’s transport refuses an OPEN to, and tells it once let go (spec 15.21)', async () => {
+  test("asks again the let-go of a name its stopped server's transport refuses an OPEN to, and tells it once let go (spec 15.21)", async () => {
     for (const isRefusedAgain of [false, true]) {
       const what = isRefusedAgain ? 'its second ask refused' : 'its second ask granted';
       const control = createNameControl();
@@ -5573,7 +5573,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('asks again at its group’s next fill the let-go of a name its broker refused to let go at maximumConnections (spec 15.18)', async () => {
+  test("asks again at its group's next fill the let-go of a name its broker refused to let go at maximumConnections (spec 15.18)", async () => {
     const control = createNameControl();
     const controlled = await controlledOf(control, { maximumConnections: 1 });
     const second = await peerOf(controlled.broker, { id: 'second' });
@@ -5629,7 +5629,7 @@ test.describe('broker participant', () => {
 
   // ── what a link was asked, settled as its participant hears it end (spec 15.21) ──
 
-  test('settles its server’s transport’s stop once its participant hears the link that asked its let-go lost, and starts it again before that answer comes (spec 15.21)', async () => {
+  test("settles its server's transport's stop once its participant hears the link that asked its let-go lost, and starts it again before that answer comes (spec 15.21)", async () => {
     const control = createNameControl();
     const controlled = await controlledOf(control);
 
@@ -5670,7 +5670,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('settles started its server’s transport’s start once its participant hears the link that asked its subscription lost, and stops it before that answer comes (spec 15.21)', async () => {
+  test("settles started its server's transport's start once its participant hears the link that asked its subscription lost, and stops it before that answer comes (spec 15.21)", async () => {
     // * a late grant: the start settled started by the loss, its name held on the next link
     {
       const control = createNameControl();
@@ -5799,7 +5799,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('settles its stop once it hears its link lost as it awaits its broker’s word on a name (spec 15.21)', async () => {
+  test("settles its stop once it hears its link lost as it awaits its broker's word on a name (spec 15.21)", async () => {
     const control = createNameControl();
     const controlled = await controlledOf(control);
 
@@ -5832,7 +5832,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('settles started a server’s start whose subscription its stop met once that stop ended its link, though its adapter never answered (spec 15.21)', async () => {
+  test("settles started a server's start whose subscription its stop met once that stop ended its link, though its adapter never answered (spec 15.21)", async () => {
     const control = createNameControl();
     const controlled = await controlledOf(control);
 
@@ -5900,11 +5900,11 @@ test.describe('broker participant', () => {
 
       expect(wordsOf(reported), 'reported').toEqual([ended]);
       expect(told.slice(from), 'told once down, no name since').toEqual(['link down', 'report']);
-      expect(connecting, 'the connect failed at once, in its end’s words').toMatchObject({
+      expect(connecting, "the connect failed at once, in its end's words").toMatchObject({
         error: { message: ended, name: 'ConnectError' },
         isSettled: true,
       });
-      expect(connecting.error, 'a connect’s failure').toBeInstanceOf(ConnectError);
+      expect(connecting.error, "a connect's failure").toBeInstanceOf(ConnectError);
       expect(
         [participant.isLinked, [...participant.names], linking.server.gauges().counts['names']],
         'down, holding no name'
@@ -6143,7 +6143,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('lets go of no name at its stop before its link is up, one name granted and one awaiting its answer, its adapter’s stop ending them (spec 15.21)', async () => {
+  test("lets go of no name at its stop before its link is up, one name granted and one awaiting its answer, its adapter's stop ending them (spec 15.21)", async () => {
     const control = createNameControl();
     const linking = await linkingOf(control, { names: ['alpha', 'beta'] });
     const { adapter, calls, links, participant, reported, told } = linking;
@@ -6177,7 +6177,7 @@ test.describe('broker participant', () => {
         }),
         'its stopped names the incarnation drawn as its link started'
       ).toEqual([false, true]);
-      expect(calls.slice(callsFrom), 'no unsubscription, its adapter’s stop alone').toEqual([
+      expect(calls.slice(callsFrom), "no unsubscription, its adapter's stop alone").toEqual([
         'stop',
       ]);
 
@@ -6336,7 +6336,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('tells its link down before a server’s start settles whose subscription its adapter failed after telling that loss (spec 15.21, 15.24)', async () => {
+  test("tells its link down before a server's start settles whose subscription its adapter failed after telling that loss (spec 15.21, 15.24)", async () => {
     const control = createNameControl();
     const linking = await linkingOf(control);
     const { adapter, participant, reported, server, told } = linking;
@@ -6355,7 +6355,7 @@ test.describe('broker participant', () => {
 
       await until(() => {
         return control.subscribes.length === 1;
-      }, 'its start’s subscription asked');
+      }, "its start's subscription asked");
 
       // ! its adapter tells the loss, then fails that subscription in the loss's words, in one
       // call, its participant's listener told first
@@ -6369,7 +6369,7 @@ test.describe('broker participant', () => {
       });
       adapter.lose();
       await starting;
-      expect(failed, 'its start’s subscription failed').toBe(1);
+      expect(failed, "its start's subscription failed").toBe(1);
       expect(toldAsItStarted, 'its link told down as its start settled').toEqual(['link down']);
       await idle();
       expect(wordsOf(reported), 'nothing reported').toEqual([]);
@@ -6428,7 +6428,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('bounds the OPENs it holds before its participant’s link is up as half-open connections, and refuses or forgets them at a stop, a takeover or its reconnection’s end (spec 15.18, 15.21)', async () => {
+  test("bounds the OPENs it holds before its participant's link is up as half-open connections, and refuses or forgets them at a stop, a takeover or its reconnection's end (spec 15.18, 15.21)", async () => {
     const busy = 'the server refused the connection: 503 busy';
 
     // * past maximumConnectionsPerAddress: its id's oldest held one refused at once
@@ -6587,7 +6587,7 @@ test.describe('broker participant', () => {
           linking.calls.slice(callsFrom).filter((each) => {
             return each === 'publish REFUSE' || each === 'stop';
           }),
-          'stopped: its REFUSE before its adapter’s stop'
+          "stopped: its REFUSE before its adapter's stop"
         ).toEqual(['publish REFUSE', 'stop']);
       } finally {
         answerAll(control);
@@ -6685,7 +6685,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('keeps an OPEN held as its link connects when its adapter fails a name’s subscription after telling its loss, reports nothing, and answers that OPEN at the next link’s up (spec 15.21)', async () => {
+  test("keeps an OPEN held as its link connects when its adapter fails a name's subscription after telling its loss, reports nothing, and answers that OPEN at the next link's up (spec 15.21)", async () => {
     const lost = new GenericError('the link of server went down');
 
     // * its loss told, then its name's subscription failed: the next link's up answers the OPEN
@@ -6768,7 +6768,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('ends its adapter’s link before an attempt fails on its inbox’s subscription, so that its next start and its next attempt link anew (spec 15.21)', async () => {
+  test("ends its adapter's link before an attempt fails on its inbox's subscription, so that its next start and its next attempt link anew (spec 15.21)", async () => {
     const broker = createMemoryBroker();
     const adapter = broker.adapter({ id: 'ada' });
     const log: string[] = [];
@@ -6906,7 +6906,7 @@ test.describe('broker participant', () => {
         return told.slice(from).includes('link up');
       }, 'up again');
       await idle();
-      expect(wordsOf(reported), 'reported in its adapter’s words').toEqual([
+      expect(wordsOf(reported), "reported in its adapter's words").toEqual([
         `the name beta is not served: ${pastBound}`,
       ]);
       expect(told.slice(from), 'up without it').toEqual([
@@ -6938,7 +6938,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('asks every name of its started servers’ transports before awaiting any answer, in the order they were made, and tells up once each is answered, as it links anew (spec 15.21)', async () => {
+  test("asks every name of its started servers' transports before awaiting any answer, in the order they were made, and tells up once each is answered, as it links anew (spec 15.21)", async () => {
     const broker = createMemoryBroker();
     const inner = broker.adapter({ id: 'server' });
     // * what its adapter is handed and what its participant tells, in one order
@@ -7020,7 +7020,7 @@ test.describe('broker participant', () => {
       await until(() => {
         return log.slice(from).includes('link up');
       }, 'up again');
-      expect(log.slice(from), 'its names in its broker’s order, then up').toEqual([
+      expect(log.slice(from), "its names in its broker's order, then up").toEqual([
         'link down',
         'handed a1',
         'handed a2',
@@ -7046,7 +7046,7 @@ test.describe('broker participant', () => {
       expect(wordsOf(reported), 'b reported once, by its participant').toEqual([refusal]);
       // ! each server's transport re-emits what its participant reports of its names: that same
       // report, and no other
-      expect(heard, 'its participant’s report alone').toEqual([
+      expect(heard, "its participant's report alone").toEqual([
         `A ${refusal}`,
         `S ${refusal}`,
         `B ${refusal}`,
@@ -7075,7 +7075,7 @@ test.describe('broker participant', () => {
         return toldOf(log, { from, prefix: 'handed' }).length === 3;
       }, 'three names handed');
       await settled();
-      expect(toldOf(log, { from, prefix: 'handed' }), 'A’s and B’s, not s').toEqual([
+      expect(toldOf(log, { from, prefix: 'handed' }), "A's and B's, not s").toEqual([
         'handed a1',
         'handed a2',
         'handed b',
@@ -7108,7 +7108,7 @@ test.describe('broker participant', () => {
       from = log.length;
       holding.isHolding = false;
       holding.capacity = 3;
-      await expect(underWay.start(), 'S’s start failed, naming s').rejects.toThrow(
+      await expect(underWay.start(), "S's start failed, naming s").rejects.toThrow(
         'its broker refused the subscription to bead/s/s'
       );
       expect(log.slice(from), 'a1, a2 and b held, up, then s refused').toEqual([
@@ -7123,7 +7123,7 @@ test.describe('broker participant', () => {
       ]);
       expect(
         [participant.isLinked, [...participant.names].toSorted()],
-        'linked, A’s and B’s names held'
+        "linked, A's and B's names held"
       ).toEqual([true, ['a1', 'a2', 'b']]);
       expect([wordsOf(reported).length, heard.length], 'no report').toEqual([1, 3]);
     } finally {
@@ -7197,7 +7197,7 @@ test.describe('broker participant', () => {
     await participant.stop();
   });
 
-  test('reports nothing of a name whose subscription its adapter’s stop fails, at a stop as its link connects (spec 15.21)', async () => {
+  test("reports nothing of a name whose subscription its adapter's stop fails, at a stop as its link connects (spec 15.21)", async () => {
     const control = createNameControl();
     const linking = await linkingOf(control);
     const { adapter, participant, reported, told } = linking;
@@ -7216,7 +7216,7 @@ test.describe('broker participant', () => {
 
       // * whatever its failure told would ride it before its `stopped`: the next `up` is past it
       await participant.start();
-      expect(wordsOf(reported), 'its reconnection’s end alone reported').toEqual([
+      expect(wordsOf(reported), "its reconnection's end alone reported").toEqual([
         'the link of server went down, and its reconnection ended: the reconnection was cancelled',
       ]);
       expect(told.slice(from), 'told').toEqual([
@@ -7233,7 +7233,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('reports its reconnection’s end before its stopped, at a stop in a reconnection’s wait and at one as an attempt’s start is under way (spec 15.21; debugging 13.5)', async () => {
+  test("reports its reconnection's end before its stopped, at a stop in a reconnection's wait and at one as an attempt's start is under way (spec 15.21; debugging 13.5)", async () => {
     const cancelled =
       'the link of ada went down, and its reconnection ended: the reconnection was cancelled';
     /** A participant `ada`'s over its own memory broker, its starts held or refused as the test says. */
@@ -7369,7 +7369,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test('counts a peer’s departure once its broker holds that subscription, never while it is asked nor once it is refused (debugging 13.8)', async () => {
+  test("counts a peer's departure once its broker holds that subscription, never while it is asked nor once it is refused (debugging 13.8)", async () => {
     const broker = createMemoryBroker();
     const inner = broker.adapter({ id: 'server' });
     const grants: (() => void)[] = [];

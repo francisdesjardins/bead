@@ -69,7 +69,7 @@ describe('keyOf', () => {
   });
 
   test('joins a possessive to its word, curly or straight', () => {
-    assert.equal(keyOf('a proto map’s entries'), 'a_proto_maps_entries');
+    assert.equal(keyOf("a proto map's entries"), 'a_proto_maps_entries');
     assert.equal(keyOf('A_proto_map_s_entries'), 'a_proto_maps_entries');
   });
 
@@ -145,7 +145,7 @@ describe('scriptDeclarationsOf', () => {
         'test(`a ${kind} of ${String(size)} bytes`, () => {});',
         'test(`plain`, () => {});'
       ),
-      ["the platform’s 'own'", 'a ${kind} of ${String(size)} bytes', 'plain']
+      ["the platform\u2019s 'own'", 'a ${kind} of ${String(size)} bytes', 'plain']
     );
   });
 
@@ -231,7 +231,7 @@ describe('rustDeclarationsOf', () => {
     assert.deepEqual(rustDeclarationsOf(RS_FILE, player), []);
   });
 
-  test('reads the codec players’ trials, `<sentence>: ${entry.name}`', () => {
+  test("reads the codec players' trials, `<sentence>: ${entry.name}`", () => {
     assert.deepEqual(
       rustDeclarationsOf(
         'implementations/rust/crates/bead/tests/codecs.rs',
@@ -271,7 +271,7 @@ describe('declarationsOf', () => {
 describe('rowsOf', () => {
   test('reads a row of five cells, its comments kept', () => {
     const { comments, rows, problems } = rowsOf(
-      twinsOf(['typescript', TS_FILE, 'reads a frame', 'native', 'Its platform’s.'])
+      twinsOf(['typescript', TS_FILE, 'reads a frame', 'native', "Its platform's."])
     );
 
     assert.deepEqual(comments, HEADER);
@@ -281,7 +281,7 @@ describe('rowsOf', () => {
         file: TS_FILE,
         title: 'reads a frame',
         kind: 'native',
-        reason: 'Its platform’s.',
+        reason: "Its platform's.",
         line: 2,
       },
     ]);
@@ -318,7 +318,7 @@ describe('checkOf', () => {
   test('passes a declaration twinned on the Rust side, and one a row classifies', () => {
     const { problems } = checkOf(
       declarationsWith(FILES),
-      twinsOf(['typescript', TS_FILE, 'reads a frame', 'native', 'Its platform’s.'])
+      twinsOf(['typescript', TS_FILE, 'reads a frame', 'native', "Its platform's."])
     );
 
     assert.deepEqual(problems, []);
@@ -347,8 +347,8 @@ describe('checkOf', () => {
     const { problems, written, dropped } = checkOf(
       declarationsWith(FILES),
       twinsOf(
-        ['typescript', TS_FILE, 'reads a frame', 'native', 'Its platform’s.'],
-        ['csharp', CS_FILE, 'Writes_a_frame', 'native', 'Its platform’s.']
+        ['typescript', TS_FILE, 'reads a frame', 'native', "Its platform's."],
+        ['csharp', CS_FILE, 'Writes_a_frame', 'native', "Its platform's."]
       )
     );
 
@@ -358,7 +358,7 @@ describe('checkOf', () => {
     assert.equal(dropped.length, 1);
     assert.equal(
       written,
-      twinsOf(['typescript', TS_FILE, 'reads a frame', 'native', 'Its platform’s.'])
+      twinsOf(['typescript', TS_FILE, 'reads a frame', 'native', "Its platform's."])
     );
   });
 
@@ -377,8 +377,8 @@ describe('checkOf', () => {
 
   test('fails a row whose declaration is gone, which --write keeps for its reader', () => {
     const twins = twinsOf(
-      ['typescript', TS_FILE, 'reads a frame', 'native', 'Its platform’s.'],
-      ['typescript', TS_FILE, 'reads a frame twice', 'native', 'Its platform’s.']
+      ['typescript', TS_FILE, 'reads a frame', 'native', "Its platform's."],
+      ['typescript', TS_FILE, 'reads a frame twice', 'native', "Its platform's."]
     );
     const { problems, written } = checkOf(declarationsWith(FILES), twins);
 
@@ -392,7 +392,7 @@ describe('checkOf', () => {
       declarations,
       twinsOf(
         ['folder', 'tools/', 'A Node program.'],
-        ['typescript', TS_FILE, 'reads a frame', 'native', 'Its platform’s.']
+        ['typescript', TS_FILE, 'reads a frame', 'native', "Its platform's."]
       )
     );
 
@@ -406,12 +406,12 @@ describe('checkOf', () => {
 });
 
 describe('folders', () => {
-  test('leave out every test under them, and --write drops a test’s row there', () => {
+  test("leave out every test under them, and --write drops a test's row there", () => {
     const { problems, written, dropped } = checkOf(
       declarationsWith({ ...FILES, [TOOL_FILE]: TOOL_SOURCE }),
       twinsOf(
         ['folder', 'tools/', 'A Node program.'],
-        ['typescript', TS_FILE, 'reads a frame', 'native', 'Its platform’s.'],
+        ['typescript', TS_FILE, 'reads a frame', 'native', "Its platform's."],
         ['typescript', TOOL_FILE, 'checks a tool', 'native', 'A Node program.']
       )
     );
@@ -424,7 +424,7 @@ describe('folders', () => {
       written,
       twinsOf(
         ['folder', 'tools/', 'A Node program.'],
-        ['typescript', TS_FILE, 'reads a frame', 'native', 'Its platform’s.']
+        ['typescript', TS_FILE, 'reads a frame', 'native', "Its platform's."]
       )
     );
   });
@@ -437,7 +437,7 @@ describe('folders', () => {
         ['folder', 'tools', '-'],
         ['folder', 'site/', 'A page.'],
         ['folder', 'site/', 'A page.'],
-        ['typescript', TS_FILE, 'reads a frame', 'native', 'Its platform’s.'],
+        ['typescript', TS_FILE, 'reads a frame', 'native', "Its platform's."],
         ['folder', 'builder/', 'A TypeScript program.']
       )
     );
@@ -484,7 +484,7 @@ describe('runOf', () => {
 
       const twins = readFileSync(join(root, TWINS), 'utf8');
 
-      writeFileSync(join(root, TWINS), twins.replace('pending\t-', 'native\tIts platform’s.'));
+      writeFileSync(join(root, TWINS), twins.replace('pending\t-', "native\tIts platform's."));
       assert.deepEqual(runOf(root).problems, []);
       assert.equal(runOf(root, { write: true }).added.length, 0);
 

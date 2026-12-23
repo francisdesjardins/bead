@@ -300,7 +300,7 @@ library read it. Each library gives a map's entry that held no value its value's
 one deeper than the wire nests, so an entry 100 deep below the top one that holds no value reads,
 and the message read is refused when written back, as each library writes the value it gave. The
 `protobuf-conformance` differential found it, and every side holds it alike:
-`reads a map’s entry 100 deep that holds no value, and refuses to write the value its library gives it`.
+`reads a map's entry 100 deep that holds no value, and refuses to write the value its library gives it`.
 
 **A `proto` codec's refusal says its reason**, `not its message`, `nested past 100` or
 `a required field unset`, in 17.2's words, as

@@ -1533,7 +1533,7 @@ public sealed class BrokerTransportServerTests
         return (server, handles);
     }
 
-    // spec 9.11, 15.18: the twin of "a broker’s server transport takes the procedures it is given on
+    // spec 9.11, 15.18: the twin of "a broker's server transport takes the procedures it is given on
     // every name it serves"
     [Fact]
     public async Task A_broker_s_server_transport_takes_the_procedures_it_is_given_on_every_name_it_serves()
@@ -1561,7 +1561,7 @@ public sealed class BrokerTransportServerTests
         Assert.False(pair.Server.NamesProcedures());
     }
 
-    // spec 9.11, 15.18: the twin of "a broker’s server transport takes a name’s own procedures on a
+    // spec 9.11, 15.18: the twin of "a broker's server transport takes a name's own procedures on a
     // connection its OPEN reached by that name"
     [Fact]
     public async Task A_broker_s_server_transport_takes_a_name_s_own_procedures_on_a_connection_its_OPEN_reached_by_that_name()

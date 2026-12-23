@@ -294,7 +294,7 @@ test.describe('createAnsweringCalls', () => {
     expect(endsOf('b', [1])).toEqual([undefined]);
   });
 
-  test('forgets a call abandoned once its transfer’s inactivity is over', () => {
+  test("forgets a call abandoned once its transfer's inactivity is over", () => {
     const clock = createTestClock();
     const calls = createAnsweringCalls<Handle, IReceivingOf>({
       clock,
@@ -327,7 +327,7 @@ test.describe('createAnsweringCalls', () => {
     expect(calls.abandonedEndOf({ callId: 3, connectionHandle: 'a' })).toBeUndefined();
   });
 
-  test('keeps no process alive for an abandoned call’s timer', () => {
+  test("keeps no process alive for an abandoned call's timer", () => {
     const clock = createTestClock();
     const calls = createAnsweringCalls<Handle, IReceivingOf>({
       clock,

@@ -103,7 +103,7 @@ panel's model among them; and, in Chromium, the extension loaded against the dem
 the page's events followed through the hook, the bridge and the background to the panel, and the
 panel as a page on a fake DevTools API, for what only DevTools gives it. Over MQTT 5, the extension
 follows the demo's client over a broker of the run's own, in CI's job `mqtt` (`hook.test.ts`,
-`follows the page’s calls, each service debug step and its envelopes to the panel over MQTT 5`).
+`follows the page's calls, each service debug step and its envelopes to the panel over MQTT 5`).
 The package's unit project keeps its claim that nothing under test needs a page.
 
 **The hook, the extension and the panel change nothing the languages share**: what they carry of a

@@ -266,7 +266,7 @@ test.describe('validatorOf', () => {
     expect(validate({ many, names: ['a'] }).violations).toHaveLength(100_000);
   });
 
-  test('judges a wrapper’s value once set, and its required while unset', async () => {
+  test("judges a wrapper's value once set, and its required while unset", async () => {
     const { validate } = await judgingOf('bead.validations.v1.Wrappers');
 
     expect(sentOf(validate({}))).toEqual({
@@ -405,7 +405,7 @@ test.describe('the readings', () => {
     expect(isUnique([new Uint8Array([1]), new Uint8Array([2])])).toBe(true);
   });
 
-  test('orders a map’s entries by key: integers ascending, false before true, strings by code points', () => {
+  test("orders a map's entries by key: integers ascending, false before true, strings by code points", () => {
     const keys = (
       map: Record<string, number>,
       order: Parameters<typeof entriesByKey>[1]

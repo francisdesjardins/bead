@@ -17,7 +17,7 @@ import { participantRecordOf } from '../records';
 export interface ILog {
   /** The records let go before the panel took them, as the hook counted them. */
   dropped: number;
-  /** Participant losses at the hook, during pause and past the panel’s retention. */
+  /** Participant losses at the hook, during pause and past the panel's retention. */
   droppedParticipants: number;
   /** Record kinds skipped by a reader of version 2. */
   skipped: number;

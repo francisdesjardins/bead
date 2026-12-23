@@ -25,7 +25,7 @@ test.describe('DisconnectError', () => {
   });
 });
 test.describe('escapedOf', () => {
-  test('escapes a failure’s detail in its message, and keeps the detail as it came', () => {
+  test("escapes a failure's detail in its message, and keeps the detail as it came", () => {
     for (const { escaped, name, record } of VECTORS.escapedDetails) {
       const received = readFailure(fromHexadecimal(record), { failures: CLIENT_FAILURES });
       const error = failureErrorOf(received, {
@@ -235,7 +235,7 @@ test.describe('FailureError', () => {
     expect(relayed.isProtocol(ProtocolCode.SERVICE_UNKNOWN, 'client')).toBe(false);
   });
 
-  test('"isApplication" matches the procedure’s own codes, never a protocol code of the same number', () => {
+  test('"isApplication" matches the procedure\'s own codes, never a protocol code of the same number', () => {
     const error = new FailureError({ code: 21, scope: FailureScope.APPLICATION, side: 'server' });
 
     expect(error.isApplication()).toBe(true);
@@ -254,7 +254,7 @@ test.describe('FailureError', () => {
 test.describe('failureErrorOf', () => {
   const header: IFailureHeader = { callId: 3, kind: 0x12 };
 
-  test('is the peer’s, of the other side, through no relay', () => {
+  test("is the peer's, of the other side, through no relay", () => {
     const fromServer = failureErrorOf(
       { code: 19, detail: '', relays: 0, scope: FailureScope.PROTOCOL },
       {

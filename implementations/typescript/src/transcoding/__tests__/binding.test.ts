@@ -107,7 +107,7 @@ test('keeps arbitrary Struct members out of an inferred PATCH mask', () => {
   }
 });
 
-test('binds a path variable, the query and the body into one request, as http.proto’s rules state', () => {
+test("binds a path variable, the query and the body into one request, as http.proto's rules state", () => {
   const read = getBook({
     query:
       'revision=3&tags=a+b&tags=c%2Bd&sub.name=x&sub.count=1e1&at=1970-01-01T00:00:01Z&color=2&flag=true',
@@ -173,7 +173,7 @@ test('refuses a parameter no field names, a field named twice, and a repeated me
   }).toThrow('a parameter of a field the route binds otherwise');
 });
 
-test('fills a PATCH’s update_mask with the keys its body holds', () => {
+test("fills a PATCH's update_mask with the keys its body holds", () => {
   expect(updateBook('{"title":"New","pages":"3"}').updateMask?.paths).toEqual(['title', 'pages']);
   expect(updateBook('{"author":{"name":"a","count":1},"title":"t"}').updateMask?.paths).toEqual([
     'author.name',
@@ -225,7 +225,7 @@ test('binds a wrapper and a well-known type of a string form from a parameter, n
   ).toBe('a parameter of a message');
 });
 
-test('reads a parameter without its = as an empty value, and an enum’s by its name or its number', () => {
+test("reads a parameter without its = as an empty value, and an enum's by its name or its number", () => {
   expect(getBook({ query: 'name&revision=2&color=COLOR_GREEN', variables: {} })).toEqual(
     create(GetBookRequestSchema, { color: 2, revision: 2n })
   );
@@ -268,7 +268,7 @@ test('refuses a body that is no object as the request whole, or under a field a 
   ).toBe('a field that two of the request set');
 });
 
-test('fills no update_mask path of a PATCH’s body that is no object, and refuses a member of it that names no field', () => {
+test("fills no update_mask path of a PATCH's body that is no object, and refuses a member of it that names no field", () => {
   const read = BINDING.bind(UpdateBookRequestSchema, {
     body: ENCODER.encode('null'),
     isPatch: true,
@@ -310,13 +310,13 @@ test('fills a PATCH mask from snake-case fields through nested and empty message
   }
 });
 
-test('throws a programmer’s error for a variable that names no field', () => {
+test("throws a programmer's error for a variable that names no field", () => {
   expect(() => {
     return getBook({ variables: { 'sub.nope': 'x' } });
   }).toThrow(ProgrammerError);
 });
 
-test('propagates a supplied type registry’s error without placing it in the request', () => {
+test("propagates a supplied type registry's error without placing it in the request", () => {
   // * through the module's own binding, off the entry: a binding made over its schemas holds a
   // registry of its own, which a caller supplies no other of
   for (const failure of [

@@ -1338,7 +1338,7 @@ test.describe('createMqttBrokerAdapter', () => {
     }
   });
 
-  test('answers a ping with a pong of its payload between a message’s fragments', async () => {
+  test("answers a ping with a pong of its payload between a message's fragments", async () => {
     const ponged: { payload?: Buffer } = {};
     await using broker = await wsBrokerOf((socket) => {
       socket.once('pong', (payload) => {
@@ -1461,7 +1461,7 @@ test.describe('createMqttBrokerAdapter', () => {
     await stopping;
   });
 
-  test('loses its link over an MQTT WebSocket while its answer to the broker’s close waits to be written', async () => {
+  test("loses its link over an MQTT WebSocket while its answer to the broker's close waits to be written", async () => {
     await using broker = await rawWsBrokerOf();
     using close = holdSenderClose();
     const adapter = createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url });
@@ -1587,7 +1587,7 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(link.closes).toHaveLength(1);
   });
 
-  test('holds its stop over an MQTT WebSocket until its broker’s close and the end of its connection', async () => {
+  test("holds its stop over an MQTT WebSocket until its broker's close and the end of its connection", async () => {
     await using broker = await rawWsBrokerOf();
     const clock = createTestClock();
     const adapter = createMqttBrokerAdapter({
@@ -1744,7 +1744,7 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(downs).toEqual([]);
   });
 
-  test('answers its broker’s close over an MQTT WebSocket with its code and reason, its link lost as it reads it', async () => {
+  test("answers its broker's close over an MQTT WebSocket with its code and reason, its link lost as it reads it", async () => {
     // * going away; what Mosquitto sends, 1000 of no reason; a service restart
     for (const [code, reason] of [
       [1001, 'going away'],
@@ -1777,7 +1777,7 @@ test.describe('createMqttBrokerAdapter', () => {
     }
   });
 
-  test('ends its MQTT WebSocket five seconds after its broker’s close, its broker keeping the connection open', async () => {
+  test("ends its MQTT WebSocket five seconds after its broker's close, its broker keeping the connection open", async () => {
     await using broker = await rawWsBrokerOf();
     const clock = createTestClock();
     const adapter = createMqttBrokerAdapter({
@@ -1907,7 +1907,7 @@ test.describe('createMqttBrokerAdapter', () => {
     await adapter.stop();
   });
 
-  test('answers its broker’s close behind a DISCONNECT of 0x8E over an MQTT WebSocket, its link taken over', async () => {
+  test("answers its broker's close behind a DISCONNECT of 0x8E over an MQTT WebSocket, its link taken over", async () => {
     await using broker = await rawWsBrokerOf();
     const adapter = createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url });
     const { downs } = heardOf(adapter);
@@ -1964,7 +1964,7 @@ test.describe('createMqttBrokerAdapter', () => {
     }
   });
 
-  test('catches a password provider’s panic as it is called or polled before any socket opens', async () => {
+  test("catches a password provider's panic as it is called or polled before any socket opens", async () => {
     const thrown = new Error('the vault panics');
 
     for (const passwordProvider of [
@@ -2549,7 +2549,7 @@ test.describe('createMqttBrokerAdapter', () => {
     }
   });
 
-  test('fails its start over TLS where its broker’s certificate chains to no authority it trusts', async () => {
+  test("fails its start over TLS where its broker's certificate chains to no authority it trusts", async () => {
     const secured = await createMqttScript({ tls: TLS_FIXTURE });
 
     try {
@@ -2568,7 +2568,7 @@ test.describe('createMqttBrokerAdapter', () => {
   });
 
   // spec 15.39
-  test('links over TLS by a host its broker’s certificate names, and fails its start by one it does not', async () => {
+  test("links over TLS by a host its broker's certificate names, and fails its start by one it does not", async () => {
     // * each leaf names one host alone, which takes it, and the other host of the same script
     // refuses it
     for (const [cert, key, named, other] of [
@@ -2818,7 +2818,7 @@ test.describe('createMqttBrokerAdapter', () => {
     ).toHaveLength(1);
   });
 
-  test('leaves MQTT.js’s default timer variant on the platform clock', async () => {
+  test("leaves MQTT.js's default timer variant on the platform clock", async () => {
     await withClients(async (clients) => {
       for (const platform of [undefined, PLATFORM_CLOCK]) {
         const adapter = adapterOf(script, { [PLATFORM]: platform });
@@ -2873,7 +2873,7 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(downs).toEqual([]);
   });
 
-  test('ends a participant’s link with a DISCONNECT of 0x00 when its stop meets its inbox’s SUBSCRIBE (spec 15.21)', async () => {
+  test("ends a participant's link with a DISCONNECT of 0x00 when its stop meets its inbox's SUBSCRIBE (spec 15.21)", async () => {
     const adapter = adapterOf(script);
     const participant = createBrokerParticipant({ adapter, heartbeat: Infinity });
     const starting = failureOf(participant.start());
@@ -3575,7 +3575,7 @@ test.describe('createMqttBrokerAdapter', () => {
     await quick.stop();
   });
 
-  test('holds its QoS 1 publications to its CONNACK’s Receive Maximum, the next one going once a PUBACK came, and delays no other packet for them (spec 15.28)', async () => {
+  test("holds its QoS 1 publications to its CONNACK's Receive Maximum, the next one going once a PUBACK came, and delays no other packet for them (spec 15.28)", async () => {
     const adapter = adapterOf(script);
     const link = await linkUp({ adapter, script }, { properties: { receiveMaximum: 2 } });
     const publishing = [1, 2, 3, 4, 5].map((index) => {
@@ -3627,7 +3627,7 @@ test.describe('createMqttBrokerAdapter', () => {
   });
 
   // spec 15.24, 15.28
-  test('sends what waits on its broker’s Receive Maximum before its stop’s DISCONNECT, within its connectTimeout, and fails what has not gone by then', async () => {
+  test("sends what waits on its broker's Receive Maximum before its stop's DISCONNECT, within its connectTimeout, and fails what has not gone by then", async () => {
     const adapter = adapterOf(script, { connectTimeout: 1_000 });
     const { downs } = heardOf(adapter);
     const link = await linkUp({ adapter, script }, { properties: { receiveMaximum: 1 } });
@@ -3790,7 +3790,7 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(downs, 'no loss told').toEqual([]);
   });
 
-  test('sends its stop’s DISCONNECT of 0x00 all the same where an UNSUBACK refuses or none comes, what it was handed and its UNSUBACKs awaited within one connectTimeout of its call (spec 15.26, 15.30)', async () => {
+  test("sends its stop's DISCONNECT of 0x00 all the same where an UNSUBACK refuses or none comes, what it was handed and its UNSUBACKs awaited within one connectTimeout of its call (spec 15.26, 15.30)", async () => {
     const clock = createTestClock();
     const adapter = adapterOf(script, { connectTimeout: 1_000, [PLATFORM]: clock });
     const { downs } = heardOf(adapter);
@@ -3844,7 +3844,7 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(downs, 'no loss told').toEqual([]);
   });
 
-  test('lets each filter go at its stop in an UNSUBSCRIBE of its own, none past its CONNACK’s Maximum Packet Size (spec 15.26, 15.27)', async () => {
+  test("lets each filter go at its stop in an UNSUBSCRIBE of its own, none past its CONNACK's Maximum Packet Size (spec 15.26, 15.27)", async () => {
     const maximumPacketSize = 64;
     const adapter = adapterOf(script);
     const link = await linkUp({ adapter, script }, { properties: { maximumPacketSize } });
@@ -3915,7 +3915,7 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(((await link.next('disconnect')) as { reasonCode?: number }).reasonCode ?? 0).toBe(0);
   });
 
-  test('sends an UNSUBSCRIBE asked while its filter’s SUBACK has not come at once, before what is asked after it, and lets the filter go on its UNSUBACK (spec 15.21, 15.27)', async () => {
+  test("sends an UNSUBSCRIBE asked while its filter's SUBACK has not come at once, before what is asked after it, and lets the filter go on its UNSUBACK (spec 15.21, 15.27)", async () => {
     const adapter = adapterOf(script);
     const link = await linkUp({ adapter, script });
     const from = link.packets.length;
@@ -3976,7 +3976,7 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(await unsubackedOf(link, adapter.stop())).toEqual(['$share/interop/bead/s/interop']);
   });
 
-  test('sends no UNSUBSCRIBE at its stop ahead of a publication that waits on its broker’s Receive Maximum (spec 15.26, 15.28)', async () => {
+  test("sends no UNSUBSCRIBE at its stop ahead of a publication that waits on its broker's Receive Maximum (spec 15.26, 15.28)", async () => {
     const adapter = adapterOf(script);
     const link = await linkUp({ adapter, script }, { properties: { receiveMaximum: 2 } });
     const subscribing = adapter.subscribe(INBOX);
@@ -4075,7 +4075,7 @@ test.describe('createMqttBrokerAdapter', () => {
     await adapter.stop();
   });
 
-  test('refuses a publication past its CONNACK’s Maximum Packet Size before it goes (spec 15.28)', async () => {
+  test("refuses a publication past its CONNACK's Maximum Packet Size before it goes (spec 15.28)", async () => {
     const adapter = adapterOf(script);
     const link = await linkUp({ adapter, script }, { properties: { maximumPacketSize: 1_024 } });
     const room = adapter.maximumPayloadBytes(INBOX);
@@ -4150,7 +4150,7 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(await unsubackedOf(link, adapter.stop())).toEqual(['bead/i/ada']);
   });
 
-  test('writes 1 byte for a CONNACK’s Maximum Packet Size of 1', async () => {
+  test("writes 1 byte for a CONNACK's Maximum Packet Size of 1", async () => {
     const adapter = adapterOf(script);
 
     await linkUp({ adapter, script }, { properties: { maximumPacketSize: 1 } });
@@ -4160,7 +4160,7 @@ test.describe('createMqttBrokerAdapter', () => {
     await adapter.stop();
   });
 
-  test('reports no payload room where its CONNACK’s Maximum Packet Size cannot hold a PUBLISH to the topic, and refuses even an empty publication (spec 15.28)', async () => {
+  test("reports no payload room where its CONNACK's Maximum Packet Size cannot hold a PUBLISH to the topic, and refuses even an empty publication (spec 15.28)", async () => {
     const adapter = adapterOf(script);
     const link = await linkUp({ adapter, script }, { properties: { maximumPacketSize: 16 } });
 
@@ -4178,7 +4178,7 @@ test.describe('createMqttBrokerAdapter', () => {
     await adapter.stop();
   });
 
-  test('tells its link up once its CONNACK came, and bounds what it publishes by that CONNACK’s Maximum Packet Size, the last link’s while it is down (spec 15.30)', async () => {
+  test("tells its link up once its CONNACK came, and bounds what it publishes by that CONNACK's Maximum Packet Size, the last link's while it is down (spec 15.30)", async () => {
     const adapter = adapterOf(script);
     const read = (): [boolean, number] => {
       return [adapter.isLinked, adapter.maximumPayloadBytes(INBOX)];
@@ -5054,7 +5054,7 @@ test.describe('createMqttBrokerAdapter', () => {
     });
   });
 
-  test('takes a start from its down’s listener once its link is lost beside its CONNACK (spec 15.26)', async () => {
+  test("takes a start from its down's listener once its link is lost beside its CONNACK (spec 15.26)", async () => {
     const adapter = adapterOf(script, { maximumPacketSize: 1_100 });
     const { downs } = heardOf(adapter);
     const restart: { failure?: Promise<unknown> } = {};
@@ -5152,7 +5152,7 @@ test.describe('createMqttBrokerAdapter', () => {
     }).toThrow(ProgrammerError);
   });
 
-  test('tells its link lost once, and nothing of a lost link reaches the next: no message, no acknowledgement, no PUBACK’s reason, no quota (spec 15.26)', async () => {
+  test("tells its link lost once, and nothing of a lost link reaches the next: no message, no acknowledgement, no PUBACK's reason, no quota (spec 15.26)", async () => {
     const adapter = adapterOf(script);
     const { downs, messages } = heardOf(adapter);
     const first = await linkUp({ adapter, script }, { properties: { receiveMaximum: 1 } });
@@ -5440,8 +5440,8 @@ test.describe('createMqttBrokerAdapter', () => {
     await adapter.stop();
   });
 
-  test('counts a turn’s burst of publications at most once while its broker reads nothing', async () => {
-    test.skip(process.platform !== 'win32', 'Windows takes MQTT.js’s corked write as a whole');
+  test("counts a turn's burst of publications at most once while its broker reads nothing", async () => {
+    test.skip(process.platform !== 'win32', "Windows takes MQTT.js's corked write as a whole");
     const counts: number[] = [];
     const payload = new Uint8Array(1_048_576);
     for (const isBurst of [true, false]) {
@@ -5837,7 +5837,7 @@ test.describe('createMqttBrokerAdapter', () => {
     await expect(script.link({ within: 200 })).rejects.toThrow('no link came');
   });
 
-  test('aborts its password provider’s signal once its start ends, linked or not', async () => {
+  test("aborts its password provider's signal once its start ends, linked or not", async () => {
     const signals: AbortSignal[] = [];
     const adapter = adapterOf(script, {
       passwordProvider: ({ signal }) => {
@@ -5931,7 +5931,7 @@ test.describe('createMqttBrokerAdapter', () => {
   });
 
   // spec 15.26
-  test('refuses a password or its provider over mqtt or ws off the loopback, after its password’s other refusals and its host’s', () => {
+  test("refuses a password or its provider over mqtt or ws off the loopback, after its password's other refusals and its host's", () => {
     let asked = 0;
     const provider = (): string => {
       asked += 1;
@@ -6403,7 +6403,7 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(adapter.unsettled).toBe(0);
   });
 
-  test('holds its stop over MQTT over TCP until its broker’s end, what it wrote and its DISCONNECT read whole though its broker wrote after its stop', async () => {
+  test("holds its stop over MQTT over TCP until its broker's end, what it wrote and its DISCONNECT read whole though its broker wrote after its stop", async () => {
     await using peer = await createMqttScript({ isHalfOpen: true });
     const adapter = adapterOf(peer, { delivery: BROKER_DELIVERIES.AT_MOST_ONCE });
     const { downs } = heardOf(adapter);
@@ -6435,7 +6435,7 @@ test.describe('createMqttBrokerAdapter', () => {
     ]);
     expect((link.packets.at(-1) as { reasonCode?: number }).reasonCode ?? 0).toBe(0);
     await sleep(BOUND_WAIT);
-    expect(stop.isSettled, 'its broker’s side open').toBe(false);
+    expect(stop.isSettled, "its broker's side open").toBe(false);
 
     link.end();
     expect(await isWithin(stop, LOSS_WAIT)).toBe(true);
@@ -6661,7 +6661,7 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(downs).toEqual([]);
   });
 
-  test('loses its link at once at its broker’s end over MQTT, a write its broker does not read under way', async () => {
+  test("loses its link at once at its broker's end over MQTT, a write its broker does not read under way", async () => {
     const options = { delivery: BROKER_DELIVERIES.AT_MOST_ONCE, keepAlive: 60_000 };
 
     await Promise.all([
@@ -6945,7 +6945,7 @@ test.describe('createMqttBrokerAdapter', () => {
 
   // * a broker that stops reading from here on, a frame its link writes under way
 
-  test('answers its broker’s close over an MQTT WebSocket once the frame it is writing is written, and drops the packets queued behind it', async () => {
+  test("answers its broker's close over an MQTT WebSocket once the frame it is writing is written, and drops the packets queued behind it", async () => {
     await using broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE });
     const adapter = wsAdapterOf(broker);
     const { downs } = heardOf(adapter);
@@ -7028,7 +7028,7 @@ test.describe('createMqttBrokerAdapter', () => {
     await givesUpBehindAFrame(BROKER_DELIVERIES.AT_MOST_ONCE);
   });
 
-  test('answers its broker’s close behind a ping over an MQTT WebSocket once the frame it is writing is written', async () => {
+  test("answers its broker's close behind a ping over an MQTT WebSocket once the frame it is writing is written", async () => {
     await using broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE });
     const adapter = wsAdapterOf(broker);
     const { downs } = heardOf(adapter);
@@ -7167,7 +7167,7 @@ test.describe('createMqttBrokerAdapter', () => {
     await pingsBehindAFrame({ isLost: false, pongs: 1 });
   });
 
-  test('ends its MQTT WebSocket with no close where the frame it is writing is still unwritten 5 seconds after its broker’s close', async () => {
+  test("ends its MQTT WebSocket with no close where the frame it is writing is still unwritten 5 seconds after its broker's close", async () => {
     for (const elapsed of [4_999, 5_000]) {
       await using broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE });
       const clock = createTestClock();
@@ -7253,7 +7253,7 @@ test.describe('createMqttBrokerAdapter', () => {
     );
   });
 
-  test('hears its link’s loss behind a ping over an MQTT WebSocket, a write its broker does not read under way', async () => {
+  test("hears its link's loss behind a ping over an MQTT WebSocket, a write its broker does not read under way", async () => {
     const options = { delivery: BROKER_DELIVERIES.AT_MOST_ONCE, keepAlive: 60_000 };
     const held = async () => {
       const broker = await rawWsBrokerOf({ holdsAt: MEBIBYTE });
@@ -7339,7 +7339,7 @@ test.describe('createMqttBrokerAdapter', () => {
     );
   });
 
-  test('reads on to its broker’s close over an MQTT WebSocket once its link is lost, what its broker sends meanwhile dropped', async () => {
+  test("reads on to its broker's close over an MQTT WebSocket once its link is lost, what its broker sends meanwhile dropped", async () => {
     // * a publication given up as it awaits its PUBACK, then a message left unsettled besides, 1 MiB
     // behind it
     for (const isHeld of [false, true]) {
@@ -7500,7 +7500,7 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
     }
   });
 
-  test('a group member’s stop answers each OPEN that comes during it by another member or refuses it 503, none lost (spec 15.21)', async () => {
+  test("a group member's stop answers each OPEN that comes during it by another member or refuses it 503, none lost (spec 15.21)", async () => {
     test.skip(MQTT_URL === undefined && !IS_MQTT_REQUIRED, NO_BROKER);
     expect(MQTT_URL, NO_BROKER).toBeDefined();
     test.setTimeout(30_000);
@@ -7651,7 +7651,7 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
     }
   });
 
-  test('offers no extension in its WebSocket’s upgrade to its broker, permessage-deflate among them', async () => {
+  test("offers no extension in its WebSocket's upgrade to its broker, permessage-deflate among them", async () => {
     await using broker = await wsBrokerOf();
     const offered: unknown[] = [];
     const adapter = createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url });
@@ -7969,7 +7969,7 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
 
 // spec 13.4.2: a link to a host on the loopback, connected by Bead to the loopback itself
 test.describe('createMqttBrokerAdapter, on the loopback', () => {
-  test('reaches a localhost name on the loopback whatever the platform’s resolver answers, over TCP', async () => {
+  test("reaches a localhost name on the loopback whatever the platform's resolver answers, over TCP", async () => {
     await using script = await createMqttScript();
     using resolver = replaceResolver();
     const adapter = createMqttBrokerAdapter({
@@ -7983,7 +7983,7 @@ test.describe('createMqttBrokerAdapter, on the loopback', () => {
     await adapter.stop();
   });
 
-  test('reaches a localhost name on the loopback whatever the platform’s resolver answers, over a WebSocket', async () => {
+  test("reaches a localhost name on the loopback whatever the platform's resolver answers, over a WebSocket", async () => {
     await using server = await startHeard();
     using resolver = replaceResolver();
     const adapter = createMqttBrokerAdapter({
@@ -8006,7 +8006,7 @@ test.describe('createMqttBrokerAdapter, on the loopback', () => {
     ]).toEqual([[], [`${PROBE}:${String(server.port)}`]]);
   });
 
-  test('says nothing of the loopback once a localhost name’s connect opened a socket', async () => {
+  test("says nothing of the loopback once a localhost name's connect opened a socket", async () => {
     // * a port nothing listens on, its connect refused at both addresses, then a socket that opened
     // and closed unanswered
     await using closed = await closedPort();
@@ -8173,7 +8173,7 @@ test.describe('createMqttBrokerAdapter, on the loopback', () => {
     expect(resolver.asked).toEqual([]);
   });
 
-  test('sends nothing through the platform’s proxy to a host on the loopback', async () => {
+  test("sends nothing through the platform's proxy to a host on the loopback", async () => {
     await using script = await createMqttScript();
     const proxied: number[] = [];
     const proxy = createServer((socket) => {

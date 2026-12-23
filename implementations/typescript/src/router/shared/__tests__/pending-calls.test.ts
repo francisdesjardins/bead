@@ -253,7 +253,7 @@ test.describe('createPendingCalls', () => {
   });
 });
 
-test('draws a side’s own range by default to its last unsigned', () => {
+test("draws a side's own range by default to its last unsigned", () => {
   expect(CALL_ID_RANGES.client).toEqual({ first: 1, last: 0xffffffff, step: 2 });
   expect(CALL_ID_RANGES.server).toEqual({ first: 2, last: 0xfffffffe, step: 2 });
 

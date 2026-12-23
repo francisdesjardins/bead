@@ -188,7 +188,7 @@ const blueprintOf = (root: string): IBlueprint => {
 const REQUIRED = 'features.field_presence = LEGACY_REQUIRED';
 
 // transcoding 11.7 and 11.5: what protobuf requires, required, beside what the rules require
-test('requires each field of LEGACY_REQUIRED presence in its message’s schema, beside its rules’ required', () => {
+test("requires each field of LEGACY_REQUIRED presence in its message's schema, beside its rules' required", () => {
   const root = editionRoot('required-fields', {
     imports: ['buf/validate/validate.proto'],
     messages: [

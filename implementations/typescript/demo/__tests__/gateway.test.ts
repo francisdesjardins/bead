@@ -110,7 +110,7 @@ test.describe("the demo's gateway", () => {
     ]);
   });
 
-  test('takes a sign-up’s guests as a JSON array, and places a guest’s violation by its index', async () => {
+  test("takes a sign-up's guests as a JSON array, and places a guest's violation by its index", async () => {
     await using demo = await mounted();
     const welcomed = await signUp(demo.origin, {
       email: 'ada@example.org',

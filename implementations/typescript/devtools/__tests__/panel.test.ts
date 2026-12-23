@@ -534,7 +534,7 @@ const skinnedSurfacesOf = async (): Promise<
 // definition
 
 test.describe('the panel', () => {
-  test('defines every custom property its styles and its views draw with, on the skin’s two base sheets or its own skin', async () => {
+  test("defines every custom property its styles and its views draw with, on the skin's two base sheets or its own skin", async () => {
     const devtools = new URL('../', import.meta.url);
     const read = (path: string): Promise<string> => {
       return readFile(new URL(path, devtools), 'utf8');
@@ -573,7 +573,7 @@ test.describe('the panel', () => {
     expect([...new Set(undefinedOnes)]).toEqual([]);
   });
 
-  test('defines every custom property the demo, the page and the not-found page draw with, in each scheme, the dark a script chose and the system’s alike', async () => {
+  test("defines every custom property the demo, the page and the not-found page draw with, in each scheme, the dark a script chose and the system's alike", async () => {
     for (const { name, sheets, texts } of await skinnedSurfacesOf()) {
       const declared = declaredOf(sheets);
       const used = [...new Set(texts.flatMap(usedIn))];
@@ -607,7 +607,7 @@ test.describe('the panel', () => {
     }
   });
 
-  test('colours code at 4.5:1 or more on a card and on an inset, in each scheme, wherever Bead’s skin paints', async () => {
+  test("colours code at 4.5:1 or more on a card and on an inset, in each scheme, wherever Bead's skin paints", async () => {
     for (const { name, sheets } of await skinnedSurfacesOf()) {
       const declared = declaredOf(sheets);
 
@@ -665,7 +665,7 @@ test.describe('the panel', () => {
             await button.click();
             found.push(
               ...(await auditPage(page, {
-                label: `a call’s ${detail}, ${themeName}, ${String(width)} px`,
+                label: `a call's ${detail}, ${themeName}, ${String(width)} px`,
                 checks: themeName === THEMES[0] ? EACH_WIDTH : EACH_SCHEME,
               }))
             );
@@ -682,7 +682,7 @@ test.describe('the panel', () => {
     expect(reportOf(found)).toEqual([]);
   });
 
-  test('greets the background with its tab, follows DevTools’ theme, and reads the registries as its Metrics view opens', async ({
+  test("greets the background with its tab, follows DevTools' theme, and reads the registries as its Metrics view opens", async ({
     page,
   }) => {
     await openPanel(page);
@@ -711,7 +711,7 @@ test.describe('the panel', () => {
     expect((await fakeOf(page)).reloads).toBe(1);
   });
 
-  test('shows Bead’s mascot listening, still, while no client announced itself, and lets it go as the first one does', async ({
+  test("shows Bead's mascot listening, still, while no client announced itself, and lets it go as the first one does", async ({
     page,
   }) => {
     await openPanel(page);
@@ -835,7 +835,7 @@ test.describe('the panel', () => {
   });
 
   for (const themeName of THEMES) {
-    test(`centres each select’s selected text and its chevron within its control, in DevTools’ ${themeName} theme`, async ({
+    test(`centres each select's selected text and its chevron within its control, in DevTools' ${themeName} theme`, async ({
       page,
     }) => {
       await openWithTraffic(page, { themeName });
@@ -1019,7 +1019,7 @@ test.describe('the panel', () => {
   });
 
   for (const themeName of THEMES) {
-    test(`keeps a hovered tab apart from the selected one, and the selected one as it is under the mouse, in DevTools’ ${themeName} theme`, async ({
+    test(`keeps a hovered tab apart from the selected one, and the selected one as it is under the mouse, in DevTools' ${themeName} theme`, async ({
       page,
     }) => {
       await openWithTraffic(page, { themeName });
@@ -1043,7 +1043,7 @@ test.describe('the panel', () => {
       }
     });
 
-    test(`reads its selected tab at least as clearly as the others, in DevTools’ ${themeName} theme`, async ({
+    test(`reads its selected tab at least as clearly as the others, in DevTools' ${themeName} theme`, async ({
       page,
     }) => {
       await openWithTraffic(page, { themeName });
@@ -1058,7 +1058,7 @@ test.describe('the panel', () => {
       }
     });
 
-    test(`draws the focus ring of the list and of the detail inside them, where their scrolling keeps it, in DevTools’ ${themeName} theme`, async ({
+    test(`draws the focus ring of the list and of the detail inside them, where their scrolling keeps it, in DevTools' ${themeName} theme`, async ({
       page,
     }) => {
       await openWithTraffic(page, { themeName });
@@ -1084,7 +1084,7 @@ test.describe('the panel', () => {
     });
   }
 
-  test('places its detail as DevTools’ Elements panel does, beside a split wider than 680 px and under it otherwise, and where its Detail choice says', async ({
+  test("places its detail as DevTools' Elements panel does, beside a split wider than 680 px and under it otherwise, and where its Detail choice says", async ({
     page,
   }) => {
     await page.setViewportSize({ height: 800, width: 1280 });
@@ -1120,7 +1120,7 @@ test.describe('the panel', () => {
       .toBe('bottom');
   });
 
-  test('keeps the detail’s tab bar whole beside the list, as Auto places it and with the detail at its least', async ({
+  test("keeps the detail's tab bar whole beside the list, as Auto places it and with the detail at its least", async ({
     page,
   }) => {
     await page.setViewportSize({ height: 600, width: 760 });
@@ -1267,7 +1267,7 @@ test.describe('the panel', () => {
     await expect(splitter).toHaveAttribute('aria-valuenow', '65');
   });
 
-  test('keeps its layout and each placement’s split, a share dragged among them, across a reload of its page', async ({
+  test("keeps its layout and each placement's split, a share dragged among them, across a reload of its page", async ({
     page,
   }) => {
     await page.setViewportSize({ height: 800, width: 1280 });
@@ -1313,7 +1313,7 @@ test.describe('the panel', () => {
     await expect(splitter).toHaveAttribute('aria-valuenow', String(dragged));
   });
 
-  test('keeps its defaults, and its choices for the page’s life, when its storage refuses', async ({
+  test("keeps its defaults, and its choices for the page's life, when its storage refuses", async ({
     page,
   }) => {
     await page.addInitScript(() => {
@@ -1389,7 +1389,7 @@ test.describe('the panel', () => {
   });
 
   for (const themeName of THEMES) {
-    test(`filters by client through the styled select, including a client with no calls, in DevTools’ ${themeName} theme`, async ({
+    test(`filters by client through the styled select, including a client with no calls, in DevTools' ${themeName} theme`, async ({
       page,
     }) => {
       await openWithTraffic(page, { themeName });
@@ -1544,7 +1544,7 @@ test.describe('the panel', () => {
     );
   });
 
-  test('steps through the envelopes shown with ↑ and ↓ in the Envelopes mode, the call’s mark following', async ({
+  test("steps through the envelopes shown with ↑ and ↓ in the Envelopes mode, the call's mark following", async ({
     page,
   }) => {
     await page.setViewportSize({ height: 500, width: 1280 });
@@ -1586,7 +1586,7 @@ test.describe('the panel', () => {
     await expect(rows.nth(stepped.at(-1) ?? 0)).toHaveAttribute('aria-selected', 'false');
   });
 
-  test('filters as the package’s filter does, keeps the last filter that held when one is refused, and says why', async ({
+  test("filters as the package's filter does, keeps the last filter that held when one is refused, and says why", async ({
     page,
   }) => {
     await openWithTraffic(page);
@@ -1641,7 +1641,7 @@ test.describe('the panel', () => {
     await expect(page.locator('#detail .diff .added').first()).toHaveText('+   "value": 47');
   });
 
-  test('tables the violations of a call its client’s validates refused before it went, wide and narrow', async ({
+  test("tables the violations of a call its client's validates refused before it went, wide and narrow", async ({
     page,
   }) => {
     await openWithTraffic(page);
@@ -1729,7 +1729,7 @@ test.describe('the panel', () => {
     await expect(page.locator('#calls tr.call')).toHaveCount(10);
   });
 
-  test('marks the records let go where they were, and keeps the page’s state apart from them', async ({
+  test("marks the records let go where they were, and keeps the page's state apart from them", async ({
     page,
   }) => {
     await openWithTraffic(page);
@@ -1900,7 +1900,7 @@ test.describe('the panel', () => {
     expect((await placeOf()).isOpen).toBe(false);
   });
 
-  test('keeps what its reader folded in a call’s detail while that call stays shown, and draws another call’s whole', async ({
+  test("keeps what its reader folded in a call's detail while that call stays shown, and draws another call's whole", async ({
     page,
   }) => {
     const isFoldedOf = () => {
@@ -1933,7 +1933,7 @@ test.describe('the panel', () => {
     expect(await isFoldedOf()).toBe(false);
   });
 
-  test('reads the HTTP transport’s exchanges from the Network panel’s entries, with the package’s codec, names learned from calls', async ({
+  test("reads the HTTP transport's exchanges from the Network panel's entries, with the package's codec, names learned from calls", async ({
     page,
   }) => {
     const request = writeEnvelope({
@@ -2415,7 +2415,7 @@ for (const [tab, selector] of [
   ['metrics', '#metrics tbody button'],
   ['wire', '#wire .exchange button'],
 ] as const) {
-  test(`keeps the ${tab} view’s focused element through the second and records added`, async ({
+  test(`keeps the ${tab} view's focused element through the second and records added`, async ({
     page,
   }) => {
     await page.clock.install();

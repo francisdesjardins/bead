@@ -358,7 +358,7 @@ test.describe('@francisdesjardins/bead/transport-server', () => {
     ]);
   });
 
-  test('runs on the clock its transport supplies, the platform’s when it supplies none', () => {
+  test("runs on the clock its transport supplies, the platform's when it supplies none", () => {
     const clock = createTestClock();
     const implementation = {
       defaults: { address: '0.0.0.0', findOpenPort: false, port: 80 },
@@ -440,7 +440,7 @@ test.describe('@francisdesjardins/bead/transport-server', () => {
     ]);
   });
 
-  test('names a connection by its type, its address, its peer’s port when it has a socket of its own, and the rank it was taken at', () => {
+  test("names a connection by its type, its address, its peer's port when it has a socket of its own, and the rank it was taken at", () => {
     expect([
       generateHandle({ ip: '127.0.0.1', ordinal: 3, port: 50_000, type: 'WS' }),
       generateHandle({ ip: '127.0.0.1', ordinal: 7, type: 'HTTP' }),
@@ -491,7 +491,7 @@ test.describe('createTransportServer', () => {
     expect(calls).toEqual(['start']);
   });
 
-  test('refuses a start its implementation’s assertStart refuses, its state kept', async () => {
+  test("refuses a start its implementation's assertStart refuses, its state kept", async () => {
     let isRefusing = true;
     const { calls, server } = createStubServer({
       assertStart: () => {

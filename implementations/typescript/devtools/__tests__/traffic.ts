@@ -542,7 +542,7 @@ export const REFUSED_INVALID: readonly ActivityRecord[] = Object.freeze(
         error: {
           code: ProtocolCode.PAYLOAD_INVALID,
           detail: specDetailOf(entry),
-          message: 'the request’s payload breaks its rules',
+          message: "the request's payload breaks its rules",
           name: 'FailureError',
           origin: 'local',
           relays: 0,

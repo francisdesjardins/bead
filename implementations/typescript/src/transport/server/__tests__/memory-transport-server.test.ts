@@ -275,7 +275,7 @@ test.describe('createMemoryTransportServer', () => {
   });
 
   // spec 15.13
-  test('carries a transfer under its routers’ credit', async () => {
+  test("carries a transfer under its routers' credit", async () => {
     // a payload of 64 KiB, in chunks of 1 KiB each way, under a window of 4 KiB
     const limits = { chunkBytes: 1_024, maximumEnvelopeBytes: 1_024, windowBytes: 4_096 };
     const payload = 'x'.repeat(65_536);

@@ -81,7 +81,7 @@ describe('the tree a deploy ships', () => {
 
 // ── Assembly ──────────────────────────────────────────────────────────────────
 
-describe('the demo’s build', () => {
+describe("the demo's build", () => {
   test('is its page and its three scripts', () => {
     assert.deepEqual(demoFilesOf(BUILT), BUILT);
   });
@@ -107,10 +107,10 @@ describe('the demo’s build', () => {
 });
 
 describe('out/', () => {
-  test('holds the lists’ files and the four written, nothing else', () => {
+  test("holds the lists' files and the four written, nothing else", () => {
     const out = join(TEMPORARY, 'out');
     mkdirSync(out);
-    writeFileSync(join(out, 'stale.txt'), 'an earlier assembly’s');
+    writeFileSync(join(out, 'stale.txt'), "an earlier assembly's");
     const written = assemble({ out, demo: demoOf(BUILT), day: '2026-11-13' });
     const expected = [
       ...Object.keys(FILES),
@@ -195,7 +195,7 @@ describe('the headers', () => {
 });
 
 describe('the redirects', () => {
-  test('send the demo’s old paths before the page’s, each in one hop', () => {
+  test("send the demo's old paths before the page's, each in one hop", () => {
     const rules = REDIRECTS.trim().split('\n');
     assert.ok(
       rules.indexOf('/bead/playground/* /playground/:splat 301') <
@@ -209,7 +209,7 @@ describe('the redirects', () => {
 });
 
 describe('the sitemap', () => {
-  test('lists each canonical address, absolute, the page’s with both languages', () => {
+  test("lists each canonical address, absolute, the page's with both languages", () => {
     const sitemap = sitemapOf('2026-11-13');
     assert.deepEqual(
       [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/gu)].map(([, loc]) => {

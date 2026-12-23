@@ -440,7 +440,7 @@ test.describe('createRelay, credentials', () => {
     return { scheme: CredentialScheme.JWT, token: tokenNaming(aud) } as const;
   };
 
-  test('counts ELSEWHERE in leg B’s payload bound and forwards its carried credential at the boundary', async () => {
+  test("counts ELSEWHERE in leg B's payload bound and forwards its carried credential at the boundary", async () => {
     await using server = createMemoryTransportServer();
     await using transport = createMemoryTransportClient();
     using relay = createRouterServer(server, {
@@ -506,7 +506,7 @@ test.describe('createRelay, credentials', () => {
     expect(reports).toEqual([]);
   });
 
-  test('answers a call leg B cannot carry DESTINATION_UNREACHABLE, nothing tried: a JWT whose aud names not its destination’s audience, or to one of none; an ELSEWHERE to one of none, or over a leg B that carries none; either in the clear', () => {
+  test("answers a call leg B cannot carry DESTINATION_UNREACHABLE, nothing tried: a JWT whose aud names not its destination's audience, or to one of none; an ELSEWHERE to one of none, or over a leg B that carries none; either in the clear", () => {
     const plain: Handle = 'type=WS;ip=192.0.2.1;port=50003;ordinal=1';
     const { relay } = createCarryingRelay(
       new Map([
@@ -615,7 +615,7 @@ test.describe('createRelay, credentials', () => {
     }
   });
 
-  test('answers an ELSEWHERE DESTINATION_UNREACHABLE over a leg B whose upgrade carried the relay’s own credential', async () => {
+  test("answers an ELSEWHERE DESTINATION_UNREACHABLE over a leg B whose upgrade carried the relay's own credential", async () => {
     // leg B: a router over a WebSocket whose upgrade carried the relay's own credential, which its
     // transport carries alone
     const pipe = createPipedTransports({ connectionHandle: device });
@@ -659,7 +659,7 @@ test.describe('createRelay, credentials', () => {
     ).toBeUndefined();
   });
 
-  test('presents on leg B what leg A does: a JWT’s same bytes, an ELSEWHERE with what leg A’s transport carried, none for none or OPAQUE', async () => {
+  test("presents on leg B what leg A does: a JWT's same bytes, an ELSEWHERE with what leg A's transport carried, none for none or OPAQUE", async () => {
     const { answers, own, relay } = createCarryingRelay();
     const jwt = jwtNaming('bead-interop');
 
@@ -690,7 +690,7 @@ test.describe('createRelay, credentials', () => {
     expect(answers).toHaveLength(4);
   });
 
-  test('holds a payload to what one envelope holds behind leg B’s header with its credential, call by call, for a target that takes no transfer', async () => {
+  test("holds a payload to what one envelope holds behind leg B's header with its credential, call by call, for a target that takes no transfer", async () => {
     const limits = { ...LIMIT_DEFAULTS, chunkBytes: 1_024, maximumTransfers: 0 };
     const { answers, own, relay } = createCarryingRelay(new Map(), limits);
     const jwt = jwtNaming('bead-interop');
@@ -736,7 +736,7 @@ test.describe('createRelay, credentials', () => {
     expect(own).toHaveLength(2);
   });
 
-  test('answers leg A PAYLOAD_TOO_LARGE, the relay’s own and not reported, for a JWT that came whole and leaves leg B’s opening no room', async () => {
+  test("answers leg A PAYLOAD_TOO_LARGE, the relay's own and not reported, for a JWT that came whole and leaves leg B's opening no room", async () => {
     // leg B: a router whose envelopes hold 1,024 bytes, so 100 bytes behind a JWT of 1,000 go as a
     // transfer, whose opening's header of 1,024 bytes passes 1,020
     const pipe = createPipedTransports({ connectionHandle: device });
@@ -938,7 +938,7 @@ test.describe('createRelay', () => {
     expect(asked).toEqual(['device 7', 'device 8', 'first 8', 'first 7', 'first 7']);
   });
 
-  test('admits nobody without beforeRoute, throws what beforeRoute throws, and takes an admission’s refusal alone', () => {
+  test("admits nobody without beforeRoute, throws what beforeRoute throws, and takes an admission's refusal alone", () => {
     const { relay } = createTestRelay({});
 
     relay.register(createTarget().target, { destinationId: 7 });
@@ -1007,7 +1007,7 @@ test.describe('createRelay', () => {
     expect(asked).toHaveLength(2);
   });
 
-  test('holds a payload to the smaller of the two legs’ limits, and to one envelope of a target that takes no transfer', () => {
+  test("holds a payload to the smaller of the two legs' limits, and to one envelope of a target that takes no transfer", () => {
     const { relay } = createTestRelay();
     const limitOf = (target: RelayTarget) => {
       const { destinationId } = relay.register(target);
@@ -1033,7 +1033,7 @@ test.describe('createRelay', () => {
     expect(limitOf({ connectionHandle: device })).toBe(LIMIT_DEFAULTS.maximumPayloadBytes);
   });
 
-  test('asks leg B the same service and procedure, with the payload’s bytes, leg A’s signal and no destination', async () => {
+  test("asks leg B the same service and procedure, with the payload's bytes, leg A's signal and no destination", async () => {
     const { answers, answerTargets, relay } = createTestRelay();
     const { asked, target } = createTarget({ maximumPayloadBytes: 1_000 });
     const header = headerOf(1);
@@ -1067,7 +1067,7 @@ test.describe('createRelay', () => {
     expect(answerTargets).toEqual([{ connectionHandle: first, header }]);
   });
 
-  test('asks a connection of its own by its own router’s request, naming that connection', async () => {
+  test("asks a connection of its own by its own router's request, naming that connection", async () => {
     const { answers, own, relay } = createTestRelay();
 
     const props = propsOf(headerOf(1));
@@ -1095,7 +1095,7 @@ test.describe('createRelay', () => {
     expect(failuresOf(answers)).toEqual([[8]]);
   });
 
-  test('passes on a failure of the target’s one relay more, saturated at 255, as it came', async () => {
+  test("passes on a failure of the target's one relay more, saturated at 255, as it came", async () => {
     const { answers, relay } = createTestRelay();
     const { control, target } = createTarget();
 
@@ -1128,7 +1128,7 @@ test.describe('createRelay', () => {
     ]);
   });
 
-  test('passes on to every requester the CAPACITY_EXCEEDED a destination answers once the resolvers one requester’s cancels leave running fill twice its maximumAnsweringCalls on leg B', async () => {
+  test("passes on to every requester the CAPACITY_EXCEEDED a destination answers once the resolvers one requester's cancels leave running fill twice its maximumAnsweringCalls on leg B", async () => {
     const procedure = { procedureId: 1, procedureName: 'echo', serviceId: 2, serviceRevision: 1 };
     // behind leg B, a destination's own server, whose resolver is deaf to its signal
     const pipe = createPipedTransports({ connectionHandle: device });
@@ -1209,7 +1209,7 @@ test.describe('createRelay', () => {
     });
   });
 
-  test('passes on a limit of leg B’s before the hand-off as its own, and tells a request never tried from one lost after', async () => {
+  test("passes on a limit of leg B's before the hand-off as its own, and tells a request never tried from one lost after", async () => {
     const { answers, relay, reports } = createTestRelay();
     const { control, target } = createTarget();
     const tooLarge = new FailureError({
@@ -1232,7 +1232,7 @@ test.describe('createRelay', () => {
       ],
       [new Error('the socket is closed'), 'never'],
       [new Error('the socket refused it'), 'refused'],
-      [new DisconnectError('the relay’s router was disposed'), 'never'],
+      [new DisconnectError("the relay's router was disposed"), 'never'],
       [new DisconnectError('the connection closed before the answer'), 'handed'],
       [new TimeoutError(250, 'no answer came in 250 milliseconds'), 'handed'],
       [new FailureError({ ...CLIENT_FAILURES.transferStalled, detail: 'nothing came' }), 'handed'],
@@ -1273,7 +1273,7 @@ test.describe('createRelay', () => {
       [tooLarge.message, true],
       ['the socket is closed', true],
       ['the socket refused it', true],
-      ['the relay’s router was disposed', true],
+      ["the relay's router was disposed", true],
       ['the connection closed before the answer', true],
       ['no answer came in 250 milliseconds', true],
       ['local client protocol failure 51 TRANSFER_STALLED: nothing came', true],
@@ -1391,7 +1391,7 @@ test.describe('createRelay', () => {
     expect([before.asked.length, after.asked.length]).toEqual([1, 0]);
   });
 
-  test('waits on leg B as long as the destination says, the relay’s timeout at most, or on', async () => {
+  test("waits on leg B as long as the destination says, the relay's timeout at most, or on", async () => {
     const { relay } = createTestRelay({
       beforeRoute: () => {
         return true;
@@ -1421,7 +1421,7 @@ test.describe('createRelay', () => {
     ).toEqual([5_000, 250, Infinity, 250, 5_000]);
   });
 
-  test('passes nothing on to a connection of its own that takes no request of the relay’s', async () => {
+  test("passes nothing on to a connection of its own that takes no request of the relay's", async () => {
     const answers: RouterAnswer[] = [];
     const own: unknown[] = [];
     const relay = createRelay({
@@ -1527,7 +1527,7 @@ test.describe('createRelay', () => {
     ]);
   });
 
-  test('lists whether each destination’s connection closed, as its registration says it now', () => {
+  test("lists whether each destination's connection closed, as its registration says it now", () => {
     const { close, relay } = createTestRelay();
     const onDevice = relay.register({ connectionHandle: device }, { destinationId: 3 });
     const onFirst = relay.register({ connectionHandle: first }, { destinationId: 5 });

@@ -214,7 +214,7 @@ describe('a pinned download', () => {
     }
   });
 
-  test('a timeout outside the timer’s range is refused before a request', async () => {
+  test("a timeout outside the timer's range is refused before a request", async () => {
     const server = await serve([OK]);
 
     try {

@@ -196,7 +196,7 @@ test.describe('checkDeclaration', () => {
     );
   });
 
-  test('checks a declaration before the router’s reasons and its registry’s', async () => {
+  test("checks a declaration before the router's reasons and its registry's", async () => {
     const transport = {
       clock: PLATFORM_CLOCK,
       off: () => {

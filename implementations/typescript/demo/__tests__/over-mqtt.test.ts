@@ -22,7 +22,7 @@ const NO_BROKER = 'no broker: BEAD_MQTT_URL is not set (node tools/mqtt-broker.m
 // definition
 
 test.describe('the demo, over MQTT 5', () => {
-  test('signs up over a broker, the page’s client connecting through the server’s name', async () => {
+  test("signs up over a broker, the page's client connecting through the server's name", async () => {
     test.skip(MQTT_URL === undefined && !IS_MQTT_REQUIRED, NO_BROKER);
     expect(MQTT_URL, NO_BROKER).toBeDefined();
 

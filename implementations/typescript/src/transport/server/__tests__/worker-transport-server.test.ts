@@ -90,7 +90,7 @@ const settled = () => {
 // definition
 
 test.describe('createWorkerTransportServer', () => {
-  test('takes each connect’s port as a connection, says so on it, and hears its envelopes', async () => {
+  test("takes each connect's port as a connection, says so on it, and hears its envelopes", async () => {
     await using started = await startWorker();
     const { address, connect, events, server } = started;
     const first = connect();
@@ -132,14 +132,14 @@ test.describe('createWorkerTransportServer', () => {
     ]);
   });
 
-  test('leaves the worker’s other messages to it, and a connect with no port', async () => {
+  test("leaves the worker's other messages to it, and a connect with no port", async () => {
     await using started = await startWorker();
     const { events, server, worker } = started;
 
     const own = new MessageChannel();
 
-    worker.port2.postMessage('the application’s own');
-    worker.port2.postMessage('the application’s own port', [own.port2]);
+    worker.port2.postMessage("the application's own");
+    worker.port2.postMessage("the application's own port", [own.port2]);
     worker.port2.postMessage(WORKER_MESSAGES.CONNECT);
     await settled();
     own.port1.close();

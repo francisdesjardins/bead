@@ -71,7 +71,7 @@ const budgeted = { ...limits, bufferedBytesBudget: 256, maximumPayloadBytes: 256
 
 test.describe('createRouterCore', () => {
   test.describe("a request's credential", () => {
-    test('this side presents is the one its side resolved, and one that leaves a transfer’s opening no byte fails it before it goes, PAYLOAD_TOO_LARGE', async () => {
+    test("this side presents is the one its side resolved, and one that leaves a transfer's opening no byte fails it before it goes, PAYLOAD_TOO_LARGE", async () => {
       const { port, sent } = createPort();
       using core = createRouterCore(port, { limits });
       // 8 bytes of prefix, 4 of service and procedure, 8 of total, 4 of the block's head: 36 of
@@ -189,7 +189,7 @@ test.describe('createRouterCore', () => {
       await Promise.all(calls);
     });
 
-    test('a JWT its header holds whole fails its call before it goes, PAYLOAD_TOO_LARGE, once a transfer’s header would pass 1,020 bytes, and goes as a transfer a word shorter', async () => {
+    test("a JWT its header holds whole fails its call before it goes, PAYLOAD_TOO_LARGE, once a transfer's header would pass 1,020 bytes, and goes as a transfer a word shorter", async () => {
       const { port, sent } = createPort({ failures: CLIENT_FAILURES });
       // the default limits: a payload of 1 MiB passes an envelope of chunkBytes whole
       using core = createRouterCore(port);
@@ -549,7 +549,7 @@ test.describe('createRouterCore', () => {
       await expect(application).rejects.toBeInstanceOf(FailureError);
     });
 
-    test('rejects a result whose transfer is past the payload’s limit, and cancels its call', async () => {
+    test("rejects a result whose transfer is past the payload's limit, and cancels its call", async () => {
       for (const requestLength of [0, 1]) {
         const { port, sent } = createPort();
         using core = createRouterCore(port);
@@ -595,7 +595,7 @@ test.describe('createRouterCore', () => {
       }
     });
 
-    test('end a call whose result’s transfer waits for the budget past half its inactivity, CAPACITY_EXCEEDED, and cancel it', async () => {
+    test("end a call whose result's transfer waits for the budget past half its inactivity, CAPACITY_EXCEEDED, and cancel it", async () => {
       const { port, sent } = createPort();
       const clock = createTestClock();
       using core = createRouterCore(port, {
@@ -642,7 +642,7 @@ test.describe('createRouterCore', () => {
       expect(core.gauges().counts).toMatchObject({ receivingTransfers: 1, waitingTransfers: 0 });
     });
 
-    test('credit a result’s transfer once the budget admits it, setting its call’s inactivity going again', async () => {
+    test("credit a result's transfer once the budget admits it, setting its call's inactivity going again", async () => {
       const { port, sent } = createPort();
       const clock = createTestClock();
       using core = createRouterCore(port, {
@@ -954,7 +954,7 @@ test.describe('createRouterCore', () => {
   });
 
   test.describe('its answers', () => {
-    test('hear their request handed to the transport — whole, or its transfer’s opening — then refused by it, and nothing of one never handed', async () => {
+    test("hear their request handed to the transport — whole, or its transfer's opening — then refused by it, and nothing of one never handed", async () => {
       const heard: string[] = [];
       const { control, port } = createPort();
       using core = createRouterCore(
@@ -1177,7 +1177,7 @@ test.describe('createRouterCore', () => {
       expect([core.isReserved(2, 'a'), core.isReserved(4, 'a')]).toEqual([false, false]);
     });
 
-    test('send no cancel for a request whose send failed, whole or its transfer’s opening', async () => {
+    test("send no cancel for a request whose send failed, whole or its transfer's opening", async () => {
       const { control, port, reported, sent } = createPort();
       using core = createRouterCore(port, { limits });
 
@@ -1498,7 +1498,7 @@ test.describe('createRouterCore', () => {
       }
     });
 
-    test('end a result’s transfer the peer fails, giving the budget back, and drop what comes after', async () => {
+    test("end a result's transfer the peer fails, giving the budget back, and drop what comes after", async () => {
       const { port, reported, sent } = createPort();
       using core = createRouterCore(port, { limits: narrow });
       const ask = () => {
@@ -1903,7 +1903,7 @@ test.describe('createRouterCore', () => {
       }
     });
 
-    test('wait on a request’s own timer: the inactivity while it goes as a transfer, then its timeout for its answer', async () => {
+    test("wait on a request's own timer: the inactivity while it goes as a transfer, then its timeout for its answer", async () => {
       const { port, sent } = createPort();
       const clock = createTestClock();
       using core = createRouterCore(port, {
@@ -1980,7 +1980,7 @@ test.describe('createRouterCore', () => {
       expect(answersOf(client.sent).at(-1)).toEqual(['a', EnvelopeKind.CANCEL, 1]);
     });
 
-    test('set a call’s timer going again as the bytes of its result come, and not for bytes it has', async () => {
+    test("set a call's timer going again as the bytes of its result come, and not for bytes it has", async () => {
       const { port, reported, sent } = createPort();
       const clock = createTestClock();
       using core = createRouterCore(port, {
@@ -2220,7 +2220,7 @@ test.describe('createRouterCore', () => {
       expect(answersOf(sent).at(-1)).toEqual(['a', EnvelopeKind.CANCEL, 1]);
     });
 
-    test('stop a call’s timer as the call leaves, whichever way, so none keeps the process waiting', () => {
+    test("stop a call's timer as the call leaves, whichever way, so none keeps the process waiting", () => {
       const { port } = createPort();
       const clock = createTestClock();
       using core = createRouterCore(port, { clock, limits });
@@ -2305,7 +2305,7 @@ test.describe('createRouterCore', () => {
     const made = lineOf('bead_client_call_', 'service="2",procedure="echo",type="command"');
 
     // debugging 9.3, 9.6.3 and 9.6.4
-    test('counts a call made refused before it goes, no call id free or PAYLOAD_TOO_LARGE, as started and ended in the turn it started, and a programmer’s error or an aborted signal as nothing', async () => {
+    test("counts a call made refused before it goes, no call id free or PAYLOAD_TOO_LARGE, as started and ended in the turn it started, and a programmer's error or an aborted signal as nothing", async () => {
       const registry = createMetricsRegistry();
       const metrics = registry.attach('server');
       const { port } = createPort();

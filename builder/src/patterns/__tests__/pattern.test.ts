@@ -114,7 +114,7 @@ const fieldOf = (verdict: IVerdict): { number: number; text: string } => {
   };
 };
 
-test('the verdicts of spec/validations.json’s patterns', () => {
+test("the verdicts of spec/validations.json's patterns", () => {
   const fields = patternsOf(readFileSync(VALIDATIONS_PROTO, 'utf8'));
   const verdicts = (
     JSON.parse(readFileSync(VALIDATIONS, 'utf8')) as { verdicts: readonly IVerdict[] }
@@ -140,7 +140,7 @@ test('the verdicts of spec/validations.json’s patterns', () => {
   }
 });
 
-test('matches as RE2’s own program does, over patterns drawn at random', () => {
+test("matches as RE2's own program does, over patterns drawn at random", () => {
   // a linear congruential generator, so the draw is the same on every run
   let seed = 20_261_020;
   const random = (): number => {
@@ -237,7 +237,7 @@ test('matches as RE2’s own program does, over patterns drawn at random', () =>
   expect(compared).toBeGreaterThan(5_000);
 });
 
-test('judges the anchors, a word’s boundary and a line’s ends at the text’s end', () => {
+test("judges the anchors, a word's boundary and a line's ends at the text's end", () => {
   expect(matchesTable(tableOf('^$'), '')).toBe(true);
   expect(matchesTable(tableOf('^$'), 'a')).toBe(false);
   expect(matchesTable(tableOf(''), '')).toBe(true);
@@ -251,7 +251,7 @@ test('judges the anchors, a word’s boundary and a line’s ends at the text’
   expect(matchesTable(tableOf(`a${B}z`), 'ba')).toBe(true);
 });
 
-test('takes (?i) and the \\p classes of Unicode 17.0.0, whatever the platform’s', () => {
+test("takes (?i) and the \\p classes of Unicode 17.0.0, whatever the platform's", () => {
   // the Kelvin sign and the long s, folded with k and s
   expect(matchesTable(tableOf('(?i)^k$'), KELVIN_SIGN)).toBe(true);
   expect(matchesTable(tableOf('(?i)^S$'), LONG_S)).toBe(true);
@@ -270,7 +270,7 @@ test('takes (?i) and the \\p classes of Unicode 17.0.0, whatever the platform’
   expect(matchesTable(tableOf(`(?i)^${B}p{Greek}$`), YPOGEGRAMMENI)).toBe(true);
 });
 
-test('compiles a \\p class and (?i) without the platform’s RegExp or its case mapping', () => {
+test("compiles a \\p class and (?i) without the platform's RegExp or its case mapping", () => {
   const patterns = [
     `(?i)^${B}p{L}[${B}p{L}${B}p{M} '-]{0,63}$`,
     '(?i)[Δδ]k' + NEW_UPPER,
@@ -356,7 +356,7 @@ test('refuses a pattern whose automaton passes 16 times as many cells while it i
   expect(compilePattern('a.{10}')).toMatchObject({ kind: 'table', table: { stateCount: 12 } });
 });
 
-test('refuses a pattern RE2 refuses, by RE2’s reason', () => {
+test("refuses a pattern RE2 refuses, by RE2's reason", () => {
   for (const pattern of ['a**', '(a', 'a)', 'x{1001}', `${B}p{greek}`, `${B}C`, '(?P=n)']) {
     expect(compilePattern(pattern).kind, pattern).toBe('refused');
   }

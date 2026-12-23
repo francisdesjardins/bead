@@ -112,7 +112,7 @@ test.describe('verifyJwt', () => {
     }).toThrow(/https:\/\/issuer\.example/u);
   });
 
-  test('reads a token’s header and claims, verifying nothing, and none of what is no token', () => {
+  test("reads a token's header and claims, verifying nothing, and none of what is no token", () => {
     const part = (value: object): string => {
       return Buffer.from(JSON.stringify(value)).toString('base64url');
     };
@@ -223,7 +223,7 @@ test.describe('verifyJwt', () => {
     });
   });
 
-  test('reads a token’s parts as section 17.5 bounds a payload: no number past the largest double, nested 64 deep at most', async () => {
+  test("reads a token's parts as section 17.5 bounds a payload: no number past the largest double, nested 64 deep at most", async () => {
     const { audience, keys, now, token } = HOLDING;
     const claims = Buffer.from(token.split('.')[1] ?? '', 'base64url').toString();
     const holding = JSON.parse(claims) as { exp: number };
@@ -393,7 +393,7 @@ test.describe('verifyJwt', () => {
     ).rejects.toThrow(ProgrammerError);
   });
 
-  test('reads the wall clock once the signature verifies, so a verification that waits past a token’s end refuses it at exp', async () => {
+  test("reads the wall clock once the signature verifies, so a verification that waits past a token's end refuses it at exp", async () => {
     const { audience, keys, now, token } = HOLDING;
     const [header = '', claims = ''] = token.split('.');
     const { exp } = JSON.parse(Buffer.from(claims, 'base64url').toString()) as { exp: number };

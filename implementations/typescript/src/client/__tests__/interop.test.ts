@@ -728,7 +728,7 @@ const describeOver = (
       });
     });
 
-    test('a JWT presented by default runs in its credential’s session: whoami answers its sub, and logout is refused ACCESS_DENIED', async () => {
+    test("a JWT presented by default runs in its credential's session: whoami answers its sub, and logout is refused ACCESS_DENIED", async () => {
       const credential = { scheme: CredentialScheme.JWT, token: interopTokenOf('grace') };
 
       client.router.credential = credential;
@@ -748,7 +748,7 @@ const describeOver = (
       ).resolves.toBe('ada');
     });
 
-    test('an ELSEWHERE goes in each POST’s Authorization over HTTP and in its upgrade’s over a WebSocket: whoami answers the sub it names', async () => {
+    test("an ELSEWHERE goes in each POST's Authorization over HTTP and in its upgrade's over a WebSocket: whoami answers the sub it names", async () => {
       const elsewhere = { carried: 'Interop sub=ada', scheme: CredentialScheme.ELSEWHERE };
 
       if (label === 'WebSocket') {
@@ -916,7 +916,7 @@ const describeOver = (
       // * over MQTT 5 alone, as the C# side plays it: over AMQP 1.0 a case of the transports holds
       // a result's parts to its broker's max-message-size
       if (label === 'MQTT 5') {
-        test('a string of 100,000 characters goes in parts both ways, under its broker’s Maximum Packet Size', async () => {
+        test("a string of 100,000 characters goes in parts both ways, under its broker's Maximum Packet Size", async () => {
           const long = 'y'.repeat(100_000);
 
           expect((await interop().echo(long)()) === long).toBe(true);

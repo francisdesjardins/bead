@@ -175,7 +175,7 @@ export const codeOfCall = (call: ICall): string | undefined => {
   ];
   const head = [
     `// ${call.procedureName}${call.callId === undefined ? '' : `, call #${String(call.callId)}`}, as client ${String(call.source)} made it at ${clockOf(startOf(call))}`,
-    '// `services` is the page’s service manager and `serializer` the procedure’s own, as the page has them',
+    "// `services` is the page's service manager and `serializer` the procedure's own, as the page has them",
     ...(scheme === undefined
       ? []
       : [

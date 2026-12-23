@@ -325,14 +325,14 @@ export const threadViewOf = (call: ICall, { client }: { client: string }): Node[
   if (isRelayed) {
     views.push(
       noteOf(
-        'The page sees leg A alone. A failure says how many relays it crossed; what leg B did is the server’s to trace.'
+        "The page sees leg A alone. A failure says how many relays it crossed; what leg B did is the server's to trace."
       )
     );
   }
 
   views.push(
     noteOf(
-      'Each envelope is a bead on the call’s thread, in the order the page heard it, its time after the call’s first envelope on the left, in milliseconds.'
+      "Each envelope is a bead on the call's thread, in the order the page heard it, its time after the call's first envelope on the left, in milliseconds."
     )
   );
 

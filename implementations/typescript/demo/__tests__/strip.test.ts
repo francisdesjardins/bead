@@ -168,7 +168,7 @@ test.describe('mountStrip', () => {
     await expect(transports.locator('.why').first()).toBeHidden();
   });
 
-  test('opens the connection’s sentence and the identity from its light, one disclosure at a time', async ({
+  test("opens the connection's sentence and the identity from its light, one disclosure at a time", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -183,7 +183,7 @@ test.describe('mountStrip', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     // the page's own worker, or the one the browser's tabs share where it has one
     await expect(page.locator('#connection-said')).toHaveText(
-      /^connected, in (this page’s Web Worker|a Web Worker the tabs share)$/u
+      /^connected, in (this page's Web Worker|a Web Worker the tabs share)$/u
     );
     await expect(page.locator('#identity-said')).toHaveText('logged out');
 

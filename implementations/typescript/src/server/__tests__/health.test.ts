@@ -15,7 +15,7 @@ const layersOf = (
 // definition
 
 test.describe('layerGaugesOf', () => {
-  test('keeps a layer’s counts, ceilings and anomalies, and counts as orphans the connections held nowhere else', () => {
+  test("keeps a layer's counts, ceilings and anomalies, and counts as orphans the connections held nowhere else", () => {
     const layer = layerGaugesOf(
       gaugesOf({
         anomalies: ['odd'],

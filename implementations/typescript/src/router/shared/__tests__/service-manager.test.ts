@@ -1260,7 +1260,7 @@ test.describe('createServiceManager', () => {
     });
   });
 
-  test('a router’s own handle type reaches the callback, for the session manager to take', async () => {
+  test("a router's own handle type reaches the callback, for the session manager to take", async () => {
     const { calls, router } = createFakeRouter();
     const manager = createServiceManager(router as IRouterLike<TransportServerConnectionHandle>);
     using sessions = createSessionManager();
@@ -1282,7 +1282,7 @@ test.describe('createServiceManager', () => {
   });
 
   // spec 16.11
-  test('types a client’s services and a server’s by their side, each without the other’s makers', () => {
+  test("types a client's services and a server's by their side, each without the other's makers", () => {
     const client: IServiceManagerClient = createServiceManager(createFakeRouter('client').router);
     const server: IServiceManagerServer = createServiceManager(createFakeRouter('server').router);
 

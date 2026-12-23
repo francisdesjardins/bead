@@ -238,7 +238,7 @@ const check = (rows, pins) => {
 };
 
 describe('the lists', () => {
-  test('reads each TypeScript export’s kind from its declaration', () => {
+  test("reads each TypeScript export's kind from its declaration", () => {
     assert.deepEqual(kindsOf(typeScriptNamesOf(TYPESCRIPT)), {
       IMemoryTransportClientOptions: 'record',
       MemoryTransportClient: 'record',
@@ -268,7 +268,7 @@ describe('the lists', () => {
     assert.deepEqual(kindsOf(typeScriptNamesOf(surface)), { SessionOf: 'function type' });
   });
 
-  test('reads each C# type, a static class’s members and every constant, the Unshipped applied', () => {
+  test("reads each C# type, a static class's members and every constant, the Unshipped applied", () => {
     assert.deepEqual(kindsOf(cSharpNamesOf(publicLinesOf(CSHARP_SHIPPED, CSHARP_UNSHIPPED))), {
       Credential: 'record',
       EnvelopeFlags: 'choice',
@@ -320,7 +320,7 @@ describe('the lists', () => {
     assert.equal(names.has('Violations'), false);
   });
 
-  test('reads each Rust name a root exports where it is defined, and a public module’s items', () => {
+  test("reads each Rust name a root exports where it is defined, and a public module's items", () => {
     const names = rustNamesOf([RUST]);
 
     assert.deepEqual(kindsOf(names), {
@@ -374,7 +374,7 @@ describe('the kind table', () => {
     assert.equal(kindsRender({ typescript: 'choice', csharp: 'record', rust: 'choice' }), true);
   });
 
-  test('holds a delegate to a function’s type, and a variant to a record', () => {
+  test("holds a delegate to a function's type, and a variant to a record", () => {
     assert.equal(kindsRender({ typescript: 'record', csharp: 'function type' }), false);
     assert.equal(kindsRender({ csharp: 'record', rust: 'variant' }), true);
     assert.equal(kindsRender({ typescript: 'scalar', csharp: 'record' }), false);
@@ -382,21 +382,21 @@ describe('the kind table', () => {
 });
 
 describe('the case rules and the renderings', () => {
-  test('drop the case, the underscores and an interface’s I, and keep a value apart from a type', () => {
+  test("drop the case, the underscores and an interface's I, and keep a value apart from a type", () => {
     assert.equal(keyOf('IRouterRequest', 'record'), keyOf('RouterRequest', 'record'));
     assert.equal(keyOf('violations_of', 'function'), keyOf('violationsOf', 'function'));
     assert.equal(keyOf('HttpEvent<,>', 'record'), 'httpevent');
     assert.notEqual(keyOf('IDLE_TIMEOUT', 'constant'), keyOf('DLE_TIMEOUT', 'constant'));
   });
 
-  test('keys a Rust module’s item with its module, and a variant by its own name', () => {
+  test("keys a Rust module's item with its module, and a variant by its own name", () => {
     assert.equal(keyOf('json::read', 'function'), 'jsonread');
     assert.equal(keyOf('json::JsonRefusal', 'choice'), 'jsonjsonrefusal');
     assert.equal(keyOf('CallError::Failure', 'variant'), 'failure');
     assert.notEqual(keyOf('json::read', 'function'), keyOf('read', 'function'));
   });
 
-  test('keeps a C# static member’s own key only where it has two words or more', () => {
+  test("keeps a C# static member's own key only where it has two words or more", () => {
     const cells = (csharp, rust) => {
       return {
         typescript: [],
@@ -629,7 +629,7 @@ describe('the case rules and the renderings', () => {
     );
   });
 
-  test('renders a platform’s own type only as a C# Bead name of a .NET type the tool lists', () => {
+  test("renders a platform's own type only as a C# Bead name of a .NET type the tool lists", () => {
     const cells = (typescript, csharp, rust) => {
       return { typescript, csharp, rust };
     };
@@ -736,7 +736,7 @@ describe('the case rules and the renderings', () => {
     );
   });
 
-  test('renders an error enum’s variant named as a participle, and no other', () => {
+  test("renders an error enum's variant named as a participle, and no other", () => {
     const cells = (typescript, csharp, rust) => {
       return {
         typescript: [{ name: typescript, kind: 'record' }],
@@ -868,7 +868,7 @@ describe('problemsOf', () => {
     );
   });
 
-  test('fails a rendering that cites other records than its rule’s', () => {
+  test("fails a rendering that cites other records than its rule's", () => {
     const rows = [...HELD, ...LEFT].map((row) => {
       return row.startsWith('violationsOf\t')
         ? row.replace('rendered: of (0007, 0044)', 'rendered: of (0049)')
@@ -893,7 +893,7 @@ describe('problemsOf', () => {
     );
   });
 
-  test('fails a C# table placed by its row and by its members’ rows, or by some members alone', () => {
+  test("fails a C# table placed by its row and by its members' rows, or by some members alone", () => {
     const chunk = 'LimitDefaults.ChunkBytes\t-\tLimitDefaults.ChunkBytes [constant]\t-\talone';
 
     assert.deepEqual(check([...HELD, ...LEFT, chunk]), [
@@ -933,12 +933,12 @@ describe('problemsOf', () => {
     const rows = [...HELD, ...LEFT].map((row) => {
       return row.replace(
         "differs: The WebSocket transport's name",
-        'differs: The WebSocket transport’s name'
+        'differs: The WebSocket transport\u2019s name'
       );
     });
 
     assert.deepEqual(check(rows), [
-      'tools/names.tsv:13: "The WebSocket transport’s name" is no row of docs/support.md\'s Differences; a difference is a row there, with its test',
+      'tools/names.tsv:13: "The WebSocket transport\u2019s name" is no row of docs/support.md\'s Differences; a difference is a row there, with its test',
     ]);
   });
 

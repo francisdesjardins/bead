@@ -90,7 +90,7 @@ test.describe('quantileOf', () => {
 });
 
 test.describe('metricsOf', () => {
-  test('gives each procedure’s calls, outcomes and durations, its subscriptions’ on its request, and leaves out what it is told to', () => {
+  test("gives each procedure's calls, outcomes and durations, its subscriptions' on its request, and leaves out what it is told to", () => {
     const rows = metricsOf(answeredExposition(), ['stats']);
     const read = rows.find(({ procedure }) => {
       return procedure === 'read';
@@ -141,7 +141,7 @@ test.describe('metricsOf', () => {
 });
 
 test.describe('answeredOf', () => {
-  test('sums every procedure’s calls answered, their mean and their median, in milliseconds', () => {
+  test("sums every procedure's calls answered, their mean and their median, in milliseconds", () => {
     const answered = answeredOf(metricsOf(answeredExposition(), []));
 
     expect(answered.count).toBe(4);

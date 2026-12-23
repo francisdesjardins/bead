@@ -398,7 +398,7 @@ const notificationOf = (
 
 // definition
 
-test('holds for its manager the failure it answered in a resolver’s place, and none its resolver answered', async () => {
+test("holds for its manager the failure it answered in a resolver's place, and none its resolver answered", async () => {
   const { deliver, sent, transport } = createScriptedTransport();
   using router = createRouterClient(transport);
   const targets: IRequestResolverProps<'server'>[] = [];
@@ -618,7 +618,7 @@ test.describe('createRouterClient', () => {
     expect(router.failures.side).toBe('client');
   });
 
-  test('runs on its transport’s clock and refuses another', () => {
+  test("runs on its transport's clock and refuses another", () => {
     const clock = createTestClock();
     using onItsTransport = createRouterClient(createWebSocketTransportClient({ clock }));
     using same = createRouterClient(createWebSocketTransportClient({ clock }), { clock });
@@ -702,7 +702,7 @@ test.describe('createRouterClient', () => {
       expect((await second).payload).toEqual(Uint8Array.of(20));
     });
 
-    test('rejects with the failure the server answers, as the server’s', async () => {
+    test("rejects with the failure the server answers, as the server's", async () => {
       const { deliver, transport } = createScriptedTransport();
       using router = createRouterClient(transport);
       const refused = router.request(new Uint8Array(0), { options, procedure: service });
@@ -774,7 +774,7 @@ test.describe('createRouterClient', () => {
       expect(codesOf(errors)).toEqual([ProtocolCode.CALL_UNKNOWN]);
     });
 
-    test('learns the session from a result’s opening, before the rest of its transfer comes', async () => {
+    test("learns the session from a result's opening, before the rest of its transfer comes", async () => {
       const { deliver, transport } = createScriptedTransport();
       // chunks of 64 bytes: a result's opening carries 28, and a chunk 48
       using router = createRouterClient(transport, { limits: SMALL_CHUNKS });
@@ -797,7 +797,7 @@ test.describe('createRouterClient', () => {
       await expect(asking).resolves.toMatchObject({ payload: new Uint8Array(76) });
     });
 
-    test('take a result’s opening that carries an announcement, OPAQUE or NONE, counted as its sender placed it', async () => {
+    test("take a result's opening that carries an announcement, OPAQUE or NONE, counted as its sender placed it", async () => {
       const { deliver, sent, transport } = createScriptedTransport();
       using router = createRouterClient(transport, { limits: SMALL_CHUNKS });
       const payload = new Uint8Array(76).map((_, index) => {
@@ -1141,7 +1141,7 @@ test.describe('createRouterClient', () => {
   });
 
   test.describe('credentials', () => {
-    test('presents a default JWT on every call that gives none of its own, and hands a default ELSEWHERE’s carried value to its transport with scheme 3 in the block', async () => {
+    test("presents a default JWT on every call that gives none of its own, and hands a default ELSEWHERE's carried value to its transport with scheme 3 in the block", async () => {
       const scripted = createScriptedTransport();
       using router = createRouterClient(scripted.transport, { credential: JWT });
       const calls = [
@@ -1172,7 +1172,7 @@ test.describe('createRouterClient', () => {
       ).toEqual([0x08, 0x08, 0x08]);
     });
 
-    test('a call’s own credential wins over the default, NONE presents none whatever the default, and OPAQUE presents the session learned', async () => {
+    test("a call's own credential wins over the default, NONE presents none whatever the default, and OPAQUE presents the session learned", async () => {
       const scripted = createScriptedTransport();
       using router = createRouterClient(scripted.transport, { credential: JWT });
 
@@ -2585,7 +2585,7 @@ test.describe('createRouterClient', () => {
       expect(codesOf(errors)).toEqual(['gone']);
     });
 
-    test('credits nothing for a subscription that did not ask, and reports its callbacks’ rejections all the same', async () => {
+    test("credits nothing for a subscription that did not ask, and reports its callbacks' rejections all the same", async () => {
       const { creditsOf, deliver, errors, router, sent, settle, subscribe } =
         createPaced(undefined);
 
@@ -2605,7 +2605,7 @@ test.describe('createRouterClient', () => {
     });
   });
 
-  test.describe('the server’s requests', () => {
+  test.describe("the server's requests", () => {
     test('go to the resolver registered for their procedure, on even call ids, which answers', async () => {
       const { deliver, sent, transport } = createScriptedTransport();
       using router = createRouterClient(transport);
@@ -2689,7 +2689,7 @@ test.describe('createRouterClient', () => {
       ).rejects.toBeInstanceOf(DisconnectError);
     });
 
-    test('cancelled by the server, abort their resolver’s signal, and are answered by nothing', async () => {
+    test("cancelled by the server, abort their resolver's signal, and are answered by nothing", async () => {
       const { deliver, sent, transport } = createScriptedTransport();
       using router = createRouterClient(transport);
       const errors = recordErrors(router);
@@ -2843,7 +2843,7 @@ test.describe('createRouterClient', () => {
       expect(disconnects).toBe(1);
     });
 
-    test('of the client’s own parity are reported, and never answered', async () => {
+    test("of the client's own parity are reported, and never answered", async () => {
       const { deliver, sent, transport } = createScriptedTransport();
       using router = createRouterClient(transport);
       const errors = recordErrors(router);
@@ -2864,7 +2864,7 @@ test.describe('createRouterClient', () => {
       expect(codesOf(errors)).toEqual([ProtocolCode.ENVELOPE_MALFORMED]);
     });
 
-    test('for a service, a procedure or a destination it does not know are refused with the client’s failures', async () => {
+    test("for a service, a procedure or a destination it does not know are refused with the client's failures", async () => {
       const { deliver, sent, transport } = createScriptedTransport();
       using router = createRouterClient(transport);
 
@@ -3319,7 +3319,7 @@ test.describe('createRouterClient', () => {
     });
 
     // debugging 4.4
-    test('tells a call’s steps with the call id its REQUEST carries', async () => {
+    test("tells a call's steps with the call id its REQUEST carries", async () => {
       const { deliver, transport } = createScriptedTransport();
       // a payload past 1,000 bytes goes as a transfer
       using router = createRouterClient(transport, {
@@ -3562,7 +3562,7 @@ test.describe('createRouterClient', () => {
     };
 
     // debugging 9.3, 9.6.1 and 9.6.2
-    test('counts a call refused before it goes, SESSION_REQUIRED or DESTINATION_UNREACHABLE, as started and ended in the turn it started, and a programmer’s error or an aborted signal as nothing', async () => {
+    test("counts a call refused before it goes, SESSION_REQUIRED or DESTINATION_UNREACHABLE, as started and ended in the turn it started, and a programmer's error or an aborted signal as nothing", async () => {
       const metricsRegistry = createMetricsRegistry();
       const clock = createTestClock();
       const { transport } = createScriptedTransport({ carries: CARRIES_NONE, clock });
@@ -3846,7 +3846,7 @@ test.describe('createRouterClient', () => {
     });
 
     // debugging 11.4
-    test('observes a call on a clock whose monotonic reading moves by 100 µs, as a browser’s does, as 0 or 100 µs', async () => {
+    test("observes a call on a clock whose monotonic reading moves by 100 µs, as a browser's does, as 0 or 100 µs", async () => {
       const metricsRegistry = createMetricsRegistry();
       const clock = createTestClock();
       const read: Pick<IClock, 'performance'> = clock;
@@ -4100,7 +4100,7 @@ test.describe('createRouterClient, within a telling', () => {
 
   // spec 11.7; decision 0045: a step on its router's state, never deferred, as the facade calls
   // its core within the turn
-  test('a subscription’s call cancels the one bound before it ahead of its own request', async () => {
+  test("a subscription's call cancels the one bound before it ahead of its own request", async () => {
     const { deliver, sent, transport } = createScriptedTransport();
     using router = createRouterClient(transport);
     const notification = notificationOf([]);

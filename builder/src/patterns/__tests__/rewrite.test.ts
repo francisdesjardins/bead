@@ -97,7 +97,7 @@ test('writes the Perl and the POSIX classes as RE2 holds them, of ASCII', () => 
   expect(rewritten('[[:word:]]')).toBe(rewritten(`${B}w`));
 });
 
-test('reads a class as Go’s regexp/syntax does: ], - and its ranges', () => {
+test("reads a class as Go's regexp/syntax does: ], - and its ranges", () => {
   expect(rewritten('[]a]')).toBe(`[${B}x{5D}${B}x{61}]`);
   expect(rewritten('[a-]')).toBe(`[${B}x{2D}${B}x{61}]`);
   expect(rewritten('[-a]')).toBe(`[${B}x{2D}${B}x{61}]`);
@@ -121,7 +121,7 @@ test('reads the escapes RE2 takes: octal, hexadecimal, C, punctuation, \\Q…\\E
   expect(rewritten(`${B}A${B}b${B}B${B}z`)).toBe(`${B}A${B}b${B}B${B}z`);
 });
 
-test('copies a repetition’s braces, and writes a brace that opens none as a literal', () => {
+test("copies a repetition's braces, and writes a brace that opens none as a literal", () => {
   expect(rewritten('a{2,3}')).toBe('a{2,3}');
   expect(rewritten('a{2,}?')).toBe('a{2,}?');
   expect(rewritten('a{2}')).toBe('a{2}');
@@ -157,7 +157,7 @@ test('refuses what RE2 refuses, a name Go takes and RE2 does not among them', ()
   expect(refusal('(?P=name)')).toMatch(/^invalid or unsupported Perl syntax/u);
 });
 
-test('lists each code point written alone or in a class of two, which RE2’s parser may fold', () => {
+test("lists each code point written alone or in a class of two, which RE2's parser may fold", () => {
   const result = rewritePattern(`[Δδ][ab]x|[c-e]${B}.(?i)k`);
 
   expect(result.kind).toBe('rewritten');
@@ -171,7 +171,7 @@ test('lists each code point written alone or in a class of two, which RE2’s pa
   }
 });
 
-test('leaves RE2’s compiler no Unicode class and no case folding to read of its own tables', () => {
+test("leaves RE2's compiler no Unicode class and no case folding to read of its own tables", () => {
   for (const pattern of [
     `(?i)^${B}p{L}[${B}p{L}${B}p{M} '-]{0,63}$`,
     `(?i)[^${B}PL${B}d]+`,

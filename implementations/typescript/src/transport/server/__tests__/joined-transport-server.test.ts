@@ -265,7 +265,7 @@ test.describe('joinTransports', () => {
   });
 
   // spec 15.14
-  test('hands on each transport’s events with the handle it drew', async () => {
+  test("hands on each transport's events with the handle it drew", async () => {
     using worker = createWorker();
     const memory = createMemoryTransportServer();
     const http = createFake('HTTP', { flags: {} });
@@ -376,7 +376,7 @@ test.describe('joinTransports', () => {
   });
 
   // spec 15.14
-  test('asks each connection’s flags of the transport that drew it, and sends and closes through it', async () => {
+  test("asks each connection's flags of the transport that drew it, and sends and closes through it", async () => {
     const webSocket = createFake('WS', {
       flags: { carriesCredential: true, isSecure: false, isTwoWay: true },
     });
@@ -633,7 +633,7 @@ test.describe('joinTransports', () => {
   });
 
   // spec 15.14
-  test('joins two transports given no clock, on the platform’s', async () => {
+  test("joins two transports given no clock, on the platform's", async () => {
     using worker = createWorker();
     await using joined = joinTransports([createMemoryTransportServer(), worker.server]);
 

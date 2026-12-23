@@ -21,6 +21,6 @@ test('the pathname refusals', () => {
   );
 });
 
-test('writes a lone surrogate in a pathname as U+FFFD’s octets', () => {
+test("writes a lone surrogate in a pathname as U+FFFD's octets", () => {
   expect(pathnameOf('bead\uD800')).toBe('/bead%EF%BF%BD');
 });

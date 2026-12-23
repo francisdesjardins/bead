@@ -204,7 +204,7 @@ test.describe('createSendPace', () => {
     expect(platform.countTimers()).toBe(0);
   });
 
-  test('holds none at a rate of 0, and its defaults are Kestrel’s, 240 bytes a second past 5 s', () => {
+  test("holds none at a rate of 0, and its defaults are Kestrel's, 240 bytes a second past 5 s", () => {
     const platform = createTestClock();
     const pace = createSendPace(
       {
@@ -279,7 +279,7 @@ test.describe('assertCount', () => {
 });
 
 test.describe('boundHeadOf', () => {
-  test('sets a server’s headersTimeout and keepAliveTimeout, no requestTimeout and a check each second, and leaves one without them as it is', () => {
+  test("sets a server's headersTimeout and keepAliveTimeout, no requestTimeout and a check each second, and leaves one without them as it is", () => {
     const http1 = {
       connectionsCheckingInterval: 30_000,
       headersTimeout: 60_000,
@@ -448,7 +448,7 @@ test.describe('boundHandshakeOf', () => {
 
 test.describe('answerBeforeClose', () => {
   // RFC 9112 §9.6
-  test('lets the answer under way end behind a request that asked its connection closed, and answers every other refusal of its parser’s as Node does', () => {
+  test("lets the answer under way end behind a request that asked its connection closed, and answers every other refusal of its parser's as Node does", () => {
     const http1 = Object.assign(new EventEmitter(), { headersTimeout: 1_000 });
     const http2 = new EventEmitter();
     const socketOf = (answer: { _headerSent: boolean } | null) => {
@@ -539,7 +539,7 @@ test.describe('lingerOn', () => {
     socket.emit('close');
   });
 
-  test('destroys a socket whose client never ends it after 2 s, on the platform’s clock', async () => {
+  test("destroys a socket whose client never ends it after 2 s, on the platform's clock", async () => {
     // * its timer is its stack's platform clock's, here a test's, stepped to its due
     const platform = createTestClock();
     const socket = createLingeringSocket();
@@ -601,7 +601,7 @@ test.describe('resetOn', () => {
     }
   });
 
-  test('checks a later task apart 16 times, then every 50 ms on the platform’s clock keeping no process alive, and leaves a stream whose last frame never went as it is past 2 s', async () => {
+  test("checks a later task apart 16 times, then every 50 ms on the platform's clock keeping no process alive, and leaves a stream whose last frame never went as it is past 2 s", async () => {
     const platform = createTestClock();
     const stream = createResettableStream({ localClose: 0, remoteClose: 0 });
 

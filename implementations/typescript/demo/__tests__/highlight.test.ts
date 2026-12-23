@@ -83,7 +83,7 @@ test.describe('tokensOf', () => {
     ]);
   });
 
-  test('colours C#’s keywords, its interpolated and verbatim strings whole, and its characters', () => {
+  test("colours C#'s keywords, its interpolated and verbatim strings whole, and its characters", () => {
     expect(
       colouredOf(
         'public static async Task<int> Serve(int port)\n{\n    var line = $"{(port == 0 ? "any" : "one")}: {port}\\n";\n    string.Join(\' \', ticks); // a tick\n    var path = @"C:\\gen\\""x""";\n}',
@@ -107,7 +107,7 @@ test.describe('tokensOf', () => {
     expect(colouredOf('export function type = undefined;', 'csharp')).toEqual([]);
   });
 
-  test('colours Rust’s keywords, its raw strings and its characters, and leaves a lifetime plain', () => {
+  test("colours Rust's keywords, its raw strings and its characters, and leaves a lifetime plain", () => {
     expect(
       colouredOf(
         'pub fn locked<\'a, T>(mutex: &\'a Mutex<T>) -> MutexGuard<\'a, T> {\n    let said = r#"{"port":1}"#; //! held\n    match c { \'"\' => 2, _ => 0 }\n}',

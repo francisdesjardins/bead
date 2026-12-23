@@ -260,7 +260,7 @@ const codeSizesOf = (page: Page): Promise<string[]> => {
 // ! the launcher builds into `demo/dist/`, which two of it at once would write together
 test.describe.configure({ mode: 'default' });
 
-test.describe('the demo’s page', () => {
+test.describe("the demo's page", () => {
   // the demo's static build, served for each worker of the run
   let served: Awaited<ReturnType<typeof serveFolder>> | undefined;
 
@@ -405,7 +405,7 @@ test.describe('the demo’s page', () => {
     }
   });
 
-  test('shows the keyboard’s focus on the bar’s tools and the strip’s controls', async ({
+  test("shows the keyboard's focus on the bar's tools and the strip's controls", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -433,7 +433,7 @@ test.describe('the demo’s page', () => {
     expect(await outlineByTabOf(page, '#transports a'), 'a transport').not.toBe('none');
   });
 
-  test('holds every scene to WCAG 2.2 AA, in both themes, at 1280 and 390 px, the strip’s disclosures and menus open', async ({
+  test("holds every scene to WCAG 2.2 AA, in both themes, at 1280 and 390 px, the strip's disclosures and menus open", async ({
     browser,
   }) => {
     test.setTimeout(600_000);
@@ -457,7 +457,7 @@ test.describe('the demo’s page', () => {
     expect(reportOf(found)).toEqual([]);
   });
 
-  test('styles nothing as an eyebrow, and names a field or a control in the body’s face', async ({
+  test("styles nothing as an eyebrow, and names a field or a control in the body's face", async ({
     page,
   }) => {
     for (const scene of SCENES) {
@@ -516,7 +516,7 @@ test.describe('the demo’s page', () => {
     }
   });
 
-  test('sets the Server view’s four figures as one strip in its card, two by two on a phone', async ({
+  test("sets the Server view's four figures as one strip in its card, two by two on a phone", async ({
     page,
   }) => {
     for (const [width, rows] of [
@@ -561,7 +561,7 @@ test.describe('the demo’s page', () => {
     }
   });
 
-  test('shows a call’s end on the bar’s mark, Bead’s mascot: happy when it is answered, surprised when it is refused, and no second mascot', async ({
+  test("shows a call's end on the bar's mark, Bead's mascot: happy when it is answered, surprised when it is refused, and no second mascot", async ({
     page,
   }) => {
     await page.goto(served?.url ?? '');
@@ -586,7 +586,7 @@ test.describe('the demo’s page', () => {
     await expect(page.locator('.topbar svg')).toHaveCount(1);
   });
 
-  test('keeps the bar’s mark at one face from scene to scene', async ({ page }) => {
+  test("keeps the bar's mark at one face from scene to scene", async ({ page }) => {
     await page.goto(served?.url ?? '');
     await expect(page.locator('#connection')).toHaveAttribute('data-state', 'open');
 
@@ -602,7 +602,7 @@ test.describe('the demo’s page', () => {
   });
 });
 
-test.describe('the demo’s page, over MQTT 5', () => {
+test.describe("the demo's page, over MQTT 5", () => {
   test('sends a glyph to the server and receives one, its link kept', async ({ page }) => {
     test.skip(!HAS_BROKER && !IS_MQTT_REQUIRED, NO_BROKER);
     expect(HAS_BROKER, NO_BROKER).toBe(true);

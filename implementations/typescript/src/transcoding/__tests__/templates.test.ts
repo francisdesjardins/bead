@@ -40,7 +40,7 @@ const answerOf = (templates: readonly string[], path: string) => {
 
 // tests
 
-test('parses a template as http.proto’s grammar states it, and refuses any other', () => {
+test("parses a template as http.proto's grammar states it, and refuses any other", () => {
   const { template } = parseTemplate('/v1/{book.name=shelves/*/books/**}:archive');
 
   expect(template?.segments).toEqual([

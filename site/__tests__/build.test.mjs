@@ -19,7 +19,7 @@ const MANIFEST = new URL(
 // ── The privacy policy ────────────────────────────────────────────────────────
 
 describe('the DevTools privacy policy', () => {
-  test('states every key of the extension’s manifest and every address its scripts match', () => {
+  test("states every key of the extension's manifest and every address its scripts match", () => {
     assert.deepEqual(policyRefusals(readFileSync(MANIFEST, 'utf8')), []);
   });
 
@@ -55,7 +55,7 @@ describe('the DevTools privacy policy', () => {
 // ── The contents ──────────────────────────────────────────────────────────────
 
 describe('the contents', () => {
-  test('lists each section in the page’s order, in the part its data-part opens', () => {
+  test("lists each section in the page's order, in the part its data-part opens", () => {
     const { items, content } = contentsOf(
       [
         '<section id="a" class="status" data-toc="A">',
@@ -90,7 +90,7 @@ describe('the contents', () => {
 // ── The table of the transports ───────────────────────────────────────────────
 
 describe('the table of the transports', () => {
-  test('holds the support matrix’s Transports', () => {
+  test("holds the support matrix's Transports", () => {
     assert.deepEqual(transportsRefusals(), []);
   });
 

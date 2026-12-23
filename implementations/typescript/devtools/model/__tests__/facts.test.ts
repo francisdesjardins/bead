@@ -29,7 +29,7 @@ test.describe('statusOf', () => {
 });
 
 test.describe('outcomeOf', () => {
-  test('says how a call ended in words: its answer, its code, cancelled, a subscription’s notifications and who ended it', () => {
+  test("says how a call ended in words: its answer, its code, cancelled, a subscription's notifications and who ended it", () => {
     expect(outcomeOf(trafficCall('whoami'))).toBe('{"role": "writer", "sub": "a"}');
     expect(outcomeOf(trafficCall('fail'))).toBe('procedure code 7');
     expect(outcomeOf(trafficCall('relayed'))).toBe('ACCESS_DENIED, beyond 1 relay');
@@ -41,7 +41,7 @@ test.describe('outcomeOf', () => {
 });
 
 test.describe('requestPayloadOf and answerPayloadOf', () => {
-  test('read a command the other way round: the server’s request came in, the page’s answer went out', () => {
+  test("read a command the other way round: the server's request came in, the page's answer went out", () => {
     expect(requestPayloadOf(trafficCall('command'))?.text).toBe('"what time is it?"');
     expect(answerPayloadOf(trafficCall('command'))?.text).toBe('"14:03:13"');
     expect(requestPayloadOf(trafficCall('whoami'))?.text).toBe('null');
@@ -50,7 +50,7 @@ test.describe('requestPayloadOf and answerPayloadOf', () => {
 });
 
 test.describe('subscriptionOf, transferOf and progressOf', () => {
-  test('read a paced subscription’s credit and what it heard, at a moment', () => {
+  test("read a paced subscription's credit and what it heard, at a moment", () => {
     expect(subscriptionOf(trafficCall('counter'), T0 + 40)).toEqual({
       credited: 2,
       endedBy: undefined,
@@ -62,7 +62,7 @@ test.describe('subscriptionOf, transferOf and progressOf', () => {
     expect(subscriptionOf(trafficCall('whoami'))).toBeUndefined();
   });
 
-  test('read a transfer’s way, its total, and how far its chunks and its credit reached', () => {
+  test("read a transfer's way, its total, and how far its chunks and its credit reached", () => {
     const download = trafficCall('download');
 
     expect(transferOf(download)).toEqual({ direction: 'rx', of: 'answer', total: 2_621_440 });

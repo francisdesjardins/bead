@@ -380,7 +380,7 @@ test.describe('guardPackets', () => {
     }
   });
 
-  test('plays mqttAcknowledgementCodes: each code of a PUBACK, a SUBACK and an UNSUBACK named, refused or unreadable, as its packet’s table says', () => {
+  test("plays mqttAcknowledgementCodes: each code of a PUBACK, a SUBACK and an UNSUBACK named, refused or unreadable, as its packet's table says", () => {
     expect(VECTORS.mqttAcknowledgementCodes).toHaveLength(3);
 
     for (const { name, named, packet, type } of VECTORS.mqttAcknowledgementCodes) {

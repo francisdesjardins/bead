@@ -226,7 +226,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       await allClosed();
     });
 
-    test('calls the server and reads its failures as the peer’s', async () => {
+    test("calls the server and reads its failures as the peer's", async () => {
       await using serving = createWebSocketServer({ transport: { WebSocketServer: WsServer } });
       const json = {
         encode: (value: unknown) => {
@@ -266,7 +266,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       });
     });
 
-    test('answers the server’s command over the socket', async () => {
+    test("answers the server's command over the socket", async () => {
       await using serving = createWebSocketServer({ transport: { WebSocketServer: WsServer } });
       const json = {
         encode: (value: unknown) => {
@@ -300,7 +300,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       expect(await calling.services.getRequest(asking, { serializer: json })(null)()).toBe('noon');
     });
 
-    test('runs its router on its transport’s clock, which times a request out', async () => {
+    test("runs its router on its transport's clock, which times a request out", async () => {
       const clock = createTestClock();
       await using timed = createWebSocketClient({
         transport: { clock, WebSocket: TrackedWebSocket },
@@ -394,7 +394,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       expect(closes).toEqual([[false, false]]);
     });
 
-    test('refuses a connect while open and a message limit below its envelope’s', async () => {
+    test("refuses a connect while open and a message limit below its envelope's", async () => {
       await expect(client.connect({ host, port: portOf(server) })).rejects.toBeInstanceOf(
         ProgrammerError
       );
@@ -514,7 +514,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       expect(client.router.sessionToken).toBe(TOKEN);
     });
 
-    test('rejects with the failure the server answers, its procedure’s own included', async () => {
+    test("rejects with the failure the server answers, its procedure's own included", async () => {
       const answering = client.services.getRequest(echo, { serializer })('hello')();
       const request = await envelopes.nextEnvelope();
 
@@ -570,7 +570,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         .toEqual(['first', 'news']);
     });
 
-    test('answers the server’s commands, on even call ids, with the resolver registered', async () => {
+    test("answers the server's commands, on even call ids, with the resolver registered", async () => {
       client.services.getCommandResolver(echo, { serializer: serverSerializer })(
         (request, response) => {
           return response(request.payload.toUpperCase());

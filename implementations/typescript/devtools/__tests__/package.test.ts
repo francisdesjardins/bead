@@ -70,7 +70,7 @@ const readZip = (zip: Uint8Array): IRead[] => {
 // definition
 
 test.describe('the DevTools zip', () => {
-  test('holds the list’s files, sorted, and refuses one the list does not know, a source map or a test among them', () => {
+  test("holds the list's files, sorted, and refuses one the list does not know, a source map or a test among them", () => {
     expect(filesOf([...FILES].reverse())).toEqual([...FILES].sort());
     expect(() => {
       return filesOf([...FILES, 'panel.js.map']);
@@ -80,7 +80,7 @@ test.describe('the DevTools zip', () => {
     }).toThrow(/does not know: __tests__\/panel\.test\.ts/u);
   });
 
-  test('refuses a build that lacks one of the list’s files', () => {
+  test("refuses a build that lacks one of the list's files", () => {
     expect(() => {
       return filesOf(
         FILES.filter((name) => {
@@ -119,7 +119,7 @@ test.describe('the DevTools zip', () => {
     }
   });
 
-  test('refuses a manifest of another version than the package’s, and a text file with a CR', () => {
+  test("refuses a manifest of another version than the package's, and a text file with a CR", () => {
     expect(contentRefusals([entryOf('manifest.json', '{"version":"0.13.0"}\n')], '0.13.0')).toEqual(
       []
     );
@@ -134,7 +134,7 @@ test.describe('the DevTools zip', () => {
     ).toEqual([]);
   });
 
-  test('refuses a tree with changes, and is named by the package’s version', () => {
+  test("refuses a tree with changes, and is named by the package's version", () => {
     expect(
       treeRefusals(() => {
         return '';

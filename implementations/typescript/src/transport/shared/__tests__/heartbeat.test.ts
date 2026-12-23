@@ -180,7 +180,7 @@ test.describe('heartbeat', () => {
     expect(HEARTBEAT).toBe(30_000);
   });
 
-  test('pings once nothing was read for its heartbeat, again after each echo, and drops its connection once a ping’s echo has not come within its heartbeat', async () => {
+  test("pings once nothing was read for its heartbeat, again after each echo, and drops its connection once a ping's echo has not come within its heartbeat", async () => {
     const clock = createTestClock();
     const heard: string[] = [];
     const pings: Uint8Array[] = [];
@@ -233,7 +233,7 @@ test.describe('heartbeat', () => {
     }
   });
 
-  test('takes only the pong that echoes its ping, 8 bytes of a count from 1, never an empty one, another’s or an earlier ping’s', async () => {
+  test("takes only the pong that echoes its ping, 8 bytes of a count from 1, never an empty one, another's or an earlier ping's", async () => {
     const clock = createTestClock();
     const heard: string[] = [];
     const pings: Uint8Array[] = [];
@@ -300,7 +300,7 @@ test.describe('heartbeat', () => {
     expect(clock.armed).toHaveLength(1);
     expect(clock.cleared).toEqual([clock.armed[0]?.handle]);
   });
-  test('pings a connection silent for its heartbeat on the platform’s timer, and drops one that answered nothing by the next', async () => {
+  test("pings a connection silent for its heartbeat on the platform's timer, and drops one that answered nothing by the next", async () => {
     const heard: string[] = [];
     const heartbeatOf = (heartbeat: number) => {
       return createSilenceHeartbeat(

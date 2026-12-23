@@ -604,7 +604,7 @@ test('serves a mounted route without a remote endpoint', async () => {
   expect(reported).toEqual([]);
 });
 
-test('hands each exchange’s client address and socket port to its transport after its proxy policy', async () => {
+test("hands each exchange's client address and socket port to its transport after its proxy policy", async () => {
   for (const { address, trustedProxies, unnamedProxies } of [
     { address: '127.0.0.1', trustedProxies: [], unnamedProxies: 0 },
     { address: '203.0.113.9', trustedProxies: ['127.0.0.1'], unnamedProxies: 0 },
@@ -684,7 +684,7 @@ test('draws one Bead connection per exchange, and closes it as its response ends
   expect(opened.length).toBe(2);
 });
 
-test('gives each exchange’s client the router limits it is given', async () => {
+test("gives each exchange's client the router limits it is given", async () => {
   await using limited = await startTranscoding({ limits: { maximumPayloadBytes: 16 } });
   await using unlimited = await startTranscoding();
   const past = `{"aString":"${'a'.repeat(40)}"}`;
@@ -1066,7 +1066,7 @@ test('answers a failed stream request as a problem before writing any event', as
   }
 });
 
-test('answers a stream’s request that carries Last-Event-ID with 204 and no call', async () => {
+test("answers a stream's request that carries Last-Event-ID with 204 and no call", async () => {
   await using fixture = await startTranscoding();
   let connections = 0;
 
@@ -1151,7 +1151,7 @@ test('answers a HEAD that asks a stream at its head, frees its place and answers
   expect(drawn).toHaveLength(2);
 });
 
-test('answers a preflight with the methods its URL’s routes take', async () => {
+test("answers a preflight with the methods its URL's routes take", async () => {
   await using fixture = await startTranscoding({ origins: [ORIGIN] });
   const preflight = (path: string): Promise<IAnswered> => {
     return send(fixture.port, {
@@ -1227,7 +1227,7 @@ test('cancels the call of a request aborted', async () => {
   });
 });
 
-test('answers a command to an exchange’s connection SERVICE_UNKNOWN', async () => {
+test("answers a command to an exchange's connection SERVICE_UNKNOWN", async () => {
   await using fixture = await startTranscoding();
 
   expect(await send(fixture.port, { body: '{}', path: '/api/Transcoding/ask' })).toMatchObject({
@@ -1261,7 +1261,7 @@ test('serves the document beadc wrote, byte for byte', async () => {
   });
 });
 
-test('holds each caller’s calls and streams to bounds of their own', async () => {
+test("holds each caller's calls and streams to bounds of their own", async () => {
   await using fixture = await startTranscoding({
     maximumConnectionsPerAddress: 1,
     maximumExchangesPerAddress: 1,
@@ -1665,7 +1665,7 @@ test('ends an exchange whose host throws as its head is written, reported, and a
   }
 });
 
-test('answers a route’s variable that names no field 500, reported, none of its words in the problem', async () => {
+test("answers a route's variable that names no field 500, reported, none of its words in the problem", async () => {
   // * getBook's route told its path is /v1/{nope}, which no field of its request names: a
   // programmer's error its binding meets, past every gate, before any connection is drawn
   await using fixture = await startTranscoding({
@@ -2287,7 +2287,7 @@ test('writes a stream its result then each notification, each event an id', asyn
   expect(heard).toEqual(reported);
 });
 
-test('answers 500 a result its mapping holds no form of, reported, in the mapping’s words', async () => {
+test("answers 500 a result its mapping holds no form of, reported, in the mapping's words", async () => {
   // * raw's route told its result is an Edges: the bytes its server echoes, a Value of NaN, a mask of foo_
   await using fixture = await startTranscoding({ routes: rawAsEdges() });
   const reported = reportedBy(fixture.gateway);
@@ -2456,7 +2456,7 @@ test('refuses 400 unmarked a Content-Length beside a Transfer-Encoding, in eithe
 });
 
 // spec 15.12; transcoding 10.1; RFC 9112 §6.1
-test('refuses 400 unmarked a Content-Length beside a Transfer-Encoding on a server whose parser is insecureHTTPParser’s, in either order, and closes its connection before a request smuggled behind it is read', async () => {
+test("refuses 400 unmarked a Content-Length beside a Transfer-Encoding on a server whose parser is insecureHTTPParser's, in either order, and closes its connection before a request smuggled behind it is read", async () => {
   await using fixture = await startTranscoding({
     createServer: (listener) => {
       return createNodeServer({ insecureHTTPParser: true }, listener);
@@ -2641,7 +2641,7 @@ test('refuses 400 unmarked a Transfer-Encoding whose final coding is not chunked
 });
 
 // spec 15.12; transcoding 10.1; RFC 9112 §6.3
-test('refuses 400 unmarked a Transfer-Encoding whose final coding is not chunked on a server whose parser is insecureHTTPParser’s, gzip or identity, and closes its connection before a request pipelined behind it is read', async () => {
+test("refuses 400 unmarked a Transfer-Encoding whose final coding is not chunked on a server whose parser is insecureHTTPParser's, gzip or identity, and closes its connection before a request pipelined behind it is read", async () => {
   await using fixture = await startTranscoding({
     createServer: (listener) => {
       return createNodeServer({ insecureHTTPParser: true }, listener);
@@ -2775,7 +2775,7 @@ test('answers 400 unmarked a Host whose brackets hold no IPv6 address and closes
 });
 
 // RFC 9112 §3.2; spec 15.12; transcoding 10.1
-test('serves at a gateway no request whose target is in none of HTTP’s four forms', async () => {
+test("serves at a gateway no request whose target is in none of HTTP's four forms", async () => {
   await using fixture = await startTranscoding();
   const bookAt = (target: string): string => {
     return `GET ${target} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n`;
@@ -2958,7 +2958,7 @@ test('frees the place of a stream within two heartbeats once its client leaves w
 });
 
 // spec 15.12; RFC 9112 §9.3
-test('answers every request pipelined behind a call on a mounted gateway in its turn, the application’s own among them', async () => {
+test("answers every request pipelined behind a call on a mounted gateway in its turn, the application's own among them", async () => {
   await using fixture = await startTranscoding();
   await using mounted = createHTTPGateway({
     routes: HTTP_ROUTES,
@@ -3558,7 +3558,7 @@ test('closes a kept-alive socket idle past headers timeout at its own listener w
 });
 
 // spec 15.12
-test('ends an HTTP/2 session at its own listener that reads no request’s head within headers timeout', async () => {
+test("ends an HTTP/2 session at its own listener that reads no request's head within headers timeout", async () => {
   await using fixture = await startSecureTranscoding({ headersTimeout: 1_000 });
   const ends = await idleEndsOverHTTP2(fixture.port, [Buffer.alloc(0), PREFACE_AND_SETTINGS]);
 
@@ -3567,7 +3567,7 @@ test('ends an HTTP/2 session at its own listener that reads no request’s head 
   }
 });
 
-test('refuses a route off its template’s grammar, and listens once', async () => {
+test("refuses a route off its template's grammar, and listens once", async () => {
   await using fixture = await startTranscoding();
   const echo = HTTP_ROUTES.find((init) => {
     return init.procedure === TranscodingProcedures.echo;
@@ -3652,7 +3652,7 @@ test('refuses a route table of two routes of one method that tie, naming both', 
 });
 
 // transcoding 3.9
-test('refuses a gateway’s routes for each route’s own rules before a tie between two', async () => {
+test("refuses a gateway's routes for each route's own rules before a tie between two", async () => {
   await using fixture = await startTranscoding();
   const initOf = (procedure: IHttpRouteInit['procedure']): IHttpRouteInit => {
     const init = HTTP_ROUTES.find((each) => {
@@ -3978,7 +3978,7 @@ test('answers 502 to a result that leaves a required field unset, and reports it
   expect(reported).toEqual(['a required field unset']);
 });
 
-test('writes an event’s data through the runtime reader, its records checked', async () => {
+test("writes an event's data through the runtime reader, its records checked", async () => {
   await using memory = createMemoryTransportServer();
   await memory.start();
   await using gateway = createHTTPGateway({
@@ -4390,7 +4390,7 @@ test('leaves a response whose application sends its headers before the gateway a
   });
 });
 
-test('drops a notification while an unreadable notification holds its stream’s end before the result', async () => {
+test("drops a notification while an unreadable notification holds its stream's end before the result", async () => {
   await using memory = createMemoryTransportServer();
   await memory.start();
   await using gateway = createHTTPGateway({
@@ -5749,7 +5749,7 @@ test('refuses a second start while its first binds, a gateway listens once', asy
   await memory.stop();
 });
 
-test('judges a start’s disposal, then its address, then whether it listens', async () => {
+test("judges a start's disposal, then its address, then whether it listens", async () => {
   const { bound, gateway, memory } = heldGatewayOf();
   const elsewhere = 'example.test';
   const addressRefusal = new ProgrammerError(
@@ -6092,7 +6092,7 @@ test('leaves Expect to an application whose server listens to checkContinue itse
 });
 
 // spec 15.12
-test('hands a request that expects 100 to the listener the application’s createServer wraps', async () => {
+test("hands a request that expects 100 to the listener the application's createServer wraps", async () => {
   let seen = 0;
   await using fixture = await startTranscoding({
     createServer: (listener) => {
@@ -6197,7 +6197,7 @@ test('mounted on a server that does not listen to checkContinue, leaves Expect t
 });
 
 // spec 15.6, 15.12; transcoding 10.1; RFC 9110 §5.6.1.2, §10.1.1, §15.5.18; RFC 9113 §8.1
-test('answers 417 on its own server to an Expect other than 100-continue alone after HTTP’s own refusals and before its host, serves one that holds no member, and over HTTP/2 resets its stream NO_ERROR after the 417, its session kept', async () => {
+test("answers 417 on its own server to an Expect other than 100-continue alone after HTTP's own refusals and before its host, serves one that holds no member, and over HTTP/2 resets its stream NO_ERROR after the 417, its session kept", async () => {
   // * past the 10 seconds a client waits for its 100, so that one that never comes fails by its poll
   test.setTimeout(30_000);
   await using fixture = await startTranscoding();

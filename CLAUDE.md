@@ -116,9 +116,8 @@ over one tangled one.
 **Through the humanizer.** Every text written for a human goes through the humanizer skill
 (`humanizer:humanizer`, in its embedded mode) where the session lists it: a document, the page,
 the CHANGELOG, a record, a comment, a commit message, a pull request or a report. Without the skill,
-the text is written as is. This file's rules win over the skill's. A cited test title keeps its
-bytes, its `’` among them, and each file keeps the apostrophe it uses: the page `’`, the README
-`'`. Code, paths and inline code are never touched.
+the text is written as is. This file's rules win over the skill's. The apostrophe is the straight
+one, `'`, in every file and both languages. Code, paths and inline code are never touched.
 
 **Comment tags**, as the Better Comments extension (`aaron-bond.better-comments`) shows them: a
 comment that a reader must not miss opens with its tag, after its marker (`//`, `#`):
@@ -133,8 +132,7 @@ doc comment, `//!`, a module's and a crate's documentation, is the one exception
 doc comment, never the tag, though Better Comments shows it as one; `bead-house` tells the two
 apart by rustc's own tokens.
 
-A document that cites a test copies its title to the byte, an apostrophe included: the TypeScript
-titles that hold one write it `’`, and the citation does the same.
+A document that cites a test copies its title to the byte.
 
 **C#** (`implementations/dotnet`, decision 0007):
 

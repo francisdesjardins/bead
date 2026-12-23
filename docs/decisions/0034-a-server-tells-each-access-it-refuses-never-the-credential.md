@@ -102,15 +102,15 @@ a key rotated from a clock skewed, and tells a scanner nothing it is answered.
 `jwtVerdicts`, and `jwtVerdicts` themselves for a `JWT`'s reasons; no step of
 `spec/conversations.json` tells it, the event being no part of the wire. Twins by the same sentence
 ([0004](0004-one-behaviour-in-every-language.md)): each server router's `tells each access it
-refuses, its stage, its code, its reason and what was called, with the connection and the request’s
+refuses, its stage, its code, its reason and what was called, with the connection and the request's
 address and port, never the credential`, `tells a JWT refused by the step of section 13.8 that
 refused it, for every verdict of spec/vectors.json that refuses`, `tells each credential refused by
-the reason spec/vectors.json’s credentialRefusals gives it`, `tells the admission a relay or a
+the reason spec/vectors.json's credentialRefusals gives it`, `tells the admission a relay or a
 procedure refused with, by its name, no-before-route for a relay with none, never its detail`,
 `tells nothing of a verifier or an admission that fails, or of a call past those let wait for an
 issuer` and `refuses as it would though an accessRefused listener throws, the throw reported with
 its connection`; and each HTTP server's `tells over HTTP the address and port of the exchange
-refused, not its connect’s`. `docs/support.md` names them.
+refused, not its connect's`. `docs/support.md` names them.
 
 ## The Tenth Man
 

@@ -30,7 +30,7 @@ const failingOf = (failures: number) => {
 // definition
 
 test.describe('reconnection', () => {
-  test('holds a maximumAttempts that is not a number, then a fixed delay, as they are given, and a function’s answer at each attempt', () => {
+  test("holds a maximumAttempts that is not a number, then a fixed delay, as they are given, and a function's answer at each attempt", () => {
     expect(() => {
       assertHeldReconnection({ delay: Infinity, maximumAttempts: Number.NaN });
     }).toThrow(new ProgrammerError('maximumAttempts is not a number'));
@@ -124,7 +124,7 @@ test.describe('reconnection', () => {
     ]);
   });
 
-  test('ends at once on a misuse an attempt meets, a function’s answer out of bounds, or what its tap throws', async () => {
+  test("ends at once on a misuse an attempt meets, a function's answer out of bounds, or what its tap throws", async () => {
     const clock = createTestClock();
     const misuse = new ProgrammerError('a misuse');
     const thrown = new Error('its tap broke');

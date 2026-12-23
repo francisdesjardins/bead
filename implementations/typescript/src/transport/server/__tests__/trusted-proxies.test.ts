@@ -143,7 +143,7 @@ test.describe('trusted proxies', () => {
   });
 
   // spec 15.12
-  test('refuses a trustedProxies entry that is a name, a bracketed or zoned address, an IPv4-mapped one, a prefix of 0 or past its family’s bits, or a network whose bits past its prefix are set', () => {
+  test("refuses a trustedProxies entry that is a name, a bracketed or zoned address, an IPv4-mapped one, a prefix of 0 or past its family's bits, or a network whose bits past its prefix are set", () => {
     expect(() => {
       assertTrustedProxies(undefined);
       assertTrustedProxies([]);
@@ -318,7 +318,7 @@ test.describe('trusted proxies', () => {
   });
 
   // spec 15.12
-  test('reads an entry in RFC 7239’s node forms, its port dropped, and holds it in one form: an IPv4-mapped one as IPv4, IPv6 as RFC 5952 writes it, hexadecimal throughout; a zone ends the walk', () => {
+  test("reads an entry in RFC 7239's node forms, its port dropped, and holds it in one form: an IPv4-mapped one as IPv4, IPv6 as RFC 5952 writes it, hexadecimal throughout; a zone ends the walk", () => {
     const forms: [entry: string, address: string | undefined][] = [
       ['192.0.2.7', '192.0.2.7'],
       [' \t192.0.2.7 ', '192.0.2.7'],

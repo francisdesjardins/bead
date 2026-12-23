@@ -115,8 +115,8 @@ its own server ([0048](0048-one-contract-gives-several-packages-and-a-servers-tr
 **No conformance case holds the join**: no case of `spec/transports.json` plays a join. Each side's
 twin tests hold it, by the same sentence ([0004](0004-one-behaviour-in-every-language.md)), naming
 spec 15.14, which `spec/units.txt` gives `twins`, and `docs/support.md`'s row Joined names them:
-`hands on each transport’s events with the handle it drew`,
-`asks each connection’s flags of the transport that drew it, and sends and closes through it`,
+`hands on each transport's events with the handle it drew`,
+`asks each connection's flags of the transport that drew it, and sends and closes through it`,
 `refuses to join two transports of one type`,
 `refuses a join for the first of its rules any transport breaks, in the order the rules are stated`,
 `stops every transport it joined, and sums their gauges` and

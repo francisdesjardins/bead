@@ -315,7 +315,7 @@ test('reads the limits of unsigned 64-bit numbers without rounding', () => {
   }
 });
 
-test('reads a proto body by Bead’s mapping, each scalar and well-known form as pinned', () => {
+test("reads a proto body by Bead's mapping, each scalar and well-known form as pinned", () => {
   const everything = readEverything(
     '{"an_int64":9007199254740993,"anInt32":"1e2","aUint64":"18446744073709551615","aFloat":"0.1","someBytes":"-_8","color":2,"renamed":"r","labels":{"a":1},"byId":{"-0":"z"},"flags":{"true":"t"},"maybe":0,"choiceText":null,"choiceInner":{"name":"n"},"at":"1970-01-01T08:00:01+08:00","took":"-0.5s","mask":"fooBar,a.bC","anyValue":[1,"x",null],"wrappedInt64":"7","extra":{"k":true}}'
   );
@@ -380,7 +380,7 @@ test('reads a proto body by Bead’s mapping, each scalar and well-known form as
   });
 });
 
-test('counts a body’s depth by its message, a Value nested past 100 refused before it is built', () => {
+test("counts a body's depth by its message, a Value nested past 100 refused before it is built", () => {
   const lists = (count: number, inside: string): string => {
     return `${'['.repeat(count)}${inside}${']'.repeat(count)}`;
   };
@@ -406,7 +406,7 @@ test('counts a body’s depth by its message, a Value nested past 100 refused be
   }).toThrow('nested past 100');
 });
 
-test('writes a proto result in Bead’s proto JSON form, its fields by number, its maps sorted, @type first', () => {
+test("writes a proto result in Bead's proto JSON form, its fields by number, its maps sorted, @type first", () => {
   const message = fromBinary(
     EverythingSchema,
     toBinary(
@@ -486,7 +486,7 @@ test('refuses a text that is no JSON: a string left open or wrongly escaped, a c
   expect(textRefusalOf('{"a":[1,2],"b":{}}')).toBeUndefined();
 });
 
-test('refuses a value its field’s type holds none of, each by its reason', () => {
+test("refuses a value its field's type holds none of, each by its reason", () => {
   const parted: string[] = [];
 
   for (const [schema, body, words] of [
@@ -775,7 +775,7 @@ test('writes an unset 64-bit oneof field as zero in a response body', () => {
   }
 });
 
-test('writes a response body’s field at its default where its oneof holds another member or none', () => {
+test("writes a response body's field at its default where its oneof holds another member or none", () => {
   const fieldOf = (schema: DescMessage, init: { message: Message; name: string }): string => {
     return FORM.writeField(responseFieldOf(schema, init.name), init.message);
   };
@@ -851,7 +851,7 @@ test('writes a float field that holds what no 32-bit float holds as the double i
   expect(FORM.write(EdgesSchema, create(EdgesSchema, { aFloat: 0.1 }))).toBe('{"aFloat":0.1}');
 });
 
-test('writes each payload’s data as its encoding reads it', () => {
+test("writes each payload's data as its encoding reads it", () => {
   const data = (payload: HttpPayload, bytes: Uint8Array): string => {
     return createJsonForm([TickSchema]).eventDataOf(payload, bytes);
   };

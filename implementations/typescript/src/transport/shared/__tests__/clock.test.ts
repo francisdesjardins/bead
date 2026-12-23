@@ -115,7 +115,7 @@ test.describe('the clock', () => {
     }
   });
 
-  test('holds a duration under a ceiling of its own as under the timer’s, refusing one past it in the same message', () => {
+  test("holds a duration under a ceiling of its own as under the timer's, refusing one past it in the same message", () => {
     // * MQTT 5's Keep Alive, a Two Byte Integer of seconds
     const ceiling = 65_535_000;
     const policy = { kind: 'timeout', never: 'refused' } as const;

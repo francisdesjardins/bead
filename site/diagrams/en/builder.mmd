@@ -1,6 +1,6 @@
 flowchart TB
   proto[".proto<br/>its bead.* and buf.validate options"] --> buf["buf<br/>compiles it into an image"]
-  buf --> fe["the front end<br/>reads the services, the options,<br/>the requests’ rules<br/>and the google.api.http routes"]
+  buf --> fe["the front end<br/>reads the services, the options,<br/>the requests' rules<br/>and the google.api.http routes"]
   fe --> bp["the blueprint<br/>bead-blueprint/1, JSON"]
   bp --> chk{"beadc check<br/>its rules"}
   chk -- refused --> err["findings<br/>file:line:column"]

@@ -250,7 +250,7 @@ const rowOf = (raw: string): Parsed => {
 // definition
 
 test.describe('structured fields', () => {
-  test('parses an Item as RFC 9651 does: its bare item of each type, its parameters in their order, and none for anything else, as httpwg’s structured-field-tests hold', () => {
+  test("parses an Item as RFC 9651 does: its bare item of each type, its parameters in their order, and none for anything else, as httpwg's structured-field-tests hold", () => {
     for (const [raw, parsed] of [...HTTPWG, ...PARAMETERS]) {
       const value = Array.isArray(raw) ? raw.join(', ') : raw;
 

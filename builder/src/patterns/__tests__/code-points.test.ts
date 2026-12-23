@@ -78,7 +78,7 @@ test('refuses a name RE2 does not take: Cn, LC, another case, an alias', () => {
   }
 });
 
-test('reads each code point’s orbit under simple case folding', () => {
+test("reads each code point's orbit under simple case folding", () => {
   expect(orbitOf(0x6b)).toEqual([0x4b, 0x6b, 0x212a]);
   expect(orbitOf(0x17f)).toEqual([0x53, 0x73, 0x17f]);
   expect(orbitOf(0x3c2)).toEqual([0x3a3, 0x3c2, 0x3c3]);

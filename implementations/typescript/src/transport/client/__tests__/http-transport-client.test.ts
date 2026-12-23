@@ -940,7 +940,7 @@ test('refuses a replacement its close listener asks for before dispose completes
 });
 
 test.describe('createHTTPTransportClient, what it carries', () => {
-  test('carries a credential beside an envelope, in its POST’s Authorization, and is secure under https or to a loopback host, judged by the URL it was given', async () => {
+  test("carries a credential beside an envelope, in its POST's Authorization, and is secure under https or to a loopback host, judged by the URL it was given", async () => {
     expect(createHTTPTransportClient().isSecure).toBe(false);
     expect(
       await Promise.all([
@@ -1215,7 +1215,7 @@ test.describe('createHTTPTransportClient', () => {
     ]);
   });
 
-  test('counts a status nothing marked — a gateway’s, a proxy’s — as an exchange lost, which may have run', async () => {
+  test("counts a status nothing marked — a gateway's, a proxy's — as an exchange lost, which may have run", async () => {
     for (const status of [404, 502, 504]) {
       const { client, fake } = await connectFake();
       const closed = nextEvent(client, 'close');
@@ -2197,7 +2197,7 @@ test.describe('createHTTPTransportClient, listening', () => {
   });
 
   // spec 15.9
-  test('listens at its connection’s URL alone, its cursor in bead-after and its wait in bead-wait', async () => {
+  test("listens at its connection's URL alone, its cursor in bead-after and its wait in bead-wait", async () => {
     const fake = createFakeFetch();
     const client = createHTTPTransportClient({ fetch: fake.fetch, wait: 0 });
     const connecting = client.connect({ host, pathname: '/api/bead', port: 8_080 });
@@ -2243,7 +2243,7 @@ test.describe('createHTTPTransportClient, listening', () => {
     ]);
   });
 
-  test('reads the 201’s bead-listen and a batch’s bead-sequence as RFC 9651 Items, their parameters ignored', async () => {
+  test("reads the 201's bead-listen and a batch's bead-sequence as RFC 9651 Items, their parameters ignored", async () => {
     const fake = createFakeFetch();
     const client = createHTTPTransportClient({ fetch: fake.fetch });
     const connecting = client.connect({ host, port: 8_080 });
@@ -2279,7 +2279,7 @@ test.describe('createHTTPTransportClient, listening', () => {
     await client.disconnect({ isQuick: true });
   });
 
-  test('marks what a listen brings back as what may overtake, and never what a POST’s body brings', async () => {
+  test("marks what a listen brings back as what may overtake, and never what a POST's body brings", async () => {
     const { client, fake } = await connectListening({ wait: 1_000 });
     const marks: unknown[] = [];
     const callBy = async (method: string) => {
@@ -2698,7 +2698,7 @@ test.describe('createHTTPTransportClient, listening', () => {
   });
 
   // spec 15.1
-  test('tells an envelope past maximumBodyBytes, an answer’s or a batch’s, on error before its close, naming the bound and its value', async () => {
+  test("tells an envelope past maximumBodyBytes, an answer's or a batch's, on error before its close, naming the bound and its value", async () => {
     const answers = [
       {
         body: new Uint8Array(17),
@@ -2947,7 +2947,7 @@ test.describe('createHTTPTransportClient, listening', () => {
     expect(heard).toEqual([[...first]]);
   });
 
-  test('listens again after a status nothing marked — a gateway’s 502 — as after a listen lost', async () => {
+  test("listens again after a status nothing marked — a gateway's 502 — as after a listen lost", async () => {
     const { callOf, client, heard } = await connectListening();
     const envelope = envelopeOf(0x13, { callId: 1 });
 
@@ -3612,7 +3612,7 @@ test.describe('createHTTPTransportClient, redirects', () => {
     expect(target.heard).toEqual([]);
   });
 
-  test('leaves a redirect’s bead-refusal unread: a send so answered is lost, and a listen listened again', async () => {
+  test("leaves a redirect's bead-refusal unread: a send so answered is lost, and a listen listened again", async () => {
     await using target = await startTarget();
     const marked = { headers: { [REFUSAL_HEADER]: CONNECTION_UNKNOWN }, status: 307 };
 
@@ -3801,7 +3801,7 @@ test.describe('createHTTPTransportClient, redirects', () => {
     ).toHaveLength(0);
   });
 
-  test('judges a redirect before its mark, and a status of 0, a page’s opaque redirect, as one: its connect fails, a send is lost and a listen listened again', async () => {
+  test("judges a redirect before its mark, and a status of 0, a page's opaque redirect, as one: its connect fails, a send is lost and a listen listened again", async () => {
     for (const [answer, message] of [
       [
         { headers: { [REFUSAL_HEADER]: 'busy' }, status: 307 },
@@ -4184,7 +4184,7 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
     await tcpSocketsClosed();
   });
 
-  test('reaches a localhost name on the loopback whatever the platform’s resolver answers', async () => {
+  test("reaches a localhost name on the loopback whatever the platform's resolver answers", async () => {
     await using server = await startDrawing();
     using resolver = replaceResolver();
 
@@ -4294,7 +4294,7 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
   });
 
   // spec 15.15
-  test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+  test("refuses what a connect is given in 15.15's order, the first that fails", async () => {
     const asked: string[] = [];
     const spied: FetchLike = (url, init) => {
       asked.push(url);
@@ -4368,7 +4368,7 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
   });
 
   // spec 13.4.2; RFC 7301
-  test('shows Node’s native fetch HTTP version against a TLS server that offers both', async () => {
+  test("shows Node's native fetch HTTP version against a TLS server that offers both", async () => {
     const expectedVersion = new Map([
       ['7', '1.1'],
       ['8', '2.0'],
@@ -4462,7 +4462,7 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
     }
   });
 
-  test('sends nothing through the platform’s proxy to a host on the loopback', async () => {
+  test("sends nothing through the platform's proxy to a host on the loopback", async () => {
     await using server = await startDrawing();
     await using proxy = await startPlatformProxy();
 
@@ -4565,7 +4565,7 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
     ]);
   });
 
-  test('says nothing of the loopback once a localhost name’s connect opened a socket', async () => {
+  test("says nothing of the loopback once a localhost name's connect opened a socket", async () => {
     // * its socket closed unanswered
     await using dropping = await startDropping();
     using resolver = replaceResolver();
@@ -4698,7 +4698,7 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
   });
 
   // spec 13.4; docs/support.md, Differences
-  test('keeps a host’s final dot in its TLS server name through Node’s global dialer', async () => {
+  test("keeps a host's final dot in its TLS server name through Node's global dialer", async () => {
     await using server = await startDrawing();
     await using front = await createTlsFront(server.port, { serves: 'named' });
     using resolver = replaceResolver('127.0.0.1');
@@ -4719,7 +4719,7 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
     ]).toEqual([true, ['localhost.'], ['localhost.'], 0, []]);
   });
 
-  test('reaches a host on the loopback through undici’s own dialer where undici resolves, and through Node’s global one where it does not', async () => {
+  test("reaches a host on the loopback through undici's own dialer where undici resolves, and through Node's global one where it does not", async () => {
     await using server = await startDrawing();
     // * a resolver that answers the loopback, so that the global fetch connects all the same
     using resolver = replaceResolver('127.0.0.1');

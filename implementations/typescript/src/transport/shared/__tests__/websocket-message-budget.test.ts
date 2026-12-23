@@ -114,7 +114,7 @@ test.describe('createMessageBudget', () => {
   });
 
   // spec 15.12
-  test('casts off each holder that comes before a message whose charge alone passes the budget, then that message’s connection', () => {
+  test("casts off each holder that comes before a message whose charge alone passes the budget, then that message's connection", () => {
     const budget = createMessageBudget(2_000);
     const { castOff, charge, holders } = holdersOf(budget, { names: ['p', 'a'] });
 

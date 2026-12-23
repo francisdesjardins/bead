@@ -128,7 +128,7 @@ describe('exceptionsOf', () => {
     }
   });
 
-  test('reads the repository’s own, each with its rule, its selector and its reason', () => {
+  test("reads the repository's own, each with its rule, its selector and its reason", () => {
     for (const exception of exceptionsOf()) {
       assert.equal(typeof exception.reason, 'string');
     }
@@ -239,7 +239,7 @@ describe('check-a11y', { skip }, () => {
     const path = join(folder, 'exceptions.json');
     writeFileSync(
       path,
-      JSON.stringify([{ rule: 'image-alt', selector: 'img', reason: 'the fixture’s own' }])
+      JSON.stringify([{ rule: 'image-alt', selector: 'img', reason: "the fixture's own" }])
     );
     const ran = await run([
       '--serve',

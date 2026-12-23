@@ -33,7 +33,7 @@ const invalidOf = (name: string): { code: number; detail: string; scope: number 
 // definition
 
 test.describe('envelopeLineOf', () => {
-  test('says an envelope in words: what a request opens and presents, what an answer announces, a credit’s reach, a chunk’s place', () => {
+  test("says an envelope in words: what a request opens and presents, what an answer announces, a credit's reach, a chunk's place", () => {
     expect(
       envelopeLineOf({
         callId: 5,
@@ -72,7 +72,7 @@ test.describe('envelopeLineOf', () => {
 });
 
 test.describe('failureWordsOf and originWordsOf', () => {
-  test('name a failure by its code, the procedure’s own as such, and where it was raised', () => {
+  test("name a failure by its code, the procedure's own as such, and where it was raised", () => {
     const relayed = {
       code: ProtocolCode.ACCESS_DENIED,
       message: '',
@@ -107,7 +107,7 @@ test.describe('bytesOf and spanOf', () => {
 });
 
 test.describe('violationsReadOf', () => {
-  test('reads a PAYLOAD_INVALID’s detail by the package’s reader, a line without its words given those of its rule and bounds', () => {
+  test("reads a PAYLOAD_INVALID's detail by the package's reader, a line without its words given those of its rule and bounds", () => {
     const read = violationsReadOf(invalidOf(INVALID_DETAILS.wordless));
 
     expect(read?.more).toBe(0);
@@ -145,7 +145,7 @@ test.describe('violationsReadOf', () => {
 });
 
 test.describe('violationFieldOf, boundsWordsOf and closingWordsOf', () => {
-  test('write a violation’s field, a map key’s and the message’s own said so, its bounds as compact JSON', () => {
+  test("write a violation's field, a map key's and the message's own said so, its bounds as compact JSON", () => {
     const [key] = violationsReadOf(invalidOf(INVALID_DETAILS.key))?.violations ?? [];
 
     expect(key === undefined ? undefined : violationFieldOf(key)).toBe('labels["a"] (its key)');
@@ -169,7 +169,7 @@ test.describe('violationFieldOf, boundsWordsOf and closingWordsOf', () => {
 });
 
 test.describe('failureLineOf', () => {
-  test('sums a PAYLOAD_INVALID up on one line: its count, the first violation’s field and words, and … +N for the more its closing line counts', () => {
+  test("sums a PAYLOAD_INVALID up on one line: its count, the first violation's field and words, and … +N for the more its closing line counts", () => {
     expect(failureLineOf(invalidOf(INVALID_DETAILS.whole))).toBe(
       'PAYLOAD_INVALID · 1 violation · from: must be less than or equal to 10'
     );

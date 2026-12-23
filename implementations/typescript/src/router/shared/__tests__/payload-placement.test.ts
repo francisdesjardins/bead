@@ -30,7 +30,7 @@ import {
 test.describe('createRouterCore', () => {
   test.describe('its limits', () => {
     // spec 12.3.2
-    test('hold a procedure’s payloads to its own limit, within the router’s, both ways, once admitted', async () => {
+    test("hold a procedure's payloads to its own limit, within the router's, both ways, once admitted", async () => {
       const { port, reported, sent } = createPort();
       using core = createRouterCore(port);
       const seen: IRequestResolverProps<Handle>[] = [];
@@ -100,7 +100,7 @@ test.describe('createRouterCore', () => {
       expect(reported).toEqual([]);
     });
 
-    test('hold a procedure whose own limit is larger to the router’s, both ways', async () => {
+    test("hold a procedure whose own limit is larger to the router's, both ways", async () => {
       const wide: IProcedure = { ...echo, maximumPayloadBytes: 1_024 };
       const { port, reported, sent } = createPort();
       using core = createRouterCore(port, { limits: { ...limits, maximumPayloadBytes: 40 } });
@@ -124,7 +124,7 @@ test.describe('createRouterCore', () => {
       expect(reported).toEqual([]);
     });
 
-    test('refuse a procedure’s limit that is not a whole number above 0, drawing nothing, and take its edge', async () => {
+    test("refuse a procedure's limit that is not a whole number above 0, drawing nothing, and take its edge", async () => {
       const { port, sent } = createPort();
       using core = createRouterCore(port);
       const drawn: number[] = [];
@@ -165,7 +165,7 @@ test.describe('createRouterCore', () => {
     });
   });
 
-  test('writes 1 byte for a procedure’s maximumPayloadBytes of 1', async () => {
+  test("writes 1 byte for a procedure's maximumPayloadBytes of 1", async () => {
     const { port } = createPort();
     using core = createRouterCore(port);
 
@@ -230,7 +230,7 @@ test.describe('createRouterCore', () => {
 });
 
 test.describe('createPayloadPlacement', () => {
-  test('places a payload whole up to its envelope, as a transfer past it, and refuses one past its limit, a procedure’s held within the router’s', () => {
+  test("places a payload whole up to its envelope, as a transfer past it, and refuses one past its limit, a procedure's held within the router's", () => {
     const placement = createPayloadPlacement(SERVER_FAILURES, limitsOf(limits));
     const header = headerOf(1);
     const whole = placement.wholeBytes - headerBytesOf(header);
@@ -262,7 +262,7 @@ test.describe('createPayloadPlacement', () => {
   });
 
   // spec 12.3
-  test('places in an opening the bytes its receiver holds it to, a result’s counted with an announcement’s 20 bytes', () => {
+  test("places in an opening the bytes its receiver holds it to, a result's counted with an announcement's 20 bytes", () => {
     const placement = createPayloadPlacement(SERVER_FAILURES, limitsOf(limits));
     const jwt = { scheme: CredentialScheme.JWT, token: 'a.b.c' } as const;
     const requests = [headerOf(1), { ...headerOf(1), credential: jwt, destinationId: 9 }];

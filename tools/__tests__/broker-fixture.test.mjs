@@ -67,7 +67,7 @@ const mainOf = async (fixture, args) => {
   return { result, ...output };
 };
 
-describe('the run’s own broker', () => {
+describe("the run's own broker", () => {
   test('removes a container with its anonymous volumes and its labelled folder', (context) => {
     const folder = folderFor('fake');
     const calls = [];
@@ -146,7 +146,7 @@ describe('the run’s own broker', () => {
     assert.notEqual(drawPassword(), drawPassword());
   });
 
-  test('keeps its files in a folder of its own, in the run’s temporary folder', () => {
+  test("keeps its files in a folder of its own, in the run's temporary folder", () => {
     const folder = folderFor('fake');
 
     try {
@@ -158,7 +158,7 @@ describe('the run’s own broker', () => {
     }
   });
 
-  test('names the interop’s participants and the readiness check’s user, the same over every broker', () => {
+  test("names the interop's participants and the readiness check's user, the same over every broker", () => {
     assert.deepEqual(Object.keys(INTEROP.servers), ['ts-server', 'cs-server', 'rs-server']);
     assert.deepEqual(INTEROP.clients, ['ts-client', 'cs-client', 'rs-client']);
     assert.deepEqual(INTEROP.names, ['interop-ts', 'interop-cs', 'interop-rs', 'interop-both']);
@@ -167,7 +167,7 @@ describe('the run’s own broker', () => {
 });
 
 describe('the command line', () => {
-  test('takes start, stop and run, a broker’s own options on start and run alone', () => {
+  test("takes start, stop and run, a broker's own options on start and run alone", () => {
     const brokers = /^bead-fake-[0-9a-f]{8}$/;
 
     assert.deepEqual(parseCommand(['start', '--github-env'], { brokers }), {
@@ -197,13 +197,13 @@ describe('the command line', () => {
     assert.match(parseCommand(['restart'], { brokers }).problem, /restart is no action/);
   });
 
-  test('quotes a value as PowerShell reads it back, and a command’s words as a shell does', () => {
+  test("quotes a value as PowerShell reads it back, and a command's words as a shell does", () => {
     assert.equal(powerShellQuoted("it's"), "'it''s'");
     assert.equal(commandLineOf(['yarn', 'test:amqp']), 'yarn test:amqp');
     assert.equal(commandLineOf(['node', '-e', 'a "b"']), 'node -e "a \\"b\\""');
   });
 
-  test('prints a started broker’s variables as PowerShell’s lines', async () => {
+  test("prints a started broker's variables as PowerShell's lines", async () => {
     const { asked, fixture } = fakeOf();
     const { result, stdout } = await mainOf(fixture, ['start']);
 
@@ -244,7 +244,7 @@ describe('the command line', () => {
     }
   });
 
-  test('stops the broker named, or its variable’s, and refuses a stop that names none', async () => {
+  test("stops the broker named, or its variable's, and refuses a stop that names none", async () => {
     const { asked, fixture } = fakeOf();
     const previous = process.env.BEAD_FAKE_BROKER;
 
@@ -268,7 +268,7 @@ describe('the command line', () => {
     }
   });
 
-  test('runs a command with the broker’s variables, stops the broker once it ended, and exits as it did', async () => {
+  test("runs a command with the broker's variables, stops the broker once it ended, and exits as it did", async () => {
     const { asked, fixture } = fakeOf();
     const { result } = await mainOf(fixture, [
       'run',

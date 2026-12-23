@@ -97,7 +97,7 @@ test.describe('mountSignUp', () => {
     await expect(page.locator('[aria-invalid]')).toHaveCount(0);
   });
 
-  test('binds each violation of the server’s refusal to its field, and focuses the first', async ({
+  test("binds each violation of the server's refusal to its field, and focuses the first", async ({
     page,
   }) => {
     await page.getByRole('button', { name: 'Break several fields' }).click();
@@ -110,7 +110,7 @@ test.describe('mountSignUp', () => {
     await expect(requestsOf(page)).toHaveCount(1);
   });
 
-  test('clears a field’s messages as it changes, and every one as the form is sent again', async ({
+  test("clears a field's messages as it changes, and every one as the form is sent again", async ({
     page,
   }) => {
     await page.getByRole('button', { name: 'Break several fields' }).click();
@@ -227,7 +227,7 @@ test.describe('mountSignUp', () => {
     await expect(page.locator('#sign-up-name-messages')).toHaveText(MESSAGES.name);
   });
 
-  test('ends the server’s detail past 1,024 bytes with and N more', async ({ page }) => {
+  test("ends the server's detail past 1,024 bytes with and N more", async ({ page }) => {
     await page.getByRole('button', { name: "Break it past the server's bound" }).click();
 
     await expect(page.locator('#sign-up-guests')).toHaveValue(PAST_GUESTS.join('\n'));
@@ -254,7 +254,7 @@ test.describe('mountSignUp', () => {
     await expect(page.locator('#sign-up-http-answer')).toContainText('"more": 11');
   });
 
-  test('names the client’s bound, written and read', async ({ page }) => {
+  test("names the client's bound, written and read", async ({ page }) => {
     const box = page.getByLabel(SHORT_DETAIL);
 
     await expect(box).toHaveAccessibleDescription(

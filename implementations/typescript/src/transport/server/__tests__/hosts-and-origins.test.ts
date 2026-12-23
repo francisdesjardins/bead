@@ -482,7 +482,7 @@ test.describe('hosts and origins', () => {
     }).toThrow(/does not take null: .* serve the page from an origin, and name that one$/u);
   });
 
-  test('reads an IPv4 address by RFC 3986’s grammar, never as the platform’s parser reads one', () => {
+  test("reads an IPv4 address by RFC 3986's grammar, never as the platform's parser reads one", () => {
     const addresses = [
       '0.0.0.0',
       '127.0.0.1',
@@ -527,7 +527,7 @@ test.describe('hosts and origins', () => {
     expect(URL.parse('http://127.1')?.hostname).toBe('127.0.0.1');
   });
 
-  test('takes a request with no Origin, one among those given, and the server’s own: http:// or https:// followed by its Host, in any ASCII case, nothing parsed', () => {
+  test("takes a request with no Origin, one among those given, and the server's own: http:// or https:// followed by its Host, in any ASCII case, nothing parsed", () => {
     // no page, or one among those given, exactly
     expect(
       [undefined, 'https://bead.example', 'null', 'https://Bead.Example'].map((origin) => {
@@ -548,7 +548,7 @@ test.describe('hosts and origins', () => {
   });
 
   // spec 15.12
-  test('ownAuthorityOf gives the authority of a host taken by name, every server’s or one listed, and none of one only * takes', () => {
+  test("ownAuthorityOf gives the authority of a host taken by name, every server's or one listed, and none of one only * takes", () => {
     const authorities = [
       'localhost:8080',
       '127.0.0.1:8080',
@@ -599,7 +599,7 @@ test.describe('hosts and origins', () => {
   });
 
   // spec 15.12
-  test('isListedOrigin takes an Origin that origins names exactly, the server’s own only when named, and never none', () => {
+  test("isListedOrigin takes an Origin that origins names exactly, the server's own only when named, and never none", () => {
     // ORIGINS names a page; the server's own is bead.test's
     expect(
       [
@@ -629,7 +629,7 @@ test.describe('hosts and origins', () => {
     }
   });
 
-  test('isIPAddress takes a bare IP address by RFC 3986’s grammar, and refuses a name, every other form, brackets, a zone and an IPv4-mapped address', () => {
+  test("isIPAddress takes a bare IP address by RFC 3986's grammar, and refuses a name, every other form, brackets, a zone and an IPv4-mapped address", () => {
     expect(LISTENING_ADDRESSES.filter(isIPAddress)).toEqual(LISTENING_ADDRESSES);
     expect(NO_LISTENING_ADDRESSES.filter(isIPAddress)).toEqual([]);
     // the long forms of an IPv6 address are its own, and a mapped one is refused in any of them
@@ -815,7 +815,7 @@ test.describe('hosts and origins', () => {
     ).toEqual([]);
   });
 
-  test('tells a request’s Origin as it came, its field lines joined by a comma and a space, and none when it sends none', () => {
+  test("tells a request's Origin as it came, its field lines joined by a comma and a space, and none when it sends none", () => {
     expect([originOf([]), originOf(['null']), originOf(['https://a.test', 'null'])]).toEqual([
       undefined,
       'null',
@@ -904,7 +904,7 @@ test.describe('hosts and origins', () => {
     expect(isTakenOrigin('http://bead.io', { host: 'BEAD.ıO', origins: [] })).toBe(false);
   });
 
-  test('reads an absolute-form target’s scheme in any case, HTTP:// as http://, cuts nothing at a #, and refuses one without an authority', () => {
+  test("reads an absolute-form target's scheme in any case, HTTP:// as http://, cuts nothing at a #, and refuses one without an authority", () => {
     // a # in an authority is no host's
     for (const target of [
       'http:///',

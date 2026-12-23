@@ -137,7 +137,7 @@ const createStubClient = (options?: {
 
 const target = { host: 'h', port: 1 };
 
-test('calls each listener though one throws, reporting a client’s throw with no connection', async () => {
+test("calls each listener though one throws, reporting a client's throw with no connection", async () => {
   const { client, defineOptions } = createStubClient();
   const thrown = new Error('a listener that throws');
   const told: unknown[][] = [];
@@ -215,7 +215,7 @@ test.describe('@francisdesjardins/bead/transport-client', () => {
 });
 
 test.describe('createTransportClient', () => {
-  test('takes a field’s value as a credential: visible ASCII, spaces and tabs alone, none first or last', () => {
+  test("takes a field's value as a credential: visible ASCII, spaces and tabs alone, none first or last", () => {
     for (const value of ['', 'Interop sub=ada', 'Bearer mF_9.B5f-4.1JqM', 'a\tb', '~!']) {
       expect(entry.isFieldValue(value), value).toBe(true);
     }
@@ -855,7 +855,7 @@ test.describe('createTransportClient #reconnect', () => {
     expect(client.isClosed()).toBe(true);
   });
 
-  test('ends a reconnection as its implementation’s lifetime is aborted, and holds its target by assertConnect as reconnect is called', async () => {
+  test("ends a reconnection as its implementation's lifetime is aborted, and holds its target by assertConnect as reconnect is called", async () => {
     const lifetime = new AbortController();
     const asserted: number[] = [];
     let isRefusing = false;

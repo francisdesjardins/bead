@@ -121,7 +121,7 @@ test.describe('matchesPattern', () => {
     expect(matchesPattern(NESTED, '')).toBe(false);
   });
 
-  test('walks one cell a character, whatever the pattern’s size', () => {
+  test("walks one cell a character, whatever the pattern's size", () => {
     const ring = ringOf();
     const { reads, table } = countedOf(ring);
     // 1 MiB of characters, the first code point of every range in turn, a surrogate's left out

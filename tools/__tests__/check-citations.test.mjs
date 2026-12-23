@@ -73,7 +73,7 @@ const RUST_PATH = ['typescript', 'quic', '…'].join('::');
 // ── spansOf ────────────────────────────────────────────────────────────────────
 
 describe('spansOf', () => {
-  test('reads a code span as CommonMark does: its backtick string, a line ending a space, one space stripped, and a table cell’s escaped bar', () => {
+  test("reads a code span as CommonMark does: its backtick string, a line ending a space, one space stripped, and a table cell's escaped bar", () => {
     const text = [
       'A ``double ` tick`` span, `one',
       '  line on` the next, ` padded ` and `` ` `` and ` ` alone, an ` unclosed one.',
@@ -108,7 +108,7 @@ describe('spansOf', () => {
 // ── shapeOf ────────────────────────────────────────────────────────────────────
 
 describe('shapeOf', () => {
-  test('leaves out bytes, a setting or a header, a command line, a comment, a unit’s number and a form with a placeholder', () => {
+  test("leaves out bytes, a setting or a header, a command line, a comment, a unit's number and a form with a placeholder", () => {
     const leftOut = [
       '82 A1 00',
       'connection: close',
@@ -237,7 +237,7 @@ describe('poolsOf', () => {
 // ── problemsOf ─────────────────────────────────────────────────────────────────
 
 describe('problemsOf', () => {
-  test('places a path from the repository’s root, by its end, and after a leading …/', () => {
+  test("places a path from the repository's root, by its end, and after a leading …/", () => {
     const pools = poolsWith({
       paths: new Set([
         'implementations',
@@ -288,7 +288,7 @@ describe('problemsOf', () => {
     ]);
   });
 
-  test('places a sentence by a title, an entry, a case’s label or a row', () => {
+  test("places a sentence by a title, an entry, a case's label or a row", () => {
     const pools = poolsWith({
       titles: new Set(['holds what a title says']),
       entries: new Set(['a conversation of the file']),
@@ -297,9 +297,9 @@ describe('problemsOf', () => {
     const text = [
       '| Row        | Cell                                                                       |',
       '| ---------- | -------------------------------------------------------------------------- |',
-      '| A row’s title | `holds what a title says`, `a conversation of the file`, `Rust, QUIC` |',
+      "| A row's title | `holds what a title says`, `a conversation of the file`, `Rust, QUIC` |",
       '',
-      'As `A row’s title` says, and not `holds what no title says`.',
+      "As `A row's title` says, and not `holds what no title says`.",
     ].join('\n');
 
     assert.deepEqual(problemsAlone(text, pools), [
@@ -308,17 +308,17 @@ describe('problemsOf', () => {
   });
 
   test('reads … as any run of one character or more, wherever it stands and as often as it appears', () => {
-    const pools = poolsWith({ titles: new Set(['holds a part’s bytes: each one, its end']) });
+    const pools = poolsWith({ titles: new Set(["holds a part's bytes: each one, its end"]) });
     const placed = [
-      '`holds a part’s bytes: …`',
+      "`holds a part's bytes: …`",
       '`… its end`',
       '`holds … bytes: … its end`',
-      '`h… a part’s … each one, …`',
+      "`h… a part's … each one, …`",
     ];
     const unplaced = [
-      '`holds a part’s bytes: each one, its end…`',
-      '`…holds a part’s bytes: each one, its end`',
-      "`holds a part's bytes: …`",
+      "`holds a part's bytes: each one, its end…`",
+      "`…holds a part's bytes: each one, its end`",
+      '`holds a part\u2019s bytes: …`',
     ];
 
     assert.deepEqual(problemsAlone(placed.join(', '), pools), []);
@@ -458,7 +458,7 @@ describe('cellsOf', () => {
     ]);
   });
 
-  test('reads the rows spec/check.py’s AHEAD holds ahead, each an open row of the differences', () => {
+  test("reads the rows spec/check.py's AHEAD holds ahead, each an open row of the differences", () => {
     const { text, pools } = repositoryOf();
     const open = new Set(
       cellsOf(text, pools)

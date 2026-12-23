@@ -223,7 +223,7 @@ export const metricsViewOf = (view: IMetricsView): Node[] => {
           }),
       make('p', {
         className: 'note',
-        text: 'A median and a p95 are estimated within their bucket, as Prometheus’s histogram_quantile does.',
+        text: "A median and a p95 are estimated within their bucket, as Prometheus's histogram_quantile does.",
       }),
       make('details', {
         children: [

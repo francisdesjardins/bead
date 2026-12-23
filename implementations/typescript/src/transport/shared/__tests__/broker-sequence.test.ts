@@ -23,7 +23,7 @@ const bytesOf = (length: number, byte = 0x78): Uint8Array => {
 // definition
 
 test.describe('broker sequence', () => {
-  test('keeps no room for an envelope’s parts once its envelope is whole or its parts let go', () => {
+  test("keeps no room for an envelope's parts once its envelope is whole or its parts let go", () => {
     const held = createHeldBytes(100);
     const parts = createBrokerParts(
       { held, slow: () => {} },
@@ -214,7 +214,7 @@ test.describe('broker sequence', () => {
     ]);
   });
 
-  test('cuts an envelope in parts each as large as the peer’s bound lets it, the credential on the first alone', () => {
+  test("cuts an envelope in parts each as large as the peer's bound lets it, the credential on the first alone", () => {
     const envelope = bytesOf(1_510);
 
     expect(

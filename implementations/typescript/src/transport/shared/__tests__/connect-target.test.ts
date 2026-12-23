@@ -74,7 +74,7 @@ test('the connect target refusals', () => {
   }
 });
 
-test('refuses a port outside 0 to 65,535 or not a whole number, in the port’s words', () => {
+test("refuses a port outside 0 to 65,535 or not a whole number, in the port's words", () => {
   for (const port of [-1, 65_536, 1.5, Number.NaN, Infinity, -Infinity]) {
     const reason = refusalOf('localhost', port);
 
@@ -105,7 +105,7 @@ test('reads a name that breaks the Bidi rule off the loopback as its platform do
 
 // * a page reads its host by its browser's `URL`, which Chromium 159 percent-encodes where the URL
 // Standard writes no domain: its readings given here to Node's, for the test's length
-test('refuses a host a page’s browser reads outside a host name, as Chromium 159 reads x y and a*b.localhost', () => {
+test("refuses a host a page's browser reads outside a host name, as Chromium 159 reads x y and a*b.localhost", () => {
   const PlatformUrl = globalThis.URL;
   const CHROMIUM = new Map([
     ['x y', 'x%20y'],

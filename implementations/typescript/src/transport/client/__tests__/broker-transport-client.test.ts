@@ -1020,7 +1020,7 @@ test.describe('createBrokerTransportClient', () => {
   });
 
   // spec 15.15
-  test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+  test("refuses what a connect is given in 15.15's order, the first that fails", async () => {
     const broker = createMemoryBroker();
     const { participant, server } = await servingOf(broker);
     const signal = AbortSignal.abort();
@@ -1185,7 +1185,7 @@ test.describe('createBrokerTransportClient', () => {
   });
 
   // spec 15.21
-  test('connects over its participant’s next link where it connects again as its link’s loss closes it, whether or not that participant reconnects by itself', async () => {
+  test("connects over its participant's next link where it connects again as its link's loss closes it, whether or not that participant reconnects by itself", async () => {
     for (const reconnects of [false, true]) {
       const broker = createMemoryBroker();
       const serving = await servingOf(broker);
@@ -1231,7 +1231,7 @@ test.describe('createBrokerTransportClient', () => {
   });
 
   // spec 15.21
-  test('retries its connect when its adapter refuses its link’s start, as its participant’s own reconnection does', async () => {
+  test("retries its connect when its adapter refuses its link's start, as its participant's own reconnection does", async () => {
     const broker = createMemoryBroker();
     const { participant, server } = await servingOf(broker);
     const fli = createBrokerParticipant({
@@ -1267,7 +1267,7 @@ test.describe('createBrokerTransportClient', () => {
   });
 
   // spec 15.21
-  test('fails a connect awaiting its participant’s link at once as the participant stops, at its start or as it links anew, stopped as it connected (spec 15.21)', async () => {
+  test("fails a connect awaiting its participant's link at once as the participant stops, at its start or as it links anew, stopped as it connected (spec 15.21)", async () => {
     // at its start: its link's first start held, on the test's clock, its connect's time never
     // passed
     const clock = createTestClock();

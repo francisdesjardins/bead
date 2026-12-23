@@ -345,13 +345,13 @@ const main = async () => {
     },
   });
   if (values.fonts === undefined) {
-    console.warn('render: no --fonts; labels are measured in a fallback face, not the page’s');
+    console.warn("render: no --fonts; labels are measured in a fallback face, not the page's");
   }
   const todo = diagrams().filter((diagram) => {
     return values.all || isStale(diagram);
   });
   if (todo.length === 0) {
-    console.log('render: every SVG is its source’s');
+    console.log("render: every SVG is its source's");
     return 0;
   }
 

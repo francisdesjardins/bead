@@ -16,7 +16,7 @@ const request: IAdmissionRequest<Handle> = {
 // definition
 
 test.describe('isAdmissionFailure', () => {
-  test('is one of the two admission failures of the table’s own side, and nothing else', () => {
+  test("is one of the two admission failures of the table's own side, and nothing else", () => {
     expect(isAdmissionFailure(SERVER_FAILURES.accessDenied, SERVER_FAILURES)).toBe(true);
     expect(isAdmissionFailure(SERVER_FAILURES.sessionRequired, SERVER_FAILURES)).toBe(true);
     // the other side's, another code, the procedure's own, or no failure at all
@@ -107,7 +107,7 @@ test.describe('admissionOf', () => {
   });
 
   // spec 13.1
-  test('hands beforeRequest the connection, the header and the call’s session alone, never a bearer credential its call came with', () => {
+  test("hands beforeRequest the connection, the header and the call's session alone, never a bearer credential its call came with", () => {
     const asked: IAdmissionRequest<Handle>[] = [];
     const admitting: IBeforeRequest<Handle> = (admission) => {
       asked.push(admission);

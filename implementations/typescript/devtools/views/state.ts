@@ -98,7 +98,7 @@ const sessionOf = (state: IStateAt, nameOf: (call: ICall) => string): HTMLElemen
             : `${schemeNameOf(presented)}, on the last call, by its scheme alone`,
       ],
       [
-        'Connection’s',
+        "Connection's",
         announced === undefined
           ? 'none announced yet'
           : `${announced.state === 'opened' ? 'a session, OPAQUE' : 'none: its session ended, NONE'}, announced by ${labelOf(announced.call, nameOf)}`,
@@ -228,7 +228,7 @@ const sectionsOf = (state: IStateAt, view: IStateView): Node[] => {
     }),
     sectionOf('Connection', {
       body: undefined,
-      empty: 'The hook does not yet tell a client’s transport, its address or its state.',
+      empty: "The hook does not yet tell a client's transport, its address or its state.",
     }),
   ];
 };

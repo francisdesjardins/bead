@@ -4,7 +4,7 @@ import { transferableOf } from '../transferable';
 // definition
 
 test.describe('transferableOf', () => {
-  test('copies bytes into a buffer of their own, a view’s alone, and gives none for what is no bytes', () => {
+  test("copies bytes into a buffer of their own, a view's alone, and gives none for what is no bytes", () => {
     const buffer = Uint8Array.of(1, 2, 3).buffer;
     const copied = transferableOf(buffer);
     const pooled = Uint8Array.of(9, 8, 7, 6);

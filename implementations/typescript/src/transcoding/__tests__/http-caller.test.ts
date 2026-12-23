@@ -161,7 +161,7 @@ test('refuses a URL whose port is none, or whose IP literal is followed by no po
   }
 });
 
-test('presents its credential or the call’s own, and none when empty or omitted', async () => {
+test("presents its credential or the call's own, and none when empty or omitted", async () => {
   const presented: (string | null)[] = [];
   const client = new TranscodingHttpClient('http://localhost', {
     authorization: 'Bearer default',
@@ -858,7 +858,7 @@ test('joins a base URL path to its default routes and treats an empty authorizat
 });
 
 // docs/support.md
-test('takes the forms of a base URL that its platform’s parser takes', () => {
+test("takes the forms of a base URL that its platform's parser takes", () => {
   const taken = (url: string): boolean => {
     try {
       createHTTPCaller([], url);
@@ -888,7 +888,7 @@ test('takes the forms of a base URL that its platform’s parser takes', () => {
 });
 
 // docs/support.md
-test('writes a base URL’s path as its platform’s parser does', async () => {
+test("writes a base URL's path as its platform's parser does", async () => {
   const called: string[] = [];
 
   for (const path of ['/api%41|x/./b/', '/é/', '/"{}/']) {
@@ -1174,7 +1174,7 @@ test('maps a gateway problem without a refusal by its status', async () => {
 });
 
 // spec 17.9.7, transcoding 5.2.4
-test('fails a request whose value leaves a required field unset before anything goes, with the codec’s refusal', async () => {
+test("fails a request whose value leaves a required field unset before anything goes, with the codec's refusal", async () => {
   let sent = 0;
   const client = new TranscodingHttpClient('http://localhost', {
     fetch: () => {
@@ -1629,7 +1629,7 @@ test.describe('createHTTPCaller, on the loopback', () => {
     }
   });
 
-  test('reaches a localhost name on the loopback whatever the platform’s resolver answers', async () => {
+  test("reaches a localhost name on the loopback whatever the platform's resolver answers", async () => {
     await using fixture = await startTranscoding();
     using resolver = replaceResolver();
     const client = new TranscodingHttpClient(`http://${PROBE}:${String(fixture.port)}`);
@@ -1668,7 +1668,7 @@ test.describe('createHTTPCaller, on the loopback', () => {
   });
 
   // spec 13.4; docs/support.md, Differences
-  test('keeps a host’s final dot in its TLS server name through Node’s global dialer', async () => {
+  test("keeps a host's final dot in its TLS server name through Node's global dialer", async () => {
     await using heard = await startHeard();
     await using front = await createTlsFront(heard.port, { serves: 'named' });
     using resolver = replaceResolver('127.0.0.1');
@@ -1706,7 +1706,7 @@ test.describe('createHTTPCaller, on the loopback', () => {
     expect(resolver.asked).toEqual([]);
   });
 
-  test('sends nothing through the platform’s proxy to a host on the loopback', async () => {
+  test("sends nothing through the platform's proxy to a host on the loopback", async () => {
     await using fixture = await startTranscoding();
     await using proxy = await startPlatformProxy();
 
@@ -1753,7 +1753,7 @@ test.describe('createHTTPCaller, on the loopback', () => {
   });
 });
 
-test('reads a problem as its Bead failure or a gateway’s own, by its refusal then its status', async () => {
+test("reads a problem as its Bead failure or a gateway's own, by its refusal then its status", async () => {
   const answers = [
     [
       422,
@@ -1812,7 +1812,7 @@ test('reads a problem as its Bead failure or a gateway’s own, by its refusal t
   }
 });
 
-test('reads a stream’s result then its notifications then the failure that ends it', async () => {
+test("reads a stream's result then its notifications then the failure that ends it", async () => {
   const generated = HTTP_ROUTES.find((entry) => {
     return entry.procedure.procedure.procedureName === 'watch';
   });
@@ -1981,7 +1981,7 @@ test('ends a call and a stream its signal gives up as cancelled', async () => {
   await expect(client.text('', options)).rejects.toBe(reason);
 });
 
-test('resolves each default route under its base path and refuses another procedure’s or no default one', async () => {
+test("resolves each default route under its base path and refuses another procedure's or no default one", async () => {
   const generated = HTTP_ROUTES.find((entry) => {
     return entry.procedure.procedure.procedureName === 'text';
   });

@@ -275,7 +275,7 @@ test.describe('createRouterCore', () => {
     expect(reported).toEqual([]);
   });
 
-  test('a request whose send panics fails as its transport’s throw would and the router answers the next', async () => {
+  test("a request whose send panics fails as its transport's throw would and the router answers the next", async () => {
     for (const asynchronous of [false, true]) {
       const { port, sent, reported } = createPort();
       const broken = new Error('the transport breaks');
@@ -318,7 +318,7 @@ test.describe('createRouterCore', () => {
     }
   });
 
-  test('refuses a last call id of zero or its peer’s parity before a router starts', () => {
+  test("refuses a last call id of zero or its peer's parity before a router starts", () => {
     for (const [failures, refused, accepted] of [
       [CLIENT_FAILURES, [0, 2, 8, 0xfffffffe], [1, 0xffffffff]],
       [SERVER_FAILURES, [0, 1, 7, 0xffffffff], [2, 0xfffffffe]],
@@ -434,11 +434,11 @@ test.describe('createRouterCore', () => {
     }
   };
 
-  test('a subscription’s result stays within one envelope before the side hears of it', async () => {
+  test("a subscription's result stays within one envelope before the side hears of it", async () => {
     await checkSubscriptionResult(false);
   });
 
-  test('refuse a transfer for a subscription’s result before the side hears of it', async () => {
+  test("refuse a transfer for a subscription's result before the side hears of it", async () => {
     await checkSubscriptionResult(true);
   });
 
@@ -629,7 +629,7 @@ test.describe('createRouterCore', () => {
       expect(reported[0]?.[0]).toMatchObject({ cause: thrown, detail: thrown.message });
     });
 
-    test('asks a request’s admission on its header, once, past its route and before its payload: a refusal answers it before any credit', async () => {
+    test("asks a request's admission on its header, once, past its route and before its payload: a refusal answers it before any credit", async () => {
       const { port, reported, sent } = createPort();
       using core = createRouterCore(port, { limits });
       const seen: IRequestResolverProps<Handle>[] = [];
@@ -950,7 +950,7 @@ test.describe('createRouterCore', () => {
       expect(told).toEqual([undefined, refusing, handler, handler]);
     });
 
-    test('takes a destination’s admission at its deferred turn, including one removed while its credential waits', async () => {
+    test("takes a destination's admission at its deferred turn, including one removed while its credential waits", async () => {
       const handled: IRequestResolverProps<Handle>[] = [];
       const asked: number[] = [];
       const handler: IDestinationHandler<Handle> = Object.assign(
@@ -1110,7 +1110,7 @@ test.describe('createRouterCore', () => {
       );
     });
 
-    test('answers under the same rule on a client’s core, whose peer opens even call ids', async () => {
+    test("answers under the same rule on a client's core, whose peer opens even call ids", async () => {
       const { port, reported, sent } = createPort();
       using core = createRouterCore({ ...port, failures: CLIENT_FAILURES });
 
@@ -1296,7 +1296,7 @@ test.describe('createRouterCore', () => {
     });
 
     // spec 9.0
-    test('answers a failed resolver’s call PROCEDURE_FAILED before what its report listener hands its router, whose cancel crosses that answer and whose replacement opens the call id again', async () => {
+    test("answers a failed resolver's call PROCEDURE_FAILED before what its report listener hands its router, whose cancel crosses that answer and whose replacement opens the call id again", async () => {
       const cancels: [number, Handle][] = [];
       const { port, reported, sent } = createPort({
         onCancel: (callId, connectionHandle) => {
@@ -1352,7 +1352,7 @@ test.describe('createRouterCore', () => {
     });
 
     // spec 9.0
-    test('answers a failed admission’s call PROCEDURE_FAILED before what its report listener hands its router, and the replacement opens the call id again', async () => {
+    test("answers a failed admission's call PROCEDURE_FAILED before what its report listener hands its router, and the replacement opens the call id again", async () => {
       const { port, reported, sent } = createPort();
       using core = createRouterCore(port);
       const requests: IRequestResolverProps<Handle>[] = [];
@@ -1407,7 +1407,7 @@ test.describe('createRouterCore', () => {
 
     // spec 9.0; decision 0045: its mark set at once, what it holds let go in a later turn, behind
     // the answer of the turn its report listener disposes it in
-    test('lets its connections go after the turn its report listener disposes it in, behind the failed resolver’s answer', async () => {
+    test("lets its connections go after the turn its report listener disposes it in, behind the failed resolver's answer", async () => {
       const { port, reported, sent } = createPort();
       const core = createRouterCore(port);
       const failure = new Error('the resolver failed');
@@ -1677,7 +1677,7 @@ test.describe('createRouterCore', () => {
       expect(refusing.sent).toEqual([]);
     });
 
-    test('hands a credit of notifications to the side that paces them, a transfer’s to its transfer, and reports it where none does', () => {
+    test("hands a credit of notifications to the side that paces them, a transfer's to its transfer, and reports it where none does", () => {
       const credited: [ICreditHeader, Handle][] = [];
       const pacing = createPort({
         onSubscriptionCredit: (header, connectionHandle) => {
@@ -1902,7 +1902,7 @@ test.describe('createRouterCore', () => {
       }
     });
 
-    test('of none or OPAQUE resolves in the turn it came, the call’s session handed to its admission, then to its resolver', async () => {
+    test("of none or OPAQUE resolves in the turn it came, the call's session handed to its admission, then to its resolver", async () => {
       const asked: unknown[] = [];
       const seen: IRequestResolverProps<Handle>[] = [];
       const { port, reported } = createPort({
@@ -2097,7 +2097,7 @@ test.describe('createRouterCore', () => {
       ]);
     });
 
-    test('whose resolution throws or rejects, or promises for none or OPAQUE, is answered PROCEDURE_FAILED, and reported, a JWT’s in a later turn', async () => {
+    test("whose resolution throws or rejects, or promises for none or OPAQUE, is answered PROCEDURE_FAILED, and reported, a JWT's in a later turn", async () => {
       const broken = new Error('no verifier answers');
       const admitted: number[] = [];
       const { port, reported, sent } = createPort({
@@ -2258,7 +2258,7 @@ test.describe('createRouterCore', () => {
       expect(reported).toEqual([[thrown, 'a']]);
     });
 
-    test('answers an admission’s SESSION_REQUIRED to a request that presented a credential ACCESS_DENIED, its detail kept, and to one that presented none SESSION_REQUIRED, whatever its handler', async () => {
+    test("answers an admission's SESSION_REQUIRED to a request that presented a credential ACCESS_DENIED, its detail kept, and to one that presented none SESSION_REQUIRED, whatever its handler", async () => {
       const detailed: IProcedure = { ...echo, procedureId: 4, procedureName: 'detailed' };
       const own: IProcedure = { ...echo, procedureId: 5, procedureName: 'own' };
       const credentials = [undefined, OPAQUE, JWT, ELSEWHERE] as const;
@@ -2540,7 +2540,7 @@ test.describe('createRouterCore', () => {
     });
 
     // spec 13.1
-    test('hands a destination’s handler the bearer credentials its call came with, and a resolver neither, its admission neither', async () => {
+    test("hands a destination's handler the bearer credentials its call came with, and a resolver neither, its admission neither", async () => {
       const resolved: IRequestResolverProps<Handle>[] = [];
       const admitted: IAdmissionRequest<Handle>[] = [];
       const relayed: (IRequestResolverProps<Handle> & ITransportCarried)[] = [];
@@ -2638,7 +2638,7 @@ test.describe('createRouterCore', () => {
     // spec 13.1 and decision 0047: the TypeScript side's surface, by its entry points and its
     // types, which the C# side's twin holds by reflection: the envelope's codec is internal on
     // every side
-    test('keeps the router core, the envelope codec and the transport’s credential out of the public surface', () => {
+    test("keeps the router core, the envelope codec and the transport's credential out of the public surface", () => {
       // no entry point is the core or the codec, nor exports either
       for (const internal of ['router-core', 'envelope', 'header']) {
         expect(Object.values(PACKAGE.exports)).not.toContain(`./src/router/shared/${internal}.ts`);
@@ -2719,7 +2719,7 @@ test.describe('createRouterCore', () => {
       expect(reported).toEqual([]);
     });
 
-    test('resolving, its call’s cancel or its connection’s close tells sessionOf by the call’s signal, and what it settles to then is dropped', async () => {
+    test("resolving, its call's cancel or its connection's close tells sessionOf by the call's signal, and what it settles to then is dropped", async () => {
       const pending = new Map<number, PromiseWithResolvers<ICallSession | undefined>>();
       const signals = new Map<number, AbortSignal>();
       const admitted: number[] = [];
@@ -2817,7 +2817,7 @@ test.describe('createRouterCore', () => {
       ).toEqual([1, 5]);
     });
 
-    test('resolving, a transfer’s opening gets no credit until its resolution and its admission settle', async () => {
+    test("resolving, a transfer's opening gets no credit until its resolution and its admission settle", async () => {
       for (const total of [100, 300]) {
         const opening = openingBytesOf({
           callId: 1,
@@ -3276,7 +3276,7 @@ test.describe('createRouterCore', () => {
     });
 
     // debugging 4.2, spec 9.5 and 11.10: the record a resolver reads once its answer settled
-    test('holds for its manager the failure it answered in a resolver’s place, and none its resolver answered', async () => {
+    test("holds for its manager the failure it answered in a resolver's place, and none its resolver answered", async () => {
       const { control, port, reported, sent } = createPort();
       using core = createRouterCore(port);
       const open = openerOn(core);
@@ -4592,7 +4592,7 @@ test.describe('createRouterCore', () => {
       expect(reported).toEqual([]);
     });
 
-    test('assemble a request’s payload from full chunks in any order, credited half a window at least at a time, then dispatch it', async () => {
+    test("assemble a request's payload from full chunks in any order, credited half a window at least at a time, then dispatch it", async () => {
       const { port, reported, sent } = createPort();
       using core = createRouterCore(port, { limits });
       const seen: IRequestResolverProps<Handle>[] = [];
@@ -4646,7 +4646,7 @@ test.describe('createRouterCore', () => {
       expect(codesOf(reported)).toEqual([[ProtocolCode.CREDIT_EXCEEDED, 'a']]);
     });
 
-    test('hold a connection’s place for a transfer until its call ends, not once its payload is whole', async () => {
+    test("hold a connection's place for a transfer until its call ends, not once its payload is whole", async () => {
       const { port, sent } = createPort();
       using core = createRouterCore(port, { limits: { ...limits, maximumTransfers: 1 } });
       const seen: IRequestResolverProps<Handle>[] = [];
@@ -4780,7 +4780,7 @@ test.describe('createRouterCore', () => {
       ]);
     });
 
-    test('end a request’s transfer with the failure a chunk breaks, and drop what its credit let come after', async () => {
+    test("end a request's transfer with the failure a chunk breaks, and drop what its credit let come after", async () => {
       const { port, reported, sent } = createPort();
       using core = createRouterCore(port, { limits });
       const seen: IRequestResolverProps<Handle>[] = [];
@@ -4825,7 +4825,7 @@ test.describe('createRouterCore', () => {
       ).toEqual([[1, undefined]]);
     });
 
-    test('end a request’s transfer its requester cancels, giving the budget back', async () => {
+    test("end a request's transfer its requester cancels, giving the budget back", async () => {
       const { port, reported, sent } = createPort();
       using core = createRouterCore(port, { limits: narrow });
 
@@ -5021,7 +5021,7 @@ test.describe('createRouterCore', () => {
       ).toEqual([[1, whole]]);
     });
 
-    test('end a transfer nothing comes for: a request’s with a failure, a result’s with a timeout', async () => {
+    test("end a transfer nothing comes for: a request's with a failure, a result's with a timeout", async () => {
       const { port, reported, sent } = createPort();
       const clock = createTestClock();
       using core = createRouterCore(port, {
@@ -5529,7 +5529,7 @@ test.describe('createRouterCore', () => {
       expect(codesOf(reported)).toEqual([['failed behind its answer', 'a']]);
     });
 
-    test('an answer whose send panics fails as its transport’s throw would, and its call id opens again', async () => {
+    test("an answer whose send panics fails as its transport's throw would, and its call id opens again", async () => {
       for (const message of [
         'the transport is closing',
         'the transport refused the result',
@@ -5758,7 +5758,7 @@ test.describe('createRouterCore', () => {
       ]);
     });
 
-    test('refuse a transfer for a subscription’s result, or on a call it never dispatched, before the side hears of it', async () => {
+    test("refuse a transfer for a subscription's result, or on a call it never dispatched, before the side hears of it", async () => {
       const told: string[] = [];
       const { port, sent } = createPort({
         beforeAnswer: () => {
@@ -5831,7 +5831,7 @@ test.describe('createRouterCore', () => {
       expect(rejected.sent).toEqual([]);
     });
 
-    test('announce a session on a result’s opening, which leaves room for it within its envelope', async () => {
+    test("announce a session on a result's opening, which leaves room for it within its envelope", async () => {
       const answering = createAnswering();
       using core = answering.core;
       const { control, sent, sizes } = answering;
@@ -6498,7 +6498,7 @@ test.describe('a linked client and server core', () => {
     expect(link.received).toHaveLength(received);
   });
 
-  test('refuses a payload past its procedure’s limit before it sends or tells its call id', async () => {
+  test("refuses a payload past its procedure's limit before it sends or tells its call id", async () => {
     using link = createCoreLink();
 
     await expect(
@@ -6535,7 +6535,7 @@ test('sends nothing of a call whose timer its clock cannot arm, no request and n
   }
 });
 
-test('holds a duration in whole microseconds, its fraction dropped, a TimeSpan’s ticks over 10', async () => {
+test("holds a duration in whole microseconds, its fraction dropped, a TimeSpan's ticks over 10", async () => {
   const registry = createMetricsRegistry();
   const metrics = registry.attach('client');
   const series = metrics.declareRequester(echo);

@@ -239,7 +239,7 @@ test.describe('createRouterCore', () => {
       expect(answersOf(sent)).toEqual([['a', 'failure', 1, ProtocolCode.ENVELOPE_TOO_LARGE]]);
     });
 
-    test('cuts a failure’s detail to its envelope’s room, and to its own limit, both ways', async () => {
+    test("cuts a failure's detail to its envelope's room, and to its own limit, both ways", async () => {
       for (const code of [1, 7]) {
         const detail = 'x'.repeat(100);
         const failure = { code, detail, scope: FailureScope.APPLICATION };
@@ -329,7 +329,7 @@ test.describe('createRouterCore', () => {
 });
 
 test.describe('createRouterWriter', () => {
-  test('hands an envelope within its limits to its port’s transport, traced, refuses one past them, and sends nothing once its router is disposed', async () => {
+  test("hands an envelope within its limits to its port's transport, traced, refuses one past them, and sends nothing once its router is disposed", async () => {
     const { port, sent, traced } = createPort();
     const routerLimits = limitsOf(limits);
     let isDisposed = false;

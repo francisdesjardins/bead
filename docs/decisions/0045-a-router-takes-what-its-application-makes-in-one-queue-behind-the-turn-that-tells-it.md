@@ -270,14 +270,14 @@ threads, the dispose and the broker, each cited by the matrix's row of these beh
 - a call a listener makes within a turn goes behind every call made before it, on the TypeScript
   side one made before the turn, on the C# side one another thread makes while the listener
   waits;
-- a call made before its router’s dispose goes, and one made after it fails unsent;
-- a call then a dispose its report listener makes go behind that turn’s answer, the call before
+- a call made before its router's dispose goes, and one made after it fails unsent;
+- a call then a dispose its report listener makes go behind that turn's answer, the call before
   the dispose;
 - lets its connections go after the turn its report listener disposes it in, behind the failed
-  resolver’s answer;
+  resolver's answer;
 - an answer its resolver gives after a dispose queued behind it sends nothing on a cancelled call;
-- a subscription’s call cancels the one bound before it ahead of its own request;
-- a publish a listener makes within the broker’s turn comes behind one its publisher made before
+- a subscription's call cancels the one bound before it ahead of its own request;
+- a publish a listener makes within the broker's turn comes behind one its publisher made before
   it.
 
 ## Consequences

@@ -61,7 +61,7 @@ const createPlaces = (open: TransportServerConnectionHandle[] = [first, second])
 // definition
 
 test.describe('createSubscriptionPlaces', () => {
-  test('subscribe puts a call in its place, in flight, and gives any other the holder’s call id', () => {
+  test("subscribe puts a call in its place, in flight, and gives any other the holder's call id", () => {
     const { held, places } = createPlaces();
 
     expect(places.subscribe({ callId: 3, connectionHandle: first }, news)).toBe(3);
@@ -220,7 +220,7 @@ test.describe('createSubscriptionPlaces', () => {
     expect(held()).toEqual([]);
   });
 
-  test('holds a place a procedure for each session of a connection, and drop gives a session’s own: its connection’s, or a credential’s by its identifier', () => {
+  test("holds a place a procedure for each session of a connection, and drop gives a session's own: its connection's, or a credential's by its identifier", () => {
     const { held, places } = createPlaces();
     const grace = { id: 'grace', scheme: CredentialScheme.ELSEWHERE } as const;
     const inGrace = (callId: number) => {

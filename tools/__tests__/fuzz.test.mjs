@@ -92,7 +92,7 @@ describe('the targets', () => {
     assert.deepEqual(TARGETS.typescript, [...TWINS, 'blueprint']);
   });
 
-  test('knows the Rust side’s targets, every twin and its MQTT 5 client’s packet and frame readers', () => {
+  test("knows the Rust side's targets, every twin and its MQTT 5 client's packet and frame readers", () => {
     assert.deepEqual(TARGETS.rust, [...TWINS, 'mqtt-packets', 'mqtt-websocket-frames']);
     assert.deepEqual(EVERY_TARGET, [
       ...TWINS,

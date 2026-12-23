@@ -430,14 +430,14 @@ test.describe('the codecs', () => {
     expect(hexOf(PROBE_CODEC.encode({ text: LONE_SURROGATE }))).toBe('0A 05 61 EF BF BD 62');
   });
 
-  test('a proto map’s entry, its key or its value at its default, as protobuf-es writes it', () => {
+  test("a proto map's entry, its key or its value at its default, as protobuf-es writes it", () => {
     // * the empty key and the value 0 written, where Google.Protobuf leaves each out as any field
     // at its default
     expect(hexOf(PROBE_CODEC.encode({ children: { '': {} } }))).toBe('62 04 0A 00 12 00');
     expect(hexOf(PROBE_CODEC.encode({ tallies: { a: 0 } }))).toBe('82 01 05 0A 01 61 10 00');
   });
 
-  test('a proto map’s entries, in the order its library writes them', () => {
+  test("a proto map's entries, in the order its library writes them", () => {
     // * tallies keyed b, 1, a, 0, in that order, each entry of 8 bytes
     const b = '82 01 05 0A 01 62 10 01';
     const one = '82 01 05 0A 01 31 10 02';

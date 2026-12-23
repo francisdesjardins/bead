@@ -127,7 +127,7 @@ test.describe('chunkPayloadBytes', () => {
 
 test.describe('createOutgoingTransfer', () => {
   // spec 12.11
-  test('lays the spec’s 20 MiB out byte by byte: its opening, a credit, a chunk with more, the last', () => {
+  test("lays the spec's 20 MiB out byte by byte: its opening, a credit, a chunk with more, the last", () => {
     const total = 20_971_520;
     const payload = patternOf(total);
     const openingHeader = {
@@ -444,7 +444,7 @@ test.describe('createIncomingTransfer', () => {
     expect(incoming.payload()).toEqual(whole);
   });
 
-  test('refuses a chunk off its transfer’s chunks, a full one or the last, once clear of every byte received', () => {
+  test("refuses a chunk off its transfer's chunks, a full one or the last, once clear of every byte received", () => {
     const whole = patternOf(19);
     const incoming = incomingOf(whole.subarray(0, 4), {
       payloadBytesPerChunk: 4,

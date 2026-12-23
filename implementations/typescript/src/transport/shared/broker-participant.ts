@@ -112,7 +112,7 @@ export interface IBrokerParticipantOptions {
   readonly [PLATFORM]?: IClock | undefined;
   /** Its one link to its broker: the adapter of that broker's client. */
   adapter: IBrokerAdapter;
-  /** Announces this participant to the page’s hook unless false; independent of each client’s option. */
+  /** Announces this participant to the page's hook unless false; independent of each client's option. */
   devtools?: boolean | undefined;
   /**
    * Milliseconds from an envelope's first part before `minimumBodyBytesPerSecond` holds its parts,

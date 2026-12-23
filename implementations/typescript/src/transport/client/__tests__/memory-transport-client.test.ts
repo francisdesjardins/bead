@@ -259,7 +259,7 @@ test.describe('createMemoryTransportClient', () => {
   });
 
   // spec 15.13
-  test('tells the other end of a close in a later turn, the closer’s clean', async () => {
+  test("tells the other end of a close in a later turn, the closer's clean", async () => {
     {
       await using pair = await connected();
       const { atClient, atServer, client, connectionHandle, server } = pair;
@@ -825,7 +825,7 @@ test.describe('createMemoryTransportClient', () => {
   });
 
   // spec 15.13
-  test('reconnects with its last connect’s options, replacing its connection without a close', async () => {
+  test("reconnects with its last connect's options, replacing its connection without a close", async () => {
     await using server = createMemoryTransportServer();
     await using client = createMemoryTransportClient();
     const drawn: string[] = [];
@@ -1122,7 +1122,7 @@ test.describe('createMemoryTransportClient', () => {
 });
 
 // spec 15.15
-test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+test("refuses what a connect is given in 15.15's order, the first that fails", async () => {
   const server = createMemoryTransportServer();
   const other = createMemoryTransportServer();
   const signal = AbortSignal.abort();

@@ -98,9 +98,9 @@ sentence ([0004](0004-one-behaviour-in-every-language.md)), naming spec 15.13, w
 `carries the credential a request presents beside it, and none toward its client`,
 `hands its router the address and the port its client gave as it connected`,
 `draws a handle of type MEMORY for each connect, and gives none twice`,
-`tells the other end of a close in a later turn, the closer’s clean`,
+`tells the other end of a close in a later turn, the closer's clean`,
 `closes each connection as it stops, and takes no connect after` and
-`carries a transfer under its routers’ credit`. Beside them, each side's
+`carries a transfer under its routers' credit`. Beside them, each side's
 conversation player plays, through a real pair of it, the conversations whose connections it can
 stand for, so the transport carries what they need — a credential beside `ELSEWHERE`, the address a
 tell names, a transfer — and the C# side's service tests link a server and a client through it,

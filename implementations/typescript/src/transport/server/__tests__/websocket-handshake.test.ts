@@ -79,7 +79,7 @@ test.describe('refusalOfHandshake', () => {
     expect(Object.isFrozen(WEBSOCKET_REFUSALS)).toBe(true);
   });
 
-  test('writes each answer whole: marked, never stored nor sniffed, empty, its connection closed, and HTTP’s own unmarked', () => {
+  test("writes each answer whole: marked, never stored nor sniffed, empty, its connection closed, and HTTP's own unmarked", () => {
     const marked = (refusal: string, fields: Record<string, string> = {}) => {
       return {
         'bead-refusal': refusal,
@@ -822,7 +822,7 @@ test.describe('refusalOfHandshake', () => {
 });
 
 test.describe('toldOfHandshake', () => {
-  test('tells a request’s authority, its port included, and its Origin, its lines joined by a comma and a space, as the judgement reads them, or none', () => {
+  test("tells a request's authority, its port included, and its Origin, its lines joined by a comma and a space, as the judgement reads them, or none", () => {
     expect(
       [
         requestOf([

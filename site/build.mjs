@@ -819,7 +819,7 @@ const diagramOf = (name, language) => {
   const stamp = STAMP.exec(text);
   const hash = createHash('sha256').update(read(source), 'utf8').digest('hex');
   if (stamp === null || stamp[1] !== hash) {
-    throw new Error(`build: ${language}/${name}.svg is not its source’s render: node render.mjs`);
+    throw new Error(`build: ${language}/${name}.svg is not its source's render: node render.mjs`);
   }
   return `<div class="figure-scroll" tabindex="0">${text.slice(stamp[0].length).trim()}</div>`;
 };
@@ -930,7 +930,7 @@ const STRINGS = Object.freeze({
   en: {
     title: 'Bead: a binary protocol for calls between a client and a server',
     description:
-      'Bead is a binary wire protocol for calls between a client and a server, both ways: a written specification, conformance files every implementation plays, TypeScript and C# at behavioural parity, and a Rust side with its core, its WebSocket and HTTP transports, its MQTT 5 binding, its HTTP/JSON gateway and beadc’s Rust target.',
+      "Bead is a binary wire protocol for calls between a client and a server, both ways: a written specification, conformance files every implementation plays, TypeScript and C# at behavioural parity, and a Rust side with its core, its WebSocket and HTTP transports, its MQTT 5 binding, its HTTP/JSON gateway and beadc's Rust target.",
     skip: 'Skip to the content',
     contents: 'Contents',
     // the section read, which the bar's button names, the contents it opens before it
@@ -973,13 +973,13 @@ const PRIVACY_STRINGS = Object.freeze({
     description:
       'What the Bead DevTools extension reads, keeps and sends: it reads the Bead debug records of the page you inspect, keeps them in its panel, and sends nothing out of your browser.',
     home: '/',
-    top: 'Bead’s page',
+    top: "Bead's page",
   },
   fr: {
     ...STRINGS.fr,
     title: 'Bead DevTools : politique de confidentialité',
     description:
-      'Ce que lit, garde et envoie l’extension Bead DevTools : elle lit les enregistrements de débogage Bead de la page que vous inspectez, les garde dans son panneau, et n’envoie rien hors de votre navigateur.',
+      "Ce que lit, garde et envoie l'extension Bead DevTools : elle lit les enregistrements de débogage Bead de la page que vous inspectez, les garde dans son panneau, et n'envoie rien hors de votre navigateur.",
     home: '/',
     top: 'La page de Bead',
   },

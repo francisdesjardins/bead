@@ -107,7 +107,7 @@ test.describe('detailOf', () => {
 
     await expect(page.locator('#detail .outcome-box')).toContainText('Failed: PAYLOAD_INVALID.');
     await expect(page.locator('#detail .outcome-box')).toContainText(
-      'A protocol code, raised here, by this page’s router.'
+      "A protocol code, raised here, by this page's router."
     );
     await expect(table.locator('caption')).toHaveText('1 violation, in their order');
     await expect(table.locator('thead th[scope="col"]')).toHaveText([
@@ -150,7 +150,7 @@ test.describe('detailOf', () => {
     );
   });
 
-  test('gives a line that came without its words those its rule and its bounds give, and marks a map key’s violation', async ({
+  test("gives a line that came without its words those its rule and its bounds give, and marks a map key's violation", async ({
     page,
   }) => {
     await drawOverview(page, { name: 'submit wordless' });

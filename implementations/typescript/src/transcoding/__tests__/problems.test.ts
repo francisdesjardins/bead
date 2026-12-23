@@ -91,7 +91,7 @@ test('answers each protocol code with its status by where it arose, and its prob
   );
 });
 
-test('writes PAYLOAD_INVALID’s violations as errors, each pointer by JSON names', () => {
+test("writes PAYLOAD_INVALID's violations as errors, each pointer by JSON names", () => {
   const invalid = (detail: string, route: Parameters<typeof problemOfFailure>[1]): unknown => {
     const { body } = problemOfFailure(
       { arose: 'server', code: ProtocolCode.PAYLOAD_INVALID, detail, scope: 'protocol' },
@@ -174,7 +174,7 @@ test('writes PAYLOAD_INVALID’s violations as errors, each pointer by JSON name
   });
 });
 
-test('places a violation off 18.4’s field path grammar at the body whole, or nowhere under a body of one field, and one below a scalar at that scalar', () => {
+test("places a violation off 18.4's field path grammar at the body whole, or nowhere under a body of one field, and one below a scalar at that scalar", () => {
   const errorsOf = (detail: string, route?: Parameters<typeof problemOfFailure>[1]): unknown => {
     const { body } = problemOfFailure(
       { arose: 'server', code: ProtocolCode.PAYLOAD_INVALID, detail, scope: 'protocol' },

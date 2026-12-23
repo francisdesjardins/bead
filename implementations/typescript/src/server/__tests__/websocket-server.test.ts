@@ -90,7 +90,7 @@ const unsubscribe: IProcedure = {
 
 // definition
 
-test('WebSocketServer runs every layer on its transport’s clock and refuses another', async () => {
+test("WebSocketServer runs every layer on its transport's clock and refuses another", async () => {
   const clock = createTestClock();
   await using server = createWebSocketServer({ transport: { clock, WebSocketServer } });
 
@@ -383,7 +383,7 @@ test.describe('a WebSocket server and client, carrying transfers', () => {
     expect(credits.client).toBeGreaterThan(1);
   });
 
-  test('refuse a transfer at its opening — its route, its admission, its size, its connection’s capacity — before any credit', async () => {
+  test("refuse a transfer at its opening — its route, its admission, its size, its connection's capacity — before any credit", async () => {
     await using ends = await connectWith({
       client: small,
       server: { ...small, maximumTransfers: 1 },
@@ -536,7 +536,7 @@ test.describe('a WebSocket relay, its leg B on a pipe to a device', () => {
     };
   };
 
-  test('relay a call to the device once a session admits it, and bring back the device’s own failure, one relay more', async () => {
+  test("relay a call to the device once a session admits it, and bring back the device's own failure, one relay more", async () => {
     await using relayed = await connectRelayed();
     const { client, deviceRouter, deviceServices } = relayed;
     // the credential scheme each envelope the device took presented, none for none
@@ -585,7 +585,7 @@ test.describe('a WebSocket relay, its leg B on a pipe to a device', () => {
     expect(presented).toEqual([undefined, undefined]);
   });
 
-  test('relay as the server’s options say: an admission of the application’s own, no session asked', async () => {
+  test("relay as the server's options say: an admission of the application's own, no session asked", async () => {
     await using relayed = await connectRelayed({
       relay: {
         beforeRoute: ({ header }) => {
@@ -692,7 +692,7 @@ test.describe('a WebSocket relay, its leg B on a pipe to a device', () => {
     expect(credits.legB).toBeGreaterThan(1);
   });
 
-  test('cancel the device’s call when the client cancels its own', async () => {
+  test("cancel the device's call when the client cancels its own", async () => {
     await using relayed = await connectRelayed();
     const { client, deviceServices } = relayed;
     const started: string[] = [];
@@ -926,7 +926,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       }
     });
 
-    test('a command whose timeout passes is cancelled, and the client’s resolver hears it', async () => {
+    test("a command whose timeout passes is cancelled, and the client's resolver hears it", async () => {
       const server = createWebSocketServer({ transport: { WebSocketServer } });
       const { port } = await server.transport.start({ address: host, findOpenPort: true });
       const client = createWebSocketClient({ transport: { WebSocket: TrackedWebSocket } });
@@ -974,7 +974,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       }
     });
 
-    test('a request whose timeout passes is cancelled, and the server’s resolver hears it', async () => {
+    test("a request whose timeout passes is cancelled, and the server's resolver hears it", async () => {
       const server = createWebSocketServer({ transport: { WebSocketServer } });
       const { port } = await server.transport.start({ address: host, findOpenPort: true });
       const client = createWebSocketClient({ transport: { WebSocket: TrackedWebSocket } });
@@ -1317,7 +1317,7 @@ test('answers leg A DESTINATION_LOST when its leg B over WebSocket is dropped be
 });
 
 // spec 15.12
-test('builds a WebSocket server whose limits’ sum passes 2⁵³ − 1', async () => {
+test("builds a WebSocket server whose limits' sum passes 2⁵³ − 1", async () => {
   await using server = createWebSocketServer({
     limits: {
       maximumAnsweringCalls: 2 ** 23,

@@ -248,7 +248,7 @@ const rawPeerOf = async (broker: ReturnType<typeof createMemoryBroker>, id: stri
 
 test.describe('createBrokerTransportServer', () => {
   // spec 9.11, 15.18
-  test('a broker’s server transport takes the procedures it is given on every name it serves', async () => {
+  test("a broker's server transport takes the procedures it is given on every name it serves", async () => {
     const served = await createServed({ names: ['orders', 'admin'], procedures: [echo] });
     const unnamed = await createServed({ names: ['orders'], proceduresByName: {} });
 
@@ -270,7 +270,7 @@ test.describe('createBrokerTransportServer', () => {
     }
   });
 
-  test('a broker’s server transport takes a name’s own procedures on a connection its OPEN reached by that name', async () => {
+  test("a broker's server transport takes a name's own procedures on a connection its OPEN reached by that name", async () => {
     const served = await createServed({
       names: ['orders', 'admin', 'audit'],
       proceduresByName: { admin: [{ procedureId: 2, serviceId: 2 }], audit: [] },
@@ -650,7 +650,7 @@ test.describe('createBrokerTransportServer', () => {
     await Promise.all([participant.stop(), peer.adapter.stop()]);
   });
 
-  test('past maximumConnectionsPerAddress, an OPEN takes the place of its id’s oldest half-open connection, never another id’s', async () => {
+  test("past maximumConnectionsPerAddress, an OPEN takes the place of its id's oldest half-open connection, never another id's", async () => {
     const broker = createMemoryBroker();
     const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
     // * every place held as well at its id's bound: the place its id's bound takes leaves the other
@@ -746,7 +746,7 @@ test.describe('createBrokerTransportServer', () => {
     await Promise.all([participant.stop(), peer.adapter.stop()]);
   });
 
-  test('reports a half-open connection it lost of its own by its opener’s id, with no handle, telling no connection', async () => {
+  test("reports a half-open connection it lost of its own by its opener's id, with no handle, telling no connection", async () => {
     const broker = createMemoryBroker();
     const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
     const server = participant.transportServer({ maximumUnsentBytes: 1, names: ['interop'] });
@@ -801,7 +801,7 @@ test.describe('createBrokerTransportServer', () => {
     await participant.stop();
   });
 
-  test('reports what a listener of its events threw, with its connection’s handle, or none for a refusal', async () => {
+  test("reports what a listener of its events threw, with its connection's handle, or none for a refusal", async () => {
     const broker = createMemoryBroker();
     const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
     const server = participant.transportServer({ maximumConnections: 1, names: ['interop'] });
@@ -1036,7 +1036,7 @@ test.describe('createBrokerTransportServer', () => {
     await other.stop();
   });
 
-  test('fails its start at the first name refused, another’s answer still awaited, and lets go of each name granted it before or after (spec 15.21)', async () => {
+  test("fails its start at the first name refused, another's answer still awaited, and lets go of each name granted it before or after (spec 15.21)", async () => {
     test.setTimeout(20_000);
 
     for (const isGrantedBefore of [false, true]) {
@@ -1103,7 +1103,7 @@ test.describe('createBrokerTransportServer', () => {
     }
   });
 
-  test('fails a server’s start at its name’s refusal as another server’s name awaits its answer, both asked at once (spec 15.21)', async () => {
+  test("fails a server's start at its name's refusal as another server's name awaits its answer, both asked at once (spec 15.21)", async () => {
     for (const isLinkedBefore of [false, true]) {
       const what = isLinkedBefore ? 'over a participant linked' : 'as they link their participant';
       const control = createNameControl();
@@ -1142,7 +1142,7 @@ test.describe('createBrokerTransportServer', () => {
     }
   });
 
-  test('refuses 503 an OPEN to a name its broker granted while its server’s start awaits another (spec 15.18)', async () => {
+  test("refuses 503 an OPEN to a name its broker granted while its server's start awaits another (spec 15.18)", async () => {
     const control = createNameControl();
     const broker = createMemoryBroker();
     const participant = createBrokerParticipant({
@@ -1190,7 +1190,7 @@ test.describe('createBrokerTransportServer', () => {
     }
   });
 
-  test('a server’s transport that stops hands each name’s unsubscription before each CLOSE of 1001, and settles once its broker let each go (spec 15.21)', async () => {
+  test("a server's transport that stops hands each name's unsubscription before each CLOSE of 1001, and settles once its broker let each go (spec 15.21)", async () => {
     const broker = createMemoryBroker();
     const adapter = broker.adapter({ id: 'server' });
     // what its participant asks of its adapter, in its order, but its peers' departures, each
@@ -1380,7 +1380,7 @@ test.describe('createBrokerTransportServer', () => {
     await Promise.all([clients.stop(), participant.stop()]);
   });
 
-  test('refuses 503 each OPEN it holds when its stop is called as its participant’s link tells up (spec 15.21)', async () => {
+  test("refuses 503 each OPEN it holds when its stop is called as its participant's link tells up (spec 15.21)", async () => {
     const broker = createMemoryBroker();
     const inner = broker.adapter({ id: 'server' });
     const control = createNameControl();

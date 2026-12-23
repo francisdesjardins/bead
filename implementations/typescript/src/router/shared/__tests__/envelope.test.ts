@@ -128,7 +128,7 @@ test.describe('readEnvelope and writeEnvelope', () => {
     }).toThrow(ProgrammerError);
   });
 
-  test('cut a failure’s detail to the bytes it is given, a character whole', () => {
+  test("cut a failure's detail to the bytes it is given, a character whole", () => {
     const bytes = writeEnvelope(
       {
         failure: { code: 1, detail: 'abcdéf', scope: FailureScope.PROTOCOL },
@@ -168,7 +168,7 @@ test.describe('readEnvelope and writeEnvelope', () => {
     ).toBe(ProtocolCode.ENVELOPE_MALFORMED);
   });
 
-  test('refuse an envelope whose kind is not its header’s', () => {
+  test("refuse an envelope whose kind is not its header's", () => {
     expect(() => {
       return writeEnvelope({
         header: { callId: 3, kind: 0x11 },
@@ -344,7 +344,7 @@ test.describe('writeFailure', () => {
   });
 
   // spec 7.4
-  test('cuts the detail at the limit, at a character’s boundary', () => {
+  test("cuts the detail at the limit, at a character's boundary", () => {
     const detailOf = (detail: string): string => {
       return new TextDecoder().decode(
         writeFailure({ code: 1, detail, scope: FailureScope.PROTOCOL }).subarray(4)

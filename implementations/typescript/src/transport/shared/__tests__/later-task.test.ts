@@ -24,7 +24,7 @@ test.describe('laterTask', () => {
     expect(order).toEqual(['now', 'microtask', 'task']);
   });
 
-  test('runs by a MessageChannel’s message where the platform has no setImmediate', async () => {
+  test("runs by a MessageChannel's message where the platform has no setImmediate", async () => {
     const { clearImmediate, setImmediate } = globalThis;
     const order: string[] = [];
     let cancel: () => void = () => {

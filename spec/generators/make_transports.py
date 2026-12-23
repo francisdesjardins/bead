@@ -1774,7 +1774,7 @@ def most_first():
     assert with_dave == (('dave',), 320)
     assert arriving({'bob': (146, 1), 'carol': (174, 2)}, 'carol', [carol_tail], budget) == ((), charged([bob]))
 
-    return ('a charge that would pass messageBytesBudget casts off with 1013 the connection whose message holds the most, its own only when it comes first, and a head’s announced length charges nothing',
+    return ("a charge that would pass messageBytesBudget casts off with 1013 the connection whose message holds the most, its own only when it comes first, and a head's announced length charges nothing",
             ['15.3', '15.12', '15.12.19'], {'options': {'messageBytesBudget': budget}}, [
                 *upgrade('ada'), *upgrade('bob'), *upgrade('carol'), *upgrade('dave'),
                 message('ada', frames=[ada]), until('messageBytes', charged([ada])),
@@ -1798,7 +1798,7 @@ def byte_by_byte():
     with_a = arriving({'x': (600, 0), 'a': (0, 1)}, 'a', a, budget)
     assert with_a == (('x',), 650)
 
-    return ('a message’s frames written together charge messageBytesBudget byte by byte: the unit that passes it casts off the connection that then holds the most',
+    return ("a message's frames written together charge messageBytesBudget byte by byte: the unit that passes it casts off the connection that then holds the most",
             ['15.12', '15.12.19'], {'options': {'messageBytesBudget': budget}}, [
                 *upgrade('x'), *upgrade('a'),
                 message('x', frames=[x]), until('messageBytes', 600),
@@ -1880,7 +1880,7 @@ websocket = [
     # 15.3: a frame judged at its head, its payload never awaited: a first frame's, a continuation's
     # that takes its message past the limit, and one behind a message whole in the same write, which
     # its router has first, a text it reports
-    ('a frame whose head would take its message past the side’s own limit fails its connection with 1009 at its head, without waiting for its payload, a continuation’s among them, and a message whole ahead of it in the same read is handed on',
+    ("a frame whose head would take its message past the side's own limit fails its connection with 1009 at its head, without waiting for its payload, a continuation's among them, and a message whole ahead of it in the same read is handed on",
      ['15.3', '12.2.1'], {'limits': SMALL}, [
          *upgrade('first'), message('first', frames=[frame(BINARY, fin=True, length=100)]),
          heard('first', close=TOO_BIG), reported('maximumMessageBytes', SMALL_BYTES, on='first'),
@@ -1903,7 +1903,7 @@ websocket = [
          message('socket', frames=EMPTY_CONTINUATIONS), armed(DEFAULTS['bodyGracePeriod']),
          advance(DEFAULTS['bodyGracePeriod']), heard('socket', close=POLICY_VIOLATION),
          reported('minimumBodyBytesPerSecond', RATE_BYTES, 'bodyGracePeriod', on='socket')]),
-    ('a message’s grace grows with its payload: 1,440 bytes hold it 6 seconds', ['15.12', '15.12.15', '15.12.16'], {}, [
+    ("a message's grace grows with its payload: 1,440 bytes hold it 6 seconds", ['15.12', '15.12.15', '15.12.16'], {}, [
         *upgrade(), message('socket', frames=[frame(BINARY, filler(1_440))]), armed(due_of(1_440)),
         advance(due_of(1_440)), heard('socket', close=POLICY_VIOLATION),
         reported('minimumBodyBytesPerSecond', RATE_BYTES, on='socket')]),
@@ -1911,7 +1911,7 @@ websocket = [
     byte_by_byte(),
     alone_past(),
     ahead_of_a_verdict(),
-    ('pongs between a message’s frames are charged to messageBytesBudget, and its charge is released once it is whole',
+    ("pongs between a message's frames are charged to messageBytesBudget, and its charge is released once it is whole",
      ['15.12', '15.12.19'], {}, [
          *upgrade(), message('socket', frames=[HEADER_FRAME]), until('messageBytes', charged([HEADER_FRAME])),
          beat('socket'), until('messageBytes', charged([HEADER_FRAME, BEAT_FRAME])),

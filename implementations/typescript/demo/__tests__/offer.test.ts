@@ -128,7 +128,7 @@ test.describe('offer', () => {
     expect(pair.heard.length).toBeGreaterThan(before);
   });
 
-  test('refuses a request of neither an email nor a phone by the message’s own rule', async () => {
+  test("refuses a request of neither an email nor a phone by the message's own rule", async () => {
     await using pair = await connected();
 
     const reason = await thrownBy(pair.sent.signUp({ name: 'ada', seats: 1 })());

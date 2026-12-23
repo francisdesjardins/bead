@@ -686,7 +686,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
           }
         });
       } else {
-        test('leaves the global WebSocket’s extension offer to its platform', async () => {
+        test("leaves the global WebSocket's extension offer to its platform", async () => {
           const offers: (string | string[] | undefined)[] = [];
           const extensions: string[] = [];
 
@@ -2069,7 +2069,7 @@ test.describe('WebSocketTransportClient, with a scripted WebSocket', () => {
   });
 
   // a reconnection's attempt that opened is its success, whatever closed it before it ended
-  test('a reconnection whose socket closes before its attempt’s connect ends resolves, its client closed, its close told once', async () => {
+  test("a reconnection whose socket closes before its attempt's connect ends resolves, its client closed, its close told once", async () => {
     const { FakeWebSocket, sockets } = createFakeWebSocket();
     const client = createWebSocketTransportClient({ WebSocket: FakeWebSocket });
     const closes: unknown[] = [];
@@ -2872,7 +2872,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
 
   // spec 15.2
   // spec 15.2, 15.15
-  test('calls its credential provider at each attempt, a reconnection’s included, and carries the bytes it handed', async () => {
+  test("calls its credential provider at each attempt, a reconnection's included, and carries the bytes it handed", async () => {
     await using hearing = await startRefusing();
     const heard = upgradesOf(hearing);
     const signals: AbortSignal[] = [];
@@ -3109,7 +3109,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
 
   // a platform's: a page's script writes no field of its own choosing on an upgrade (WHATWG
   // WebSockets Standard), nor does Node's global but in a call shape of undici's own
-  test('refuses a credential over a WebSocket constructor without ws’s shape, a page’s and Node’s global among them', async () => {
+  test("refuses a credential over a WebSocket constructor without ws's shape, a page's and Node's global among them", async () => {
     await using hearing = await startRefusing();
     const heard = upgradesOf(hearing);
     let called = 0;
@@ -3188,7 +3188,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
 });
 
 test.describe('WebSocketTransportClient, its message limit', () => {
-  test('closes with 1009 a message past an envelope’s limit, 16778240 bytes, when told no bound', async () => {
+  test("closes with 1009 a message past an envelope's limit, 16778240 bytes, when told no bound", async () => {
     const server = await startServer();
     const [, TrackedWsWebSocket] = IMPLEMENTATIONS[1];
     const client = createWebSocketTransportClient({ WebSocket: TrackedWsWebSocket });
@@ -4009,7 +4009,7 @@ test.describe('WebSocketTransportClient, a close its server wrote with its 101',
 test.describe('WebSocketTransportClient, its close timeout', () => {
   const [, [, TrackedWs]] = IMPLEMENTATIONS;
 
-  test('hands `maxPayload` and its close timeout to ws, an envelope’s limit and CLOSE_TIMEOUT when not given', async () => {
+  test("hands `maxPayload` and its close timeout to ws, an envelope's limit and CLOSE_TIMEOUT when not given", async () => {
     const given: unknown[] = [];
     const client = createWebSocketTransportClient({
       // no socket at all, refused as it is made: what the constructor is handed is all it reads
@@ -4162,7 +4162,7 @@ test.describe('WebSocketTransportClient, its close timeout', () => {
 });
 
 test.describe('WebSocketTransportClient, heartbeat', () => {
-  test('pings its server once silent for its heartbeat over a socket that can, and closes once its ping’s echo has not come within its heartbeat', async () => {
+  test("pings its server once silent for its heartbeat over a socket that can, and closes once its ping's echo has not come within its heartbeat", async () => {
     // * its heartbeat runs on its platform's clock, here a test's, stepped a heartbeat at a time
     const platform = createTestClock();
     const { FakeWebSocket, sockets: made } = createFakeWebSocket({ canPing: true });
@@ -4196,7 +4196,7 @@ test.describe('WebSocketTransportClient, heartbeat', () => {
     expect([client.isClosed(), platform.countTimers()]).toEqual([true, 0]);
   });
 
-  test('ends a connection whose heartbeat’s drop throws, telling what it threw once and its close', async () => {
+  test("ends a connection whose heartbeat's drop throws, telling what it threw once and its close", async () => {
     const platform = createTestClock();
     const { FakeWebSocket, sockets: made } = createFakeWebSocket({ canPing: true });
     const client = createWebSocketTransportClient({
@@ -4266,7 +4266,7 @@ test.describe('WebSocketTransportClient, heartbeat', () => {
     await client.disconnect();
   });
 
-  test('beats nothing over a socket that cannot ping, a browser’s, nor with a heartbeat of Infinity', async () => {
+  test("beats nothing over a socket that cannot ping, a browser's, nor with a heartbeat of Infinity", async () => {
     const browser = createFakeWebSocket();
     const pinging = createFakeWebSocket({ canPing: true });
     const clients = [
@@ -4343,7 +4343,7 @@ test.describe('WebSocketTransportClient, heartbeat', () => {
     expect(platform.countTimers()).toBe(0);
   });
 
-  test('runs on its platform’s clock when given none, and on a test’s once one replaces it', () => {
+  test("runs on its platform's clock when given none, and on a test's once one replaces it", () => {
     const platform = createTestClock();
     const onItsPlatform = createWebSocketTransportClient();
     const onATest = createWebSocketTransportClient({ [PLATFORM]: platform });
@@ -4461,7 +4461,7 @@ test.describe('WebSocketTransportClient, an upgrade refused', () => {
     }
   });
 
-  test('fails its connect on an upgrade refused whose socket’s terminate throws, what it threw the cause', async () => {
+  test("fails its connect on an upgrade refused whose socket's terminate throws, what it threw the cause", async () => {
     await using refusing = await startRefusing(FORBIDDEN);
     const stubborn: WsWebSocket[] = [];
     // `ws`'s own socket, which throws as it is terminated, ending nothing
@@ -5059,7 +5059,7 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
     return isOpen;
   };
 
-  test('reaches a localhost name on the loopback whatever the platform’s resolver answers', async () => {
+  test("reaches a localhost name on the loopback whatever the platform's resolver answers", async () => {
     await using server = await startNoting();
     using resolver = replaceResolver();
 
@@ -5145,7 +5145,7 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
   });
 
   // spec 15.15
-  test('refuses what a connect is given in 15.15’s order, the first that fails', async () => {
+  test("refuses what a connect is given in 15.15's order, the first that fails", async () => {
     const ws = constructionsOf(WsClient);
     const platform = constructionsOf(WebSocket);
     const IN_THE_CLEAR =
@@ -5281,7 +5281,7 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
     ]);
   });
 
-  test('reaches a localhost name on the loopback whatever the platform’s resolver answers, over ws', async () => {
+  test("reaches a localhost name on the loopback whatever the platform's resolver answers, over ws", async () => {
     await using server = await startNoting();
     using resolver = replaceResolver();
     const client = createWebSocketTransportClient({
@@ -5292,7 +5292,7 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
     expect([resolver.asked, server.hosts]).toEqual([[], [`${PROBE}:${String(server.port)}`]]);
   });
 
-  test('sends nothing through the platform’s proxy to a host on the loopback', async () => {
+  test("sends nothing through the platform's proxy to a host on the loopback", async () => {
     await using server = await startNoting();
     await using proxy = await startPlatformProxy();
 
@@ -5387,7 +5387,7 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
     }
   });
 
-  test('says nothing of the loopback once a localhost name’s connect opened a socket', async () => {
+  test("says nothing of the loopback once a localhost name's connect opened a socket", async () => {
     // * its upgrade refused, and its socket closed unanswered
     await using refusing = await startHeard();
     await using dropping = await startDropping();
@@ -5415,7 +5415,7 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
     expect([resolver.asked, refusing.heard.length]).toEqual([[], 2]);
   });
 
-  test('reaches a host on the loopback through undici’s own dialer where undici resolves, and through Node’s global one where it does not', async () => {
+  test("reaches a host on the loopback through undici's own dialer where undici resolves, and through Node's global one where it does not", async () => {
     await using server = await startNoting();
     // * a resolver that answers the loopback, so that the global WebSocket connects all the same
     using resolver = replaceResolver('127.0.0.1');
@@ -5581,7 +5581,7 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
   });
 
   // spec 13.4; docs/support.md, Differences
-  test('keeps a host’s final dot in its TLS server name through Node’s global dialer', async () => {
+  test("keeps a host's final dot in its TLS server name through Node's global dialer", async () => {
     await using server = await startNoting();
     await using front = await createTlsFront(server.port, { serves: 'named' });
     using resolver = replaceResolver('127.0.0.1');
