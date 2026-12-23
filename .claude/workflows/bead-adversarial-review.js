@@ -84,6 +84,8 @@ CLAUDE.md's rules are injected; these are the ones a stage most often misses:
 - **Start no agent of your own**: no sub-agent, no workflow, no fork. You are one of a counted few; the user pays for each.
 - Temporary files and probes go under ${OUT}/ and nowhere else; run builds and tests with \`TMP=${SCRATCH}/tmp TEMP=${SCRATCH}/tmp CARGO_INCREMENTAL=0\`. \`${VENV}\` runs \`spec/check.py\` and the generators.
 - The toolchain: ${TOOLCHAIN}.
+- Every command you run carries a short plain description in French, waits included (what is awaited, and why): it is all the user sees of your work.
+- ! A command, a probe or a test that starts processes in a loop is bounded: at most 20 alive at once and 200 in all, each waited for by its parent, the whole under a minute. Without a bound, a few minutes exhaust Windows and end the session.
 - Stop every process and watcher you started before you answer: a server, a broker's container, a browser, a Monitor; \`dotnet build-server shutdown\` after a C# build.
 - Run \`node .claude/local/check.mjs <file>\` from ${REPO} over every file you write, and never write a protected word.
 - Run a gate in the foreground, with a timeout that fits it (up to ten minutes); a run in the background only beside another you run at once, then one Monitor until-loop that waits on both, never sleeping and reading their output again and again.
