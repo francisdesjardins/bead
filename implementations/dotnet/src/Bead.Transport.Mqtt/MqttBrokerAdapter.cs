@@ -480,7 +480,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 }
                 else
                 {
-                    link.Quota = new MqttSendQuota(connected.ReceiveMaximum is > 0 and var receiveMaximum ? receiveMaximum : ushort.MaxValue);
+                    link.Quota = new MqttSendQuota<Task<MqttClientPublishResult>>(connected.ReceiveMaximum is > 0 and var receiveMaximum ? receiveMaximum : ushort.MaxValue);
                     link.IsSharedAvailable = connected.SharedSubscriptionAvailable;
                     link.IsUp = true;
                 }
@@ -820,12 +820,10 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             return BrokerPublished.Taken;
         }
 
-        Task<MqttClientPublishResult>? sending = null;
-
-        await link.Quota!.Enqueue((
+        var sending = await link.Quota.Enqueue((
             () =>
             {
-                sending = Sent(() =>
+                return Sent(() =>
                 {
                     return link.Client.PublishAsync(message, link.Life.Token);
                 });
@@ -841,7 +839,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 Retire(link);
             }))
             {
-                published = await Asked((link, token), sending!);
+                published = await Asked((link, token), sending);
             }
         }
         finally
@@ -942,9 +940,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
             // * what it was handed goes first, no new publication taken meanwhile: its quota drained,
             // each PUBACK come
-            if (link.IsUp && link.Client.IsConnected && link.Quota is { } quota)
+            if (link.IsUp && link.Client.IsConnected)
             {
-                await Quietly(quota.Drained().WaitAsync(letting.Token));
+                await Quietly(link.Quota.Drained().WaitAsync(letting.Token));
             }
 
             // ! after the drain, so that no UNSUBSCRIBE overtakes a CLOSE waiting on the quota, its
@@ -1902,7 +1900,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             waiting.TrySetResult();
         }
 
-        link.Quota?.End(new IOException(reason.Message, reason));
+        link.Quota.End(new IOException(reason.Message, reason));
         link.Pinger?.Dispose();
 
         try
@@ -1959,7 +1957,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
 
         public Dictionary<string, Held> Filters { get; } = new(StringComparer.Ordinal);
 
-        public MqttSendQuota? Quota { get; set; }
+        // its CONNACK's once it is up, whose Receive Maximum is 65,535 where it names none (MQTT 5.0
+        // §3.2.2.3.3); nothing publishes before
+        public MqttSendQuota<Task<MqttClientPublishResult>> Quota { get; set; } = new(ushort.MaxValue);
 
         public long PublicationBound { get; set; } = MqttPackets.LargestPacketSize;
 
