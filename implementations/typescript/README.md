@@ -1540,9 +1540,9 @@ later answer serving nothing; what it throws fails it, its cause. Its CONNECT sa
 of 65,535, a Topic Alias Maximum of 0, its `maximumPacketSize`, 16,777,216 bytes by default, and its
 `keepAlive`, 30 s by default; its start waits `connectTimeout`, 30 s by default, for its password,
 where it asks its provider, and a CONNACK of Reason Code 0x00, Session Present 0 and a Maximum QoS
-that is not 0. Its link is up as MQTT.js reads that CONNACK, before its start settles. A network
-connection that ends right behind it loses the link once, and its start still succeeds. Any other
-CONNACK fails its start by its own code, `CONNACK 0x86, Bad User Name or Password` say, by its
+that is not 0. Its link is established as MQTT.js reads that CONNACK, before its start settles. A
+network connection that ends right behind it loses the link once, and its start still succeeds. Any
+other CONNACK fails its start by its own code, `CONNACK 0x86, Bad User Name or Password` say, by its
 Session Present of 1, or by its Maximum QoS of 0. A failed start sends no MQTT DISCONNECT. If its
 WebSocket is open and can still write, the adapter starts or answers the closing handshake
 (spec 15.26). Its Will is the participant's GONE, QoS 1, RETAIN 0, with a Will Delay Interval of 0.
@@ -1586,9 +1586,11 @@ code of 0x80 or more, the guard gives MQTT.js 0x80 and the refusal names the bro
 unreadable MQTT packet loses the link without an MQTT DISCONNECT. Over an open WebSocket that can
 still write, the adapter starts or answers the closing handshake while the link reports its loss.
 A stop whose DISCONNECT is unwritten settles without a down event; read once that DISCONNECT is
-written, the packet is dropped and ends nothing. Its leg is secure under TLS or to the
-loopback. The deployment's half — its access control by the participant's id, its Client Identifier
-tied to what it authenticated, its queues and its receive maximum — is spec 15.31's.
+written, the packet is dropped and ends nothing. Over TCP, four packets read after that DISCONNECT
+still end the stop at once: a PUBLISH with a Topic Alias, a PUBREL, a second CONNACK and an AUTH.
+Its leg is secure under TLS or to the loopback. The deployment's half — its access control by the
+participant's id, its Client Identifier tied to what it authenticated, its queues and its receive
+maximum — is spec 15.31's.
 
 `spec/transports.json`'s cases over MQTT 5 play against a Mosquitto 2.1.2 of the run's own, which the
 root's [`tools/mqtt-broker.mjs`](../../tools/mqtt-broker.mjs) starts by its digest, under a container

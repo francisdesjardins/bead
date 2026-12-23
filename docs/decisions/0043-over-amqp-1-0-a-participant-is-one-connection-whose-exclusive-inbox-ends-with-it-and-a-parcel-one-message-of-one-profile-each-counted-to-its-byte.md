@@ -156,10 +156,11 @@ classic, not durable queue of its name, declared through the management on that 
 or 200, then bound to the root's exchange by its own name, 204. It ends with the connection, and a start that
 fails between the two leaves no queue, since it closes its connection. While another connection of
 the id holds the inbox, the start fails on the 400 and the participant's reconnection tries again:
-the earlier link keeps the id, where MQTT 5's later one does. A link is up once its inbox's receiver
-attached; the end of its connection, of its inbox's session or of its receiver is its link lost,
-and its inbox is never attached again in place, since a receiver detached hands its unsettled
-messages back on the same connection, which the core would read behind later parcels.
+the earlier link keeps the id, where MQTT 5's later one does. A link is established once its OPEN
+came and its inbox's receiver attached; the end of its connection, of its inbox's session or of its
+receiver is its link lost, and its inbox is never attached again in place, since a receiver detached
+hands its unsettled messages back on the same connection, which the core would read behind later
+parcels.
 
 **A stop deletes its inbox** (spec 15.21, 15.24, 15.33): within one `connectTimeout` from its call,
 it takes no new publication, and once what it was handed went, each outcome come, it deletes its

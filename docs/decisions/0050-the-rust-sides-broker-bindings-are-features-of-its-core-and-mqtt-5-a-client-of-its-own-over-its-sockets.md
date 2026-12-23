@@ -279,14 +279,14 @@ branches carry the rest:
 trait, the twin of the C# side's `IBrokerCaseBroker`, the in-memory broker's and Mosquitto's,
 `testing::link_relay` cutting a link for `lose`; against the broker `BEAD_MQTT_URL` names with the
 run's password, skipped saying so where none is given, failed where `BEAD_MQTT_REQUIRED=1`.
-`tests/vectors.rs` plays `mqttPublishBounds` and `mqttAcknowledgementCodes`, and
-`tests/durations.rs` the places `mqttBrokerAdapter.keepAlive` and
-`mqttBrokerAdapter.connectTimeout`. The adapter's twins of the other sides' tests run against
-`testing::mqtt_script`, a peer that writes what it sends from the test's own bytes, never through
-the client's codec, and against the fixture over TCP and WebSocket. **The interop**:
-`bead-interop-server` serves over MQTT 5, its id `rs-server`, its names `interop-rs` and
-`interop-both`, and its trials, `rs-client`, run against the TypeScript and C# servers; the
-TypeScript and C# interop tests run against it.
+`tests/vectors.rs` plays `mqttPublishBounds` and `mqttAcknowledgementCodes`,
+`src/mqtt/tests.rs` plays `mqttConnect`, and `tests/durations.rs` the places
+`mqttBrokerAdapter.keepAlive` and `mqttBrokerAdapter.connectTimeout`. The adapter's twins of the
+other sides' tests run against `testing::mqtt_script`, a peer that writes what it sends from the
+test's own bytes, never through the client's codec, and against the fixture over TCP and WebSocket.
+**The interop**: `bead-interop-server` serves over MQTT 5, its id `rs-server`, its names
+`interop-rs` and `interop-both`, and its trials, `rs-client`, run against the TypeScript and C#
+servers; the TypeScript and C# interop tests run against it.
 
 ### CI
 
@@ -324,10 +324,10 @@ Windows leg runs every scripted twin; the fixture's twins and the cases skip the
   above, its fuzz target, its cases, its groups `amqpMessages` and `amqpPublishBounds`, its places
   and its interop.
 
-**Its gates**: the cases over `mqtt` of `spec/transports.json`, the groups `mqttPublishBounds` and
-`mqttAcknowledgementCodes`, the two places of `mqttBrokerAdapter`, the adapter's twins, the interop
-over MQTT 5 both ways, the `mqtt` job running the Rust side, and the fuzz targets `mqtt-packets` and
-`mqtt-websocket-frames`.
+**Its gates**: the cases over `mqtt` of `spec/transports.json`, the groups `mqttPublishBounds`,
+`mqttAcknowledgementCodes` and `mqttConnect`, the two places of `mqttBrokerAdapter`, the adapter's
+twins, the interop over MQTT 5 both ways, the `mqtt` job running the Rust side, and the fuzz targets
+`mqtt-packets` and `mqtt-websocket-frames`.
 
 ## The Tenth Man
 

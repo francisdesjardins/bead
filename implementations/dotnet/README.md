@@ -287,20 +287,20 @@ a dispose does, and a start is refused until then (spec 15.26).
 
 The options' string says whether a password or a provider is set, never its value.
 
-Its link is up as a CONNACK of 0x00, Session Present 0 and a Maximum QoS that is not 0 is read. A
-loss right behind it is told once as its `Down`, a DISCONNECT of 0x8E as its link taken over, and
-its start succeeds all the same. A CONNACK of any other code fails its start, an `IOException`
-naming it, `CONNACK 0x86` say, as does one of Session Present 1 or Maximum QoS 0. A failed start
-sends no MQTT DISCONNECT. A stop that finds the MQTT link up can send its DISCONNECT before the
-start settles. If an unreadable packet ends the link before a stop's DISCONNECT is written, the stop
-settles without a down event (spec 15.26, 15.29). A subscription or a publication its token gives up once what it asked
-may have gone, at either QoS,
-a publication at most once given up before its packet is written among them, retires its link, so
-that nothing of it enters another: what else its link was asked fails with an `IOException` saying
-that what it was asked was given up once it may have gone. A publication that waits on its broker's
-Receive Maximum leaves unsent as its token is cancelled, its link kept. A URI whose IPv6 address is
-followed by anything but its port, `mqtt://[::1]junk:1884` say, is refused as the adapter is built,
-an `ArgumentException` (RFC 3986 §3.2.2).
+Its link is established as a CONNACK of 0x00, Session Present 0 and a Maximum QoS that is not 0 is
+read. A loss right behind it is told once as its `Down`, a DISCONNECT of 0x8E as its link taken
+over, and its start succeeds all the same. A CONNACK of any other code fails its start, an
+`IOException` naming it, `CONNACK 0x86` say, as does one of Session Present 1 or Maximum QoS 0. A
+failed start sends no MQTT DISCONNECT. A stop that finds the MQTT link up can send its DISCONNECT
+before the start settles. If an unreadable packet ends the link before a stop's DISCONNECT is
+written, the stop settles without a down event (spec 15.26, 15.29). A subscription or a publication
+its token gives up once what it asked may have gone, at either QoS, a publication at most once given
+up before its packet is written among them, retires its link, so that nothing of it enters another:
+what else its link was asked fails with an `IOException` saying that what it was asked was given up
+once it may have gone. A publication that waits on its broker's Receive Maximum leaves unsent as its
+token is cancelled, its link kept. A URI whose IPv6 address is followed by anything but its port,
+`mqtt://[::1]junk:1884` say, is refused as the adapter is built, an `ArgumentException` (RFC 3986
+§3.2.2).
 
 `MqttBrokerAdapterTests` play its every packet against a scripted MQTT 5 peer, `MqttScript`, and
 `MqttTransportsTests` the cases over MQTT 5 against the broker a run gives, each participant through

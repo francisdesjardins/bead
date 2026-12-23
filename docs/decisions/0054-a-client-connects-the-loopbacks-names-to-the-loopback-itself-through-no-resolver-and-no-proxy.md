@@ -174,10 +174,10 @@ departure:
 
 ### The name kept, whatever the scheme
 
-The request names the host as its URL serializes it, in its `Host` (or `:authority`) and in its TLS
-server name alike: only the address it connects to is Bead's own. The rule holds for `ws`, `wss`,
-`http`, `https`, `mqtt`, `mqtts`, `amqp` and `amqps` alike, since a name's destination does not
-depend on its scheme, and the connectors that carry it take none.
+The request names a localhost name as its URL serializes it, in its `Host` (or `:authority`) and in
+its TLS server name alike: only the address it connects to is Bead's own. The rule holds for `ws`,
+`wss`, `http`, `https`, `mqtt`, `mqtts`, `amqp` and `amqps` alike, since a name's destination does
+not depend on its scheme, and the connectors that carry it take none.
 
 ### A failed connect says why, and nothing points the name elsewhere
 
