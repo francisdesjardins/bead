@@ -18,7 +18,7 @@
     "wrangler": "4.173.1"
   },
   "resolutions": {
-    "ws": "^8.23.0"
+    "ws": "^8.23.3"
   },
   "engines": {
     "node": ">=24.9"

@@ -1229,7 +1229,8 @@ A clone needs Git 2.56 or newer for the repository's tools. CI's runners meet th
   half's oxfmt options and its packages' descriptors, the Rust half's `rustfmt.toml` and every lint
   table's levels and priorities, with its own lints held to the tool's `RUST_OWN_LINTS` — and its
   wrappers, its `buf.yaml` and its git lines as `beadc wrapper` and `beadc init` write them, under a
-  name `init` takes. It needs the builder installed.
+  name `init` takes. It also holds the versions `beadc init` writes to the sides' own, and each
+  peer of the TypeScript side to the version its tests run. It needs the builder installed.
 - `node tools/protobuf-conformance.mjs typescript|csharp|rust|differential`: protobuf's conformance
   suite through one side's generated `proto` codec, its failure list held both ways and its count
   of tests to the floor `tools/protobuf-conformance/runner.json` pins with the runner, fetched by

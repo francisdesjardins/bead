@@ -25,6 +25,11 @@
 // `engines.node`, `protoc.json`'s Google.Protobuf, `protoc-gen-buffa.json`'s Buffa, the C# side's
 // target framework, and the Rust workspace's edition, `rust-version` and tokio's major.
 //
+// And it holds each of the TypeScript side's `peerDependencies` to `^` the version its own tests
+// run, its devDependency's in `yarn.lock`, and each range the side's README names to that peer's.
+// Dependabot moves the devDependency and its lock, never a peer: its pull request fails here until
+// the peer follows.
+//
 //   node tools/check-examples.mjs
 //
 // From the repository's root, once builder/ is installed: beadc runs on Node from builder/src.
@@ -434,6 +439,48 @@ export const versionDifferences = (versions, sources) => {
   });
 };
 
+// the version `lock`, a yarn.lock, resolves `name` to under `descriptor`
+const resolvedIn = (lock, name, descriptor) => {
+  const key = `${name}@${descriptor.startsWith('npm:') ? '' : 'npm:'}${descriptor}`;
+  let isEntry = false;
+  for (const line of lock.split(/\r?\n/)) {
+    if (line.startsWith('"')) {
+      isEntry = line.slice(1, line.lastIndexOf('"')).split(', ').includes(key);
+    } else if (isEntry && line.startsWith('  version: ')) {
+      return line.slice('  version: '.length);
+    }
+  }
+  return undefined;
+};
+
+// the problems of the TypeScript side's peers: `packageJson`, `lock` and `readme` the texts of its
+// `package.json`, its `yarn.lock` and its README
+export const peerDifferences = ({ packageJson, lock, readme }) => {
+  const folder = 'implementations/typescript';
+  const side = JSON.parse(packageJson);
+  return Object.entries(side.peerDependencies ?? {}).flatMap(([name, range]) => {
+    const descriptor = side.devDependencies?.[name];
+    const tested = descriptor === undefined ? undefined : resolvedIn(lock, name, descriptor);
+    if (tested === undefined) {
+      return [
+        `${folder}/package.json: the peer ${name} is no devDependency its yarn.lock resolves`,
+      ];
+    }
+    const problems =
+      range === `^${tested}`
+        ? []
+        : [
+            `${folder}/package.json: the peer ${name} ${range}, its tests run ${tested}: ^${tested}`,
+          ];
+    for (const [, named] of readme.matchAll(new RegExp(`\`${name}@(\\^[^\`]*)\``, 'g'))) {
+      if (named !== range) {
+        problems.push(`${folder}/README.md: ${name}@${named}, its peer ${range}`);
+      }
+    }
+    return problems;
+  });
+};
+
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 const CLI = 'builder/src/cli.ts';
@@ -560,19 +607,28 @@ export const checkExamples = (root) => {
   return { folders, problems };
 };
 
-// the problems of the dependencies' table of the tree at `root`, read as Node strips its types
+// the problems of the dependencies' table, read as Node strips its types, and of the TypeScript
+// side's peers, of the tree at `root`
 export const checkVersions = async (root) => {
   const versions = await import(pathToFileURL(join(root, VERSIONS)).href);
   const text = (path) => {
     return readFileSync(join(root, path), 'utf8');
   };
-  return versionDifferences(versions, {
-    packageJson: text('implementations/typescript/package.json'),
-    protoc: text('builder/protoc.json'),
-    buffa: text('builder/protoc-gen-buffa.json'),
-    dotnetProps: text('implementations/dotnet/Directory.Build.props'),
-    cargo: text('implementations/rust/Cargo.toml'),
-  });
+  const packageJson = text('implementations/typescript/package.json');
+  return [
+    ...versionDifferences(versions, {
+      packageJson,
+      protoc: text('builder/protoc.json'),
+      buffa: text('builder/protoc-gen-buffa.json'),
+      dotnetProps: text('implementations/dotnet/Directory.Build.props'),
+      cargo: text('implementations/rust/Cargo.toml'),
+    }),
+    ...peerDifferences({
+      packageJson,
+      lock: text('implementations/typescript/yarn.lock'),
+      readme: text('implementations/typescript/README.md'),
+    }),
+  ];
 };
 
 if (import.meta.main) {
