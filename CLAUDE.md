@@ -172,8 +172,10 @@ A document that cites a test copies its title to the byte.
 - beside the receiver, at most two parameters, then at most one options struct, always last: named
   `…Options`, `#[non_exhaustive]`, never `Copy`, its fields public, each an `Option` but a required
   setting, at most two, which its constructor of the required members, `new`, sets, the struct then
-  without `Default`, and with `Default` otherwise; set by assignment over what that gives, and
-  taken by `&`; a third essential thing is a design to revisit, never a third parameter;
+  without `Default`, and with `Default` otherwise; set by assignment over what that gives, or, for
+  one a call takes, by a setter beside each optional field, of its name, which takes the value
+  without `Some`; taken by `&`; a third essential thing is a design to revisit, never a third
+  parameter;
 - no tuple taken or given on a `pub` item, nor a variant of two unnamed fields; a third essential
   thing is a record of the call;
 - traits and composition, no `I` prefix; a `Result` for every refusal, never a panic in the
