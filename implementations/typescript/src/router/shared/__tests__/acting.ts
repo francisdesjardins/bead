@@ -189,6 +189,9 @@ export const createActingServer = () => {
     deliver: (data: Data, connectionHandle: TransportServerConnectionHandle) => {
       emitter.emit('message', { data }, connectionHandle);
     },
+    listen: (connectionHandle: TransportServerConnectionHandle, isHeld: boolean) => {
+      emitter.emit('listen', isHeld, connectionHandle);
+    },
     listeners: () => {
       return listeners(['close', 'connection', 'listen', 'message']);
     },

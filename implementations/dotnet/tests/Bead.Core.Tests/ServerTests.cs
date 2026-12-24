@@ -1871,6 +1871,55 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Equal(1, transport.Ended);
     }
 
+    // spec 13.7
+    [Fact]
+    public async Task What_a_server_whose_router_alone_was_disposed_hears_of_its_transport()
+    {
+        const string second = "type=WS;ip=127.0.0.1;port=50002;ordinal=1";
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence });
+        var deleted = new List<string>();
+
+        server.Sessions.Deleted += (session) =>
+        {
+            deleted.Add(session.ConnectionHandle);
+        };
+        transport.Open(Handle);
+        server.Sessions.Set(server.Sessions.Create(Handle));
+        server.Router.Dispose();
+        await Settle();
+        transport.CloseFromPeer(Handle);
+        await Settle();
+
+        var gauges = await server.Gauges();
+
+        Assert.Equal((0, 0), (gauges.Server.Counts["connections"], gauges.Sessions.Counts["sessions"]));
+        Assert.Equal([Handle], deleted);
+
+        transport.Open(second);
+        await Settle();
+        gauges = await server.Gauges();
+        Assert.Equal((1, 1), (gauges.Server.Counts["connections"], gauges.Server.Counts["idle"]));
+
+        // * a message puts its close off, a listen held stops it, and that listen's end counts it afresh
+        await Advance(Silence * 0.75);
+        transport.Deliver(Acting.RequestOf(1), second);
+        await Advance(Silence * 0.75);
+        Assert.Empty(transport.Closed);
+        transport.TellListen(true, second);
+        await Advance(Silence * 2);
+        Assert.Empty(transport.Closed);
+        transport.TellListen(false, second);
+        await Advance(Silence * 2);
+        Assert.Equal([second], transport.Closed);
+
+        transport.CloseFromPeer(second);
+        await Settle();
+        gauges = await server.Gauges();
+        Assert.Empty(Acting.Kept(gauges.Server));
+        await server.DisposeAsync();
+    }
+
     // spec 15.21
     [Fact]
     public async Task Ends_its_transport_s_start_as_it_is_disposed()

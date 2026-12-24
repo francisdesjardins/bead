@@ -323,6 +323,11 @@ internal sealed class ActingServerTransport : IServerTransport, IAsyncDisposable
         _message?.Invoke(message, connectionHandle);
     }
 
+    public void TellListen(bool isHeld, string connectionHandle)
+    {
+        _listen?.Invoke(isHeld, connectionHandle);
+    }
+
     public void CloseFromPeer(string connectionHandle)
     {
         _close?.Invoke(false, connectionHandle);

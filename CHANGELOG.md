@@ -216,6 +216,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reported on the router's `error`, as on the other sides.
 - On the Rust side, a turn that panics is reported, and its transport let go of, though a clock
   panics again as the router ends.
+- On the Rust side, a server whose router alone was disposed goes on hearing its transport until its
+  own dispose, as the other sides do. It kept the session of a connection that closed, and never
+  timed one that opened (spec 13.7). Such a server is no longer let go of when you drop it, and it
+  goes on closing silent connections, those of another server over the same transport among them:
+  dispose of the server. To keep its transport for another, give it a transport of your own that
+  gives no dispose and whose `stop` does nothing.
 
 ## [0.19.0] - 2026-12-23
 

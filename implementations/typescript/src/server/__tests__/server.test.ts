@@ -2799,6 +2799,49 @@ test.describe("a server's dispose", () => {
   });
 
   // spec 13.7
+  test('what a server whose router alone was disposed hears of its transport', async () => {
+    const second: Handle = 'type=WS;ip=127.0.0.1;port=50002;ordinal=1';
+    const { clock, close, closed, deliver, listen, open, transport } = createActingServer();
+    const server = createServer({ transport }, { connectionInactivityTimeout: IDLE });
+    const deleted: string[] = [];
+
+    server.sessions.on('deleted', ({ connectionHandle }) => {
+      deleted.push(connectionHandle);
+    });
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+    server.router[Symbol.dispose]();
+    close(first);
+
+    const left = server.gauges();
+
+    expect([left.server.counts['connections'], left.sessions.counts['sessions']]).toEqual([0, 0]);
+    expect(deleted).toEqual([first]);
+
+    open(second);
+
+    const { server: held } = server.gauges();
+
+    expect([held.counts['connections'], held.counts['idle']]).toEqual([1, 1]);
+
+    // * a message puts its close off, a listen held stops it, and that listen's end counts it afresh
+    await clock.tickAsync(IDLE * 0.75);
+    deliver(requestOf(1), second);
+    await clock.tickAsync(IDLE * 0.75);
+    expect(closed).toEqual([]);
+    listen(second, true);
+    await clock.tickAsync(IDLE * 2);
+    expect(closed).toEqual([]);
+    listen(second, false);
+    await clock.tickAsync(IDLE * 2);
+    expect(closed).toEqual([second]);
+
+    close(second);
+    await nextTask();
+    expect(isEmpty(server.gauges().server.counts)).toBe(true);
+    await server[Symbol.asyncDispose]();
+  });
+
   test("ends its transport's start as it is disposed", async () => {
     const { asked, held, release } = heldStartOf(createMemoryBroker().adapter({ id: 'server' }));
     const participant = createBrokerParticipant({ adapter: held });

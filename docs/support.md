@@ -661,6 +661,10 @@ that a test of each side does:
   `what a transport throws as it pauses a connection is told on error though its server is disposed meanwhile`;
   `a server whose clock throws as a timer is cleared has each call settle, the throw told on error`;
   `a server whose own router was disposed first gives what its transport throws as it is let go of`);
+  a server that hears its transport until its own dispose, though its router alone was disposed
+  (spec 13.7): `server/__tests__/server.test.ts`, `Bead.Core.Tests/ServerTests` and
+  `bead/src/server/tests/facade/listeners.rs`
+  (`what a server whose router alone was disposed hears of its transport`);
   and a server's router with no server: `router/server/__tests__/router-server.test.ts`,
   `RouterServerTests` and `bead/src/router/tests/disposal.rs`
   (`a server's router with no server lets go of all it holds though its transport throws as it is let go of, and gives the throw`),
