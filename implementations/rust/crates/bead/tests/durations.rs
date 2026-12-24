@@ -862,6 +862,7 @@ async fn session_timeout_of((way, given): (SessionWay, Option<Duration>)) -> Pla
             }) {
                 Ok(updating) => Ok(updating
                     .await
+                    .map_err(|error| error.to_string())?
                     .and_then(|updated| updated.connection_inactivity_timeout)),
                 Err(refused) => Err(refused),
             },
@@ -876,6 +877,7 @@ async fn session_timeout_of((way, given): (SessionWay, Option<Duration>)) -> Pla
             }) {
                 Ok(updating) => Ok(updating
                     .await
+                    .map_err(|error| error.to_string())?
                     .and_then(|updated| updated.session_inactivity_timeout)),
                 Err(refused) => Err(refused),
             },
@@ -981,7 +983,7 @@ async fn reset_of((is_connection, given): (bool, Option<Duration>)) -> Played {
             Ok(Observed::Refused(refused))
         }
         Ok(resetting) => {
-            resetting.await;
+            resetting.await.map_err(|error| error.to_string())?;
             serving.clock.settle().await;
 
             let mut dues = serving.clock.dues();

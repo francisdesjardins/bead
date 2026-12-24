@@ -291,6 +291,7 @@ async fn removing_every_listener_does_not_unhook_the_timers() {
         .update_connection_inactivity_timeout(session)
         .expect("a held timeout")
         .await
+        .expect("armed")
         .expect("a session");
     let reached = Arc::new(std::sync::Mutex::new(Vec::new()));
     let hearing = Arc::clone(&reached);

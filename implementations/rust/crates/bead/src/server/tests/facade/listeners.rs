@@ -108,7 +108,7 @@ async fn a_session_listener_that_throws_as_a_call_changes_a_session_is_reported_
         .update_connection_inactivity_timeout(session.clone())
         .expect("held")
         .await;
-    assert_eq!(changed, Some(session.clone()));
+    assert_eq!(changed.expect("armed"), Some(session.clone()));
     told_once("connectionInactivityTimeoutChanged");
     assert_eq!(sessions.get(first()).await, Some(session.clone()));
 
@@ -117,14 +117,14 @@ async fn a_session_listener_that_throws_as_a_call_changes_a_session_is_reported_
         .update_session_inactivity_timeout(session.clone())
         .expect("held")
         .await;
-    assert_eq!(changed, Some(session.clone()));
+    assert_eq!(changed.expect("armed"), Some(session.clone()));
     told_once("sessionInactivityTimeoutChanged");
     assert_eq!(sessions.get(first()).await, Some(session.clone()));
 
     fixture.advance(1).await;
     session.last_activity += Duration::from_millis(1);
     let touched = sessions.touch(first()).await;
-    assert_eq!(touched, Some(session.clone()));
+    assert_eq!(touched.expect("armed"), Some(session.clone()));
     told_once("lastActivityChanged");
     assert_eq!(sessions.get(first()).await, Some(session));
 

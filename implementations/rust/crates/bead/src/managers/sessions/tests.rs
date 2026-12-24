@@ -788,7 +788,10 @@ async fn the_activity_it_reports_reads_the_wall_clock_which_a_clock_set_by_hand_
 
     // back a day, the instant reported with it; the timer counts its 200 ms all the same
     pair.clock.wall_by(-DAY);
-    sessions.touch(Arc::clone(&pair.connection_handle)).await;
+    sessions
+        .touch(Arc::clone(&pair.connection_handle))
+        .await
+        .expect("armed");
     pair.settle().await;
 
     assert_eq!(
