@@ -33,7 +33,6 @@ import {
   getReadyState,
   ReadyState,
   setReadyStateClosed,
-  setReadyStateClosing,
   setReadyStateConnecting,
   setReadyStateOpen,
 } from '../shared/ready-state';
@@ -450,7 +449,7 @@ export const createBrokerTransportClient = (
             return Promise.reject(new ReadyStateError(getReadyState(client), ReadyState.OPEN));
           }
 
-          setReadyStateClosing(client);
+          setReadyStateClosed(client);
 
           const connection = drop()?.connection;
 
@@ -460,7 +459,6 @@ export const createBrokerTransportClient = (
             connection?.reset();
           }
 
-          setReadyStateClosed(client);
           tell(CLOSE_EVENT, [isClean, isQuick]);
 
           return Promise.resolve();

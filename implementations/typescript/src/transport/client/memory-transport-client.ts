@@ -18,7 +18,6 @@ import {
   getReadyState,
   ReadyState,
   setReadyStateClosed,
-  setReadyStateClosing,
   setReadyStateConnecting,
   setReadyStateOpen,
 } from '../shared/ready-state';
@@ -286,7 +285,7 @@ export const createMemoryTransportClient = ({
             return Promise.reject(new ReadyStateError(getReadyState(client), ReadyState.OPEN));
           }
 
-          setReadyStateClosing(client);
+          setReadyStateClosed(client);
 
           const end = drop();
 
@@ -294,7 +293,6 @@ export const createMemoryTransportClient = ({
           queueMicrotask(() => {
             end?.close(isClean);
           });
-          setReadyStateClosed(client);
           tell(CLOSE_EVENT, [isClean, isQuick]);
 
           return Promise.resolve();

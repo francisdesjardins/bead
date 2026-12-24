@@ -18,7 +18,6 @@ import {
   getReadyState,
   ReadyState,
   setReadyStateClosed,
-  setReadyStateClosing,
   setReadyStateConnecting,
   setReadyStateOpen,
 } from '../shared/ready-state';
@@ -226,7 +225,7 @@ export const createWorkerTransportClient = ({
             return Promise.reject(new ReadyStateError(getReadyState(client), ReadyState.OPEN));
           }
 
-          setReadyStateClosing(client);
+          setReadyStateClosed(client);
           port = undefined;
           client.socket = null;
           hold.drop();
@@ -234,7 +233,6 @@ export const createWorkerTransportClient = ({
           closing.postMessage(isClean ? WORKER_MESSAGES.CLOSE : WORKER_MESSAGES.LOST);
           closing.close();
           worker.removeEventListener?.('error', onError);
-          setReadyStateClosed(client);
           tell(CLOSE_EVENT, [isClean, isQuick]);
 
           return Promise.resolve();

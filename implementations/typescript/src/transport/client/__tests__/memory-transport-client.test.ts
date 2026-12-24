@@ -17,7 +17,7 @@ import {
   ReconnectError,
 } from '../../shared/errors';
 import type { IClock } from '../../shared/clock';
-import { ReadyState } from '../../shared/ready-state';
+import { getReadyStateName, ReadyState } from '../../shared/ready-state';
 import type {
   IMemoryAcceptOptions,
   IMemoryEndLike,
@@ -1382,4 +1382,27 @@ test('a dispose as its connect opens leaves no connection open behind it', async
       },
     });
   });
+});
+
+// decision 0063
+test('reads closed as its server hears its close, never closing', async () => {
+  await using played = await connected();
+  const { client, server } = played;
+  const states: string[] = [];
+  const heard = Promise.withResolvers<void>();
+
+  server.on('close', () => {
+    states.push(getReadyStateName(client));
+    heard.resolve();
+  });
+  client.on('close', () => {
+    states.push(getReadyStateName(client));
+  });
+
+  const disconnecting = client.disconnect();
+
+  states.push(getReadyStateName(client));
+  await Promise.all([disconnecting, heard.promise]);
+  states.push(getReadyStateName(client));
+  expect(states).toEqual(['closed', 'closed', 'closed', 'closed']);
 });
