@@ -694,6 +694,9 @@ test.describe('createAmqpBrokerAdapter', () => {
 
       expect(failure).toBeInstanceOf(GenericError);
       expect(String(failure)).toContain('self-signed certificate');
+      expect((failure as Error).message).toMatch(
+        /^the link of ada ended before its OPEN and sessions: /u
+      );
       expect(String(failure)).not.toContain(PASSWORD);
       expect([adapter.isLinked, downs]).toEqual([false, []]);
       await adapter.stop();

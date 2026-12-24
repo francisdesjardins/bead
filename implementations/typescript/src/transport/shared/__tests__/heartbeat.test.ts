@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import { PLATFORM_CLOCK } from '../clock';
 import { ProgrammerError } from '../errors';
 import { assertHeartbeat, createHeartbeat, createSilenceHeartbeat, HEARTBEAT } from '../heartbeat';
+import { noop } from '../noop';
 import { createTestClock } from './fixtures';
 
 // helpers
@@ -434,10 +435,13 @@ test.describe('heartbeat', () => {
 test('ignores timer callbacks that arrive after a heartbeat stops', () => {
   const callbacks: (() => void)[] = [];
   let now = 0;
+  let readings = 0;
   const clock = {
     ...createTestClock(),
     performance: {
       now: () => {
+        readings += 1;
+
         return now;
       },
     },
@@ -464,10 +468,34 @@ test('ignores timer callbacks that arrive after a heartbeat stops', () => {
   silence.stop();
   now = 200;
   expect(callbacks).toHaveLength(2);
+
+  const read = readings;
+
   for (const callback of callbacks) {
     callback();
   }
 
   expect(signals).toEqual([]);
-  expect(callbacks).toHaveLength(2);
+  expect([callbacks.length, readings - read]).toEqual([2, 0]);
+
+  // one still beating reads its clock once, and arms before it pings
+  for (const create of [createHeartbeat, createSilenceHeartbeat]) {
+    const pings: [number, number][] = [];
+    const beating = create(
+      100,
+      {
+        drop: noop,
+        ping: () => {
+          pings.push([callbacks.length, readings]);
+        },
+      },
+      { clock }
+    );
+    const [armed, readOnce] = [callbacks.length, readings];
+
+    now += 100;
+    callbacks.at(-1)?.();
+    expect(pings).toEqual([[armed + 1, readOnce + 1]]);
+    beating.stop();
+  }
 });
