@@ -308,6 +308,30 @@ test.describe('filterDebug', () => {
     expect(heard).toEqual(['rx', 'rx', 'tx', 'tx']);
   });
 
+  test('asks a function again for an event it causes as it is asked', () => {
+    let asked = 0;
+    const heard: string[] = [];
+    const listener = filterDebug(
+      (_error, event) => {
+        heard.push(event.direction);
+      },
+      () => {
+        asked += 1;
+
+        if (asked === 2) {
+          listener(null, eventOf('echo', { direction: 'rx' }));
+        }
+
+        return '';
+      }
+    );
+
+    listener(null, eventOf('echo', { direction: 'tx' }));
+
+    expect(asked).toBe(3);
+    expect(heard).toEqual(['rx', 'tx']);
+  });
+
   test('reads again only what a function gives anew: the same filter given again is not', () => {
     let reads = 0;
     const filter = {

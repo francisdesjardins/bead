@@ -117,6 +117,7 @@ Each implementation keeps its own toolchain and runs from its own folder. All th
 With Node 24.9, the .NET 10 SDK or Rust 1.99.1, depending on the side:
 
 ```sh
+(cd builder && yarn install --immutable)
 cd implementations/typescript && yarn install --immutable && yarn check && yarn test
 cd implementations/dotnet && dotnet test --solution Bead.slnx
 cd implementations/rust && cargo test --workspace --all-features --locked

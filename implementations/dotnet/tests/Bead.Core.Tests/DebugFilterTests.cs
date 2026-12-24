@@ -408,6 +408,36 @@ public sealed class DebugFilterTests
     }
 
     [Fact]
+    public void Asks_a_function_again_for_an_event_it_causes_as_it_is_asked()
+    {
+        var asked = 0;
+        var heard = new List<DebugDirection>();
+        Action<Exception?, DebugEvent>? listener = null;
+
+        listener = DebugFilters.FilterDebug(
+            (_, debugEvent) =>
+            {
+                heard.Add(debugEvent.Direction);
+            },
+            () =>
+            {
+                asked += 1;
+
+                if (asked == 2)
+                {
+                    listener?.Invoke(null, EventOf("echo", (DebugDirection.Rx, DebugType.Request)));
+                }
+
+                return "";
+            });
+
+        listener(null, EventOf("echo", (DebugDirection.Tx, DebugType.Request)));
+
+        Assert.Equal(3, asked);
+        Assert.Equal([DebugDirection.Rx, DebugDirection.Tx], heard);
+    }
+
+    [Fact]
     public void Takes_a_function_that_gives_filters_as_they_are_and_a_filter_given_anew_alike_as_the_same()
     {
         var asked = 0;

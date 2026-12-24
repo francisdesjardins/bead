@@ -476,7 +476,7 @@ const CASES = [
   ['beadc.yaml', ['commits', 'builder']],
   ['examples/hello/rust/src/main.rs', ['examples', 'builder', 'rust']],
   ['examples/hello/pairs.mjs', ['examples', 'builder']],
-  ['implementations/typescript/README.md', ['commits', 'typescript']],
+  ['implementations/typescript/README.md', ['commits', 'typescript', 'examples']],
   [
     'implementations/typescript/demo/proto/demo/v1/sign_up.proto',
     ['typescript', 'mqtt', 'builder'],
@@ -648,6 +648,7 @@ describe('the rules', () => {
     assert.deepEqual(areasOf(['implementations/typescript/README.md']), [
       'playwright',
       'typescript',
+      'examples',
       'commits',
     ]);
   });

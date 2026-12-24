@@ -22,9 +22,10 @@
 // one-word title among them; a one-word name inside them that stays a literal of some test file.
 // Nor whether a skipped test still fails, which nothing here runs.
 // Nor these skips: one with a condition, whatever the condition gives on each CI job; one at run
-// time, xUnit's `Assert.Skip` and its kin, Playwright's `testInfo.skip`; a test declared skipped
-// under a title a name holds, `test.skip(TITLE, body)`; a trial's `with_ignored_flag`; a test that
-// prints it is skipped and returns, as the Rust side's do with no broker; `cfg_attr(…, ignore)`;
+// time, xUnit's `Assert.Skip` and its kin, Playwright's `testInfo.skip` and `testInfo.fixme`; a test
+// declared skipped under a title a name holds, `test.skip(TITLE, body)`; a test of a group skipped
+// whole, which is read by the group's name alone; a trial's `with_ignored_flag`; a test that prints
+// it is skipped and returns, as the Rust side's do with no broker; `cfg_attr(…, ignore)`;
 // node:test's `skip`; a C# `Explicit`, or a `Skip` whose list of attributes ends on one with no
 // argument; a call in a file that is no test file, a helper's; and an entry of a conformance file its
 // `differs` excuses, which spec/check.py holds. A running test cited beside a skipped one, in a cell
@@ -562,10 +563,11 @@ const lineOf = (source, at) => {
 // `test.skip()`, named by the title of the test or the group it follows, a hole of a template `…`; a
 // test or a group declared skipped, `test.skip(title, body)`, by its own
 const scriptSkipsOf = (source) => {
-  const calls = /^[ \t]*test(?:\.\w+)*\.(?:skip|fixme)\(\s*(?=true\b|['"`)])/gm;
+  const calls =
+    /^[ \t]*test(?:\.\w+)*\.(?:skip|fixme)\((?:\s|\/\/.*|\/\*[^]*?\*\/)*(?=true\b|['"`)])/gm;
   // * a string with an argument after it is a title; a string alone is a reason
   const titled = /(['"`])(?:\\.|(?!\1)[^\\])*\1\s*,(?!\s*\))/y;
-  const titles = [...source.matchAll(/\btest((?:\.\w+)*)\(\s*(?=['"`])/g)]
+  const titles = [...source.matchAll(/\btest((?:\.\w+)*)\((?:\s|\/\/.*|\/\*[^]*?\*\/)*(?=['"`])/g)]
     .map((call) => {
       return { members: call[1], at: call.index + call[0].length };
     })

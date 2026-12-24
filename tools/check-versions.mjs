@@ -1081,8 +1081,8 @@ export const gatherReleases = (root, { mode, commit, refusedBy }) => {
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
-// A guide's runnable pins, and the README's Install section, name the product's release.
-// Other tools' versions and the README's X.Y.Z placeholders are not product pins.
+// A guide's runnable pins, and those of an Install section of the README, name the product's
+// release. Another tool's version and an X.Y.Z placeholder are no product pin.
 const judgeGuideVersions = (tree, product) => {
   const problems = [];
   const paths = tree.paths.filter((path) => {
