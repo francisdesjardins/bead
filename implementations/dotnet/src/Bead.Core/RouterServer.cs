@@ -9,7 +9,7 @@ namespace Bead;
 /// envelope, and the credential carried beside them (spec 15.1).
 /// </summary>
 /// <param name="Bytes">The bytes, the transport's no more: they must not change afterwards.</param>
-/// <param name="IsText">Whether they came as text; one given to a send as text is refused, no envelope (spec 15.2).</param>
+/// <param name="IsText">Whether they came as text; one given to a send as text is refused, no envelope (spec 15.1).</param>
 public readonly record struct TransportMessage(ReadOnlyMemory<byte> Bytes, bool IsText)
 {
     /// <summary>
