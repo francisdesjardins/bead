@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 
@@ -57,6 +58,11 @@ public sealed class HttpGateway : IAsyncDisposable
     // what a socket closed in stages reads of what still comes at once, and drops
     private const int LingerReadBytes = 65_536;
 
+    // how long its stop lets Kestrel write out the answers already whole before it cuts what is left,
+    // as the HTTP transport's does: with no time left, Kestrel resets the connection over the last
+    // bytes of one. A connection that sent half a head takes it whole
+    private static readonly TimeSpan StopGrace = TimeSpan.FromSeconds(1);
+
     private readonly HttpGatewayOptions _options;
     // the router limits of each exchange's client, judged as it is built
     private readonly RouterLimits _limits;
@@ -77,6 +83,9 @@ public sealed class HttpGateway : IAsyncDisposable
     private int _calls;
     private int _streams;
     private long _bodyBytes;
+
+    // every exchange under way, whichever listener brought it, which a stop ends
+    private readonly HashSet<UnderWay> _live = [];
 
     // where it listens, under a lock of its own: its listener, the start that binds one, settled
     // once that start ends, and whether it was disposed
@@ -225,6 +234,18 @@ public sealed class HttpGateway : IAsyncDisposable
     // durations' harness reads back
     internal TimeSpan Timeout { get; }
 
+    // the exchanges under way, which the tests wait on: one its answer ended has left
+    internal int UnderWayCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _live.Count;
+            }
+        }
+    }
+
     // what a start awaits before it binds: the tests' way to hold a start as it binds
     internal Func<Task>? Binding { get; set; }
 
@@ -312,11 +333,16 @@ public sealed class HttpGateway : IAsyncDisposable
     }
 
     /// <summary>
-    /// Stops its own listener, each exchange under way closed with it, once a start that binds settled;
-    /// it settles at once when it listens on none and none binds.
+    /// Ends every exchange under way, those its application routes to it among them, each call
+    /// cancelled and its client's connection cut, or its stream reset over HTTP/2; then stops its own
+    /// listener, once a start that binds settled. It settles at once when it listens on none and none
+    /// binds. Its own listener takes about a second at most, for a connection that still sends its
+    /// request's head.
     /// </summary>
     public async Task Stop()
     {
+        EndLive();
+
         Task? starting;
 
         lock (_listening)
@@ -337,6 +363,9 @@ public sealed class HttpGateway : IAsyncDisposable
             application = _application;
             _application = null;
         }
+
+        // * what that start's listener took meanwhile
+        EndLive();
 
         if (application is not null)
         {
@@ -364,6 +393,51 @@ public sealed class HttpGateway : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(context);
 
+        var exchange = new UnderWay(context);
+
+        lock (_gate)
+        {
+            _live.Add(exchange);
+        }
+
+        try
+        {
+            await Answering(context);
+        }
+        finally
+        {
+            // ! before its host has its context back, which Kestrel uses again: a stop that came late
+            // would abort another request
+            exchange.End();
+
+            lock (_gate)
+            {
+                _live.Remove(exchange);
+            }
+        }
+    }
+
+    // ends every exchange under way. ! Each outside the gate: HTTP.sys and TestServer run the
+    // application's callbacks within the abort, and one that waits on a thread that hands this gateway
+    // a request would wait for good
+    private void EndLive()
+    {
+        List<UnderWay> live;
+
+        lock (_gate)
+        {
+            live = [.. _live];
+        }
+
+        foreach (var exchange in live)
+        {
+            exchange.Abort();
+        }
+    }
+
+    // an exchange's answer, its linger behind it included
+    private async Task Answering(HttpContext context)
+    {
         // a host may recycle its HttpContext; each exchange owns its drop guard
         _drops.Remove(context);
         _drops.Add(context, new DropState());
@@ -2029,6 +2103,10 @@ public sealed class HttpGateway : IAsyncDisposable
             var builder = WebApplication.CreateSlimBuilder();
 
             builder.Logging.ClearProviders();
+            builder.Services.Configure<HostOptions>((host) =>
+            {
+                host.ShutdownTimeout = StopGrace;
+            });
             builder.WebHost.ConfigureKestrel((kestrel) =>
             {
                 kestrel.AddServerHeader = false;
@@ -2068,6 +2146,32 @@ public sealed class HttpGateway : IAsyncDisposable
             }
 
             throw;
+        }
+    }
+
+    // an exchange under way: what a stop aborts, until it ended
+    private sealed class UnderWay(HttpContext context)
+    {
+        private readonly Lock _own = new();
+        private bool _isEnded;
+
+        public void Abort()
+        {
+            lock (_own)
+            {
+                if (!_isEnded)
+                {
+                    context.Abort();
+                }
+            }
+        }
+
+        public void End()
+        {
+            lock (_own)
+            {
+                _isEnded = true;
+            }
         }
     }
 

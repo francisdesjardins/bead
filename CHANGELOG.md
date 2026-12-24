@@ -222,6 +222,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   goes on closing silent connections, those of another server over the same transport among them:
   dispose of the server. To keep its transport for another, give it a transport of your own that
   gives no dispose and whose `stop` does nothing.
+- A gateway's stop and its dispose end every exchange under way, its own listener's and those its
+  application routes to it, as the Rust side did. Over HTTP/1.1 the client's connection is closed,
+  and over HTTP/2 its stream is reset with `INTERNAL_ERROR`. On the TypeScript side, a mounted
+  gateway left a call unanswered and its connection open, ended a stream by a `failure` event, and
+  made the call of a request whose body was still coming. On the C# side, a gateway mapped with
+  `MapBeadGateway` ended none, and a gateway on its own listener took 30 seconds to stop with an
+  exchange under way or half a request received. It takes about a second at most.
 
 ## [0.19.0] - 2026-12-23
 

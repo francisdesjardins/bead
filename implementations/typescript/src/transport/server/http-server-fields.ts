@@ -144,6 +144,9 @@ const PREFLIGHT_MAX_AGE = '7200';
 // HTTP/2's error code of a malformed request, which resets its stream (RFC 9113 §7, §8.1.1)
 const PROTOCOL_ERROR = 0x1;
 
+// HTTP/2's error code of an answer its server cuts, which resets its stream (RFC 9113 §7)
+const INTERNAL_ERROR = 0x2;
+
 /**
  * The requests one HTTP/1 socket holds unserved, pipelined behind an answer under way or behind one
  * that closes its connection, before its read stops (spec 15.12). Node's parser hands on every
@@ -634,13 +637,21 @@ export const closingOf = (
   return { connection: 'close' };
 };
 
-// a malformed HTTP/2 request's end: its stream reset, nothing written (RFC 9113 §8.1.1)
-const reset = (response: IHTTPResponseLike): void => {
+// a response's end with nothing more written: its HTTP/2 stream reset by `code`, its connection
+// closed over HTTP/1
+const reset = (response: IHTTPResponseLike, code: number): void => {
   if (response.stream === undefined) {
     response.destroy();
   } else {
-    response.stream.close(PROTOCOL_ERROR);
+    response.stream.close(code);
   }
+};
+
+/** Ends an exchange its server cuts: its connection closed over HTTP/1, its stream reset over HTTP/2. */
+// ! never `destroy()` over HTTP/2: Node's resets the stream `NO_ERROR`, which its client and a
+// browser read as the end of a whole answer
+export const cut = (response: IHTTPResponseLike): void => {
+  reset(response, INTERNAL_ERROR);
 };
 
 // what HTTP refuses of its own (RFC 9112 §3.2, §3.2.2; RFC 9110 §5.5), as HTTP answers it,
@@ -648,7 +659,7 @@ const reset = (response: IHTTPResponseLike): void => {
 // malformed request, its stream reset
 export const refuseMalformed = ({ request, response }: IExchangeIn): void => {
   if (request.httpVersionMajor !== 1) {
-    return (reset(response), undefined);
+    return (reset(response, PROTOCOL_ERROR), undefined);
   }
 
   response.writeHead(400, { 'content-length': '0', connection: 'close' });

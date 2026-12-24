@@ -67,6 +67,7 @@ import {
   authorityNamedBy,
   closingOf,
   continueBody,
+  cut,
   headerOf,
   type IExchangeIn,
   inTurn,
@@ -254,7 +255,8 @@ export interface IHTTPGateway extends AsyncDisposable {
    */
   start: (options?: IHTTPGatewayStartOptions) => Promise<ITransportServerAddress>;
   /**
-   * Closes its listener, and ends every exchange under way, each connection closed; a start that
+   * Closes its listener, and ends every exchange under way, those its application routes to it among
+   * them: each call cancelled, its connection closed, or its stream reset over HTTP/2. A start that
    * binds gives its address first, and nothing listens once it settles.
    */
   stop: () => Promise<void>;
@@ -1508,11 +1510,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       }
     };
 
-    live.add(close);
-    response.on('close', () => {
-      live.delete(close);
-      close();
-    });
+    response.on('close', close);
 
     try {
       await client.connect({
@@ -1881,6 +1879,16 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     };
     writerOf(response);
 
+    // * under way from here, before its body is read, until its response closed
+    const end = (): void => {
+      cut(response);
+    };
+
+    live.add(end);
+    response.on('close', () => {
+      live.delete(end);
+    });
+
     // 1: what HTTP refuses of its own, unmarked: a field or a target past visible ASCII, a # in its
     // target, a Transfer-Encoding 15.12 refuses, which Node hands on over HTTP/1.0 or under
     // `insecureHTTPParser`, or a Content-Length past 2⁶³ − 1, its refusal closing its connection
@@ -2105,6 +2113,12 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
   let starting: Promise<unknown> | undefined;
   let isDisposed = false;
 
+  const endLive = (): void => {
+    for (const end of live) {
+      end();
+    }
+  };
+
   return {
     listener,
 
@@ -2202,6 +2216,8 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     },
 
     stop: async () => {
+      endLive();
+
       // ! a start that binds gives its address first, whatever its outcome: what it bound is let go
       // here, and nothing listens once the stop settles
       if (starting !== undefined) {
@@ -2209,10 +2225,8 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       }
 
       isListening = false;
-
-      for (const end of live) {
-        end();
-      }
+      // * what that start's listener took meanwhile
+      endLive();
 
       await Promise.all(
         [...listening].map((instance) => {

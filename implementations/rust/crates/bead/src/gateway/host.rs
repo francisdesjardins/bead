@@ -3031,7 +3031,8 @@ impl HttpGateway {
         Box::pin(async move { listened })
     }
 
-    /// Closes its own listener, and ends every exchange under way, each connection closed.
+    /// Closes its own listener, and ends every exchange under way, those its application routes to it
+    /// among them: each call cancelled, its connection closed, or its stream reset over HTTP/2.
     ///
     /// # Errors
     ///
