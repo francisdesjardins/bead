@@ -89,18 +89,23 @@ test("refuses a port outside 0 to 65,535 or not a whole number, in the port's wo
 
 // docs/support.md; RFC 5893 §2: a label with a letter written right to left opens with a letter
 test('reads a name that breaks the Bidi rule off the loopback as its platform does', () => {
-  // ! `URL` reads an ASCII name as it came, so the rule meets the first name alone. Node 26 refuses
-  // that name, and Node 24.9, whose ada is older, reads it as the C# side does
+  // ! each release of Node reads by its own ada: 3.2.7, Node 24.9's, reads both names as the C# side
+  // does, 4.0.0 refuses the first, and 4.1.1, Node 26.15.1's, refuses both, as the Rust side does
   if (URL.canParse('http://x.a\u05BE/')) {
     expect(connectTargetOf('x.a\u05BE', 8_080).host).toBe('x.xn--a-zgc');
   } else {
     expect(refusalOf('x.a\u05BE', 8_080)?.message).toBe(NO_HOST);
   }
 
-  expect(connectTargetOf('0.xn--4db', 8_080)).toMatchObject({
-    host: '0.xn--4db',
-    isLoopback: false,
-  });
+  // * `URL` reads an ASCII name as it came: the rule meets this one decoded, `0.` and U+05D0
+  if (URL.canParse('http://0.\u05D0/')) {
+    expect(connectTargetOf('0.xn--4db', 8_080)).toMatchObject({
+      host: '0.xn--4db',
+      isLoopback: false,
+    });
+  } else {
+    expect(refusalOf('0.xn--4db', 8_080)?.message).toBe(NO_HOST);
+  }
 });
 
 // * a page reads its host by its browser's `URL`, which Chromium 159 percent-encodes where the URL
