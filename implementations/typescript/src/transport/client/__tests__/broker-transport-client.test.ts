@@ -1468,6 +1468,80 @@ test.describe('createBrokerTransportClient', () => {
   });
 
   // spec 15.21
+  test("names one of two ends, its own and its participant's stop, for a connect or a reconnection (spec 15.15)", async () => {
+    const outcomeOf = (asked: Promise<void>): Promise<unknown> => {
+      return asked.then(noop, (reason: unknown) => {
+        return reason;
+      });
+    };
+
+    // a connect awaiting its participant's link, ended twice in one turn: by the first
+    for (const isStopFirst of [false, true]) {
+      const { held, holding, releases } = heldOf(createMemoryBroker().adapter({ id: 'ada' }));
+
+      holding.isHolding = true;
+
+      const ada = createBrokerParticipant({ adapter: held });
+      const client = ada.transportClient();
+      const connecting = outcomeOf(client.connect({ server: 'interop' }));
+
+      await until(() => {
+        return releases.length === 1;
+      }, "its link's start held");
+
+      const ends = [
+        () => {
+          return client[Symbol.asyncDispose]();
+        },
+        () => {
+          return ada.stop();
+        },
+      ];
+      const ending = (isStopFirst ? ends.toReversed() : ends).map((end) => {
+        return end();
+      });
+
+      expect(await connecting, `the stop first: ${isStopFirst}`).toMatchObject({
+        message: isStopFirst
+          ? 'the participant ada stopped as it connected'
+          : 'the transport client was disposed as it connected',
+      });
+      releases[0]?.();
+      await Promise.all(ending);
+    }
+
+    // a reconnection in its wait, cancelled, then its participant stopped: its signal's reason
+    const clock = createTestClock();
+    const broker = createMemoryBroker({ clock });
+    const serving = await servingOf(broker);
+    const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }), clock });
+    const client = ada.transportClient();
+
+    await client.connect({ server: 'interop' });
+    await serving.server.stop();
+    await until(() => {
+      return client.isClosed();
+    }, 'closed as its server stops');
+
+    const { options, tapped } = tapping();
+    const giving = new AbortController();
+    const reconnecting = outcomeOf(client.reconnect({ ...options, signal: giving.signal }));
+
+    await until(() => {
+      return tapped.length === 1;
+    }, 'its wait told');
+    giving.abort(new Error('let go'));
+
+    const stopping = ada.stop();
+
+    expect(await reconnecting, 'by its cancel').toMatchObject({
+      cause: { message: 'let go' },
+      message: 'the reconnection was cancelled',
+    });
+    await stopping;
+    await serving.participant.stop();
+  });
+
   test('ends a reconnection called while its participant stops, and links its participant anew by one called once that stop settled (spec 15.21)', async () => {
     const broker = createMemoryBroker();
     const serving = await servingOf(broker);

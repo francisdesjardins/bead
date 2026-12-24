@@ -2353,6 +2353,96 @@ async fn fails_a_connect_whose_timeout_its_clock_cannot_arm_its_client_closed_it
     kit.stop().await;
 }
 
+// spec 15.15
+#[tokio::test]
+async fn names_one_of_two_ends_its_own_and_its_participant_s_stop_for_a_connect_or_a_reconnection()
+{
+    // a connect awaiting its participant's link, ended twice in one turn: by its dispose, though the
+    // stop came first
+    for is_stop_first in [false, true] {
+        let holding = Arc::new(Calling {
+            holds: Some(0),
+            ..Calling::of(adapter_of(&broker(), "ada"))
+        });
+        let participant = BrokerParticipant::new(
+            Arc::<Calling>::clone(&holding),
+            &BrokerParticipantOptions::default(),
+        )
+        .expect("a participant");
+        let client = participant
+            .client(&BrokerTransportClientOptions::default())
+            .expect("a client");
+        let connecting = client.connect(&BrokerTransportClientConnectOptions::new("interop"));
+
+        until(|| holding.holding() == 1, "its link's start held").await;
+
+        let (stopping, disposing) = if is_stop_first {
+            let stopping = participant.stop();
+
+            (stopping, client.dispose())
+        } else {
+            let disposing = client.dispose();
+
+            (participant.stop(), disposing)
+        };
+
+        assert_eq!(
+            connecting.await.expect_err("failed").to_string(),
+            "the transport client was disposed as it connected",
+            "the stop first: {is_stop_first}"
+        );
+        assert!(holding.release(), "released");
+        stopping.await;
+        disposing.await.expect("disposed");
+    }
+
+    // a reconnection in its wait, cancelled, then its participant stopped: the stop its source
+    let clock: SharedClock = SteppingClock::new(SystemTime::UNIX_EPOCH);
+    let broker = broker();
+    let (server_participant, server) = serving(&broker).await;
+    let ada = participant_of(
+        &adapter_of(&broker, "ada"),
+        &BrokerParticipantOptions {
+            clock: Some(clock),
+            ..BrokerParticipantOptions::default()
+        },
+    );
+    let client = ada
+        .client(&BrokerTransportClientOptions::default())
+        .expect("a client");
+
+    client
+        .connect(&BrokerTransportClientConnectOptions::new("interop"))
+        .await
+        .expect("connected");
+    server.stop().await.expect("stopped");
+    until(
+        || client.ready_state() == ReadyState::Closed,
+        "closed as its server stops",
+    )
+    .await;
+
+    let signal = CancellationToken::new();
+    let (tapped, mut options) = tapping();
+
+    options.signal = Some(signal.clone());
+
+    let reconnecting = crate::testing::spawn(client.reconnect(&options).expect("reconnecting"));
+
+    until(|| locked(&tapped).len() == 1, "its wait told").await;
+    signal.cancel();
+    ada.stop().await;
+    assert_eq!(
+        cancel_of(&reconnecting.await.expect("joined")),
+        Some((
+            "the reconnection was cancelled".to_owned(),
+            Some("the participant ada stopped".to_owned())
+        )),
+        "the stop its source"
+    );
+    server_participant.stop().await;
+}
+
 #[tokio::test]
 async fn fails_a_connect_by_the_first_of_its_ends_to_come_cancelled_disposed_or_timed_out() {
     let (kit, stepping, clock) = Kit::told().await;

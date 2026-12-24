@@ -100,7 +100,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a client's `activity` tells a notification that does not decode, as the
   other sides do.
 - A connect ended twice before it settles fails by the first end on every side: its cancel, its
-  dispose or its timeout.
+  dispose or its timeout. Over a broker, where a participant's stop or a server's close
+  is one of the two, the end named may be the second: `docs/support.md` says which, as an open row.
 - On the C# side, the exception of a cancelled connect, or of a broker client's cancelled
   reconnection, carries the token its caller cancelled. A connect ended by a dispose says the same
   words over every transport, with no inner exception. Over HTTP, and over WebSocket with a `Tls` of
