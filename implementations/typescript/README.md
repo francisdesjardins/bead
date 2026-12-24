@@ -64,8 +64,9 @@ subscribes again. The
 [reconnection recipe](../../docs/guides/cookbook-realtime.md#survive-a-dropped-connection) is a whole client
 that does it.
 
-A listener that throws is reported on the transport's `error`, and the next listener is still called. A
-promise a listener returns is yours to catch: Node ends the process on an unhandled rejection.
+A listener of the transport's that throws is reported on the transport's `error`. A listener of the
+router's, the services' or the sessions' is reported on the router's `error`. The next listener is still
+called. A promise a listener returns is yours to catch: Node ends the process on an unhandled rejection.
 
 ### Credentials
 

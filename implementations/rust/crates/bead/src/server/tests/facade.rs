@@ -1,6 +1,8 @@
 //! The server facade over a scripted transport: sessions, inactivity, listens and disposal.
 
 mod clocks;
+mod listeners;
+mod refused_timers;
 mod relay;
 mod session_rest;
 
@@ -53,6 +55,8 @@ fn procedure(id: u16) -> Procedure {
     }
 }
 
+type Reports = Arc<Mutex<Vec<(String, Option<ConnectionHandle>)>>>;
+
 struct Fixture {
     clock: Arc<SteppingClock>,
     transport: Arc<ScriptedServer>,
@@ -97,7 +101,12 @@ async fn takes_the_sessions_defaults_through_its_server_options() {
 impl Fixture {
     fn new(options: &ServerOptions) -> Self {
         let clock = SteppingClock::new(crate::testing::instants::new_year());
-        let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
+
+        Self::on((Arc::<SteppingClock>::clone(&clock), clock), options)
+    }
+
+    // on `shared`, a clock over `clock`
+    fn on((shared, clock): (SharedClock, Arc<SteppingClock>), options: &ServerOptions) -> Self {
         let transport = ScriptedServer::new(shared);
         let wire: Arc<dyn ServerTransport> = Arc::<ScriptedServer>::clone(&transport);
         let server = Server::new(wire, options).expect("a server");
@@ -107,6 +116,20 @@ impl Fixture {
             server,
             first: handle_of(1),
         }
+    }
+
+    // what its router reports from now on, each with its connection
+    fn reports(&self) -> Reports {
+        let reports = Reports::default();
+        let reporting = Arc::clone(&reports);
+
+        self.server.router().on_error(Arc::new(
+            move |error: &RouterError, handle: Option<&ConnectionHandle>| {
+                locked(&reporting).push((error.to_string(), handle.cloned()));
+            },
+        ));
+
+        reports
     }
 
     fn idle(timeout: u64) -> Self {

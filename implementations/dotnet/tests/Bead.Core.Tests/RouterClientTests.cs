@@ -714,6 +714,33 @@ public sealed partial class RouterClientTests
     }
 
     [Fact]
+    public async Task An_Activity_listener_that_throws_is_reported_the_listeners_after_it_told_and_the_call_goes_on()
+    {
+        using var scripted = new ScriptedRouter();
+        var (router, transport) = (scripted.Router, scripted.Transport);
+        var thrown = new InvalidOperationException("an activity listener that throws");
+        var activity = new List<RouterActivity>();
+
+        router.Activity += (_) =>
+        {
+            throw thrown;
+        };
+        router.Activity += activity.Add;
+
+        var answering = router.Request(new byte[] { 1 }, RequestOf());
+
+        await scripted.Settle();
+        Assert.Equal([RouterActivity.Request], activity);
+        Assert.Equal<Exception>([thrown], scripted.Errors);
+        transport.Deliver(new Envelope { Header = new ResultHeader { CallId = 1 }, Payload = new byte[] { 9 } });
+
+        Assert.Equal([9], (await answering.WaitAsync(Patience, Cancelled)).Payload.ToArray());
+        await scripted.Settle();
+        Assert.Equal([RouterActivity.Request, RouterActivity.Response], activity);
+        Assert.Equal<Exception>([thrown, thrown], scripted.Errors);
+    }
+
+    [Fact]
     public async Task Numbers_its_requests_1_3_and_pairs_each_result_with_its_own()
     {
         using var scripted = new ScriptedRouter();
@@ -1327,8 +1354,7 @@ public sealed partial class RouterClientTests
         Assert.Equal("no subscription under call 1", Assert.IsType<FailureException>(scripted.Errors[0]).Detail);
 
         // the first, under no subscription, is not told as activity; the second is, though its
-        // trigger threw: this side triggers off its router's loop, so it tells a notification as it
-        // arrives, where the TypeScript side tells none for a trigger that throws (0007)
+        // trigger threw
         Assert.Single(activity, (what) =>
         {
             return what == RouterActivity.Notification;

@@ -18,7 +18,7 @@ use crate::managers::service::{
 use crate::payloads::TextCodec;
 use crate::router::core::{Dispatch, Handler, Side};
 use crate::router::server::RouterServerOptions;
-use crate::router::types::ConnectionHandle;
+use crate::router::types::{ConnectionHandle, RouterActivity};
 use crate::testing::scripted::handle_of;
 
 fn served() -> Served {
@@ -571,4 +571,35 @@ async fn notify_reaches_only_those_its_options_keep() {
         }
     }
     assert_eq!(served.reported(), Vec::<String>::new());
+}
+
+// spec 9.0
+#[tokio::test]
+async fn an_activity_listener_that_throws_is_reported_once_with_its_connection_the_listeners_after_it_told_and_the_notification_goes()
+ {
+    let served = served();
+    let news = served.news();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let hearing = Arc::clone(&told);
+
+    served.transport.deliver(&subscribing_of(3), &first());
+    served.settle().await;
+    served.sent_since();
+    served.router.on_activity(Arc::new(|what, _| {
+        assert!(what != RouterActivity::Notification, "{what:?} panics");
+    }));
+    served.router.on_activity(Arc::new(move |what, handle| {
+        locked(&hearing).push((what, Arc::clone(handle)));
+    }));
+
+    news.notify("flash".to_owned(), &NotifyOptions::default())
+        .await;
+    served.settle().await;
+
+    assert_eq!(served.sent_since(), ["first notification 3 flash"]);
+    assert_eq!(*locked(&told), [(RouterActivity::Notification, first())]);
+    assert_eq!(
+        served.reported(),
+        ["a listener panicked: Notification panics first"]
+    );
 }

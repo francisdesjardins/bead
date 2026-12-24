@@ -262,6 +262,9 @@ public sealed class RouterServer : IRouterLike, IDisposable
     // given; none when it was given none
     private readonly RouterSeries? _metrics;
 
+    // tells each event but Error, a listener's throw reported through it with its connection
+    private readonly ListenerGuard _listeners;
+
     private readonly HashSet<string> _connections = [];
 
     // the connections open, as its relay asks of them from any thread: one is as its transport tells
@@ -326,6 +329,10 @@ public sealed class RouterServer : IRouterLike, IDisposable
         _sessionTokenOf = options?.SessionTokenOf;
         _sessionOf = options?.SessionOf;
         _metrics = options?.MetricsRegistry?.Give(RouterSide.Server);
+        _listeners = new ListenerGuard((reason, connectionHandle) =>
+        {
+            ListenerGuard.TellError(Error, (reason, connectionHandle));
+        });
         _core = new RouterCore(
             new Port(this),
             new RouterCoreOptions
@@ -369,7 +376,10 @@ public sealed class RouterServer : IRouterLike, IDisposable
     /// </summary>
     public event Action<Exception, string?>? Error;
 
-    /// <summary>What the router did: sent a request, took a response, sent a notification.</summary>
+    /// <summary>
+    /// What the router did: sent a request, took a response, sent a notification. A listener that
+    /// throws is reported through <see cref="Error"/>, with that connection, and changes nothing.
+    /// </summary>
     public event Action<RouterActivity, string>? Activity;
 
     /// <summary>
@@ -795,6 +805,12 @@ public sealed class RouterServer : IRouterLike, IDisposable
         });
     }
 
+    /// <summary>Runs <paramref name="action"/> in a turn of the router's own, behind what came before it.</summary>
+    internal void Post(Action action)
+    {
+        _core.Post(action);
+    }
+
     /// <summary>Takes a subscription away, as its requester asks; whether the connection held it.</summary>
     public Task<bool> Unsubscribe(CallAddress call)
     {
@@ -1074,7 +1090,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             await _core.SendNotification(
                 new Envelope { Header = new NotificationHeader { CallId = call.CallId }, Payload = payload },
                 (call.ConnectionHandle, series));
-            Activity?.Invoke(RouterActivity.Notification, call.ConnectionHandle);
+            _listeners.TellAbout(Activity, new() { First = RouterActivity.Notification, Last = call.ConnectionHandle, ConnectionHandle = call.ConnectionHandle });
         }
         catch (Exception reason)
         {
@@ -1263,7 +1279,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
 
         public void Activity(RouterActivity activity, string connectionHandle)
         {
-            server.Activity?.Invoke(activity, connectionHandle);
+            server._listeners.TellAbout(server.Activity, new() { First = activity, Last = connectionHandle, ConnectionHandle = connectionHandle });
         }
 
         public bool IsTracing
@@ -1411,21 +1427,9 @@ public sealed class RouterServer : IRouterLike, IDisposable
             }
         }
 
-        // each listener within a guard: what one throws is reported with its connection, and changes
-        // nothing
         public void TellAccessRefused(AccessRefusal refusal)
         {
-            foreach (var listener in Delegate.EnumerateInvocationList(server.AccessRefused))
-            {
-                try
-                {
-                    listener(refusal);
-                }
-                catch (Exception reason)
-                {
-                    ListenerGuard.TellError(server.Error, (reason, refusal.ConnectionHandle));
-                }
-            }
+            server._listeners.TellAbout(server.AccessRefused, (refusal, refusal.ConnectionHandle));
         }
 
         public CallSession OnResolved(CallSession session, string connectionHandle)
@@ -1445,26 +1449,9 @@ public sealed class RouterServer : IRouterLike, IDisposable
             return server.Transport.CloseConnection(connectionHandle);
         }
 
-        // each listener within a guard: what one throws is reported with its connection, and changes
-        // nothing
         public void Trace(DebugDirection direction, TracedEnvelope envelope)
         {
-            if (server.Debug is not { } debug)
-            {
-                return;
-            }
-
-            foreach (var listener in debug.GetInvocationList())
-            {
-                try
-                {
-                    ((Action<DebugDirection, TracedEnvelope>)listener)(direction, envelope);
-                }
-                catch (Exception reason)
-                {
-                    ListenerGuard.TellError(server.Error, (reason, envelope.ConnectionHandle));
-                }
-            }
+            server._listeners.TellAbout(server.Debug, new() { First = direction, Last = envelope, ConnectionHandle = envelope.ConnectionHandle });
         }
     }
 

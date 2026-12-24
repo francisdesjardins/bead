@@ -9,7 +9,7 @@ import {
   PLATFORM_CLOCK,
   type TimeoutId,
 } from '../../transport/shared/clock';
-import { createEmitter } from '../../transport/shared/emitter';
+import { createEmitter, createTell } from '../../transport/shared/emitter';
 import { ProgrammerError } from '../../transport/shared/errors';
 import { gaugesOf, mergeGauges } from '../../transport/shared/gauges';
 import { createEventMethods } from '../../transport/shared/lifecycle';
@@ -25,6 +25,7 @@ import {
   DATA_CHANGED_EVENT,
   DELETED_EVENT,
   LAST_ACTIVITY_CHANGED_EVENT,
+  REPORT_TO,
   SESSION_INACTIVITY_TIMEOUT_CHANGED_EVENT,
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   UPDATED_EVENT,
@@ -188,6 +189,10 @@ export const createTimers = (clock: IClock): ISessionManagerTimers => {
  * whole millisecond, one that is not from 1 to the longest a timer waits, 0 among them, is a
  * {@link ProgrammerError}, and never is `Infinity`.
  *
+ * What a listener throws is reported by the server that holds the manager. It is unseen with no
+ * server, or when what the server's builder gives calls the manager method by method: a copy made
+ * by a spread keeps the report. A manager written by hand handles its own listeners' throws.
+ *
  * @example
  * import { createSessionManager } from '@francisdesjardins/bead/session-manager';
  *
@@ -227,7 +232,7 @@ export const createSessionManager = <Data>(
 
   // `emit` stays in here: only the manager says what happened to its sessions
   // oxlint-disable-next-line typescript/unbound-method -- `createEventMethods` returns arrow functions, which have no `this` to lose
-  const { emit, ...eventMethods } = createEventMethods(emitter, () => {
+  const { emit: _emit, ...eventMethods } = createEventMethods(emitter, () => {
     return manager;
   });
 
@@ -235,13 +240,32 @@ export const createSessionManager = <Data>(
     return structuredClone(session);
   };
 
+  // where its server reports a listener's throw, given through its port; none with no server
+  let report:
+    | ((error: Error, connectionHandle: TransportServerConnectionHandle) => void)
+    | undefined;
+  const tell = createTell<SessionManagerEventMap<Data>, TransportServerConnectionHandle>(
+    emitter,
+    (error, connectionHandle) => {
+      if (connectionHandle !== undefined) {
+        report?.(error, connectionHandle);
+      }
+    }
+  );
+
   // an event's copies are made only when someone will receive them: activity comes with every message
-  const emitIfHeard = <K extends SESSION_MANAGER_EVENTS>(
+  const tellIfHeard = <K extends SESSION_MANAGER_EVENTS>(
     event: K,
-    params: () => SessionManagerEventMap<Data>[K]
+    {
+      connectionHandle,
+      params,
+    }: {
+      connectionHandle: TransportServerConnectionHandle;
+      params: () => SessionManagerEventMap<Data>[K];
+    }
   ): void => {
     if (emitter.listenerCount(event) > 0) {
-      emit(event, ...params());
+      tell(event, params(), { connectionHandle });
     }
   };
 
@@ -279,8 +303,11 @@ export const createSessionManager = <Data>(
     const session = storedOf(connectionHandle);
 
     if (session !== undefined) {
-      emitIfHeard(event, () => {
-        return [copyOf(session)];
+      tellIfHeard(event, {
+        connectionHandle,
+        params: () => {
+          return [copyOf(session)];
+        },
       });
     }
   };
@@ -349,8 +376,11 @@ export const createSessionManager = <Data>(
     manager.resetSessionInactivityTimeout(storedSession, storedSession.sessionInactivityTimeout);
 
     if (newActivity !== oldActivity) {
-      emitIfHeard(LAST_ACTIVITY_CHANGED_EVENT, () => {
-        return [{ newValue: newActivity, oldValue: oldActivity, session: copyOf(storedSession) }];
+      tellIfHeard(LAST_ACTIVITY_CHANGED_EVENT, {
+        connectionHandle,
+        params: () => {
+          return [{ newValue: newActivity, oldValue: oldActivity, session: copyOf(storedSession) }];
+        },
       });
     }
 
@@ -395,8 +425,11 @@ export const createSessionManager = <Data>(
 
       timers.delete(connectionHandle);
 
-      emitIfHeard(DELETED_EVENT, () => {
-        return [copyOf(session)];
+      tellIfHeard(DELETED_EVENT, {
+        connectionHandle,
+        params: () => {
+          return [copyOf(session)];
+        },
       });
 
       return true;
@@ -551,12 +584,18 @@ export const createSessionManager = <Data>(
       }
 
       if (storedSession === undefined) {
-        emitIfHeard(CREATED_EVENT, () => {
-          return [copyOf(nextSession)];
+        tellIfHeard(CREATED_EVENT, {
+          connectionHandle,
+          params: () => {
+            return [copyOf(nextSession)];
+          },
         });
       } else if (!isSimilar) {
-        emitIfHeard(UPDATED_EVENT, () => {
-          return [copyOf(nextSession)];
+        tellIfHeard(UPDATED_EVENT, {
+          connectionHandle,
+          params: () => {
+            return [copyOf(nextSession)];
+          },
         });
       }
 
@@ -587,8 +626,11 @@ export const createSessionManager = <Data>(
           connectionHandle: storedSession.connectionHandle,
           timeoutId,
         });
-        emitIfHeard(CONNECTION_INACTIVITY_TIMEOUT_CHANGED_EVENT, () => {
-          return [{ newValue: newTimeout, oldValue: oldTimeout, session: copyOf(storedSession) }];
+        tellIfHeard(CONNECTION_INACTIVITY_TIMEOUT_CHANGED_EVENT, {
+          connectionHandle: storedSession.connectionHandle,
+          params: () => {
+            return [{ newValue: newTimeout, oldValue: oldTimeout, session: copyOf(storedSession) }];
+          },
         });
       }
 
@@ -609,14 +651,17 @@ export const createSessionManager = <Data>(
       storedSession.data = newData;
 
       if (!isSimilar) {
-        emitIfHeard(DATA_CHANGED_EVENT, () => {
-          return [
-            {
-              newValue: structuredClone(newData),
-              oldValue: oldData,
-              session: copyOf(storedSession),
-            },
-          ];
+        tellIfHeard(DATA_CHANGED_EVENT, {
+          connectionHandle: storedSession.connectionHandle,
+          params: () => {
+            return [
+              {
+                newValue: structuredClone(newData),
+                oldValue: oldData,
+                session: copyOf(storedSession),
+              },
+            ];
+          },
         });
       }
 
@@ -658,12 +703,20 @@ export const createSessionManager = <Data>(
           connectionHandle: storedSession.connectionHandle,
           timeoutId,
         });
-        emitIfHeard(SESSION_INACTIVITY_TIMEOUT_CHANGED_EVENT, () => {
-          return [{ newValue: newTimeout, oldValue: oldTimeout, session: copyOf(storedSession) }];
+        tellIfHeard(SESSION_INACTIVITY_TIMEOUT_CHANGED_EVENT, {
+          connectionHandle: storedSession.connectionHandle,
+          params: () => {
+            return [{ newValue: newTimeout, oldValue: oldTimeout, session: copyOf(storedSession) }];
+          },
         });
       }
 
       return copyOf(storedSession);
+    },
+    // ! a function the server calls, never a value it sets: a wrapper made by a spread copies the
+    // function, which reaches this manager's own state
+    [REPORT_TO]: (given) => {
+      report = given;
     },
     [Symbol.dispose]: () => {
       isDisposed = true;

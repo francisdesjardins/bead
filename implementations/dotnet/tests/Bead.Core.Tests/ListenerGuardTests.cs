@@ -1,8 +1,8 @@
 namespace Bead.Tests;
 
 /// <summary>
-/// <see cref="ListenerGuard"/>: how every transport tells its events, each listener within its own
-/// guard, as the TypeScript side's transports tell theirs.
+/// <see cref="ListenerGuard"/>: how every transport, router and manager tells its events, each
+/// listener within its own guard, as the TypeScript side's tell theirs.
 /// </summary>
 public sealed class ListenerGuardTests
 {
@@ -88,9 +88,35 @@ public sealed class ListenerGuardTests
 
         // nobody listening: nothing told, nothing reported
         guard.Tell<string>(null, Handle);
+        guard.TellAbout<string>(null, ("nobody", Handle));
 
-        Assert.Equal([$"connection {Handle}", $"close False {Handle}", "closed True False", "reconnect"], told);
-        Assert.Equal([(thrown, A), (thrown, B), (thrown, Handle), (thrown, Handle), (thrown, null), (thrown, null)], reported);
+        // the handle given beside the arguments, for an event that carries it elsewhere or not at all
+        Action<string>? about = null;
+        Action<int, bool>? aboutTwo = null;
+
+        about += (_) =>
+        {
+            throw thrown;
+        };
+        about += (argument) =>
+        {
+            told.Add($"about {argument}");
+        };
+        aboutTwo += (_, _) =>
+        {
+            throw thrown;
+        };
+        aboutTwo += (first, last) =>
+        {
+            told.Add($"about {first} {last}");
+        };
+
+        guard.TellAbout(about, ("one", A));
+        guard.TellAbout(about, ("none", null));
+        guard.TellAbout(aboutTwo, new() { First = 1, Last = true, ConnectionHandle = B });
+
+        Assert.Equal([$"connection {Handle}", $"close False {Handle}", "closed True False", "reconnect", "about one", "about none", "about 1 True"], told);
+        Assert.Equal([(thrown, A), (thrown, B), (thrown, Handle), (thrown, Handle), (thrown, null), (thrown, null), (thrown, A), (thrown, null), (thrown, B)], reported);
         Assert.All(reported, (report) =>
         {
             Assert.Same(thrown, report.Reason);

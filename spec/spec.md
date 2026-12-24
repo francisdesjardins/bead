@@ -20,7 +20,7 @@ to one meaning of `advance`. The why of each rule is in the decisions:
 - [0010](../docs/decisions/0010-a-request-presents-a-credential-of-a-scheme.md): a credential and
   its session, section 13;
 - [0011](../docs/decisions/0011-every-side-takes-its-time-from-a-clock-it-is-given.md): the clock a
-  side runs on;
+  side runs on, and a timer it refuses, section 13.7;
 - [0012](../docs/decisions/0012-a-listen-held-is-not-silence.md): a connection's timeouts, sections
   13 and 15;
 - [0014](../docs/decisions/0014-every-place-that-takes-a-duration-is-a-row-of-one-file.md): a
@@ -40,7 +40,7 @@ to one meaning of `advance`. The why of each rule is in the decisions:
 - [0022](../docs/decisions/0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md):
   the blueprint, the interop's files and their schema, sections 16 and 17;
 - [0023](../docs/decisions/0023-a-transport-goes-on-through-its-listeners-throw-and-takes-nothing-new-as-it-stops.md):
-  a transport's listener that throws, and its stop, section 15;
+  a listener that throws, sections 9.0 and 15.1, and a transport's stop, section 15;
 - [0024](../docs/decisions/0024-a-server-takes-the-loopbacks-names-ip-literals-and-the-hosts-it-is-told.md):
   a server's hosts, the address it listens on, and a request's authority, section 15;
 - [0025](../docs/decisions/0025-a-transport-draws-each-connections-handle-and-gives-none-twice.md): a
@@ -412,6 +412,17 @@ telling — a call, a notification, a cancel it makes, an envelope its transport
 connection let go, its dispose — the side takes in a later turn, never within that one, as section
 15.13 hands an envelope on: behind what that turn sends, and among what that turn defers in the
 order it was deferred. A report never changes what its turn answers.
+
+A side calls each listener of an event it tells its application within a guard: an event of its
+transport, its router, its services, its sessions or its trace. What one throws is reported once,
+with the connection the event names, if any; the listeners after it are called all the same, and the
+side goes on as if it returned: no call, notification, session or timer changes its outcome. A
+transport reports what a listener of its events throws (section 15.1), a broker's participant what a
+listener of its trace throws (`debugging.md` 13.9), and the router the rest. A side awaits nothing a
+listener returns: what it settles to later is its platform's. A notification's callback is awaited:
+each is called whatever the others do, one that throws before it returns is reported then and has
+settled, and the notification settles once each has (section 11.11). What a listener of an `error`
+event throws is dropped (section 15.1).
 
 9.1. A call is a request and its answer, under one call id on one connection. Either side opens
 calls: a client its requests, a server its commands to a client. A call its application makes before
@@ -1036,7 +1047,11 @@ in; a session timeout counts messages alone. Over HTTP, a listen held is not sil
 held, no connection timeout runs, and silence counts anew from its end (section 15.9). Over a
 WebSocket and over a broker, a peer that only hears is silent: it speaks now and then, or is given
 a connection timeout without end. A connection that closes takes its sessions; a session opened for
-a connection already closed ends at once.
+a connection already closed ends at once. A timer of one of these timeouts that the server restarts
+and its clock refuses is reported with the connection (section 9.0). Refused as a message comes, the
+connection stays, and a timer that ran before it runs on. Refused a connection timeout's timer as it
+opens, or as its session or its last listen ends, the connection is closed: nothing else would bound
+its silence.
 
 13.8. A side verifies a `JWT` one way, as an access token of RFC 9068's profile in JWS Compact
 Serialization (RFC 7515), as RFC 8725 recommends. The application gives its keys, each a JWK
@@ -1392,12 +1407,10 @@ transport stops when its application stops it: from then on it takes nothing new
 15.7) and it closes each connection it holds (sections 15.3, 15.7). A handle is no secret, and
 carries none (section 15.4); its form is its implementation's, written for a reader of a trace, and
 an application compares a handle whole. A transport reads nothing of an envelope but what this
-section says; what it refuses of its own is no envelope, and the router never sees it. A side calls
-each listener of its transport's events — a connection opened, an envelope, a listen, a close, a
-refusal, a reconnection — within a guard, as it calls a debug listener (`debugging.md` 2.2, 2.3):
-what one throws is reported, as section 9.0 reports an error, by its transport with the connection
-it was told of; the listeners after it are called all the same, and the transport goes on as if it
-returned. A side awaits nothing a listener returns: what it settles to later is its platform's.
+section says; what it refuses of its own is no envelope, and the router never sees it.
+A side's transport calls each listener of its events (a connection opened, an envelope, a listen, a
+close, a refusal, a reconnection) as section 9.0 says, and reports what one throws with the
+connection it was told of.
 Every `error` event a side tells — its transport's, its router's, its broker participant's, its
 gateway's — calls each listener within a guard too: what one throws is dropped, reported nowhere,
 since reporting it would tell the event that threw; the listeners after it are called all the same,

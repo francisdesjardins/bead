@@ -2490,12 +2490,12 @@ crate::server
     fn set(&self, session: Session) -> Result<BoxFuture<Result<Session, CallError>>, ProgrammerError>
     fn get_or_else_set(&self, connection_handle: ConnectionHandle) -> BoxFuture<Result<Session, CallError>>
     fn delete(&self, connection_handle: ConnectionHandle) -> BoxFuture<bool>
-    fn touch(&self, connection_handle: ConnectionHandle) -> BoxFuture<Option<Session>>
+    fn touch(&self, connection_handle: ConnectionHandle) -> BoxFuture<Result<Option<Session>, CallError>>
     fn update_data(&self, session: Session) -> BoxFuture<Option<Session>>
-    fn update_connection_inactivity_timeout(&self, session: Session) -> Result<BoxFuture<Option<Session>>, ProgrammerError>
-    fn update_session_inactivity_timeout(&self, session: Session) -> Result<BoxFuture<Option<Session>>, ProgrammerError>
-    fn reset_connection_inactivity_timeout(&self, connection_handle: ConnectionHandle, timeout: Duration) -> Result<BoxFuture<()>, ProgrammerError>
-    fn reset_session_inactivity_timeout(&self, connection_handle: ConnectionHandle, timeout: Duration) -> Result<BoxFuture<()>, ProgrammerError>
+    fn update_connection_inactivity_timeout(&self, session: Session) -> Result<BoxFuture<Result<Option<Session>, CallError>>, ProgrammerError>
+    fn update_session_inactivity_timeout(&self, session: Session) -> Result<BoxFuture<Result<Option<Session>, CallError>>, ProgrammerError>
+    fn reset_connection_inactivity_timeout(&self, connection_handle: ConnectionHandle, timeout: Duration) -> Result<BoxFuture<Result<(), CallError>>, ProgrammerError>
+    fn reset_session_inactivity_timeout(&self, connection_handle: ConnectionHandle, timeout: Duration) -> Result<BoxFuture<Result<(), CallError>>, ProgrammerError>
     fn gauges(&self) -> BoxFuture<Result<Gauges, ProgrammerError>>
     implements Debug
     derives Clone

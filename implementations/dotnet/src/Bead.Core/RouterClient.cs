@@ -189,6 +189,9 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     // given; none when it was given none
     private readonly RouterSeries? _metrics;
 
+    // tells each event but Error, a listener's throw reported through it
+    private readonly ListenerGuard _listeners;
+
     // the notification registered for each procedure, until it is unregistered or dropped
     private readonly ConcurrentDictionary<ProcedureAddress, INotificationLike> _notifications = new();
 
@@ -237,6 +240,10 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
         _intake = new RouterIntake(options?.Intake ?? IntakeLimits.Default);
         _callbacks = options?.ResolverScheduler ?? new SerialScheduler();
         _metrics = options?.MetricsRegistry?.Give(RouterSide.Client);
+        _listeners = new ListenerGuard((reason, _) =>
+        {
+            ListenerGuard.TellError(Error, reason);
+        });
         _core = new RouterCore(
             new Port(this),
             new RouterCoreOptions
@@ -259,7 +266,10 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     /// <summary>What went wrong that no call waits on.</summary>
     public event Action<Exception>? Error;
 
-    /// <summary>What the router did: sent a request, took a response, took a notification.</summary>
+    /// <summary>
+    /// What the router did: sent a request, took a response, took a notification. A listener that
+    /// throws is reported through <see cref="Error"/>, and changes nothing.
+    /// </summary>
     public event Action<RouterActivity>? Activity;
 
     /// <summary>
@@ -276,7 +286,8 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     /// would present it fails before it goes, SESSION_REQUIRED, nothing sent, and never falls to
     /// another session or to none in silence; a call that gives its own, <see cref="Bead.Credential.None"/>
     /// among them, goes, as the call that renews it does. It carries the credential's scheme alone,
-    /// never its bytes.
+    /// never its bytes. A listener that throws is reported through <see cref="Error"/>, and the call
+    /// fails as its server refused it.
     /// </summary>
     public event Action<CredentialScheme>? CredentialWithdrawn;
 
@@ -682,14 +693,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
 
             if (isWithdrawn)
             {
-                try
-                {
-                    CredentialWithdrawn?.Invoke(byDefault.Scheme);
-                }
-                catch (Exception reason)
-                {
-                    ListenerGuard.TellError(Error, reason);
-                }
+                _listeners.TellAbout(CredentialWithdrawn, (byDefault.Scheme, null));
             }
 
             throw;
@@ -1079,7 +1083,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
 
         public void Activity(RouterActivity activity, string connectionHandle)
         {
-            client.Activity?.Invoke(activity);
+            client._listeners.TellAbout(client.Activity, (activity, null));
         }
 
         public bool IsCallIdInUse(uint callId, string connectionHandle)
@@ -1105,7 +1109,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             // * heard as it is paired with a subscription it holds, whether it decodes or not
             subscription.Hearing?.Heard();
             client.Trigger(subscription, notification.Payload);
-            client.Activity?.Invoke(RouterActivity.Notification);
+            client._listeners.TellAbout(client.Activity, (RouterActivity.Notification, null));
         }
 
         // a failure after its result ends a subscription the server ended: the notification is
@@ -1220,25 +1224,9 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             }
         }
 
-        // each listener within a guard: what one throws is reported, and changes nothing
         public void Trace(DebugDirection direction, TracedEnvelope envelope)
         {
-            if (client.Debug is not { } debug)
-            {
-                return;
-            }
-
-            foreach (var listener in debug.GetInvocationList())
-            {
-                try
-                {
-                    ((Action<DebugDirection, TracedEnvelope>)listener)(direction, envelope);
-                }
-                catch (Exception reason)
-                {
-                    ListenerGuard.TellError(client.Error, reason);
-                }
-            }
+            client._listeners.TellAbout(client.Debug, new() { First = direction, Last = envelope });
         }
     }
 }

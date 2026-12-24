@@ -79,6 +79,34 @@ const textRulesOf = () => {
 // definition
 
 test.describe('createServiceManager', () => {
+  // spec 9.0
+  test('a deprecated listener that throws is reported through the router, the listeners after it told, and the call goes on', async () => {
+    const { calls, router } = createFakeRouter('client');
+    const manager = createServiceManager(router);
+    const failure = new Error('listener bug');
+    const heard: string[] = [];
+
+    manager.on('deprecated', () => {
+      throw failure;
+    });
+    manager.on('deprecated', ({ procedureName }) => {
+      heard.push(procedureName);
+    });
+
+    const request = manager.getRequest(
+      { ...echo, deprecation: { message: 'use echo2' } },
+      { serializer }
+    );
+
+    await expect(request({ text: 'one' })()).resolves.toEqual({ text: 'one' });
+    await expect(request({ text: 'two' })()).resolves.toEqual({ text: 'two' });
+    expect(heard).toEqual(['echo', 'echo']);
+    expect(calls.report).toEqual([
+      { connectionHandle: undefined, error: failure },
+      { connectionHandle: undefined, error: failure },
+    ]);
+  });
+
   test.describe('what it makes callable', () => {
     test("a requester, a resolver and a notification carry their procedure's members as their own, and keep a function's call, apply and bind", async () => {
       const { calls, router } = createFakeRouter('client');
@@ -735,6 +763,28 @@ test.describe('createServiceManager', () => {
         [echo, undefined],
         [echo, failure],
       ]);
+    });
+
+    // spec 9.0
+    test('a dropped listener that throws is reported through the router, the listeners after it told', async () => {
+      const { calls, drop, router } = createFakeRouter('client');
+      const manager = createServiceManager(router);
+      const failure = new Error('listener bug');
+      const heard: string[] = [];
+
+      manager.on('dropped', () => {
+        throw failure;
+      });
+      manager.on('dropped', ({ procedureName }) => {
+        heard.push(procedureName);
+      });
+      await manager.getNotification(echo, { serializer })({ text: 's' }, () => {
+        return undefined;
+      })();
+      drop();
+
+      expect(heard).toEqual(['echo']);
+      expect(calls.report).toEqual([{ connectionHandle: undefined, error: failure }]);
     });
 
     test('makes a notification with the window its dependencies give, paced by it', () => {

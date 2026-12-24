@@ -10,6 +10,14 @@ export const SESSION_INACTIVITY_TIMEOUT_CHANGED_EVENT = 'sessionInactivityTimeou
 export const SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT = 'sessionInactivityTimeoutReached';
 export const UPDATED_EVENT = 'updated';
 
+/**
+ * The key of a session manager's port: a function its server calls, giving it where to report what
+ * a listener of its events throws. No entry of the package exports it.
+ *
+ * @internal
+ */
+export const REPORT_TO: unique symbol = Symbol('bead.report-to');
+
 // types
 
 export type CONNECTION_INACTIVITY_TIMEOUT_CHANGED_EVENT =

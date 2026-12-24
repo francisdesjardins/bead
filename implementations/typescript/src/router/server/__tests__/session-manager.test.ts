@@ -1,8 +1,13 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
 import type { TransportServerConnectionHandle } from '../../../transport/server/types';
 import { DisconnectError } from '../../shared/errors';
 import { isSessionToken, toSessionToken } from '../../shared/identifiers';
-import { createTestClock, delaysOn } from '../../../transport/shared/__tests__/fixtures';
+import {
+  createTestClock,
+  delaysOn,
+  trapUncaught,
+} from '../../../transport/shared/__tests__/fixtures';
 import {
   createSessionManager,
   createTimers,
@@ -116,6 +121,44 @@ test('a timer refusal keeps a stored timeout and its live timer, and tells nothi
     expect(delaysOn(clock)).toEqual(live);
     expect(told).toEqual([]);
   }
+});
+
+// spec 9.0
+test('what a session listener throws on a manager no server holds is unseen, the listeners after it told, and the operation and its timers go on', async () => {
+  using uncaught = trapUncaught();
+  const clock = createTestClock();
+  using sessions = createSessionManager({ clock });
+  const told: string[] = [];
+
+  for (const event of [
+    'created',
+    'dataChanged',
+    'connectionInactivityTimeoutReached',
+    'deleted',
+  ] as const) {
+    sessions.on(event, () => {
+      throw new Error(`the ${event} listener's bug`);
+    });
+    sessions.on(event, () => {
+      told.push(event);
+    });
+  }
+
+  const stored = sessions.set({ ...sessions.create(first), connectionInactivityTimeout: 10 });
+
+  expect(sessions.updateData({ ...stored, data: 'grace' })?.data).toBe('grace');
+  expect(delaysOn(clock)).toEqual([10]);
+
+  clock.tick(10);
+
+  expect(sessions.delete(first)).toBe(true);
+  expect(sessions.has(first)).toBe(false);
+  expect(told).toEqual(['created', 'dataChanged', 'connectionInactivityTimeoutReached', 'deleted']);
+
+  // a throw put off to a later turn would be uncaught by then
+  await sleep(0);
+
+  expect(uncaught.thrown).toEqual([]);
 });
 
 test.describe('createTimers', () => {

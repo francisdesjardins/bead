@@ -381,7 +381,7 @@ async fn a_session_s_timer_that_fired_behind_the_touch_that_restarted_it_reaches
     clock.fire(TIMEOUT);
     clock.clock.settle().await;
 
-    assert!(touched.await.is_some(), "touched");
+    assert!(touched.await.expect("armed").is_some(), "touched");
     assert!(
         locked(&reached).is_empty(),
         "the old timer's job reaches nothing: the touch restarted it"

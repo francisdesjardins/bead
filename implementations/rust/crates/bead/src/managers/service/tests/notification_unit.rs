@@ -389,7 +389,8 @@ async fn a_trigger_settles_as_every_callback_did_the_promises_they_returned_too(
 }
 
 #[tokio::test]
-async fn a_dropped_listener_s_panic_is_reported_and_later_listeners_hear_the_drop() {
+async fn a_dropped_listener_that_throws_is_reported_through_the_router_the_listeners_after_it_told()
+{
     let fixture = ClientFixture::new();
     let reported = Arc::new(Mutex::new(Vec::new()));
     let reporting = Arc::clone(&reported);
@@ -417,5 +418,96 @@ async fn a_dropped_listener_s_panic_is_reported_and_later_listeners_hear_the_dro
         *locked(&reported),
         ["a listener panicked: a dropped listener panics"]
     );
+    fixture.router.dispose().await;
+}
+
+// spec 9.0, 11.11
+#[tokio::test]
+async fn calls_each_callback_of_a_notification_though_one_throws_waits_for_them_all_and_reports_each_fault_once()
+ {
+    let fixture = ClientFixture::new();
+    let reported = Heard::default();
+    let reporting = Arc::clone(&reported);
+    fixture.router.on_error(Arc::new(move |error| {
+        locked(&reporting).push(error.to_string());
+    }));
+    let mut dependencies =
+        NotificationDependencies::new(RequestDependencies::new(TextCodec, TextCodec), TextCodec);
+    dependencies.window = Some(1);
+    let notification = fixture
+        .manager
+        .get_notification(&procedure(), dependencies)
+        .expect("declared");
+    let (settle, settled) = oneshot::channel::<()>();
+    let settled = Arc::new(Mutex::new(Some(settled)));
+    let _first = subscribed(
+        &fixture,
+        (
+            &notification,
+            Arc::new(move |_| {
+                let settled = locked(&settled).take().expect("one notification");
+
+                Box::pin(async move {
+                    settled.await.expect("settled by the test");
+                    let failure: Arc<dyn std::error::Error + Send + Sync> =
+                        Arc::new(std::io::Error::other("the first fails"));
+
+                    Err(failure)
+                })
+            }),
+        ),
+    )
+    .await;
+    let heard = Heard::default();
+    let hearing = Arc::clone(&heard);
+    let after: [NotificationCallback<String>; 3] = [
+        Arc::new(|_| panic!("the second panics")),
+        Arc::new(move |value| {
+            let hearing = Arc::clone(&hearing);
+
+            Box::pin(async move {
+                crate::platform::yield_now().await;
+                locked(&hearing).push(value);
+                Ok(())
+            })
+        }),
+        Arc::new(|_| Box::pin(async { panic!("the fourth panics as polled") })),
+    ];
+
+    for callback in after {
+        notification
+            .register("s".to_owned(), callback, &RegistrationOptions::default())
+            .await
+            .expect("subscribed");
+    }
+
+    deliver(&fixture, (1, "news"));
+    fixture.clock.settle().await;
+
+    assert_eq!(*locked(&heard), ["news"], "the third's work done");
+    assert_eq!(
+        *locked(&reported),
+        ["a callback panicked: the second panics"],
+        "reported in the turn it panicked"
+    );
+    assert_eq!(
+        fixture.transport.credits(),
+        Vec::<u64>::new(),
+        "one waits: no credit"
+    );
+
+    settle.send(()).expect("the first waits");
+    fixture.clock.settle().await;
+
+    assert_eq!(
+        *locked(&reported),
+        [
+            "a callback panicked: the second panics",
+            "the first fails",
+            "a callback panicked: the fourth panics as polled",
+        ],
+        "each once, in the callbacks' order once all settled"
+    );
+    assert_eq!(fixture.transport.credits(), [2], "credited once");
     fixture.router.dispose().await;
 }

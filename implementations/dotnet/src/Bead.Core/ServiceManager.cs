@@ -544,6 +544,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     private static readonly TimeSpan TimeoutDefault = TimeSpan.FromSeconds(5);
 
     private readonly IRouterLike _router;
+    private readonly ListenerGuard _listeners;
     private readonly ServiceRequester _requester;
     private readonly ServiceTrace _trace;
     private readonly ServiceResolver _resolver;
@@ -562,6 +563,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
         ArgumentNullException.ThrowIfNull(router);
 
         _router = router;
+        _listeners = new ListenerGuard(router.Report);
 
         // held as the manager is built, rather than refused at each call it would time
         var defaults = options?.Defaults;
@@ -593,12 +595,15 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
             Trace = _trace,
             Deprecated = (procedure) =>
             {
-                Deprecated?.Invoke(procedure);
+                _listeners.TellAbout(Deprecated, (procedure, null));
             },
         });
     }
 
-    /// <summary>A notification dropped: its procedure, and the failure the other end ended it with, if any.</summary>
+    /// <summary>
+    /// A notification dropped: its procedure, and the failure the other end ended it with, if any. A
+    /// listener that throws is reported through the router's <c>Error</c>, and changes nothing.
+    /// </summary>
     public event Action<Procedure, Failure?>? Dropped;
 
     /// <summary>
@@ -614,7 +619,10 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     /// </summary>
     public event Action<Exception?, DebugEvent>? Debug;
 
-    /// <summary>A deprecated procedure was called; its deprecation says what to use instead, when it says.</summary>
+    /// <summary>
+    /// A deprecated procedure was called; its deprecation says what to use instead, when it says. A
+    /// listener that throws is reported through the router's <c>Error</c>, and the call goes on.
+    /// </summary>
     public event Action<Procedure>? Deprecated;
 
     /// <summary>Whether anyone hears <see cref="Debug"/>: nothing is traced, and nothing built for it, while nobody does.</summary>
@@ -720,7 +728,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
                 },
                 (failure) =>
                 {
-                    Dropped?.Invoke(procedure, failure);
+                    _listeners.TellAbout(Dropped, new() { First = procedure, Last = failure });
                 },
                 (error, notification) =>
                 {
@@ -861,26 +869,10 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
         };
     }
 
-    // tells Debug's listeners one step of a call, each within a guard: what one throws is reported
-    // through the router, with the call's connection, and changes nothing of the call
+    // tells Debug's listeners one step of a call, what one throws reported with the call's connection
     private void Emit(DebugEvent debugEvent, (Exception? Error, string? ConnectionHandle) step)
     {
-        if (Debug is not { } debug)
-        {
-            return;
-        }
-
-        foreach (var listener in debug.GetInvocationList())
-        {
-            try
-            {
-                ((Action<Exception?, DebugEvent>)listener)(step.Error, debugEvent);
-            }
-            catch (Exception reason)
-            {
-                _router.Report(reason, step.ConnectionHandle);
-            }
-        }
+        _listeners.TellAbout(Debug, new() { First = step.Error, Last = debugEvent, ConnectionHandle = step.ConnectionHandle });
     }
 
     // a resolver of a request or a command, its maker's checks passed: given its callback, it is

@@ -7,7 +7,7 @@ import type {
   TransportServerEventMap,
 } from '../../transport/server/types';
 import { clockOf } from '../../transport/shared/clock';
-import { createEmitter, tellError } from '../../transport/shared/emitter';
+import { createEmitter, createTell, tellError } from '../../transport/shared/emitter';
 import { CancelError, ProgrammerError, toError } from '../../transport/shared/errors';
 import { CLOSE_EVENT, CONNECTION_EVENT, MESSAGE_EVENT } from '../../transport/shared/constants';
 import { gaugesOf, mergeGauges } from '../../transport/shared/gauges';
@@ -31,6 +31,7 @@ import type {
   IHandedRequestHeader,
   ISessionRequest,
   ITransportCarried,
+  RouterActivity,
   SessionIdentifier,
   SessionOf,
 } from '../shared/types';
@@ -268,6 +269,18 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   const report = (error: Error, connectionHandle?: TransportServerConnectionHandle): void => {
     tellError(emitter, [error, connectionHandle]);
   };
+  // what a listener throws is reported with the event's connection, and what was told stands
+  const tell = createTell(emitter, report);
+
+  // nothing is built while nobody listens: activity comes with every call and notification
+  const tellActivity = (
+    activity: RouterActivity,
+    connectionHandle: TransportServerConnectionHandle
+  ): void => {
+    if (emitter.listenerCount('activity') > 0) {
+      tell('activity', [activity, connectionHandle], { connectionHandle });
+    }
+  };
 
   // the series a subscription of `procedure` counts into, as it subscribes; none uncounted, which
   // builds nothing
@@ -347,9 +360,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
       credentialSchemes: credentials.schemes,
       failures: SERVER_FAILURES,
 
-      activity: (activity, connectionHandle) => {
-        emitter.emit('activity', activity, connectionHandle);
-      },
+      activity: tellActivity,
       // a connection its client has refused past what its resolvers outlive is closed by its
       // transport, as `closeOnTimeout` closes one (spec 9.2, step 3)
       close: (connectionHandle) => {
@@ -436,24 +447,13 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
       isTracing: () => {
         return emitter.listenerCount('debug') > 0;
       },
-      // * told within a guard (spec 15.1): what a listener throws is reported with the connection,
-      // and the refusal stands as answered
       tellRefusal: (refusal) => {
-        emitter.emitEach('accessRefused', {
-          onError: (error) => {
-            report(toError(error), refusal.connectionHandle);
-          },
-          params: [refusal],
-        });
+        const { connectionHandle } = refusal;
+
+        tell('accessRefused', [refusal], { connectionHandle });
       },
       trace: (direction, { connectionHandle, header }) => {
-        emitter.emitEach('debug', {
-          // what a debug listener throws is reported, with the connection, and the envelope goes on
-          onError: (error) => {
-            report(toError(error), connectionHandle);
-          },
-          params: [{ connectionHandle, direction, header }],
-        });
+        tell('debug', [{ connectionHandle, direction, header }], { connectionHandle });
       },
     },
     { clock, intake: options?.intake, limits, metrics, telling }
@@ -476,7 +476,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
           metrics === undefined ? undefined : notifications.seriesOf(callId, connectionHandle),
       });
 
-      emitter.emit('activity', 'notification', connectionHandle);
+      tellActivity('notification', connectionHandle);
     } catch (reason) {
       report(toError(reason), connectionHandle);
     }

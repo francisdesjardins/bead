@@ -157,15 +157,27 @@ fn told(state: &mut ServerState, events: Vec<SessionEvent>) {
         let Some(facade) = state.facade.as_ref() else {
             continue;
         };
-        for listener in facade.listeners.all() {
-            let called =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(&event)));
+        facade.listeners.each((
+            |listener: &(dyn Fn(&SessionEvent) + Send + Sync + 'static)| listener(&event),
+            |error| {
+                state.listeners.report(&error, Some(connection_of(&event)));
+            },
+        ));
+    }
+}
 
-            if let Err(panicked) = called {
-                state
-                    .listeners
-                    .report(&crate::transport::panic_error(&*panicked), None);
-            }
+const fn connection_of(event: &SessionEvent) -> &ConnectionHandle {
+    match event {
+        SessionEvent::Created(session)
+        | SessionEvent::Updated(session)
+        | SessionEvent::Deleted(session)
+        | SessionEvent::ConnectionInactivityTimeoutReached(session)
+        | SessionEvent::SessionInactivityTimeoutReached(session)
+        | SessionEvent::DataChanged { session, .. }
+        | SessionEvent::LastActivityChanged { session, .. }
+        | SessionEvent::ConnectionInactivityTimeoutChanged { session, .. }
+        | SessionEvent::SessionInactivityTimeoutChanged { session, .. } => {
+            &session.connection_handle
         }
     }
 }
@@ -332,8 +344,6 @@ fn close(state: &mut ServerState, handle: &ConnectionHandle) {
 // a connection without a session is closed once silent for the server's own timeout, counted
 // afresh; ! none runs while a listen is held, whose end arms it
 fn wait(state: &mut ServerState, handle: &ConnectionHandle) {
-    stop_waiting(state, handle);
-
     let Some(facade) = state.facade.as_ref() else {
         return;
     };
@@ -346,20 +356,35 @@ fn wait(state: &mut ServerState, handle: &ConnectionHandle) {
         })
     });
 
+    // ! armed before the one it replaces stops: a refusal leaves that one to bound the silence
     let timer = match timer.transpose() {
         Ok(timer) => timer,
         Err(error) => {
-            state.report(
-                router_core::reported_call(CallError::Refused(error)),
-                handle,
-            );
-            close(state, handle);
+            let is_bounded = matches!(facade.idle.get(handle), Some(Some(_)));
+
+            refused(state, (error, handle));
+
+            if !is_bounded {
+                close(state, handle);
+            }
+
             return;
         }
     };
+
+    stop_waiting(state, handle);
+
     if let Some(facade) = state.facade.as_mut() {
         facade.idle.insert(Arc::clone(handle), timer);
     }
+}
+
+// a connection's timer the server restarts and its clock refuses
+fn refused(state: &mut ServerState, (error, handle): (ProgrammerError, &ConnectionHandle)) {
+    state.report(
+        router_core::reported_call(CallError::Refused(error)),
+        handle,
+    );
 }
 
 // a session's connection timer, stopped while a listen is held; its session timer runs on
@@ -405,14 +430,11 @@ pub(crate) fn on_message(state: &mut ServerState, handle: &ConnectionHandle) {
     let is_listening = facade.listens.contains_key(handle);
     let touched = match touched {
         Ok(session) => session.is_some(),
+        // the timer before the one refused runs on: the connection stays
         Err(error) => {
-            state.report(
-                router_core::reported_call(CallError::Refused(error)),
-                handle,
-            );
-            close(state, handle);
-            told(state, events);
-            return;
+            refused(state, (error, handle));
+
+            true
         }
     };
 
@@ -436,16 +458,21 @@ fn resume(state: &mut ServerState, handle: &ConnectionHandle) {
         return wait(state, handle);
     };
 
-    if let Some(facade) = state.facade.as_mut() {
-        let reset = facade.sessions.reset_connection_inactivity_timeout(
-            (
-                handle,
-                session.connection_inactivity_timeout.unwrap_or(NEVER),
-            ),
-            &arming,
-        );
+    let Some(facade) = state.facade.as_mut() else {
+        return;
+    };
+    let reset = facade.sessions.reset_connection_inactivity_timeout(
+        (
+            handle,
+            session.connection_inactivity_timeout.unwrap_or(NEVER),
+        ),
+        &arming,
+    );
 
-        drop(reset);
+    // the listen had stopped the connection's timer: nothing bounds its silence
+    if let Err(error) = reset {
+        refused(state, (error, handle));
+        close(state, handle);
     }
 }
 
@@ -770,7 +797,8 @@ impl SessionManager {
     }
 
     /// Hears what happens to its sessions from now on; the id given takes it off again, with
-    /// [`SessionManager::off`].
+    /// [`SessionManager::off`]. What a listener panics is reported on its server's router with the
+    /// session's connection, and changes nothing.
     pub fn on(&self, listener: SessionListener) -> ListenerId {
         self.listeners.add(listener)
     }
@@ -871,7 +899,14 @@ impl SessionManager {
     }
 
     /// Stamps the activity of `connection_handle`'s session now, restarting its timers.
-    pub fn touch(&self, connection_handle: ConnectionHandle) -> BoxFuture<Option<Session>> {
+    ///
+    /// # Errors
+    ///
+    /// [`CallError::Refused`] when its clock refuses a timer, the one before it running on.
+    pub fn touch(
+        &self,
+        connection_handle: ConnectionHandle,
+    ) -> BoxFuture<Result<Option<Session>, CallError>> {
         on_owner(
             &self.router,
             (
@@ -886,24 +921,15 @@ impl SessionManager {
                                 .sessions
                                 .touch((&connection_handle, now), (&arming, &mut events))
                         })
-                        .transpose();
-                    let touched = match touched {
-                        Ok(session) => session.flatten(),
-                        Err(error) => {
-                            state.report(
-                                router_core::reported_call(CallError::Refused(error)),
-                                &connection_handle,
-                            );
-                            close(state, &connection_handle);
-                            None
-                        }
-                    };
+                        .transpose()
+                        .map(Option::flatten)
+                        .map_err(CallError::Refused);
 
                     told(state, events);
 
                     touched
                 },
-                None,
+                Ok(None),
             ),
         )
     }
@@ -927,11 +953,12 @@ impl SessionManager {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold.
+    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold. Its future fails
+    /// [`CallError::Refused`] when its clock refuses the timer, the one before it running on.
     pub fn update_connection_inactivity_timeout(
         &self,
         session: Session,
-    ) -> Result<BoxFuture<Option<Session>>, ProgrammerError> {
+    ) -> Result<BoxFuture<Result<Option<Session>, CallError>>, ProgrammerError> {
         let Session {
             connection_handle,
             connection_inactivity_timeout: timeout,
@@ -946,10 +973,9 @@ impl SessionManager {
             move |sessions, taken| {
                 sessions
                     .update_connection_inactivity_timeout((&connection_handle, timeout), taken)
-                    .ok()
-                    .flatten()
+                    .map_err(CallError::Refused)
             },
-            None,
+            Ok(None),
         )))
     }
 
@@ -958,11 +984,12 @@ impl SessionManager {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold.
+    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold. Its future fails
+    /// [`CallError::Refused`] when its clock refuses the timer, the one before it running on.
     pub fn update_session_inactivity_timeout(
         &self,
         session: Session,
-    ) -> Result<BoxFuture<Option<Session>>, ProgrammerError> {
+    ) -> Result<BoxFuture<Result<Option<Session>, CallError>>, ProgrammerError> {
         let Session {
             connection_handle,
             session_inactivity_timeout: timeout,
@@ -977,10 +1004,9 @@ impl SessionManager {
             move |sessions, taken| {
                 sessions
                     .update_session_inactivity_timeout((&connection_handle, timeout), taken)
-                    .ok()
-                    .flatten()
+                    .map_err(CallError::Refused)
             },
-            None,
+            Ok(None),
         )))
     }
 
@@ -988,22 +1014,22 @@ impl SessionManager {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold.
+    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold. Its future fails
+    /// [`CallError::Refused`] when its clock refuses the timer, the one before it running on.
     pub fn reset_connection_inactivity_timeout(
         &self,
         connection_handle: ConnectionHandle,
         timeout: Duration,
-    ) -> Result<BoxFuture<()>, ProgrammerError> {
+    ) -> Result<BoxFuture<Result<(), CallError>>, ProgrammerError> {
         let timeout = hold("a connection inactivity timeout", timeout)?;
 
         Ok(self.on_sessions((
             move |sessions, (arming, _)| {
-                drop(
-                    sessions
-                        .reset_connection_inactivity_timeout((&connection_handle, timeout), arming),
-                );
+                sessions
+                    .reset_connection_inactivity_timeout((&connection_handle, timeout), arming)
+                    .map_err(CallError::Refused)
             },
-            (),
+            Ok(()),
         )))
     }
 
@@ -1011,22 +1037,22 @@ impl SessionManager {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold.
+    /// A [`ProgrammerError`] for a timeout spec 1.4 does not hold. Its future fails
+    /// [`CallError::Refused`] when its clock refuses the timer, the one before it running on.
     pub fn reset_session_inactivity_timeout(
         &self,
         connection_handle: ConnectionHandle,
         timeout: Duration,
-    ) -> Result<BoxFuture<()>, ProgrammerError> {
+    ) -> Result<BoxFuture<Result<(), CallError>>, ProgrammerError> {
         let timeout = hold("a session inactivity timeout", timeout)?;
 
         Ok(self.on_sessions((
             move |sessions, (arming, _)| {
-                drop(
-                    sessions
-                        .reset_session_inactivity_timeout((&connection_handle, timeout), arming),
-                );
+                sessions
+                    .reset_session_inactivity_timeout((&connection_handle, timeout), arming)
+                    .map_err(CallError::Refused)
             },
-            (),
+            Ok(()),
         )))
     }
 

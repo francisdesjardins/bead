@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Channels;
+using Bead.Tests;
 using Bead.Transport.WebSockets;
 using Microsoft.Extensions.Time.Testing;
 
@@ -426,6 +427,64 @@ public sealed class HttpServerTests
         {
             return server.Transport.ConnectionHandles.Count == 0;
         });
+    }
+
+    // spec 13.7. Over HTTP, whose transport tells its close within the call that asks for it, and over
+    // every other transport too: the router hears the close behind the event that met the refusal, or
+    // it keeps a connection that is gone
+    [Fact]
+    public async Task Closes_a_connection_whose_timer_its_clock_refuses_as_it_opens_the_refusal_reported_with_it_and_nothing_keeps_it()
+    {
+        // a duration no transport's own timer has
+        var timeout = TimeSpan.FromSeconds(77);
+
+        foreach (var transport in new[] { TransportTypes.Http, TransportTypes.WebSocket, TransportTypes.Memory, TransportTypes.Broker })
+        {
+            foreach (var isOpenFirst in new[] { false, true })
+            {
+                var clock = new RefusingClock(TimeProvider.System);
+                await using var link = await Link.Over(transport, clock);
+                var opened = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var closed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var reports = new System.Collections.Concurrent.ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
+
+                link.Server.Connection += opened.SetResult;
+
+                if (isOpenFirst)
+                {
+                    await link.Connect().WaitAsync(Patience, Cancelled);
+                    await opened.Task.WaitAsync(Patience, Cancelled);
+                }
+
+                await using var server = new Server<string>(link.Server, new ServerOptions { ConnectionInactivityTimeout = timeout });
+
+                server.Router.Error += (reason, connectionHandle) =>
+                {
+                    reports.Enqueue((reason, connectionHandle));
+                };
+                link.Server.Close += (_, connectionHandle) =>
+                {
+                    closed.SetResult(connectionHandle);
+                };
+                clock.Refused = timeout;
+
+                // the client may hear of the close before its connect or its send settled
+                await Record.ExceptionAsync(() =>
+                {
+                    return (isOpenFirst
+                        ? link.Client.Send(new TransportMessage(EnvelopeCodec.WriteEnvelope(new Envelope { Header = new RequestHeader { CallId = 1, ServiceId = 1, ProcedureId = 99 } }), false))
+                        : link.Connect()).WaitAsync(Patience, Cancelled);
+                });
+
+                var connectionHandle = await closed.Task.WaitAsync(Patience, Cancelled);
+                var gauges = await server.Gauges().WaitAsync(Patience, Cancelled);
+
+                Assert.Equal(await opened.Task, connectionHandle);
+                Assert.Equal<(Exception, string?)>([(clock.Refusal, connectionHandle)], reports);
+                Assert.Equal((transport, isOpenFirst, 0, 0, 0), (transport, isOpenFirst, gauges.Router.Counts["connections"], gauges.Server.Counts["connections"], gauges.Router.Orphans));
+                Assert.Equal(HealthStatus.Pass, (await server.Health().WaitAsync(Patience, Cancelled)).Status);
+            }
+        }
     }
 
     // ConnectHttp builds its server on the system's clock: this one runs on the test's
@@ -857,6 +916,109 @@ public sealed class HttpServerTests
         {
             return new HttpServer<string>(new HttpServerOptions { Server = new ServerOptions { ConnectionInactivityTimeout = TimeSpan.Zero } });
         }).Message, StringComparison.Ordinal);
+    }
+
+    // a server's transport of one type, started, on the clock given, and a client's of the same
+    private sealed class Link : IAsyncDisposable
+    {
+        private readonly List<IAsyncDisposable> _held = [];
+
+        public required IServerTransport Server { get; init; }
+
+        public required IRouterClientTransport Client { get; init; }
+
+        public required Func<Task> Connect { get; init; }
+
+        public static async Task<Link> Over(string type, TimeProvider clock)
+        {
+            var start = new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled };
+
+            switch (type)
+            {
+                case TransportTypes.Http:
+                    {
+                        var server = new HttpTransportServer(new HttpTransportServerOptions { Clock = clock });
+                        var client = new HttpTransportClient(new HttpTransportClientOptions { IsListening = false });
+                        var address = await server.Start(start);
+
+                        return new Link
+                        {
+                            Server = server,
+                            Client = client,
+                            Connect = () =>
+                            {
+                                return client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = address.Port, CancellationToken = Cancelled });
+                            },
+                            _held = { client, server },
+                        };
+                    }
+                case TransportTypes.WebSocket:
+                    {
+                        var server = new WebSocketTransportServer(new WebSocketTransportServerOptions { Clock = clock });
+                        var client = new WebSocketTransportClient();
+                        var address = await server.Start(start);
+
+                        return new Link
+                        {
+                            Server = server,
+                            Client = client,
+                            Connect = () =>
+                            {
+                                return client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = address.Port, CancellationToken = Cancelled });
+                            },
+                            _held = { client, server },
+                        };
+                    }
+                case TransportTypes.Memory:
+                    {
+                        var server = new MemoryTransportServer(new MemoryTransportServerOptions { Clock = clock });
+                        var client = new MemoryTransportClient();
+
+                        await server.Start();
+
+                        return new Link
+                        {
+                            Server = server,
+                            Client = client,
+                            Connect = () =>
+                            {
+                                return client.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
+                            },
+                            _held = { client, server },
+                        };
+                    }
+                default:
+                    {
+                        var broker = new MemoryBroker();
+                        var serving = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }), new BrokerParticipantOptions { Clock = clock });
+                        var asking = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }));
+                        var server = serving.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+                        var client = asking.Client();
+
+                        await server.Start();
+                        await asking.Start();
+
+                        return new Link
+                        {
+                            Server = server,
+                            Client = client,
+                            Connect = () =>
+                            {
+                                return client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+                            },
+                            _held = { client, server, asking, serving },
+                        };
+                    }
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            foreach (var held in _held)
+            {
+                await held.DisposeAsync();
+            }
+        }
     }
 
     // an HTTP server and its client, connected: taken apart once each layer keeps nothing of the

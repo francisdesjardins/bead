@@ -43,7 +43,7 @@ use crate::router::types::{
 };
 use crate::session_token::SessionToken;
 use crate::transport::{
-    ClientListener, Listened, ListenerId, Panicked, RouterClientTransport, Sent,
+    ClientListener, Listened, ListenerId, Listeners, Panicked, RouterClientTransport, Sent,
     TransportClientDisconnectOptions, caught,
 };
 
@@ -164,14 +164,8 @@ impl ClientListeners {
     }
 
     // each listener within a guard: what one panics is reported, and the others heard
-    fn guarded<T: Clone, C: Fn(&T)>(&self, (listeners, call): (&Listened<T>, C)) {
-        for listener in listeners.all() {
-            let called = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(&listener)));
-
-            if let Err(panicked) = called {
-                self.report(&crate::transport::panic_error(&*panicked));
-            }
-        }
+    fn guarded<L: ?Sized, C: Fn(&L)>(&self, (listeners, call): (&Listeners<L>, C)) {
+        listeners.each((call, |error| self.report(&error)));
     }
 }
 
@@ -356,9 +350,12 @@ impl Side for ClientState {
     fn activity(&mut self, activity: RouterActivity, _connection_handle: &ConnectionHandle) {
         let listeners = Arc::clone(&self.listeners);
 
-        listeners.guarded((&listeners.activity, |listener: &ClientActivityListener| {
-            listener(activity);
-        }));
+        listeners.guarded((
+            &listeners.activity,
+            |listener: &(dyn Fn(RouterActivity) + Send + Sync + 'static)| {
+                listener(activity);
+            },
+        ));
     }
 
     fn is_call_id_in_use(&self, call_id: u32, _connection_handle: &ConnectionHandle) -> bool {
@@ -528,9 +525,12 @@ impl Side for ClientState {
         let listeners = Arc::clone(&self.listeners);
         let traced = TracedEnvelope::new(connection_handle, header);
 
-        listeners.guarded((&listeners.debug, |listener: &ClientEnvelopeListener| {
-            listener(direction, &traced);
-        }));
+        listeners.guarded((
+            &listeners.debug,
+            |listener: &(dyn Fn(DebugDirection, &TracedEnvelope) + Send + Sync + 'static)| {
+                listener(direction, &traced);
+            },
+        ));
     }
 
     fn report(&mut self, error: RouterError, _connection_handle: &ConnectionHandle) {
@@ -979,13 +979,13 @@ impl RouterClient {
     }
 
     /// Hears what it did from now on; the id given takes it off again, with
-    /// [`RouterClient::off`].
+    /// [`RouterClient::off`]. What a listener panics is reported and changes nothing.
     pub fn on_activity(&self, listener: ClientActivityListener) -> ListenerId {
         self.shared.listeners.activity.add(listener)
     }
 
     /// Hears the scheme of each default credential it withdraws from now on; the id given takes it
-    /// off again, with [`RouterClient::off`].
+    /// off again, with [`RouterClient::off`]. What a listener panics is reported and changes nothing.
     pub fn on_credential_withdrawn(&self, listener: WithdrawnListener) -> ListenerId {
         self.shared.listeners.withdrawn.add(listener)
     }
@@ -1604,9 +1604,12 @@ fn withdraw(
         }
     };
 
-    listeners.guarded((&listeners.withdrawn, |listener: &WithdrawnListener| {
-        listener(scheme);
-    }));
+    listeners.guarded((
+        &listeners.withdrawn,
+        |listener: &(dyn Fn(CredentialScheme) + Send + Sync + 'static)| {
+            listener(scheme);
+        },
+    ));
 }
 
 // a client's router as a relay calls through it, to a server behind the relay

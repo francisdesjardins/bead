@@ -282,6 +282,34 @@ public sealed partial class RouterClientTests
         Assert.Equal([(1u, DefaultJwt, null), (3u, DefaultJwt, null)], PresentedOf(transport));
     }
 
+    [Fact]
+    public async Task A_CredentialWithdrawn_listener_that_throws_is_reported_the_listeners_after_it_told_and_the_call_fails_as_its_server_refused_it()
+    {
+        using var scripted = new ScriptedRouter(new RouterClientOptions { Credential = DefaultJwt });
+        var (router, transport) = (scripted.Router, scripted.Transport);
+        var thrown = new InvalidOperationException("a credentialWithdrawn listener that throws");
+        var withdrawn = new List<CredentialScheme>();
+
+        router.CredentialWithdrawn += (_) =>
+        {
+            throw thrown;
+        };
+        router.CredentialWithdrawn += withdrawn.Add;
+
+        var call = CallOf(router);
+
+        await scripted.Settle();
+        transport.Deliver(FailureOf(1, ProtocolCode.SessionRequired));
+
+        var refused = await SessionRequiredOf(call);
+
+        await scripted.Settle();
+        Assert.Equal(FailureOrigin.Peer, refused.Origin);
+        Assert.Equal([CredentialScheme.Jwt], withdrawn);
+        Assert.Equal<Exception>([thrown], scripted.Errors);
+        Assert.True(router.IsCredentialWithdrawn);
+    }
+
     // spec 13.4
     [Fact]
     public async Task After_a_withdrawal_a_call_that_gives_its_own_credential_or_NONE_goes_and_a_default_given_again_or_none_given_ends_the_withdrawal()

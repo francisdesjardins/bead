@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{
-    ClientListener, Listeners, RECONNECT_DEFAULTS, ReadyState, Sent, ServerListener,
+    ClientListener, Listened, Listeners, RECONNECT_DEFAULTS, ReadyState, Sent, ServerListener,
     TransportClientReconnectDelay, TransportServerRefusal, is_field_value, tell_server,
 };
 use crate::clock::SharedClock;
@@ -363,6 +363,70 @@ fn tell_error_tells_error_to_each_listener_within_a_guard_dropping_what_one_thro
         "the error given reaches the listener after the one that panics"
     );
     drop(told);
+}
+
+// a client's listener that takes itself off as it hears an error, or that watches for one that did
+struct Leaving {
+    listeners: Arc<Listeners<dyn ClientListener>>,
+    before: Option<std::sync::Weak<dyn ClientListener>>,
+    is_gone: Arc<Mutex<Option<bool>>>,
+}
+
+impl ClientListener for Leaving {
+    fn on_error(&self, _error: &RouterError) {
+        if let Some(before) = &self.before {
+            *self.is_gone.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(before.upgrade().is_none());
+        } else {
+            let first = self.listeners.all().remove(0);
+
+            self.listeners.remove(&first);
+        }
+    }
+}
+
+#[test]
+fn drops_a_listener_that_left_as_it_was_told_an_event_before_the_next_hears_it() {
+    type Tell = fn(&Listeners<dyn ClientListener>, &RouterError);
+
+    let tellings: [(&str, Tell); 2] = [
+        ("an event", |listeners, reason| {
+            Listened::each(
+                listeners,
+                (
+                    |listener: &(dyn ClientListener + 'static)| listener.on_error(reason),
+                    |_| {},
+                ),
+            );
+        }),
+        ("an error", super::report_client),
+    ];
+
+    for (what, tell) in tellings {
+        let listeners: Arc<Listeners<dyn ClientListener>> = Arc::default();
+        let is_gone = Arc::new(Mutex::new(None));
+        let first: Arc<dyn ClientListener> = Arc::new(Leaving {
+            listeners: Arc::clone(&listeners),
+            before: None,
+            is_gone: Arc::clone(&is_gone),
+        });
+        let before = Arc::downgrade(&first);
+
+        listeners.add(first);
+        listeners.add(Arc::new(Leaving {
+            listeners: Arc::clone(&listeners),
+            before: Some(before),
+            is_gone: Arc::clone(&is_gone),
+        }));
+
+        tell(&listeners, &super::refused_unless_open(ReadyState::Closed));
+
+        assert_eq!(
+            *is_gone.lock().unwrap_or_else(PoisonError::into_inner),
+            Some(true),
+            "{what}: dropped once told"
+        );
+    }
 }
 
 #[test]

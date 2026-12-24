@@ -49,19 +49,8 @@ fn recording(options: &ServerOptions) -> (Fixture, Arc<RecordedClock>) {
         arms: std::sync::Mutex::default(),
     });
     let shared: crate::SharedClock = Arc::<RecordedClock>::clone(&recorded);
-    let transport = crate::testing::scripted::ScriptedServer::new(shared);
-    let wire: Arc<dyn crate::ServerTransport> =
-        Arc::<crate::testing::scripted::ScriptedServer>::clone(&transport);
-    let server = crate::Server::new(wire, options).expect("a server");
-    (
-        Fixture {
-            clock,
-            transport,
-            server,
-            first: super::handle_of(1),
-        },
-        recorded,
-    )
+
+    (Fixture::on((shared, clock), options), recorded)
 }
 
 #[tokio::test]
@@ -302,6 +291,7 @@ async fn removing_every_listener_does_not_unhook_the_timers() {
         .update_connection_inactivity_timeout(session)
         .expect("a held timeout")
         .await
+        .expect("armed")
         .expect("a session");
     let reached = Arc::new(std::sync::Mutex::new(Vec::new()));
     let hearing = Arc::clone(&reached);

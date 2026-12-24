@@ -172,7 +172,7 @@ deferral sits at the public surface the application calls, one hop:
 - **TypeScript.** One telling scope, `createTelling()`, which the core and its facades share, wraps
   every emit to an application listener: each facade's emitter whole, so the core's callbacks, the
   facade's own events and what the service layer emits through it all run within it, as the Rust
-  side's `Listened::guarded` and the C# side's `ListenerGuard` sit at the facade; `isTelling()`
+  side's `Listened::each` and the C# side's `ListenerGuard` sit at the facade; `isTelling()`
   reads it. The facades' public operations — the server's `request`, `respond`, `notify`,
   `dropSubscriptions`, `endSession` and `endSessionsOf`, the client's `request`, `respond`,
   `registerNotification` and `unregisterNotification`, and each one's dispose — check their

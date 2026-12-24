@@ -97,12 +97,20 @@ public sealed record SessionManagerOptions
 
     /// <summary>What fills a token's bytes as it is drawn: a cryptographic source when none, a test's own to draw what it says.</summary>
     internal Action<Span<byte>>? Fill { get; init; }
+
+    /// <summary>
+    /// What a listener of the manager's events throws is given to, with the session's connection: a
+    /// server's router; none for a manager no server holds, where it is unseen.
+    /// </summary>
+    internal Action<Exception, string?>? Report { get; init; }
 }
 
 /// <summary>
 /// The sessions of a server, by connection: each one's token, its data, and its two inactivity
 /// timers. Called from any thread — a resolver, a timer — it holds one lock, and raises its events
-/// once it let go of it, so a handler may call it back.
+/// once it let go of it, so a handler may call it back. A listener that throws changes nothing: the
+/// listeners after it are told, the call or the timer goes on, and the router's <c>Error</c> tells
+/// it, with the session's connection. With no server it is unseen.
 /// </summary>
 /// <typeparam name="TData">What the server keeps about a session.</typeparam>
 public sealed class SessionManager<TData> : IDisposable
@@ -113,6 +121,7 @@ public sealed class SessionManager<TData> : IDisposable
     private readonly TimeProvider _clock;
     private readonly Action<Span<byte>> _fill;
     private readonly System.Collections.IEqualityComparer? _dataComparer;
+    private readonly ListenerGuard _listeners;
 
     // by token, so a draw or a check costs nothing, and by connection through the token each holds
     private readonly Dictionary<SessionToken, StoredSession> _sessions = [];
@@ -138,6 +147,13 @@ public sealed class SessionManager<TData> : IDisposable
 #pragma warning restore RS0030
         _fill = options?.Fill ?? RandomNumberGenerator.Fill;
         _dataComparer = options?.DataComparer;
+
+        var report = options?.Report;
+
+        _listeners = new ListenerGuard((reason, connectionHandle) =>
+        {
+            report?.Invoke(reason, connectionHandle);
+        });
     }
 
     /// <summary>What its timers run on, and its sessions' activity is read from.</summary>
@@ -149,31 +165,59 @@ public sealed class SessionManager<TData> : IDisposable
         }
     }
 
-    /// <summary>A session stored for a connection that had none.</summary>
+    /// <summary>
+    /// A session stored for a connection that had none.
+    /// A listener that throws changes nothing, as <see cref="SessionManager{TData}"/> says.
+    /// </summary>
     public event Action<Session<TData>>? Created;
 
-    /// <summary>A session stored anew, different from the one it replaced.</summary>
+    /// <summary>
+    /// A session stored anew, different from the one it replaced.
+    /// A listener that throws changes nothing, as <see cref="SessionManager{TData}"/> says.
+    /// </summary>
     public event Action<Session<TData>>? Updated;
 
-    /// <summary>A session forgotten.</summary>
+    /// <summary>
+    /// A session forgotten.
+    /// A listener that throws changes nothing, as <see cref="SessionManager{TData}"/> says.
+    /// </summary>
     public event Action<Session<TData>>? Deleted;
 
-    /// <summary>A session's data changed: one change, its session, its new data and its old.</summary>
+    /// <summary>
+    /// A session's data changed: one change, its session, its new data and its old.
+    /// A listener that throws changes nothing, as <see cref="SessionManager{TData}"/> says.
+    /// </summary>
     public event Action<SessionChange<TData, TData?>>? DataChanged;
 
-    /// <summary>A session's connection timeout changed: one change, its session, its new timeout and its old.</summary>
+    /// <summary>
+    /// A session's connection timeout changed: one change, its session, its new timeout and its old.
+    /// A listener that throws changes nothing, as <see cref="SessionManager{TData}"/> says.
+    /// </summary>
     public event Action<SessionChange<TData, TimeSpan>>? ConnectionInactivityTimeoutChanged;
 
-    /// <summary>A session's activity moved to a later millisecond: one change, its session, its new instant and its old.</summary>
+    /// <summary>
+    /// A session's activity moved to a later millisecond: one change, its session, its new instant and
+    /// its old.
+    /// A listener that throws changes nothing, as <see cref="SessionManager{TData}"/> says.
+    /// </summary>
     public event Action<SessionChange<TData, DateTimeOffset>>? LastActivityChanged;
 
-    /// <summary>A session's session timeout changed: one change, its session, its new timeout and its old.</summary>
+    /// <summary>
+    /// A session's session timeout changed: one change, its session, its new timeout and its old.
+    /// A listener that throws changes nothing, as <see cref="SessionManager{TData}"/> says.
+    /// </summary>
     public event Action<SessionChange<TData, TimeSpan>>? SessionInactivityTimeoutChanged;
 
-    /// <summary>A session's connection went silent past its connection timeout.</summary>
+    /// <summary>
+    /// A session's connection went silent past its connection timeout.
+    /// A listener that throws changes nothing, as <see cref="SessionManager{TData}"/> says.
+    /// </summary>
     public event Action<Session<TData>>? ConnectionInactivityTimeoutReached;
 
-    /// <summary>A session went unused past its session timeout.</summary>
+    /// <summary>
+    /// A session went unused past its session timeout.
+    /// A listener that throws changes nothing, as <see cref="SessionManager{TData}"/> says.
+    /// </summary>
     public event Action<Session<TData>>? SessionInactivityTimeoutReached;
 
     /// <summary>The connections that hold a session.</summary>
@@ -219,7 +263,7 @@ public sealed class SessionManager<TData> : IDisposable
             _timers.Remove(connectionHandle);
         }
 
-        Deleted?.Invoke(deleted);
+        _listeners.TellAbout(Deleted, (deleted, connectionHandle));
 
         return true;
     }
@@ -432,14 +476,14 @@ public sealed class SessionManager<TData> : IDisposable
             {
                 raise = () =>
                 {
-                    Created?.Invoke(created);
+                    _listeners.TellAbout(Created, (created, connectionHandle));
                 };
             }
             else if (!IsAlike(stored.Value, next))
             {
                 raise = () =>
                 {
-                    Updated?.Invoke(created);
+                    _listeners.TellAbout(Updated, (created, connectionHandle));
                 };
             }
         }
@@ -483,7 +527,10 @@ public sealed class SessionManager<TData> : IDisposable
             }
         }
 
-        DataChanged?.Invoke(new SessionChange<TData, TData?> { Session = updated, NewValue = updated.Data, OldValue = old });
+        if (DataChanged is { } listeners)
+        {
+            _listeners.TellAbout(listeners, (new SessionChange<TData, TData?> { Session = updated, NewValue = updated.Data, OldValue = old }, updated.ConnectionHandle));
+        }
 
         return updated;
     }
@@ -529,7 +576,10 @@ public sealed class SessionManager<TData> : IDisposable
             PlaceConnectionTimer(session.ConnectionHandle, armed);
         }
 
-        ConnectionInactivityTimeoutChanged?.Invoke(new SessionChange<TData, TimeSpan> { Session = updated, NewValue = held, OldValue = old });
+        if (ConnectionInactivityTimeoutChanged is { } listeners)
+        {
+            _listeners.TellAbout(listeners, (new SessionChange<TData, TimeSpan> { Session = updated, NewValue = held, OldValue = old }, updated.ConnectionHandle));
+        }
 
         return updated;
     }
@@ -580,7 +630,10 @@ public sealed class SessionManager<TData> : IDisposable
             PlaceSessionTimer(session.ConnectionHandle, armed);
         }
 
-        SessionInactivityTimeoutChanged?.Invoke(new SessionChange<TData, TimeSpan> { Session = updated, NewValue = held, OldValue = old });
+        if (SessionInactivityTimeoutChanged is { } listeners)
+        {
+            _listeners.TellAbout(listeners, (new SessionChange<TData, TimeSpan> { Session = updated, NewValue = held, OldValue = old }, updated.ConnectionHandle));
+        }
 
         return updated;
     }
@@ -670,7 +723,10 @@ public sealed class SessionManager<TData> : IDisposable
             }
         }
 
-        LastActivityChanged?.Invoke(new SessionChange<TData, DateTimeOffset> { Session = stamped, NewValue = stamped.LastActivity, OldValue = old });
+        if (LastActivityChanged is { } listeners)
+        {
+            _listeners.TellAbout(listeners, (new SessionChange<TData, DateTimeOffset> { Session = stamped, NewValue = stamped.LastActivity, OldValue = old }, connectionHandle));
+        }
 
         return stamped;
     }
@@ -752,11 +808,11 @@ public sealed class SessionManager<TData> : IDisposable
 
                 if (timer.IsConnection)
                 {
-                    ConnectionInactivityTimeoutReached?.Invoke(reached);
+                    _listeners.TellAbout(ConnectionInactivityTimeoutReached, (reached, connectionHandle));
                 }
                 else
                 {
-                    SessionInactivityTimeoutReached?.Invoke(reached);
+                    _listeners.TellAbout(SessionInactivityTimeoutReached, (reached, connectionHandle));
                 }
             },
             null,

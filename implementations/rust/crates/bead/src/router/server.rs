@@ -52,7 +52,8 @@ use crate::router::types::{
 };
 use crate::session_token::SessionToken;
 use crate::transport::{
-    Listened, ListenerId, Panicked, Sent, ServerListener, ServerTransport, caught, caught_future,
+    Listened, ListenerId, Listeners, Panicked, Sent, ServerListener, ServerTransport, caught,
+    caught_future,
 };
 
 // the failure of a subscription its credential's session ends
@@ -224,19 +225,13 @@ impl fmt::Debug for ServerListeners {
 }
 
 impl ServerListeners {
-    // each listener within a guard (spec 15.1): what one panics is reported, and the others heard
-    fn guarded<T: Clone, C: Fn(&T)>(
+    // each listener within a guard (spec 9.0): what one panics is reported, and the others heard
+    fn guarded<L: ?Sized, C: Fn(&L)>(
         &self,
-        (listeners, call): (&Listened<T>, C),
+        (listeners, call): (&Listeners<L>, C),
         handle: Option<&ConnectionHandle>,
     ) {
-        for listener in listeners.all() {
-            let called = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(&listener)));
-
-            if let Err(panicked) = called {
-                self.report(&crate::transport::panic_error(&*panicked), handle);
-            }
-        }
+        listeners.each((call, |error| self.report(&error, handle)));
     }
 
     pub(crate) fn report(&self, error: &RouterError, handle: Option<&ConnectionHandle>) {
@@ -263,9 +258,12 @@ impl Side for ServerState {
         let listeners = Arc::clone(&self.listeners);
 
         listeners.guarded(
-            (&listeners.activity, |listener: &ActivityListener| {
-                listener(activity, connection_handle);
-            }),
+            (
+                &listeners.activity,
+                |listener: &(dyn Fn(RouterActivity, &ConnectionHandle) + Send + Sync + 'static)| {
+                    listener(activity, connection_handle);
+                },
+            ),
             Some(connection_handle),
         );
     }
@@ -396,9 +394,12 @@ impl Side for ServerState {
         let traced = TracedEnvelope::new(connection_handle, header);
 
         listeners.guarded(
-            (&listeners.debug, |listener: &EnvelopeListener| {
-                listener(direction, &traced);
-            }),
+            (
+                &listeners.debug,
+                |listener: &(dyn Fn(DebugDirection, &TracedEnvelope) + Send + Sync + 'static)| {
+                    listener(direction, &traced);
+                },
+            ),
             Some(connection_handle),
         );
     }
@@ -468,9 +469,12 @@ impl Side for ServerState {
         let handle = Arc::clone(&refusal.connection_handle);
 
         listeners.guarded(
-            (&listeners.access_refused, |listener: &RefusalListener| {
-                listener(&refusal);
-            }),
+            (
+                &listeners.access_refused,
+                |listener: &(dyn Fn(&AccessRefusal) + Send + Sync + 'static)| {
+                    listener(&refusal);
+                },
+            ),
             Some(&handle),
         );
     }
@@ -1935,7 +1939,8 @@ impl RouterServer {
     }
 
     /// Hears what it did on a connection from now on; the id given takes it off again, with
-    /// [`RouterServer::off`].
+    /// [`RouterServer::off`]. What a listener panics is reported with that connection and changes
+    /// nothing.
     pub fn on_activity(&self, listener: ActivityListener) -> ListenerId {
         self.shared.listeners.activity.add(listener)
     }

@@ -444,6 +444,56 @@ public sealed class NotificationTests : IDisposable
         Assert.Same(failure, Assert.Single(await settling.WaitAsync(Patience, Cancelled)));
     }
 
+    // spec 9.0 and 11.11
+    [Fact]
+    public async Task Calls_each_callback_of_a_notification_though_one_throws_waits_for_them_all_and_reports_each_fault_once()
+    {
+        var ticks = TicksOf(window: 1);
+        var holding = new TaskCompletionSource();
+        var late = new IOException("a callback that fails later");
+        var thrown = new InvalidOperationException("a callback that throws at once");
+        var heard = new List<int>();
+
+        int Credits()
+        {
+            return _sent.Count((header) =>
+            {
+                return header is CreditHeader;
+            });
+        }
+
+        await using var first = await ticks.Register(JsonOf("null"), (_) =>
+        {
+            return holding.Task;
+        })().WaitAsync(Patience, Cancelled);
+        await using var second = await ticks.Register(JsonOf("null"), (_) =>
+        {
+            throw thrown;
+        })().WaitAsync(Patience, Cancelled);
+        await using var third = await ticks.Register(JsonOf("null"), async (value) =>
+        {
+            await Task.Yield();
+            heard.Add(value.GetInt32());
+        })().WaitAsync(Patience, Cancelled);
+
+        await Tick(1);
+
+        // the first still holds: the others did their work, and the notification is not done
+        Assert.Equal([1], heard);
+        Assert.Equal<Exception>([thrown], _errors);
+        Assert.Equal(0, Credits());
+
+        holding.SetException(late);
+        await SettleUntil(() =>
+        {
+            return Credits() > 0;
+        });
+        await Settle();
+        Assert.Equal<Exception>([thrown, late], _errors);
+        Assert.Equal(1, Credits());
+        Assert.Equal([1], heard);
+    }
+
     [Fact]
     public void Carries_its_window_and_refuses_one_that_is_not_a_whole_number_above_0()
     {

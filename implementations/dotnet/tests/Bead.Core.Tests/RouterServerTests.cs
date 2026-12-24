@@ -1493,6 +1493,39 @@ public sealed partial class RouterServerTests : IDisposable
     }
 
     [Fact]
+    public async Task An_Activity_listener_that_throws_is_reported_once_with_its_connection_the_listeners_after_it_told_and_the_notification_goes()
+    {
+        Start();
+        _transport.Open(First);
+
+        var thrown = new InvalidOperationException("an activity listener that throws");
+        var told = new List<(RouterActivity Activity, string ConnectionHandle)>();
+        var news = NotifierOf(async (_, response) =>
+        {
+            await response.RegisterNotification();
+            await response.Answer("ok");
+        });
+
+        Deliver(First, SubscribingOf(1));
+        await Settle();
+        _transport.Sent.Clear();
+        Router.Activity += (_, _) =>
+        {
+            throw thrown;
+        };
+        Router.Activity += (activity, connectionHandle) =>
+        {
+            told.Add((activity, connectionHandle));
+        };
+        await news.Notify("flash").WaitAsync(Patience, Cancelled);
+        await Settle();
+
+        Assert.Equal(["first notification 1 flash"], SentSince());
+        Assert.Equal([(RouterActivity.Notification, First)], told);
+        Assert.Equal<(Exception, string?)>([(thrown, First)], _errors);
+    }
+
+    [Fact]
     public async Task A_callback_that_subscribes_an_ordinary_request_fails_is_reported_and_subscribes_nothing()
     {
         Start();

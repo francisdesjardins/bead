@@ -54,6 +54,8 @@
   <ItemGroup>
     <!-- the clock the conformance files' harnesses give the side under test, shared with the transports' -->
     <Compile Include="../Shared/SteppingClock.cs" Link="SteppingClock.cs" />
+    <!-- the clock that refuses a timer, for what a server does of one its clock refuses -->
+    <Compile Include="../Shared/RefusingClock.cs" Link="RefusingClock.cs" />
     <!-- what reads the durations, for the twins of the assertions that hold them -->
     <Compile Include="../Shared/Durations.cs" Link="Durations.cs" />
     <!-- what reads a case of the limits and words its refusal, shared with the facades' player -->

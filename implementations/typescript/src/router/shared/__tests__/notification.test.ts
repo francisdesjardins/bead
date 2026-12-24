@@ -1,9 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { ProgrammerError } from '../../../transport/shared/errors';
-import { CLIENT_FAILURES, ProtocolCode } from '../constants';
+import { createRouterClient } from '../../client/router-client';
+import { createRouterServer } from '../../server/router-server';
+import { CLIENT_FAILURES, EnvelopeKind, ProtocolCode } from '../constants';
 import { DisconnectError, FailureError } from '../errors';
 import { createNotification, type INotificationContext } from '../notification';
+import { createServiceManager } from '../service-manager';
 import type { INotificationLike, IProcedure } from '../types';
+import { createPipedTransports } from './fixtures';
 
 // helpers
 
@@ -15,6 +19,18 @@ const news: IProcedure = {
   serviceRevision: 1,
 };
 
+const ping: IProcedure = { ...news, procedureId: 6, procedureName: 'ping' };
+
+const decode = (bytes: Uint8Array): string => {
+  return new TextDecoder().decode(bytes);
+};
+const encode = (value: string): Uint8Array => {
+  return text.encode(value);
+};
+
+/** Text both ways, a notification's too. */
+const words = { decode, decodeNotification: decode, encode, encodeNotification: encode };
+
 /**
  * A notification over a router that holds what it registers, and a requester that answers each
  * call at once, under the next odd call id; what each was asked is recorded.
@@ -25,6 +41,7 @@ const createNotified = (
   const held = new Set<INotificationLike>();
   const asked = {
     dropped: [] as unknown[],
+    reported: [] as Error[],
     requests: [] as string[],
     traced: [] as unknown[],
     unregistered: [] as unknown[],
@@ -75,6 +92,9 @@ const createNotified = (
         held.add(notification);
 
         return Promise.resolve();
+      },
+      report: (error) => {
+        asked.reported.push(error);
       },
       unregisterNotification: (notification, options) => {
         held.delete(notification);
@@ -217,6 +237,73 @@ test.describe('createNotification', () => {
       { status: 'fulfilled', value: 'fetched' },
       { reason: new Error('fetch failed'), status: 'rejected' },
     ]);
+  });
+
+  // spec 9.0 and 11.11
+  test('calls each callback of a notification though one throws, waits for them all, and reports each fault once', async () => {
+    const pipe = createPipedTransports({ connectionHandle: 'type=MEMORY;ip=local;ordinal=1' });
+    using server = createRouterServer(pipe.server);
+    using client = createRouterClient(pipe.client);
+    const serverServices = createServiceManager(server);
+    const clientServices = createServiceManager(client);
+    const errors: Error[] = [];
+    const credits: number[] = [];
+    const worked: string[] = [];
+    const late = Promise.withResolvers<undefined>();
+    const thrown = new Error('thrown at once');
+    const rejected = new Error('rejected later');
+
+    client.on('error', (error) => {
+      errors.push(error);
+    });
+    client.on('debug', ({ direction, header }) => {
+      if (direction === 'tx' && header.kind === EnvelopeKind.CREDIT) {
+        credits.push(header.creditEnd);
+      }
+    });
+
+    const resolver = serverServices.getNotificationResolver(news, { serializer: words })((
+      _request,
+      response
+    ) => {
+      return response('');
+    });
+
+    serverServices.getRequestResolver(ping, { serializer: words })((_request, response) => {
+      return response('pong');
+    });
+    pipe.open();
+
+    const notification = clientServices.getNotification(news, { serializer: words, window: 1 });
+    const pinged = clientServices.getRequest(ping, { serializer: words });
+
+    await notification('s', () => {
+      return late.promise;
+    })();
+    await notification('s', () => {
+      throw thrown;
+    })();
+    await notification('s', async (value) => {
+      await Promise.resolve();
+      worked.push(value);
+    })();
+    await resolver.notify('flash');
+
+    // a later call answered over the same connection: what the notification queued has run
+    await expect(pinged('')()).resolves.toBe('pong');
+    expect(worked).toEqual(['flash']);
+    expect(errors).toEqual([thrown]);
+    expect(credits).toEqual([]);
+
+    late.reject(rejected);
+    await expect
+      .poll(() => {
+        return credits;
+      })
+      .toEqual([2]);
+    await expect(pinged('')()).resolves.toBe('pong');
+    expect(errors).toEqual([thrown, rejected]);
+    expect(credits).toEqual([2]);
   });
 
   test('carries its window, and refuses one that is not a whole number above 0', () => {

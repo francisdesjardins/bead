@@ -227,6 +227,8 @@ public sealed class Server<TData> : IBeadServer<TData>
         Sessions = new SessionManager<TData>(sessions with
         {
             Clock = Clocks.Of((sessions.Clock, _clock), ("a server's session manager", "its server")),
+
+            Report = ReportListener,
         });
         RequireSession = new BeforeRequest(
             (request) =>
@@ -451,6 +453,13 @@ public sealed class Server<TData> : IBeadServer<TData>
         }
     }
 
+    // what a listener of the sessions' events threw. ! The router is built after the sessions, so it
+    // is read here, as a listener throws, never as they are built
+    private void ReportListener(Exception reason, string? connectionHandle)
+    {
+        Router.Report(reason, connectionHandle);
+    }
+
     private void StopWaiting(string connectionHandle)
     {
         lock (_gate)
@@ -518,18 +527,49 @@ public sealed class Server<TData> : IBeadServer<TData>
     {
         lock (_gate)
         {
-            _idle.GetValueOrDefault(connectionHandle)?.Dispose();
-            _idle[connectionHandle] = _connectionInactivityTimeout == Timeout.InfiniteTimeSpan || _listens.ContainsKey(connectionHandle)
-                ? null
-                : _clock.CreateTimer(
-                    (_) =>
-                    {
-                        Close(connectionHandle);
-                    },
-                    null,
-                    _connectionInactivityTimeout,
-                    Timeout.InfiniteTimeSpan);
+            var replaced = _idle.GetValueOrDefault(connectionHandle);
+            ITimer? armed;
+
+            // armed before the one it replaces stops: a refusal leaves that one to bound the silence
+            try
+            {
+                armed = _connectionInactivityTimeout == Timeout.InfiniteTimeSpan || _listens.ContainsKey(connectionHandle)
+                    ? null
+                    : _clock.CreateTimer(
+                        (_) =>
+                        {
+                            Close(connectionHandle);
+                        },
+                        null,
+                        _connectionInactivityTimeout,
+                        Timeout.InfiniteTimeSpan);
+            }
+            catch (Exception reason)
+            {
+                Router.Report(reason, connectionHandle);
+
+                if (replaced is null)
+                {
+                    CloseLater(connectionHandle);
+                }
+
+                return;
+            }
+
+            replaced?.Dispose();
+            _idle[connectionHandle] = armed;
         }
+    }
+
+    // ! closed in a turn of the router's, behind the report and behind the event that met the
+    // refusal: a transport may tell its close within the call that asks for it, and the router would
+    // keep a connection that is gone. Safe under the gate, since it posts alone
+    private void CloseLater(string connectionHandle)
+    {
+        Router.Post(() =>
+        {
+            Close(connectionHandle);
+        });
     }
 
     // a session's connection timer, stopped while a listen is held; its session timer runs on
@@ -543,7 +583,16 @@ public sealed class Server<TData> : IBeadServer<TData>
     {
         if (Sessions.Get(connectionHandle) is { } session)
         {
-            Sessions.ResetConnectionInactivityTimeout(session, session.ConnectionInactivityTimeout ?? Timeout.InfiniteTimeSpan);
+            // the listen stopped its timer: refused another, nothing bounds its silence
+            try
+            {
+                Sessions.ResetConnectionInactivityTimeout(session, session.ConnectionInactivityTimeout ?? Timeout.InfiniteTimeSpan);
+            }
+            catch (Exception reason)
+            {
+                Router.Report(reason, connectionHandle);
+                CloseLater(connectionHandle);
+            }
 
             return;
         }
@@ -569,7 +618,19 @@ public sealed class Server<TData> : IBeadServer<TData>
             _connections.Add(connectionHandle);
         }
 
-        if (!Sessions.Touch(connectionHandle))
+        var isTouched = true;
+
+        // a refusal leaves the session's timers as they were, to bound it: the connection stays
+        try
+        {
+            isTouched = Sessions.Touch(connectionHandle);
+        }
+        catch (Exception reason)
+        {
+            Router.Report(reason, connectionHandle);
+        }
+
+        if (!isTouched)
         {
             Wait(connectionHandle);
 

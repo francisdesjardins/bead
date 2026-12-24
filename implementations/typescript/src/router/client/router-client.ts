@@ -3,7 +3,7 @@
 // dependencies
 
 import { clockOf } from '../../transport/shared/clock';
-import { createEmitter, tellError } from '../../transport/shared/emitter';
+import { createEmitter, createTell, tellError } from '../../transport/shared/emitter';
 import { ProgrammerError, toError } from '../../transport/shared/errors';
 import { createEventMethods } from '../../transport/shared/lifecycle';
 import { CLOSE_EVENT, MESSAGE_EVENT, RECONNECT_EVENT } from '../../transport/shared/constants';
@@ -34,6 +34,7 @@ import type {
   DefaultCredential,
   INotificationLike,
   IRouterLimits,
+  RouterActivity,
   SessionToken,
 } from '../shared/types';
 import type {
@@ -257,9 +258,14 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
   const report = (error: Error): void => {
     tellError(emitter, [error]);
   };
-  // what a debug listener throws is reported, and the envelope goes on as if nobody listened
-  const reportThrown = (error: unknown): void => {
-    report(toError(error));
+  // what a listener throws is reported, and the call or the envelope goes on as if nobody listened
+  const tell = createTell(emitter, report);
+
+  // nothing is built while nobody listens: activity comes with every call and notification
+  const tellActivity = (activity: RouterActivity): void => {
+    if (emitter.listenerCount('activity') > 0) {
+      tell('activity', [activity]);
+    }
   };
 
   // a paced subscription credits as far as its window reaches past what settled, once that is half
@@ -337,9 +343,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
       credentialSchemes: credentials.schemes,
       failures: CLIENT_FAILURES,
 
-      activity: (activity) => {
-        emitter.emit('activity', activity);
-      },
+      activity: tellActivity,
       // a server that has its client refuse its commands past what their resolvers outlive is
       // left: the client disconnects its transport (spec 9.2, step 3)
       close: () => {
@@ -364,17 +368,19 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
         // heard as it is paired with its subscription, whether it decodes or not
         subscription.hearing?.heard();
 
-        // a callback that throws is reported, and the notifications after it still arrive: a paced
-        // subscription counts it done
+        // a trigger that throws, its payload not decoded say, is reported and settles with no
+        // callback: the notifications after it still arrive, and a paced subscription counts it done
+        let settling: Promise<PromiseSettledResult<unknown>[]> = Promise.resolve([]);
+
         try {
-          void settle(subscription, subscription.notification.trigger(payload));
+          settling = subscription.notification.trigger(payload);
         } catch (reason) {
           report(toError(reason));
-
-          return (void settle(subscription, Promise.resolve([])), undefined);
         }
 
-        return (emitter.emit('activity', 'notification'), undefined);
+        void settle(subscription, settling);
+
+        return (tellActivity('notification'), undefined);
       },
       // a failure after its result ends a subscription the server ended — its session ended, say:
       // the notification is dropped here too, and told, so the next registration asks anew
@@ -445,10 +451,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
         return emitter.listenerCount('debug') > 0;
       },
       trace: (direction, { header }) => {
-        emitter.emitEach('debug', {
-          onError: reportThrown,
-          params: [{ connectionHandle: SERVER_CONNECTION_HANDLE, direction, header }],
-        });
+        tell('debug', [{ connectionHandle: SERVER_CONNECTION_HANDLE, direction, header }]);
       },
     },
     { clock, intake: options?.intake, limits, metrics, telling }
@@ -554,7 +557,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
     ) {
       defaultCredential = undefined;
       isWithdrawn = true;
-      emitter.emit('credentialWithdrawn', presented.scheme);
+      tell('credentialWithdrawn', [presented.scheme]);
     }
   };
 

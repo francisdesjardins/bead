@@ -1570,6 +1570,41 @@ test.describe('createRouterServer', () => {
       expect(sent).toEqual([]);
     });
 
+    // spec 9.0
+    test('an activity listener that throws is reported once with its connection, the listeners after it told, and the notification goes', async () => {
+      const pipe = createPipedTransports({ connectionHandle: first });
+      using server = createRouterServer(pipe.server);
+      using client = createRouterClient(pipe.client);
+      const errors = recordErrors(server);
+      const failure = new Error('listener bug');
+      const heard: string[] = [];
+      const taken: string[] = [];
+      const resolver = createServiceManager(server).getNotificationResolver(news, {
+        serializer: answering,
+      })((_request, response) => {
+        return response('ok');
+      });
+
+      server.on('activity', () => {
+        throw failure;
+      });
+      server.on('activity', (what, connectionHandle) => {
+        heard.push(`${what} ${connectionHandle}`);
+      });
+      pipe.open();
+      await createServiceManager(client).getNotification(news, { serializer: asking })(
+        '',
+        (value) => {
+          taken.push(value);
+        }
+      )(options);
+
+      await expect(resolver.notify('flash')).resolves.toBeUndefined();
+      expect(taken).toEqual(['flash']);
+      expect(heard).toEqual([`notification ${first}`]);
+      expect(errors).toEqual([[failure, first]]);
+    });
+
     // spec 11.7.3
     test('a connection that closes is no longer notified, and one that cannot take it keeps none from the others', async () => {
       const { close, control, deliver, open, sent, transport } = createScriptedTransport();
