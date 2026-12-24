@@ -18,6 +18,8 @@ use tokio::sync::Notify;
 use crate::clock::{Clock, Schedule, Timer, TimerCallback};
 use crate::duration::LONGEST_TIMER;
 
+#[cfg(test)]
+pub(crate) mod client_life;
 #[cfg(all(test, any(feature = "websocket", feature = "http", feature = "mqtt")))]
 pub(crate) mod closed_port;
 #[cfg(test)]

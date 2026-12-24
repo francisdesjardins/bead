@@ -31,12 +31,12 @@ use crate::clock::{Schedule, SharedClock, Timer};
 use crate::duration::{NEVER, hold};
 use crate::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportError};
 use crate::failure::byte_count_of;
-use crate::life::ClientLife;
+use crate::life::{ClientLife, ConnectEnd, FirstEnd};
 use crate::lock::locked;
 use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
 use crate::transport::{
-    CONNECT_CANCELLED, CONNECT_DISPOSED, CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect,
-    Listeners, ReadyState, RouterClientTransport, Sent, TransportClientDisconnectOptions,
+    CONNECT_DISPOSED, CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect, Listeners,
+    ReadyState, ReconnectionCourse, RouterClientTransport, Sent, TransportClientDisconnectOptions,
     TransportClientReconnectOptions, admit_attempts, first_of, is_field_value, joined,
     reconnecting, refused_unless_open, report_client, tell_client,
 };
@@ -93,6 +93,8 @@ struct Attempt {
     reply: Mutex<Option<oneshot::Sender<Result<(), TransportError>>>>,
     record: Arc<StopRecord>,
     given_up: CancellationToken,
+    // its first end to come, which it fails by
+    end: FirstEnd,
     timer: Mutex<Option<Arc<dyn Timer>>>,
     opener: Mutex<Option<u64>>,
     pair: Mutex<Option<Pair>>,
@@ -113,7 +115,6 @@ struct ClientState {
     connecting: Option<Arc<Attempt>>,
     // the options of the last connect let through, which a reconnection connects with
     last_connect: Option<BrokerTransportClientConnectOptions>,
-    is_attempting: bool,
 }
 
 pub(crate) struct ClientInner {
@@ -207,6 +208,20 @@ impl ClientInner {
         }
 
         reply.send(outcome).ok();
+    }
+
+    // an end of the connect's come: it fails by the first that did
+    fn end(self: &Arc<Self>, (attempt, end): (&Arc<Attempt>, ConnectEnd)) {
+        self.settle((attempt, Err(attempt.end.come(end))));
+    }
+
+    // gives up on the connect under way, so a dispose under it cannot leave it pending
+    fn give_up(self: &Arc<Self>) {
+        let attempt = locked(&self.state).connecting.clone();
+
+        if let Some(attempt) = attempt {
+            self.end((&attempt, ConnectEnd::Disposed));
+        }
     }
 
     // in its participant's turn: the first ACCEPT naming its half taken, its connection held and
@@ -517,8 +532,12 @@ async fn opening(
                     .as_ref()
                     .is_some_and(|connecting| Arc::ptr_eq(connecting, &current));
 
-                // * its participant's stop come: no connection opens
-                if !is_current || !is_open || current.record.is_marked() {
+                // * its participant's stop come, or an end of its own: no connection opens
+                if !is_current
+                    || !is_open
+                    || current.record.is_marked()
+                    || current.end.first().is_some()
+                {
                     return (false, is_open);
                 }
 
@@ -555,6 +574,9 @@ async fn opening(
 
     match outcome {
         Ok((true, _)) => client.settle((&attempt, Ok(()))),
+        Ok((false, _)) if let Some(ended) = attempt.end.first() => {
+            client.settle((&attempt, Err(ended)));
+        }
         Ok((false, _)) if attempt.record.is_marked() => {
             client.settle((&attempt, Err(stopped())));
         }
@@ -640,7 +662,6 @@ impl BrokerTransportClient {
                     early: None,
                     connecting: None,
                     last_connect: None,
-                    is_attempting: false,
                 }),
                 listeners: Listeners::default(),
                 paused: Arc::new(AtomicBool::new(false)),
@@ -659,17 +680,17 @@ impl BrokerTransportClient {
     /// disposed, it is refused, a [`TransportError::Refused`], after its options' own checks and
     /// before anything moves, its state and its target kept (spec 15.21).
     pub fn connect(&self, options: &BrokerTransportClientConnectOptions) -> Connect {
-        Connect::started(self.start_connect(options))
+        Connect::started(self.start_connect((options, false)))
     }
 
     fn start_connect(
         &self,
-        options: &BrokerTransportClientConnectOptions,
+        (options, is_attempt): (&BrokerTransportClientConnectOptions, bool),
     ) -> Result<oneshot::Receiver<Result<(), TransportError>>, TransportError> {
         let inner = &self.inner;
 
         // * its dispose refuses first, before anything moves
-        inner.life.admit(locked(&inner.state).is_attempting)?;
+        inner.life.admit(is_attempt)?;
 
         // held here, before anything moves or is kept for a reconnection
         let timeout = hold(
@@ -697,13 +718,13 @@ impl BrokerTransportClient {
 
             // ! its state refuses the attempt of a client disposed meanwhile: its signal is joined
             // with its participant's stop, and what joins it runs after the dispose
-            if state.is_attempting && state.ready != ReadyState::Reconnecting {
+            if is_attempt && state.ready != ReadyState::Reconnecting {
                 return Err(ClientLife::already(state.ready));
             }
 
             inner
                 .life
-                .admit_connect((state.ready, state.is_attempting), options.signal.as_ref())?;
+                .admit_connect((state.ready, is_attempt), options.signal.as_ref())?;
 
             // without its signal: a reconnection brings its own
             state.last_connect = Some(BrokerTransportClientConnectOptions {
@@ -711,7 +732,7 @@ impl BrokerTransportClient {
                 ..options.clone()
             });
 
-            if !state.is_attempting {
+            if !is_attempt {
                 state.ready = ReadyState::Connecting;
             }
 
@@ -722,6 +743,7 @@ impl BrokerTransportClient {
                 // once, and one called once it is let through stops what it links
                 record: inner.participant.config().linking_record(),
                 given_up: CancellationToken::new(),
+                end: FirstEnd::of(options.signal.clone(), timeout),
                 timer: Mutex::new(None),
                 opener: Mutex::new(None),
                 pair: Mutex::new(None),
@@ -744,7 +766,7 @@ impl BrokerTransportClient {
                 Schedule::Once(timeout),
                 Box::new(move || {
                     if let Some(client) = client.upgrade() {
-                        client.settle((&timing, Err(TransportError::TimedOut(timeout))));
+                        client.end((&timing, ConnectEnd::TimedOut));
                     }
                 }),
             );
@@ -756,6 +778,14 @@ impl BrokerTransportClient {
                     return Err(error.into());
                 }
             };
+
+            // ! its clock disposed the client as it was asked: settled, nothing asked of its server
+            if locked(&attempt.reply).is_none() {
+                timer.cancel();
+
+                return Ok(reply);
+            }
+
             *locked(&attempt.timer) = Some(timer);
         }
 
@@ -769,10 +799,7 @@ impl BrokerTransportClient {
                     first_of((signal.cancelled(), cancelled.given_up.cancelled())).await;
 
                 if is_cancelled && let Some(client) = client.upgrade() {
-                    client.settle((
-                        &cancelled,
-                        Err(TransportError::cancelled(CONNECT_CANCELLED)),
-                    ));
+                    client.end((&cancelled, ConnectEnd::Cancelled));
                 }
             });
         }
@@ -789,7 +816,10 @@ impl BrokerTransportClient {
     /// connection held is reset. Not final: its dispose ends with it.
     pub(crate) fn drop_all(&self) {
         let inner = &self.inner;
-        let (connecting, held) = {
+
+        inner.give_up();
+
+        let held = {
             let mut state = locked(&inner.state);
             let held = state.held.take();
 
@@ -797,15 +827,8 @@ impl BrokerTransportClient {
                 state.ready = ReadyState::Closed;
             }
 
-            (state.connecting.clone(), held)
+            held
         };
-
-        if let Some(attempt) = connecting {
-            inner.settle((
-                &attempt,
-                Err(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED))),
-            ));
-        }
 
         if let Some(held) = held {
             inner
@@ -822,18 +845,13 @@ impl BrokerTransportClient {
             Option<CancellationToken>,
         ),
     ) -> Connect {
-        let state = &self.inner.state;
-
-        locked(state).is_attempting = true;
-
-        let connecting = self.connect(&BrokerTransportClientConnectOptions {
-            signal,
-            ..target.clone()
-        });
-
-        locked(state).is_attempting = false;
-
-        connecting
+        Connect::started(self.start_connect((
+            &BrokerTransportClientConnectOptions {
+                signal,
+                ..target.clone()
+            },
+            true,
+        )))
     }
 
     // the attempts of its reconnection, each through its participant, whose stop `record` marks
@@ -847,6 +865,7 @@ impl BrokerTransportClient {
     ) -> Result<(), TransportError> {
         let inner = &self.inner;
         let config = Arc::clone(inner.participant.config());
+        let own = options.signal.clone();
         // * its own signal joined with its participant's stop, as a dispose ends one: the stop ends
         // it at once in a wait, or once its attempt under way failed, no wait told after it
         let (joined, watching) = joined(record.signal(), options.signal.clone());
@@ -862,24 +881,80 @@ impl BrokerTransportClient {
             ..options
         };
 
-        reconnecting((self, &joined_options), |signal| {
+        let attempt = |signal| {
             let connecting = self.attempt((&target, signal));
-            let (record, ending) = (Arc::clone(&record), joined.clone());
+            let (record, ending, own) = (Arc::clone(&record), joined.clone(), own.clone());
 
             async move {
                 let connected = connecting.await;
 
-                // ! its stop is marked before its signal is cancelled: an attempt that failed
-                // with its participant's stop come cancels it itself, so no wait is told after it
-                if connected.is_err() && record.is_marked() {
+                // ! its participant's stop is marked, and its own signal cancelled, before what
+                // joins them runs: the attempt cancels the joined signal itself, so its
+                // reconnection settles cancelled and no wait is told after it
+                if record.is_marked() || own.as_ref().is_some_and(CancellationToken::is_cancelled) {
                     ending.cancel();
                 }
 
                 connected
             }
-        })
+        };
+
+        reconnecting(
+            (&inner.participant.clock(), &joined_options),
+            ReconnectionCourse {
+                closed: || locked(&inner.state).ready = ReadyState::Closed,
+                closing: |signal: &CancellationToken| {
+                    self.closing(Some(signal), &TransportClientDisconnectOptions::default())
+                },
+                attempt,
+            },
+        )
         .await
         .map_err(|ended| config.attributed((ended, &record)))
+    }
+
+    // closes its connection; the one an attempt of the reconnection of `attempted` opened alone,
+    // where one is given. Its CLOSE handed to its participant: its future waits on nothing
+    fn closing(
+        &self,
+        attempted: Option<&CancellationToken>,
+        options: &TransportClientDisconnectOptions,
+    ) -> Result<BoxFuture<()>, TransportError> {
+        let inner = &self.inner;
+        let is_clean = options.is_clean.unwrap_or(true);
+        let is_quick = options.is_quick.unwrap_or(false);
+        let held = {
+            let mut state = locked(&inner.state);
+            let held = state
+                .held
+                .filter(|_| state.ready == ReadyState::Open && inner.life.holds_of(attempted));
+
+            let Some(held) = held else {
+                return Err(TransportError::ReadyState(ReadyStateError::new(
+                    state.ready,
+                    ReadyState::Open,
+                )));
+            };
+
+            state.held = None;
+            state.ready = ReadyState::Closed;
+
+            held
+        };
+
+        inner.participant.post(move |state: &mut ParticipantState| {
+            if is_clean {
+                state.close(
+                    held.pair,
+                    (crate::broker::parcel::codes::NORMAL_CLOSURE, true),
+                );
+            } else {
+                state.reset(held.pair);
+            }
+        });
+        inner.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, is_quick));
+
+        Ok(Box::pin(async {}))
     }
 
     /// The pair its open connection is named by; none while it holds none.
@@ -965,39 +1040,7 @@ impl RouterClientTransport for BrokerTransportClient {
         &self,
         options: &TransportClientDisconnectOptions,
     ) -> Result<BoxFuture<()>, TransportError> {
-        let inner = &self.inner;
-        let is_clean = options.is_clean.unwrap_or(true);
-        let is_quick = options.is_quick.unwrap_or(false);
-        let held = {
-            let mut state = locked(&inner.state);
-            let held = state.held.filter(|_| state.ready == ReadyState::Open);
-
-            let Some(held) = held else {
-                return Err(TransportError::ReadyState(ReadyStateError::new(
-                    state.ready,
-                    ReadyState::Open,
-                )));
-            };
-
-            state.held = None;
-            state.ready = ReadyState::Closed;
-
-            held
-        };
-
-        inner.participant.post(move |state: &mut ParticipantState| {
-            if is_clean {
-                state.close(
-                    held.pair,
-                    (crate::broker::parcel::codes::NORMAL_CLOSURE, true),
-                );
-            } else {
-                state.reset(held.pair);
-            }
-        });
-        inner.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, is_quick));
-
-        Ok(Box::pin(async {}))
+        self.closing(None, options)
     }
 
     // ! no lock: the flag its participant reads as each envelope of its connection comes whole,
@@ -1095,13 +1138,11 @@ impl ClientTransport for BrokerTransportClient {
                 .post(move |state: &mut ParticipantState| state.reset(replaced.pair));
         }
 
-        let (client, closing) = (self.clone(), Arc::clone(inner));
+        let client = self.clone();
 
         Ok(inner.life.reconnect(
-            (options, move || {
-                locked(&closing.state).ready = ReadyState::Closed;
-            }),
             move |options| async move { client.reconnecting((target, options, record)).await },
+            options,
         ))
     }
 
@@ -1111,6 +1152,9 @@ impl ClientTransport for BrokerTransportClient {
         let client = self.clone();
 
         self.inner.life.dispose(move || {
+            // ! the connect under way given up on first: nothing opens from here on, so the state
+            // read next is the last word
+            client.inner.give_up();
             drop(RouterClientTransport::disconnect(
                 &client,
                 &TransportClientDisconnectOptions::default(),

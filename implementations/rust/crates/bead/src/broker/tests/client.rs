@@ -1,6 +1,7 @@
 //! A broker's client transport (spec 15.15, 15.18): its connect's ends, refused, timed out or
 //! cancelled, its reconnection, a new connection through the same name, and its dispose, final.
 
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -9,8 +10,9 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    AtClient, BrokerPair, BrokerPairOptions, Calling, ClientTold, Heard, PATIENCE, adapter_of,
-    broker, locked, misuse_in, participant_of, peer_of, publish_to, settle, until,
+    AtClient, AtServer, BrokerPair, BrokerPairOptions, Calling, ClientTold, Heard, PATIENCE,
+    ServerTold, adapter_of, broker, locked, misuse_in, participant_of, peer_of, publish_to, settle,
+    until,
 };
 use crate::broker::adapter::{BrokerAdapter, BrokerPublication};
 use crate::broker::client::{
@@ -25,6 +27,7 @@ use crate::duration::{DurationRefusal, NEVER};
 use crate::errors::{ProgrammerError, Refusal, TransportError};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
 use crate::testing::SteppingClock;
+use crate::testing::client_life::{self, Clients, ConnectWith, ToldClock};
 use crate::transport::{
     ClientListener, ClientTransport, Connect, ReadyState, RouterClientTransport, ServerTransport,
     TransportClientDisconnectOptions, TransportClientReconnectDelay,
@@ -1946,12 +1949,12 @@ async fn cancels_a_reconnection_before_its_first_attempt_when_its_start_listener
 #[tokio::test]
 async fn a_dispose_made_as_the_wait_of_a_reconnection_ends_reopens_no_connection() {
     let clock = SteppingClock::new(SystemTime::UNIX_EPOCH);
-    let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
+    let watched = ToldClock::over(Arc::<SteppingClock>::clone(&clock));
     let broker = broker();
     let ada = participant_of(
         &adapter_of(&broker, "ada"),
         &BrokerParticipantOptions {
-            clock: Some(Arc::clone(&shared)),
+            clock: Some(Arc::<ToldClock>::clone(&watched)),
             ..BrokerParticipantOptions::default()
         },
     );
@@ -1961,7 +1964,10 @@ async fn a_dispose_made_as_the_wait_of_a_reconnection_ends_reopens_no_connection
 
     // its first attempt refused: nothing serves the name yet
     client
-        .connect(&BrokerTransportClientConnectOptions::new("interop"))
+        .connect(&BrokerTransportClientConnectOptions {
+            timeout: Some(client_life::TIMEOUT),
+            ..BrokerTransportClientConnectOptions::new("interop")
+        })
         .await
         .expect_err("nothing serves it");
 
@@ -1972,13 +1978,23 @@ async fn a_dispose_made_as_the_wait_of_a_reconnection_ends_reopens_no_connection
 
     let (_peer, heard) = peer_of(&broker, ("acceptor", &[&["bead", "s", "interop"]])).await;
 
+    let is_begun = Arc::new(AtomicBool::new(false));
+    let beginning = Arc::clone(&is_begun);
+
+    watched.runs_at_timeout(move || beginning.store(true, Ordering::SeqCst));
     clock.tick(Duration::from_secs(60));
+    client.dispose().await.expect("disposed");
 
-    let disposed = client.dispose();
+    let cancelled = reconnection.await;
 
-    assert!(reconnection.await.is_err(), "its reconnection failed");
-    disposed.await.expect("disposed");
+    assert_eq!(
+        cancel_of(&cancelled).map(|(message, _)| message).as_deref(),
+        Some("the reconnection was cancelled"),
+        "cancelled: {cancelled:?}"
+    );
     settle().await;
+    // * its signal ends a turn after its dispose: the state alone refuses the attempt until then
+    assert!(!is_begun.load(Ordering::SeqCst), "no connect begun");
     assert!(heard.parcels().is_empty(), "no OPEN went");
     assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
     ada.stop().await;
@@ -2191,4 +2207,175 @@ async fn dispose_state_cases() -> Vec<(&'static str, String)> {
         "{states:?}"
     );
     refusals
+}
+
+// ── What every client does alike (spec 15.15, decision 0063) ─────────────────────────────────
+
+// clients of a participant beside a server of `interop`
+#[derive(Clone)]
+struct Kit {
+    broker: MemoryBroker,
+    serving: BrokerParticipant,
+    server: BrokerTransportServer,
+    ada: BrokerParticipant,
+    told: Arc<ServerTold>,
+}
+
+impl Kit {
+    async fn on(clock: Option<SharedClock>) -> Self {
+        let broker = broker();
+        let serving = participant_of(
+            &adapter_of(&broker, "server"),
+            &BrokerParticipantOptions::default(),
+        );
+        let server = serving
+            .server(&BrokerTransportServerOptions {
+                maximum_connections: Some(100_000),
+                maximum_connections_per_address: Some(100_000),
+                ..BrokerTransportServerOptions::new(["interop"])
+            })
+            .expect("a server");
+        let told = Arc::new(ServerTold::default());
+
+        server.listen(Arc::new(AtServer(Arc::clone(&told))));
+        server.start().await.expect("started");
+
+        let ada = participant_of(
+            &adapter_of(&broker, "ada"),
+            &BrokerParticipantOptions {
+                clock,
+                ..BrokerParticipantOptions::default()
+            },
+        );
+
+        ada.start().await.expect("linked");
+
+        Self {
+            broker,
+            serving,
+            server,
+            ada,
+            told,
+        }
+    }
+
+    // its clients on a clock over a stepping one, which its test tells what to do
+    async fn told() -> (Self, Arc<SteppingClock>, Arc<ToldClock>) {
+        let stepping = SteppingClock::new(SystemTime::UNIX_EPOCH);
+        let clock = ToldClock::over(Arc::<SteppingClock>::clone(&stepping));
+        let kit = Self::on(Some(Arc::<ToldClock>::clone(&clock))).await;
+
+        (kit, stepping, clock)
+    }
+
+    async fn stop(self) {
+        self.server.stop().await.expect("stopped");
+        self.ada.stop().await;
+        self.serving.stop().await;
+        drop(self.broker);
+    }
+}
+
+impl Clients for Kit {
+    type Client = BrokerTransportClient;
+
+    fn client(&self) -> BrokerTransportClient {
+        self.ada
+            .client(&BrokerTransportClientOptions::default())
+            .expect("a client")
+    }
+
+    fn connect(&self, client: &BrokerTransportClient, with: ConnectWith) -> Connect {
+        client.connect(&BrokerTransportClientConnectOptions {
+            signal: with.signal,
+            timeout: with.timeout,
+            ..BrokerTransportClientConnectOptions::new("interop")
+        })
+    }
+
+    fn held(&self) -> usize {
+        self.server.clients().len()
+    }
+
+    fn rested(&self) -> BoxFuture<()> {
+        Box::pin(settle())
+    }
+}
+
+#[tokio::test]
+async fn tells_reconnect_once_its_client_is_reconnecting_a_send_a_disconnect_a_connect_and_a_second_reconnect_its_listener_asks_are_refused_and_no_close_is_told()
+ {
+    let kit = Kit::on(None).await;
+
+    client_life::is_reconnecting_as_reconnect_is_told(&kit).await;
+    kit.stop().await;
+}
+
+#[tokio::test]
+async fn a_dispose_made_by_a_listener_of_reconnect_leaves_its_client_closed_the_reconnection_cancelled()
+ {
+    let kit = Kit::on(None).await;
+
+    client_life::is_disposed_as_reconnect_is_told(&kit).await;
+    kit.stop().await;
+}
+
+#[tokio::test]
+async fn closes_what_the_last_attempt_of_a_reconnection_opened_as_it_was_ended_and_nothing_its_client_opened_since()
+ {
+    let kit = Kit::on(None).await;
+
+    client_life::closes_what_its_last_attempt_opened(&kit, (1, true)).await;
+    kit.stop().await;
+}
+
+// ! its participant's turns and its client's on two threads: an end may come once its reconnection
+// read its signal
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reconnection_ended_from_another_thread_as_its_attempt_opened_closes_it_or_settles_with_it()
+ {
+    let kit = Kit::on(None).await;
+
+    client_life::closes_what_its_last_attempt_opened(&kit, (200, false)).await;
+    kit.stop().await;
+}
+
+#[tokio::test]
+async fn fails_a_connect_whose_timeout_its_clock_cannot_arm_its_client_closed_its_server_never_reached()
+ {
+    let (kit, _, clock) = Kit::told().await;
+
+    clock.refuses();
+    client_life::fails_where_its_clock_arms_no_timeout(&kit).await;
+    assert!(locked(&kit.told.opened).is_empty(), "never reached");
+    kit.stop().await;
+}
+
+#[tokio::test]
+async fn fails_a_connect_by_the_first_of_its_ends_to_come_cancelled_disposed_or_timed_out() {
+    let (kit, stepping, clock) = Kit::told().await;
+
+    client_life::fails_by_the_first_of_its_ends(&kit, &stepping).await;
+    client_life::fails_disposed_by_its_clock(&kit, &clock).await;
+    kit.stop().await;
+}
+
+// ! met by chance alone: a round's dispose crosses the opening or it does not, and none may fail
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dispose_as_its_connect_opens_leaves_no_connection_open_behind_it() {
+    let kit = Kit::on(None).await;
+    let crossing = client_life::from_another_worker(&kit).await;
+
+    settle().await;
+    locked(&kit.told.closed).clear();
+
+    let opened = client_life::is_crossed_by_its_dispose(&kit, (5_000, crossing)).await;
+    let clean = locked(&kit.told.closed)
+        .iter()
+        .filter(|(was_clean, _)| *was_clean)
+        .count();
+
+    assert!(clean >= opened, "{clean} clean ends for {opened} opened");
+    until(|| kit.held() == 0, "none held").await;
+    kit.stop().await;
 }
