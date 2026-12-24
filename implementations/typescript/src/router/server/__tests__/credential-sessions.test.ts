@@ -8,7 +8,7 @@ import { createMetricsRegistry } from '../../shared/metrics-registry';
 import type { ICallSession, SessionIdentifier } from '../../shared/types';
 import { createCredentialSessions } from '../credential-sessions';
 import { createNotificationManager } from '../notification-manager';
-import type { ISubscriber } from '../../shared/types';
+import type { ISubscriptionPlace } from '../types';
 
 // constants
 
@@ -29,12 +29,12 @@ const GRACE: SessionIdentifier = Object.freeze({
 /** Credential sessions over a manager of their own, on a test clock, each end they told recorded. */
 const createSessions = () => {
   const clock = createTestClock(NOW);
-  const ended: Required<ISubscriber<TransportServerConnectionHandle>>[] = [];
+  const ended: Required<ISubscriptionPlace>[] = [];
   const sessions = createCredentialSessions({
     clock,
     notifications: createNotificationManager(),
-    onEnd: (subscriber) => {
-      ended.push(subscriber);
+    onEnd: (place) => {
+      ended.push(place);
 
       return Promise.resolve();
     },

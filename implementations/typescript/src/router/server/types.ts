@@ -28,7 +28,6 @@ import type {
   IRouterLike,
   IRouterLimits,
   IRouterRequest,
-  ISubscriber,
   NotificationKey,
   ProcedureId,
   Recipients,
@@ -97,7 +96,7 @@ export interface INotificationManager {
    */
   subscriptionOf(
     procedureAddress: IProcedureAddress,
-    subscriber: ISubscriber<TransportServerConnectionHandle>
+    place: ISubscriptionPlace
   ): CallId | undefined;
   /** Every subscription — `connectionHandle`'s alone, when given — as copies. */
   subscriptions(connectionHandle?: TransportServerConnectionHandle): ISubscription[];
@@ -139,6 +138,15 @@ export interface ISubscribingCall extends ICallAddress<TransportServerConnection
 export interface ISubscription
   extends IProcedureAddress, ICallAddress<TransportServerConnectionHandle> {
   identifier?: SessionIdentifier | undefined;
+}
+
+/**
+ * Where a connection holds its subscriptions, one a procedure: in its own session, or in the
+ * credential's session its identifier names. Internal: no entry point exports it.
+ */
+export interface ISubscriptionPlace {
+  readonly connectionHandle: TransportServerConnectionHandle;
+  readonly identifier?: SessionIdentifier | undefined;
 }
 
 // types

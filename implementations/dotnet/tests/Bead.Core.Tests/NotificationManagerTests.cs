@@ -88,7 +88,7 @@ public sealed class NotificationManagerTests
         });
 
         Assert.Equal(1u, notifications.SubscriptionOf(ProcedureOf(10, 1), First));
-        Assert.Equal(3u, notifications.SubscriptionOf(ProcedureOf(10, 1), new Subscriber { ConnectionHandle = First, Identifier = grace with { } }));
+        Assert.Equal(3u, notifications.SubscriptionOf(ProcedureOf(10, 1), new SubscriptionPlace { ConnectionHandle = First, Identifier = grace with { } }));
         Assert.Equal([(First, 1u), (First, 3u), (First, 5u), (First, 7u)], notifications.Candidates(ProcedureOf(10, 1), Recipients.Every));
         Assert.Equal(grace, notifications.SubscriptionAt(3, First)!.Value.Session);
         Assert.Null(notifications.SubscriptionAt(1, First)!.Value.Session);
@@ -100,7 +100,7 @@ public sealed class NotificationManagerTests
             [1u, null, 5u, 7u],
             new SessionIdentifier?[] { null, grace, grace with { Issuer = "https://b.example" }, grace with { Sub = "Grace" } }.Select((identifier) =>
             {
-                return notifications.SubscriptionOf(ProcedureOf(10, 1), new Subscriber { ConnectionHandle = First, Identifier = identifier });
+                return notifications.SubscriptionOf(ProcedureOf(10, 1), new SubscriptionPlace { ConnectionHandle = First, Identifier = identifier });
             }));
     }
 

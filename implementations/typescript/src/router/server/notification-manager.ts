@@ -28,7 +28,6 @@ export { PACING_DEFAULTS } from './notification-pacing';
 export type {
   CallId,
   IProcedureAddress,
-  ISubscriber,
   ProcedureId,
   ServiceId,
   SessionIdentifier,

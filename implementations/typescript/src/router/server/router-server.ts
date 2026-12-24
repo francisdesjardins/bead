@@ -244,8 +244,8 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   const credentialSessions = createCredentialSessions({
     clock,
     notifications: createNotificationManager({ pacing: options?.pacing }),
-    onEnd: (subscriber) => {
-      return endSession(subscriber, {
+    onEnd: (place) => {
+      return endSession(place, {
         ...SERVER_FAILURES.sessionRequired,
         detail: CREDENTIAL_SESSION_ENDED,
       });

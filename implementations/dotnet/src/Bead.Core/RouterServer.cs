@@ -283,7 +283,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
 
     // the credentials' sessions kept, by connection and identifier, each while it bounds a
     // subscription: its end, and the one timer toward it
-    private readonly Dictionary<Subscriber, Kept> _kept = [];
+    private readonly Dictionary<SubscriptionPlace, Kept> _kept = [];
 
     // the requests that name a destination go on through it; none does until one is registered
     private readonly Relay _relay;
@@ -919,7 +919,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             return;
         }
 
-        var place = call.Subscriber;
+        var place = call.Place;
 
         if (_kept.TryGetValue(place, out var kept))
         {
@@ -958,7 +958,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             return;
         }
 
-        var place = new Subscriber { ConnectionHandle = subscription.ConnectionHandle, Identifier = identifier };
+        var place = new SubscriptionPlace { ConnectionHandle = subscription.ConnectionHandle, Identifier = identifier };
 
         if (!_kept.TryGetValue(place, out var kept)
             || _notifications.Subscriptions(subscription.ConnectionHandle).Any((held) =>
@@ -977,7 +977,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
     // later of the two, and runs with it: a credential renewed keeps its subscriptions
     private CallSession Renew(CallSession session, string connectionHandle)
     {
-        var place = new Subscriber { ConnectionHandle = connectionHandle, Identifier = session.Identifier };
+        var place = new SubscriptionPlace { ConnectionHandle = connectionHandle, Identifier = session.Identifier };
 
         if (!_kept.TryGetValue(place, out var kept))
         {
@@ -996,7 +996,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
     // the timer toward a kept session's end, in place of the one before, from the wall clock read
     // now, never counted down: R = E − W, ended at once at R ≤ 0, else armed for R, or for the
     // longest timer, whose due reads it again
-    private void Arm(Subscriber place, Kept kept)
+    private void Arm(SubscriptionPlace place, Kept kept)
     {
         kept.Stop();
 
@@ -1040,7 +1040,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
 
     // a kept session that ends ends the subscriptions it bounds on its connection, each with
     // SESSION_REQUIRED on its call id; a call still unanswered is left to its own answer
-    private Task EndKept(Subscriber place)
+    private Task EndKept(SubscriptionPlace place)
     {
         if (_kept.Remove(place, out var kept))
         {

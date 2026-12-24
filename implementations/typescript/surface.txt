@@ -392,7 +392,6 @@
   INotificationManagerOptions	src/router/server/types.ts
   IPacing	src/router/server/types.ts
   IProcedureAddress	src/router/shared/types.ts
-  ISubscriber	src/router/shared/types.ts
   ISubscribingCall	src/router/server/types.ts
   ISubscription	src/router/server/types.ts
   NotificationCandidates	src/router/server/types.ts
@@ -1670,7 +1669,7 @@ src/router/server/types.ts INotificationManager
     pacingOf(callId: CallId, connectionHandle: TransportServerConnectionHandle): IPacing | undefined
     seriesOf(callId: CallId, connectionHandle: TransportServerConnectionHandle): INotifyingSeries | undefined
     register(procedureAddress: IProcedureAddress, subscription: ISubscribingCall): CallId
-    subscriptionOf(procedureAddress: IProcedureAddress, subscriber: ISubscriber<TransportServerConnectionHandle>): CallId | undefined
+    subscriptionOf(procedureAddress: IProcedureAddress, place: ISubscriptionPlace): CallId | undefined
     subscriptions(connectionHandle?: TransportServerConnectionHandle): ISubscription[]
     unregister(callId: CallId, connectionHandle: TransportServerConnectionHandle): CallId | undefined
 src/router/server/types.ts INotificationManagerOptions

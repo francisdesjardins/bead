@@ -8,8 +8,8 @@ import type { IGauges } from '../../transport/shared/types';
 import { sessionKeyOf } from '../shared/call-session';
 import { CredentialScheme } from '../shared/constants';
 import type { TransportServerConnectionHandle } from '../../transport/server/types';
-import type { CallId, ICallSession, ISubscriber, SessionIdentifier } from '../shared/types';
-import type { INotificationManager, ISubscribingCall } from './types';
+import type { CallId, ICallSession, SessionIdentifier } from '../shared/types';
+import type { INotificationManager, ISubscribingCall, ISubscriptionPlace } from './types';
 
 // interfaces
 
@@ -96,7 +96,7 @@ export const createCredentialSessions = ({
   clock: IClock;
   notifications: INotificationManager;
   /** Ends what a credential's session bounds on its connection: it ended. */
-  onEnd: (subscriber: Required<ISubscriber<TransportServerConnectionHandle>>) => Promise<void>;
+  onEnd: (place: Required<ISubscriptionPlace>) => Promise<void>;
 }): ICredentialSessions => {
   // by connection, then by the key the identifier gives
   const kept = new Map<TransportServerConnectionHandle, Map<string, IKept>>();
@@ -264,8 +264,8 @@ export const createCredentialSessions = ({
 
       return callId;
     },
-    subscriptionOf: (procedureAddress, subscriber) => {
-      return notifications.subscriptionOf(procedureAddress, subscriber);
+    subscriptionOf: (procedureAddress, place) => {
+      return notifications.subscriptionOf(procedureAddress, place);
     },
     subscriptions: (connectionHandle) => {
       return notifications.subscriptions(connectionHandle);
