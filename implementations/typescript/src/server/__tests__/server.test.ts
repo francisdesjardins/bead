@@ -7,6 +7,7 @@ import { WebSocketServer } from 'ws';
 import { InteropProcedures } from '../../../interop/generated/interop_bead';
 import { offerInterop } from '../../../interop/handlers';
 import { createClient } from '../../client/client';
+import { createHTTPClient } from '../../client/http-client';
 import { createRouterServer } from '../../router/server/router-server';
 import { createSessionManager } from '../../router/server/session-manager';
 import { CredentialScheme, EnvelopeKind } from '../../router/shared/constants';
@@ -26,13 +27,19 @@ import type {
 } from '../../router/shared/types';
 import { callIdsOf, envelopeOf } from '../../router/shared/__tests__/fixtures';
 import { type IClock, LONGEST_TIMER, PLATFORM_CLOCK } from '../../transport/shared/clock';
-import { createTestClock, delaysOn, duesOn } from '../../transport/shared/__tests__/fixtures';
+import {
+  createTestClock,
+  delaysOn,
+  duesOn,
+  tcpSocketsClosed,
+} from '../../transport/shared/__tests__/fixtures';
 import type {
   ITransportServerConnection,
   ITransportServerRefusal,
   TransportServerConnectionHandle,
 } from '../../transport/server/types';
 import { createMemoryTransportClient } from '../../transport/client/memory-transport-client';
+import { createHTTPTransportServer } from '../../transport/server/http-transport-server';
 import { createMemoryTransportServer } from '../../transport/server/memory-transport-server';
 import { createWebSocketTransportServer } from '../../transport/server/websocket-transport-server';
 import { createEmitter } from '../../transport/shared/emitter';
@@ -237,6 +244,25 @@ const delaysArmed = (clock: ReturnType<typeof createTestClock>) => {
   return clock.armed.map(({ delay }) => {
     return delay;
   });
+};
+
+/**
+ * `clock`, which refuses to arm a timer of `delay` milliseconds with `refusal` while `isRefusing`:
+ * the test clock patched in place, so what lists its timers lists what it armed.
+ */
+const refuseOn = (clock: ReturnType<typeof createTestClock>, delay: number) => {
+  const { setTimeout: arm } = clock;
+  const control = { isRefusing: false, refusal: new Error(`the clock refuses ${String(delay)}`) };
+
+  clock.setTimeout = (callback, given) => {
+    if (control.isRefusing && given === delay) {
+      throw control.refusal;
+    }
+
+    return arm(callback, given);
+  };
+
+  return control;
 };
 
 /** What the server's router reports from now on: each error, and the connection it names. */
@@ -1680,11 +1706,15 @@ test.describe('createServer', () => {
   });
 });
 
-// spec 9.0
-test.describe("a session listener's throw", () => {
+// spec 9.0 and 13.7
+test.describe("a session listener's throw, and a timer its clock refuses", () => {
   const second: Handle = 'type=WS;ip=127.0.0.1;port=50002;ordinal=1';
   const failure = new Error('listener bug');
   const sessionToken = toSessionToken(new Uint8Array(16).fill(1));
+
+  test.afterAll(async () => {
+    await tcpSocketsClosed();
+  });
 
   test('a session listener that throws as a call changes a session is reported on the router with its connection, the listeners after it told, and the change stands', async () => {
     type Sessions = IServer['sessions'];
@@ -2007,6 +2037,302 @@ test.describe("a session listener's throw", () => {
 
       expect(heard, String(isSpread)).toEqual([first]);
       expect(reports, String(isSpread)).toEqual(isSpread ? [[failure, first]] : []);
+    }
+  });
+
+  test('closes a connection whose timer its clock refuses as it opens, the refusal reported with it, and nothing keeps it', async () => {
+    // a delay no timer of the transport's has
+    const timeout = 61_000;
+
+    for (const isOpenedFirst of [false, true]) {
+      const refusal = new Error('the clock refuses it');
+      const control = { isRefusing: true };
+      const clock: IClock = {
+        Date: globalThis.Date,
+        clearInterval: (id) => {
+          PLATFORM_CLOCK.clearInterval(id);
+        },
+        clearTimeout: (id) => {
+          PLATFORM_CLOCK.clearTimeout(id);
+        },
+        performance: globalThis.performance,
+        setInterval: (callback, delay) => {
+          return PLATFORM_CLOCK.setInterval(callback, delay);
+        },
+        setTimeout: (callback, delay) => {
+          if (control.isRefusing && delay === timeout) {
+            throw refusal;
+          }
+
+          return PLATFORM_CLOCK.setTimeout(callback, delay);
+        },
+      };
+      const transport = createHTTPTransportServer({
+        clock,
+        createServer: (listener) => {
+          return createHTTP(listener);
+        },
+      });
+      const { port } = await transport.start({ address: '127.0.0.1', findOpenPort: true });
+
+      await using client = createHTTPClient({ transport: { isListening: false } });
+      await using later = createHTTPClient({ transport: { isListening: false } });
+
+      if (isOpenedFirst) {
+        await client.connect({ host: '127.0.0.1', port });
+      }
+
+      await using server = createServer({ transport }, { connectionInactivityTimeout: timeout });
+      const reports = recordReports(server);
+      const closed: string[] = [];
+
+      transport.on('close', (_, connectionHandle) => {
+        closed.push(connectionHandle);
+      });
+      server.services.getRequestResolver(greet, { serializer: text })((request, response) => {
+        return response(request.payload);
+      });
+
+      const greetingOf = ({ services }: typeof client) => {
+        return services.getRequest(greet, { serializer: text });
+      };
+
+      // its connection closed as it opens or as it speaks: what this end hears of it is not the point
+      await (
+        isOpenedFirst ? greetingOf(client)('hi')() : client.connect({ host: '127.0.0.1', port })
+      ).catch(noop);
+      await expect
+        .poll(
+          () => {
+            return closed.length;
+          },
+          { timeout: 10_000 }
+        )
+        .toBe(1);
+
+      const gauges = server.gauges();
+
+      expect(reports).toEqual([[refusal, closed[0]]]);
+      expect([
+        gauges.router.counts['connections'],
+        gauges.router.orphans,
+        gauges.server.counts['connections'],
+        gauges.transport.counts['connections'],
+      ]).toEqual([0, 0, 0, 0]);
+      expect(server.health().status).toBe('pass');
+
+      control.isRefusing = false;
+      await later.connect({ host: '127.0.0.1', port });
+      await expect(greetingOf(later)('later')()).resolves.toBe('later');
+      expect([reports.length, closed.length]).toEqual([1, 1]);
+    }
+  });
+
+  test('closes a connection whose timer its clock refuses as its session ends, the refusal reported with it, and the delete returns', async () => {
+    const clock = createTestClock();
+    const control = refuseOn(clock, 60);
+    const scripted = createSessionServer(forever, { clock, connectionInactivityTimeout: 60 });
+
+    await using server = scripted.server;
+    const reports = recordReports(server);
+
+    scripted.open(first);
+    server.sessions.getOrElseSet(first);
+    control.isRefusing = true;
+
+    expect(server.sessions.delete(first)).toBe(true);
+    expect(reports).toEqual([[control.refusal, first]]);
+    // in a later turn than the report
+    expect(scripted.closed).toEqual([]);
+
+    control.isRefusing = false;
+    await answered(scripted, second);
+
+    expect(scripted.closed).toEqual([first]);
+    expect(reports).toHaveLength(1);
+  });
+
+  test('closes a connection whose timer its clock refuses as its last listen ends, the refusal reported with it', async () => {
+    for (const hasSession of [true, false]) {
+      const clock = createTestClock();
+      const control = refuseOn(clock, 100);
+      const scripted = createSessionServer(forever, {
+        clock,
+        connectionInactivityTimeout: hasSession ? Infinity : 100,
+      });
+
+      await using server = scripted.server;
+      const reports = recordReports(server);
+
+      scripted.open(first);
+
+      if (hasSession) {
+        server.sessions.set({
+          ...server.sessions.create(first),
+          connectionInactivityTimeout: 100,
+        });
+      }
+
+      scripted.listen(first, true);
+      control.isRefusing = true;
+      scripted.listen(first, false);
+      control.isRefusing = false;
+      await answered(scripted, second);
+
+      expect(reports, String(hasSession)).toEqual([[control.refusal, first]]);
+      expect(scripted.closed, String(hasSession)).toEqual([first]);
+    }
+  });
+
+  test('keeps a connection whose timer its clock refuses as a message comes, the refusal reported with it, its call answered and the timer it had running on', async () => {
+    for (const refused of ['own', 'connection', 'session'] as const) {
+      const clock = createTestClock();
+      const control = refuseOn(clock, 100);
+      const scripted = createSessionServer(forever, {
+        clock,
+        connectionInactivityTimeout: refused === 'own' ? 100 : Infinity,
+      });
+
+      await using server = scripted.server;
+      const reports = recordReports(server);
+
+      scripted.open(first);
+
+      if (refused !== 'own') {
+        server.sessions.set({
+          ...server.sessions.create(first),
+          ...forever,
+          [`${refused}InactivityTimeout`]: 100,
+        });
+      }
+
+      clock.tick(50);
+      control.isRefusing = true;
+      await answered(scripted, first);
+
+      expect(reports, refused).toEqual([[control.refusal, first]]);
+
+      clock.tick(49);
+      control.isRefusing = false;
+      await answered(scripted, second);
+
+      expect([scripted.closed, server.sessions.has(first)], refused).toEqual([
+        [],
+        refused !== 'own',
+      ]);
+
+      // the first due, whatever the message was to restart
+      clock.tick(1);
+      await answered(scripted, second);
+
+      expect([scripted.closed, server.sessions.has(first)], refused).toEqual(
+        refused === 'session' ? [[], false] : [[first], refused === 'connection']
+      );
+      expect(reports, refused).toHaveLength(1);
+    }
+  });
+
+  test('keeps a connection whose timer its clock refuses as a message comes during a listen, its call answered and no connection timer left running', async () => {
+    for (const refused of [100, 1_000]) {
+      const clock = createTestClock();
+      const control = refuseOn(clock, refused);
+      const scripted = createSessionServer(forever, { clock });
+
+      await using server = scripted.server;
+      const reports = recordReports(server);
+
+      scripted.open(first);
+      server.sessions.set({
+        ...server.sessions.create(first),
+        connectionInactivityTimeout: 100,
+        sessionInactivityTimeout: 1_000,
+      });
+      scripted.listen(first, true);
+      control.isRefusing = true;
+      await answered(scripted, first);
+      control.isRefusing = false;
+      await answered(scripted, second);
+
+      expect(reports, String(refused)).toEqual([[control.refusal, first]]);
+      expect(scripted.closed, String(refused)).toEqual([]);
+      expect(server.sessions.has(first), String(refused)).toBe(true);
+      // the session's timer alone, the one from before the message
+      expect(delaysOn(clock), String(refused)).toEqual([1_000]);
+    }
+  });
+
+  test('an update, a reset or a touch whose timer its clock refuses fails its caller, the timer before it running on, and nothing is reported', async () => {
+    type Sessions = IServer['sessions'];
+
+    const rows: [refused: number, act: (sessions: Sessions) => unknown][] = [
+      [
+        300,
+        (sessions) => {
+          return sessions.updateConnectionInactivityTimeout({
+            ...sessions.create(first),
+            connectionInactivityTimeout: 300,
+          });
+        },
+      ],
+      [
+        300,
+        (sessions) => {
+          return sessions.updateSessionInactivityTimeout({
+            ...sessions.create(first),
+            sessionInactivityTimeout: 300,
+          });
+        },
+      ],
+      [
+        100,
+        (sessions) => {
+          sessions.resetConnectionInactivityTimeout({ connectionHandle: first }, 100);
+        },
+      ],
+      [
+        1_000,
+        (sessions) => {
+          sessions.resetSessionInactivityTimeout({ connectionHandle: first }, 1_000);
+        },
+      ],
+      [
+        100,
+        (sessions) => {
+          return sessions.touch(first);
+        },
+      ],
+    ];
+
+    for (const [index, [refused, act]] of rows.entries()) {
+      const clock = createTestClock();
+      const control = refuseOn(clock, refused);
+      const scripted = createSessionServer(forever, { clock });
+
+      await using server = scripted.server;
+      const reports = recordReports(server);
+
+      scripted.open(first);
+      server.sessions.set({
+        ...server.sessions.create(first),
+        connectionInactivityTimeout: 100,
+        sessionInactivityTimeout: 1_000,
+      });
+      clock.tick(10);
+      control.isRefusing = true;
+
+      expect(() => {
+        act(server.sessions);
+      }, String(index)).toThrow(control.refusal);
+
+      control.isRefusing = false;
+      await answered(scripted, second);
+
+      expect(server.sessions.get(first), String(index)).toMatchObject({
+        connectionInactivityTimeout: 100,
+        sessionInactivityTimeout: 1_000,
+      });
+      expect(duesOn(clock), String(index)).toEqual([90, 990]);
+      expect([reports, scripted.closed], String(index)).toEqual([[], []]);
     }
   });
 });

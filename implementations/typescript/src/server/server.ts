@@ -231,18 +231,41 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
       });
   };
 
+  // ! in a later turn: a transport may tell its close within the call that asks for it, and the
+  // event that met the refusal has yet to reach the router, which would keep a connection gone
+  const closeLater = (connectionHandle: TransportServerConnectionHandle): void => {
+    queueMicrotask(() => {
+      close(connectionHandle);
+    });
+  };
+
   // a connection without a session is closed once silent for the server's own timeout, counted
   // afresh; ! none runs while a listen is held, whose end arms it
   const wait = (connectionHandle: TransportServerConnectionHandle): void => {
-    clock.clearTimeout(idle.get(connectionHandle));
-    idle.set(
-      connectionHandle,
-      Number.isFinite(connectionInactivityTimeout) && !listens.has(connectionHandle)
-        ? clock.setTimeout(() => {
-            close(connectionHandle);
-          }, connectionInactivityTimeout)
-        : undefined
-    );
+    const replaced = idle.get(connectionHandle);
+    let timeoutId: TimeoutId | undefined;
+
+    // armed before the one it replaces stops: refused, that one still bounds the silence, and with
+    // none to bound it the connection is closed (spec 13.7; decision 0011)
+    try {
+      timeoutId =
+        Number.isFinite(connectionInactivityTimeout) && !listens.has(connectionHandle)
+          ? clock.setTimeout(() => {
+              close(connectionHandle);
+            }, connectionInactivityTimeout)
+          : undefined;
+    } catch (reason) {
+      router.report(toError(reason), connectionHandle);
+
+      if (replaced === undefined) {
+        closeLater(connectionHandle);
+      }
+
+      return;
+    }
+
+    clock.clearTimeout(replaced);
+    idle.set(connectionHandle, timeoutId);
   };
 
   // a session's connection timer, stopped while a listen is held; its session timer runs on
@@ -267,7 +290,16 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   ): void => {
     connections.add(connectionHandle);
 
-    if (!sessions.touch(connectionHandle)) {
+    let isTouched = true;
+
+    // refused, the session's timers before it run on: the connection stays, its session with it
+    try {
+      isTouched = sessions.touch(connectionHandle);
+    } catch (reason) {
+      router.report(toError(reason), connectionHandle);
+    }
+
+    if (!isTouched) {
       wait(connectionHandle);
     } else if (listens.has(connectionHandle)) {
       holdSession(connectionHandle);
@@ -282,10 +314,16 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
       return (wait(connectionHandle), undefined);
     }
 
-    sessions.resetConnectionInactivityTimeout(
-      session,
-      session.connectionInactivityTimeout ?? Infinity
-    );
+    // the listen stopped the connection's timer: refused another, nothing bounds its silence
+    try {
+      sessions.resetConnectionInactivityTimeout(
+        session,
+        session.connectionInactivityTimeout ?? Infinity
+      );
+    } catch (reason) {
+      router.report(toError(reason), connectionHandle);
+      closeLater(connectionHandle);
+    }
   };
 
   // the first listen held stops the connection's timers, and the end of the last arms them afresh;
