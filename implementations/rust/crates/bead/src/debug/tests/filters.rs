@@ -1,7 +1,7 @@
 //! The grammar's selectors and the last valid filter kept for calls and envelopes.
 
 use core::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::constants::EnvelopeKind;
 use crate::debug::{
@@ -342,6 +342,37 @@ fn asks_a_function_at_each_event_and_keeps_the_last_filter_that_held_when_one_do
             DebugDirection::Tx
         ]
     );
+}
+
+#[test]
+fn asks_a_function_again_for_an_event_it_causes_as_it_is_asked() {
+    const EVENT: CallAsked<'static> = CallAsked {
+        direction: DebugDirection::Rx,
+        call_type: DebugType::Request,
+        procedure_name: "echo",
+    };
+    let asked = Arc::new(AtomicUsize::new(0));
+    let within: Arc<OnceLock<FilterKeeper>> = Arc::new(OnceLock::new());
+    let (asking, causing) = (Arc::clone(&asked), Arc::clone(&within));
+    let keeper = FilterKeeper::new(DebugFilterSource::Function(Arc::new(move || {
+        if asking.fetch_add(1, Ordering::SeqCst) == 1 {
+            assert!(
+                causing
+                    .get()
+                    .is_some_and(|keeper| keeper.keeps_call(&EVENT)),
+                "the event it causes passes"
+            );
+        }
+        Ok(Some(GivenFilter::Spec("d(rx)".to_owned())))
+    })))
+    .expect("a first filter");
+
+    assert!(within.set(keeper).is_ok(), "one keeper");
+    assert!(
+        within.get().is_some_and(|keeper| keeper.keeps_call(&EVENT)),
+        "the event that asked passes"
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 3);
 }
 
 #[test]

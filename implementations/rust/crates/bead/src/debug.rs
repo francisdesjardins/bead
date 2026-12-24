@@ -547,10 +547,14 @@ impl FilterKeeper {
     // the filter compiled now: a function asked again, its filter compiled again when it gives
     // another that holds, the last that held kept otherwise
     fn now(&self) -> Compiled {
+        // ! asked with no lock held: a function that causes an event is asked again within itself
+        let next = match &self.source {
+            DebugFilterSource::Given(_) => None,
+            DebugFilterSource::Function(function) => function().ok(),
+        };
         let mut kept = locked(&self.kept);
 
-        if let DebugFilterSource::Function(function) = &self.source
-            && let Ok(next) = function()
+        if let Some(next) = next
             && next != kept.given
         {
             // * a filter that stops holding leaves the last that held, asked again at the next event
