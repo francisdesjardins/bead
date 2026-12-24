@@ -354,23 +354,13 @@ impl MemoryTransportServer {
     /// # Errors
     ///
     /// A [`ProgrammerError`] once it is disposed, its state kept (decision 0003); then unless
-    /// Uninitialized or Closed, a second start even while the first is under way.
+    /// Uninitialized or Closed, a second start even while the first is under way. An error, `the
+    /// transport server stopped as it started`, when a stop or a dispose meets it, told once that
+    /// settled.
     pub fn start(&self) -> BoxFuture<Result<TransportServerAddress, RouterError>> {
         self.inner
             .life
             .start(|| Box::pin(async { Ok(TransportServerAddress::new(MEMORY_ADDRESS, 0)) }))
-    }
-
-    /// Stops it, as its stop does, then ends it for good: a start after it is its application's
-    /// misuse (decision 0003); a later dispose settles with the first.
-    ///
-    /// # Errors
-    ///
-    /// What its stop is refused with: a dispose while it starts, say.
-    pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
-        let inner = Arc::clone(&self.inner);
-
-        self.inner.life.dispose(move || inner.stopping())
     }
 
     /// Whether its router holds `connection_handle` paused, as a test reads it.
@@ -534,6 +524,18 @@ impl ServerTransport for MemoryTransportServer {
         let inner = Arc::clone(&self.inner);
 
         self.inner.life.stop(move || inner.stopping())
+    }
+
+    /// Stops it, as its stop does, then ends it for good: a start after it is its application's
+    /// misuse (decision 0003); a later dispose settles with the first.
+    ///
+    /// # Errors
+    ///
+    /// What its stop fails with.
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        let inner = Arc::clone(&self.inner);
+
+        self.inner.life.dispose(move || inner.stopping())
     }
 
     fn gauges(&self) -> Option<Gauges> {

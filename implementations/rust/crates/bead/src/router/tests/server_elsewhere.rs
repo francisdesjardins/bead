@@ -119,7 +119,7 @@ async fn moves_the_end_of_a_session_kept_by_a_call_whose_credential_renews_it_an
     served.clock.advance(Duration::from_millis(1)).await;
     assert_eq!(served.sent_since(), ["first failure 1 SESSION_REQUIRED"]);
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     assert_eq!(served.clock.dues(), Vec::<Duration>::new());
 }
 

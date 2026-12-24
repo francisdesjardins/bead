@@ -313,13 +313,30 @@ pub trait ServerTransport: Send + Sync + fmt::Debug {
 
     /// Stops it, closing every connection; settles at once when it never started or stopped
     /// already, and shares a stop under way. Each server starts itself, by a `start` of its own,
-    /// which gives the [`TransportServerAddress`] it listens at.
+    /// which gives the [`TransportServerAddress`] it listens at. A stop that comes as it starts
+    /// ends that start, lets go of what it bound, then settles; the start fails, `the transport
+    /// server stopped as it started`.
     ///
     /// # Errors
     ///
-    /// A stop while it starts, refused as the other sides' transport server refuses it: `the
-    /// transport server is starting`.
+    /// What the transport's own stop fails with.
     fn stop(&self) -> BoxFuture<Result<(), RouterError>>;
+
+    /// Stops it, then ends it for good: a start after it is its application's misuse, and a later
+    /// dispose settles with the first. A [`Server`](crate::Server) calls it as it is disposed, and
+    /// not [`ServerTransport::stop`], so a transport's own dispose stops it first.
+    ///
+    /// A transport that gives none is stopped, and may start again. So is the one a wrapper holds
+    /// when that wrapper forwards `stop` alone: one that stands for its transport whole forwards
+    /// `dispose` too. A transport that awaits its server's dispose from its own waits on itself:
+    /// give that server a transport that gives no dispose of its own.
+    ///
+    /// # Errors
+    ///
+    /// What its stop fails with.
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        self.stop()
+    }
 
     /// What it holds, counted.
     fn gauges(&self) -> Option<Gauges> {
@@ -768,6 +785,16 @@ pub(crate) fn caught_future<F: Future>((what, future): (&'static str, F)) -> Cau
         future: Box::pin(future),
         what,
     }
+}
+
+/// What a transport gives to `call`, its stop or its dispose, made at once: a panic, within the
+/// call or as what it gives is polled, is its failure.
+pub(crate) fn asked(
+    call: impl FnOnce() -> BoxFuture<Result<(), RouterError>>,
+) -> BoxFuture<Result<(), RouterError>> {
+    let ending = caught(("a transport", call));
+
+    Box::pin(async move { caught_future(("a transport", ending?)).await? })
 }
 
 /// What `what` panicked with, as an error.

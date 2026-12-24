@@ -805,8 +805,12 @@ impl ServerInner {
             key
         };
 
-        // ! a socket accepted as its stop began is let go with the others
-        if self.life.ready_state() != ReadyState::Open {
+        // ! a socket accepted as its stop began is let go with the others; one accepted before its
+        // start settled is served, its connect refused busy
+        if matches!(
+            self.life.ready_state(),
+            ReadyState::Closing | ReadyState::Closed
+        ) {
             flow.stop();
         }
 
@@ -2629,8 +2633,9 @@ impl HttpTransportServer {
     /// A [`ProgrammerError`] once it is disposed, its state kept, before anything else (decision
     /// 0003); then unless Uninitialized or Closed, a second start even while the first is under
     /// way; an address that is no bare IP address nor `localhost`; a start its signal gave up; what
-    /// the platform refuses the bind with, a port another socket holds among it. Each but the
-    /// first two ends Closed, ready to start again.
+    /// the platform refuses the bind with, a port another socket holds among it; a stop or a
+    /// dispose that meets it, told once that settled, `the transport server stopped as it started`.
+    /// Each but the first two ends Closed, ready to start again unless disposed.
     pub fn start(
         &self,
         options: &TransportServerStartOptions,
@@ -2641,18 +2646,6 @@ impl HttpTransportServer {
         self.inner
             .life
             .start(move || Box::pin(async move { server.listen(&options) }))
-    }
-
-    /// Stops it, as its stop does, then ends it for good: a start after it is its application's
-    /// misuse (decision 0003); a later dispose settles with the first.
-    ///
-    /// # Errors
-    ///
-    /// What its stop is refused with: a dispose while it starts, say.
-    pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
-        let server = Arc::clone(&self.inner);
-
-        self.inner.life.dispose(move || server.stopping())
     }
 
     /// The connections it holds, in the order they were drawn: each its handle, its client's
@@ -2845,6 +2838,18 @@ impl ServerTransport for HttpTransportServer {
         let server = Arc::clone(&self.inner);
 
         self.inner.life.stop(move || server.stopping())
+    }
+
+    /// Stops it, as its stop does, then ends it for good: a start after it is its application's
+    /// misuse (decision 0003); a later dispose settles with the first.
+    ///
+    /// # Errors
+    ///
+    /// What its stop fails with.
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        let server = Arc::clone(&self.inner);
+
+        self.inner.life.dispose(move || server.stopping())
     }
 
     // what it keeps of its connections, at its ceilings where it has them

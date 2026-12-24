@@ -176,8 +176,8 @@ impl Link {
     }
 
     async fn dispose(&self) {
-        self.client.dispose().await;
-        self.server.dispose().await;
+        self.client.dispose().await.expect("disposed");
+        self.server.dispose().await.expect("disposed");
         self.memory.stop().await.expect("stopped");
         self.clock.settle().await;
     }
@@ -324,7 +324,7 @@ async fn rejects_what_waits_on_a_connection_that_closed() {
 async fn rejects_what_waits_once_disposed_and_sends_nothing_more() {
     let link = Link::new(None).await;
     let slow = link.call("slow");
-    link.client.dispose().await;
+    link.client.dispose().await.expect("disposed");
     assert!(matches!(
         answered(slow).await,
         Err(CallError::Disconnected(_))

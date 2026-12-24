@@ -6,7 +6,7 @@ use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 use tokio_tungstenite::WebSocketStream;
 use tokio_util::sync::CancellationToken;
 use tungstenite::protocol::Message;
@@ -517,20 +517,95 @@ async fn refuses_a_second_start_while_the_first_is_still_starting() {
     stopped(&server).await;
 }
 
+// `port`, taken on each loopback this machine has by a listener that is no server's
+fn listeners_on(port: u16) -> Vec<std::net::TcpListener> {
+    use crate::net::loopbacks::{is_absent, listener_on};
+
+    ["127.0.0.1", "::1"]
+        .into_iter()
+        .filter_map(
+            |address| match listener_on(address.parse().unwrap(), port) {
+                Err(error) if address == "::1" && is_absent(&error) => None,
+                listener => Some(listener.unwrap()),
+            },
+        )
+        .collect()
+}
+
+// a start of `server`'s life at `options`, listening, then held until its gate is let go of
+fn started_and_held(
+    server: &WebSocketTransportServer,
+    options: &TransportServerStartOptions,
+) -> (
+    BoxFuture<Result<TransportServerAddress, RouterError>>,
+    oneshot::Receiver<u16>,
+    oneshot::Sender<()>,
+) {
+    let (inner, options) = (Arc::clone(&server.inner), options.clone());
+    let (listening, listened) = oneshot::channel();
+    let (release, gate) = oneshot::channel::<()>();
+    let starting = server.inner.life.start(move || {
+        Box::pin(async move {
+            let bound = inner.listen(&options)?;
+
+            listening.send(bound.port).ok();
+            gate.await.ok();
+
+            Ok(bound)
+        })
+    });
+
+    (starting, listened, release)
+}
+
+// spec 15.12: read 2.5 s later too, past the 2 s of a bind tried again
 #[tokio::test]
-async fn refuses_a_stop_while_starting_and_stops_once_started() {
-    let server = WebSocketTransportServer::new(&briefly_closing()).unwrap();
-    let starting = server.start(&on_loopback());
+async fn stops_as_it_starts_its_start_failed_and_its_port_free_once_the_stop_settled() {
+    for (is_dispose, is_listening) in [(false, false), (true, false), (false, true), (true, true)] {
+        let said = format!("dispose {is_dispose}, listening {is_listening}");
+        let server = WebSocketTransportServer::new(&briefly_closing()).unwrap();
+        let options = TransportServerStartOptions {
+            port: Some(drawn_non_ephemeral().unwrap()),
+            ..TransportServerStartOptions::default()
+        };
+        // * its start called and not yet polled, or held once each loopback listens
+        let mut held = None;
+        let starting = if is_listening {
+            let (starting, listened, release) = started_and_held(&server, &options);
 
-    assert_eq!(
-        server.stop().await.unwrap_err().to_string(),
-        "the transport server is starting",
-        "refused"
-    );
-    starting.await.unwrap();
-    stopped(&server).await;
+            patience(PATIENCE, listened).await.unwrap().unwrap();
+            held = Some(release);
 
-    assert_eq!(server.ready_state(), ReadyState::Closed, "stopped");
+            starting
+        } else {
+            server.start(&options)
+        };
+        let ending = if is_dispose {
+            server.dispose()
+        } else {
+            server.stop()
+        };
+
+        assert_eq!(server.ready_state(), ReadyState::Closing, "{said}");
+        patience(PATIENCE, ending).await.unwrap().unwrap();
+
+        let listeners = listeners_on(options.port.unwrap());
+
+        assert_eq!(server.ready_state(), ReadyState::Closed, "{said}");
+        assert_eq!(
+            patience(PATIENCE, starting)
+                .await
+                .unwrap()
+                .unwrap_err()
+                .to_string(),
+            "the transport server stopped as it started",
+            "{said}"
+        );
+        drop(listeners);
+        rest(Duration::from_millis(2_500)).await;
+        drop(listeners_on(options.port.unwrap()));
+        drop(held);
+    }
 }
 
 #[tokio::test]
@@ -886,11 +961,11 @@ async fn compares_every_localhost_name() {
 #[tokio::test]
 async fn refuses_to_start_on_localhost_when_another_socket_holds_the_other_loopback_s_port_ending_closed()
  {
-    let Ok(holder) = std::net::TcpListener::bind(("::1", 0)) else {
+    let port = drawn_non_ephemeral().unwrap();
+    let Ok(_holder) = std::net::TcpListener::bind(("::1", port)) else {
         // no IPv6 loopback here: nothing holds its port
         return;
     };
-    let port = holder.local_addr().unwrap().port();
     let server = WebSocketTransportServer::new(&briefly_closing()).unwrap();
     let refused = server
         .start(&TransportServerStartOptions {
@@ -3025,6 +3100,49 @@ async fn refuses_an_upgrade_that_comes_as_it_stops_503_busy_told_when_to_come_ba
         "busy"
     );
     assert_eq!(recorder.refusals()[0].reason, "busy", "told");
+}
+
+// spec 15.1, 15.2 step 8
+#[tokio::test]
+async fn refuses_an_upgrade_that_comes_before_its_start_settled_503_busy_told_when_to_come_back() {
+    let server = WebSocketTransportServer::new(&WebSocketTransportServerOptions {
+        clock: Some(dated()),
+        ..briefly_closing()
+    })
+    .unwrap();
+    let recorder = recorded(&server);
+    let (starting, listened, release) = started_and_held(&server, &on_loopback());
+    let port = patience(PATIENCE, listened).await.unwrap().unwrap();
+    let upgrade = request_of("GET / HTTP/1.1", &["Host: 127.0.0.1"]);
+
+    assert_eq!(server.ready_state(), ReadyState::Connecting, "starting");
+    assert_eq!(
+        answer_of(port, &upgrade).await,
+        (
+            refused_with("503 Service Unavailable", ("busy", &["retry-after: 1"])),
+            true
+        ),
+        "busy"
+    );
+    // * a connection told late would be told by now
+    rest(Duration::from_millis(2_500)).await;
+    assert_eq!(
+        recorder.count(|told| told.connections.len()),
+        0,
+        "none told"
+    );
+    assert!(server.clients().is_empty(), "none held");
+
+    release.send(()).unwrap();
+    patience(PATIENCE, starting).await.unwrap().unwrap();
+    assert!(
+        answer_of(port, &upgrade)
+            .await
+            .0
+            .starts_with("HTTP/1.1 101"),
+        "taken once started"
+    );
+    stopped(&server).await;
 }
 
 #[tokio::test]

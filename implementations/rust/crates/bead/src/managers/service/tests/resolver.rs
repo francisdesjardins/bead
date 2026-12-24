@@ -86,7 +86,7 @@ async fn makes_a_resolver_named_after_its_procedure_that_answers_its_callbacks_r
         .await
         .expect("the factory registers no callback");
     assert_eq!(fixture.transport.take(), []);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -129,7 +129,7 @@ async fn makes_and_registers_the_resolver_only_once_it_is_given_its_callback() {
     assert!(
         matches!(&fixture.transport.take()[0].1, Envelope::Result { payload, .. } if payload.as_ref() == b"hi")
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -455,7 +455,7 @@ async fn tells_once_its_router_settled_it_an_answer_nobody_waits_on() {
             [(DebugDirection::Rx, false), (DebugDirection::Tx, false)],
             "its step told, polled {is_polled}"
         );
-        fixture.router.dispose().await;
+        fixture.router.dispose().await.expect("disposed");
     }
 }
 

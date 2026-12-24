@@ -61,7 +61,7 @@ async fn is_held_by_the_router_before_its_one_request_goes_out_however_many_regi
     );
     first.unregister().await.expect("one out");
     second.unregister().await.expect("last out");
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -104,7 +104,7 @@ async fn the_last_callback_out_unsubscribes_then_unregisters_the_notification_wi
             .iter()
             .any(|envelope| matches!(envelope, Envelope::Cancel { .. }))
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -145,7 +145,7 @@ async fn a_drop_silences_the_callbacks_tells_the_manager_and_fails_a_registratio
             .iter()
             .any(|envelope| matches!(envelope, Envelope::Cancel { .. }))
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 async fn a_trigger_settles_as_every_callback_did_the_tasks_they_returned_too_scenario() {
@@ -196,7 +196,7 @@ async fn a_trigger_settles_as_every_callback_did_the_tasks_they_returned_too_sce
     first.unregister().await.expect("first out");
     second.unregister().await.expect("second out");
     third.unregister().await.expect("last out");
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -217,7 +217,7 @@ async fn carries_its_window_and_refuses_one_that_is_not_a_whole_number_above_0()
         } else {
             assert_eq!(notification.expect("declared").as_like().window(), window);
         }
-        fixture.router.dispose().await;
+        fixture.router.dispose().await.expect("disposed");
     }
     let consumer = crate::testing::surface::Consumer::new();
     consumer.accepts("pub fn check(d: &mut bead::NotificationDependencies<bead::TextCodec, bead::TextCodec, bead::TextCodec>) { d.window = Some(3); }");
@@ -253,7 +253,7 @@ async fn the_same_callback_registered_twice_is_heard_twice_and_its_registrations
     }
     assert_eq!(*locked(&heard), ["both", "both", "one"]);
     second.unregister().await.expect("last out");
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 // decision 0044: a registration takes effect as it is made, its future only waiting
@@ -282,7 +282,7 @@ async fn a_registration_whose_future_is_dropped_unpolled_still_subscribes_and_li
     fixture.clock.settle().await;
 
     assert_eq!(*locked(&heard), ["news"], "its callback listens");
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 // ! a registration's handle dropped unregisters nothing: its callback hears on, as a promise or a
@@ -312,7 +312,7 @@ async fn a_registration_whose_handle_is_dropped_still_listens_and_keeps_its_subs
             .any(|envelope| matches!(envelope, Envelope::Cancel { .. })),
         "its subscription kept"
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 // decision 0044: the last registration taken away leaves as it is made, its future only waiting,
@@ -374,7 +374,7 @@ async fn an_unregistration_whose_future_is_dropped_still_leaves_and_the_next_reg
         fixture.clock.settle().await;
         assert_eq!(*locked(&heard), ["news"], "heard, polled {is_polled}");
         registration.unregister().await.expect("last out");
-        fixture.router.dispose().await;
+        fixture.router.dispose().await.expect("disposed");
     }
 }
 
@@ -418,7 +418,7 @@ async fn a_dropped_listener_that_throws_is_reported_through_the_router_the_liste
         *locked(&reported),
         ["a listener panicked: a dropped listener panics"]
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 // spec 9.0, 11.11
@@ -509,5 +509,5 @@ async fn calls_each_callback_of_a_notification_though_one_throws_waits_for_them_
         "each once, in the callbacks' order once all settled"
     );
     assert_eq!(fixture.transport.credits(), [2], "credited once");
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }

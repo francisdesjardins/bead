@@ -113,8 +113,14 @@ impl Timed {
         })
         .await;
         // Only the recording router listens to leg B's client transport.
-        device.device.client.router().dispose().await;
-        device.served.router.dispose().await;
+        device
+            .device
+            .client
+            .router()
+            .dispose()
+            .await
+            .expect("disposed");
+        device.served.router.dispose().await.expect("disposed");
         let clock = Arc::new(RecordingClock {
             step: Arc::clone(&device.device.clock),
             armed: Mutex::default(),
@@ -165,8 +171,8 @@ impl Timed {
     }
 
     async fn dispose(&self) {
-        self.served.router.dispose().await;
-        self.client.dispose().await;
+        self.served.router.dispose().await.expect("disposed");
+        self.client.dispose().await.expect("disposed");
         self.device.dispose().await;
     }
 }

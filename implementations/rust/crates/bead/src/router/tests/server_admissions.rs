@@ -286,7 +286,8 @@ async fn is_one_of_the_two_admission_failures_of_the_tables_own_side_and_nothing
         built(Failure::protocol(code, RouterSide::Server))
             .expect("an admission failure of its own side")
             .dispose()
-            .await;
+            .await
+            .expect("disposed");
     }
 
     // the other side's, another code, or the procedure's own

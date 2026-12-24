@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::errors::{ConnectError, ProgrammerError, TransportError};
 use crate::lock::locked;
+use crate::platform::Handle;
 use crate::router::types::{BoxFuture, RouterError};
 use crate::transport::{
     CONNECT_CANCELLED, CONNECT_DISPOSED, RECONNECTION_CANCELLED, ReadyState,
@@ -31,14 +32,92 @@ mod tests;
 pub(crate) type Cover = Box<dyn Fn(BoxFuture<()>) + Send + Sync>;
 
 // what a stop or a dispose settled with, shared by each that waits on it: none while under way
-type Settled = watch::Receiver<Option<Result<(), RouterError>>>;
+type Settled = watch::Receiver<Option<Outcome>>;
+
+// what a stop or a dispose gives
+type Outcome = Result<(), RouterError>;
 
 struct LifeState {
     ready: ReadyState,
+    // the start under way, which its stop ends
+    begun: Option<Begun>,
     // the stop under way, which a later stop shares
     stopping: Option<Settled>,
     // its dispose, which every later one shares: a start after it is refused
     disposed: Option<Settled>,
+}
+
+// a start under way: what ends it, and what tells that its body ended
+struct Begun {
+    ending: CancellationToken,
+    ended: oneshot::Receiver<()>,
+}
+
+// ! held by a start's future and by a stop's: dropped, its runtime's end among what drops it, it
+// takes the state that future was in to Closed, or the server would stay Connecting or Closing for
+// good
+struct Going {
+    state: Arc<Mutex<LifeState>>,
+    ready: ReadyState,
+    is_disarmed: bool,
+}
+
+impl Going {
+    fn of(state: &Arc<Mutex<LifeState>>, ready: ReadyState) -> Self {
+        Self {
+            state: Arc::clone(state),
+            ready,
+            is_disarmed: false,
+        }
+    }
+
+    // what a start whose body ended leaves its server in: Open or Closed, or the stop that met it,
+    // in `Err`, with what that stop settles with while it is under way.
+    // ! disarmed here, under the lock and before the start is told: its caller may start again at
+    // once, and this guard would then take that start's Connecting to Closed
+    fn judged(mut self, is_bound: bool) -> Result<(), Option<Settled>> {
+        let state = Arc::clone(&self.state);
+        let mut state = locked(&state);
+
+        self.is_disarmed = true;
+
+        if state.ready != ReadyState::Connecting {
+            let stopping = state.stopping.clone();
+
+            drop(state);
+
+            return Err(stopping);
+        }
+
+        state.ready = if is_bound {
+            ReadyState::Open
+        } else {
+            ReadyState::Closed
+        };
+        state.begun = None;
+        drop(state);
+
+        Ok(())
+    }
+}
+
+impl Drop for Going {
+    fn drop(&mut self) {
+        if self.is_disarmed {
+            return;
+        }
+
+        let mut state = locked(&self.state);
+
+        if state.ready == self.ready {
+            state.ready = ReadyState::Closed;
+            state.begun = None;
+        }
+
+        if self.ready == ReadyState::Closing {
+            state.stopping = None;
+        }
+    }
 }
 
 /// A transport server's life: Uninitialized until its first start.
@@ -72,6 +151,20 @@ fn shared(mut settled: Settled) -> BoxFuture<Result<(), RouterError>> {
     })
 }
 
+// keeps in `kept`, its owner's lock held, what a first dispose settles with, and gives what tells
+// it; or gives a later one what the first settles with
+fn first_of(kept: &mut Option<Settled>) -> Result<watch::Sender<Option<Outcome>>, Settled> {
+    if let Some(settled) = kept {
+        return Err(settled.clone());
+    }
+
+    let (settle, settled) = watch::channel(None);
+
+    *kept = Some(settled);
+
+    Ok(settle)
+}
+
 impl Life {
     /// A life whose `cover` awaits what its transport's start and stop give.
     pub(crate) fn new(cover: Cover) -> Self {
@@ -79,6 +172,7 @@ impl Life {
             cover,
             state: Arc::new(Mutex::new(LifeState {
                 ready: ReadyState::Uninitialized,
+                begun: None,
                 stopping: None,
                 disposed: None,
             })),
@@ -93,6 +187,8 @@ impl Life {
     /// Starts, as `starting` does, and gives where it listens. Refused once disposed, its state
     /// kept, before anything else (decision 0003); then unless Uninitialized or Closed, a second
     /// start even while the first is under way; one that fails ends Closed, ready to start again.
+    /// One its stop or its dispose meets fails once that settled, `the transport server stopped as
+    /// it started`.
     pub(crate) fn start<S>(
         &self,
         starting: S,
@@ -100,6 +196,10 @@ impl Life {
     where
         S: FnOnce() -> BoxFuture<Result<TransportServerAddress, RouterError>>,
     {
+        let ending = CancellationToken::new();
+        // let go once the start's body ended, which a stop that meets it waits for
+        let (body, ended) = oneshot::channel::<()>();
+
         {
             let mut state = locked(&self.state);
 
@@ -115,22 +215,40 @@ impl Life {
             }
 
             state.ready = ReadyState::Connecting;
+            state.begun = Some(Begun {
+                ending: ending.clone(),
+                ended,
+            });
         }
 
+        let going = Going::of(&self.state, ReadyState::Connecting);
         // ! called outside the lock: what the transport does as it starts may read its state
         let started = starting();
-        let state = Arc::clone(&self.state);
         let (reply, outcome) = oneshot::channel();
 
         (self.cover)(Box::pin(async move {
-            let bound = started.await;
+            // * none where its stop came first: its future is dropped then, never polled or partway
+            let bound = ending.run_until_cancelled_owned(started).await;
+            let judged = going.judged(matches!(bound, Some(Ok(_))));
 
-            locked(&state).ready = if bound.is_ok() {
-                ReadyState::Open
-            } else {
-                ReadyState::Closed
+            drop(body);
+
+            let told = match (judged, bound) {
+                (Ok(()), Some(bound)) => bound,
+                // * what it bound is its stop's to let go of: it fails once that stop settled, its
+                // caller finding the state Closed
+                (judged, _) => {
+                    if let Err(Some(stopping)) = judged {
+                        shared(stopping).await.ok();
+                    }
+
+                    Err(RouterError::Other(Arc::new(std::io::Error::other(
+                        "the transport server stopped as it started",
+                    ))))
+                }
             };
-            reply.send(bound).ok();
+
+            reply.send(told).ok();
         }));
 
         Box::pin(async move {
@@ -144,26 +262,21 @@ impl Life {
 
     /// Stops, as `stopping` does; it ends Closed, even when that fails. It settles at once when
     /// Uninitialized or Closed; a second stop, or one from a listener of what the stop causes,
-    /// shares the stop under way; one while starting is refused.
+    /// shares the stop under way. One that meets a start ends it: `stopping` is called once that
+    /// start's body ended, whether it bound or failed, and lets go of what it bound.
     pub(crate) fn stop<S>(&self, stopping: S) -> BoxFuture<Result<(), RouterError>>
     where
-        S: FnOnce() -> BoxFuture<Result<(), RouterError>>,
+        S: FnOnce() -> BoxFuture<Result<(), RouterError>> + Send + 'static,
     {
-        let settle = {
+        let (settle, begun) = {
             let mut state = locked(&self.state);
 
             if let Some(under_way) = &state.stopping {
                 return shared(under_way.clone());
             }
 
-            match state.ready {
-                ReadyState::Uninitialized | ReadyState::Closed => {
-                    return Box::pin(async { Ok(()) });
-                }
-                ReadyState::Connecting => {
-                    return refused("the transport server is starting".to_owned());
-                }
-                ReadyState::Open | ReadyState::Closing | ReadyState::Reconnecting => {}
+            if matches!(state.ready, ReadyState::Uninitialized | ReadyState::Closed) {
+                return Box::pin(async { Ok(()) });
             }
 
             state.ready = ReadyState::Closing;
@@ -172,53 +285,86 @@ impl Life {
 
             state.stopping = Some(settled);
 
-            settle
+            (settle, state.begun.take())
         };
         let settled = settle.subscribe();
+        let going = Going::of(&self.state, ReadyState::Closing);
         // * called outside the lock, the stop already shared: a stop it causes shares this one
-        let stopped = stopping();
-        let state = Arc::clone(&self.state);
+        let stopped = match begun {
+            None => stopping(),
+            Some(begun) => {
+                begun.ending.cancel();
+
+                Box::pin(async move {
+                    begun.ended.await.ok();
+
+                    stopping().await
+                })
+            }
+        };
 
         (self.cover)(Box::pin(async move {
             let outcome = stopped.await;
 
-            {
-                let mut state = locked(&state);
-
-                state.ready = ReadyState::Closed;
-                state.stopping = None;
-            }
-
+            // ! Closed before it is told: its caller may start again at once
+            drop(going);
             settle.send_replace(Some(outcome));
         }));
 
         shared(settled)
     }
 
-    /// Stops it, as [`Life::stop`] does with `stopping`, then ends it for good: a start after it is
-    /// its application's misuse (decision 0003). A later dispose settles with the first.
+    /// Stops it, as [`Life::stop`] does with `stopping`, a start it meets ended too, then ends it
+    /// for good: a start after it is its application's misuse (decision 0003). A later dispose
+    /// settles with the first.
     pub(crate) fn dispose<S>(&self, stopping: S) -> BoxFuture<Result<(), RouterError>>
     where
-        S: FnOnce() -> BoxFuture<Result<(), RouterError>>,
+        S: FnOnce() -> BoxFuture<Result<(), RouterError>> + Send + 'static,
     {
-        let settle = {
-            let mut state = locked(&self.state);
-
-            if let Some(disposed) = &state.disposed {
-                return shared(disposed.clone());
-            }
-
-            let (settle, settled) = watch::channel(None);
-
-            state.disposed = Some(settled);
-
-            settle
+        let first = first_of(&mut locked(&self.state).disposed);
+        let settle = match first {
+            Ok(settle) => settle,
+            Err(settled) => return shared(settled),
         };
         let settled = settle.subscribe();
         let stopped = self.stop(stopping);
 
         (self.cover)(Box::pin(async move {
             settle.send_replace(Some(stopped.await));
+        }));
+
+        shared(settled)
+    }
+}
+
+/// A server's dispose, kept as it is first made: a later one settles with it and gives its outcome
+/// (decision 0003).
+#[derive(Debug, Default)]
+pub(crate) struct KeptDispose {
+    settled: Mutex<Option<Settled>>,
+}
+
+impl KeptDispose {
+    /// Disposes as `disposing` does, called once, outside its lock, and runs what it gives on
+    /// `runtime`.
+    pub(crate) fn dispose<S>(
+        &self,
+        runtime: &Handle,
+        disposing: S,
+    ) -> BoxFuture<Result<(), RouterError>>
+    where
+        S: FnOnce() -> BoxFuture<Result<(), RouterError>>,
+    {
+        let first = first_of(&mut locked(&self.settled));
+        let settle = match first {
+            Ok(settle) => settle,
+            Err(settled) => return shared(settled),
+        };
+        let settled = settle.subscribe();
+        let ended = disposing();
+
+        drop(crate::platform::spawn(runtime, async move {
+            settle.send_replace(Some(ended.await));
         }));
 
         shared(settled)
@@ -502,13 +648,11 @@ impl ClientLife {
         let settle = {
             let mut state = locked(&self.state);
 
-            if let Some(settled) = &state.disposed {
-                return shared(settled.clone());
-            }
+            let settle = match first_of(&mut state.disposed) {
+                Ok(settle) => settle,
+                Err(settled) => return shared(settled),
+            };
 
-            let (settle, settled) = watch::channel(None);
-
-            state.disposed = Some(settled);
             // ! under its lock, with the mark: a dispose seen is every reconnection's signal
             // cancelled
             self.lifetime.cancel();

@@ -738,7 +738,7 @@ async fn counts_a_command_whose_signal_ends_after_the_dispose_as_closed_failed_a
         let disposed = served.router.dispose();
 
         ending.cancel();
-        disposed.await;
+        disposed.await.expect("disposed");
 
         let ended = answered(waiting).await.expect_err("ended");
 

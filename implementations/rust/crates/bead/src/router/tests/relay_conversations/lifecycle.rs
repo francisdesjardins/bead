@@ -237,7 +237,7 @@ async fn holds_a_transfer_to_the_targets_limit_at_its_opening_and_relays_one_to_
     assert_eq!(admissions.load(Ordering::SeqCst), 2);
     assert_eq!(later.asked.load(Ordering::SeqCst), 0);
     router.off(listener);
-    pair.client.router().dispose().await;
-    router.dispose().await;
+    pair.client.router().dispose().await.expect("disposed");
+    router.dispose().await.expect("disposed");
     behind.dispose().await;
 }

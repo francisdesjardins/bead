@@ -155,7 +155,7 @@ async fn replacement(
         .transport
         .deliver(&request((11, 9), "again"), &first());
     served.settle().await;
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     served.settle().await;
     assert!(!registration.unregister());
     assert_eq!(served.sent_since(), [format!("{newcomer} request 8 again")]);
@@ -240,5 +240,5 @@ async fn holds_a_connection_of_its_own_to_the_routers_own_limits_and_passes_noth
         failure.detail,
         "destination 11 is unreachable: its connection carries no request"
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }

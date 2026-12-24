@@ -213,7 +213,7 @@ async fn answers_a_call_whose_handler_fails_before_it_answers_procedure_failed_a
             "bead_server_call_started_total{service=\"2\",procedure=\"other\",type=\"request\"} 1",
         ]
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -244,7 +244,7 @@ async fn drops_each_subscription_a_close_or_its_disposal_ends_with_no_code_and_n
         dropped(&registry),
         ["bead_subscriptions_dropped_total{service=\"2\",procedure=\"news\"} 1"]
     );
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     served.settle().await;
     assert_eq!(
         dropped(&registry),
@@ -325,5 +325,5 @@ async fn counts_a_subscription_its_application_drops_under_the_code_of_the_failu
         26
     );
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }

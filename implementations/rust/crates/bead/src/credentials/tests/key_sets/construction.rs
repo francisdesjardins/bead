@@ -274,6 +274,6 @@ async fn refuses_limits_whose_chunk_or_envelope_is_under_1024_bytes_and_takes_th
         },
     )
     .expect("a side without JWT needs no 1024-byte envelope");
-    router.dispose().await;
+    router.dispose().await.expect("disposed");
     assert_eq!(transport.listener_count(), 0);
 }

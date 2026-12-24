@@ -162,7 +162,7 @@ async fn command_resolver_trace(source_case: bool) {
             (DebugDirection::Tx, DebugType::Command)
         ]
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 async fn client_admission_refusal() {
@@ -195,7 +195,7 @@ async fn client_admission_refusal() {
             matches!(envelope, Envelope::Failure { failure, .. } if failure == Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Client).record())
         );
     }
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 async fn application_code_bounds() {
@@ -277,7 +277,7 @@ async fn a_refusal_that_cannot_go_out_is_not_answered_again() {
     assert!(
         matches!(locked(&seen).as_slice(), [RouterError::Other(reason)] if Arc::ptr_eq(reason, &error))
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -355,7 +355,7 @@ async fn a_callback_that_fails_before_it_answers_is_answered_as_failed_and_its_r
             matches!(envelope, Envelope::Failure { failure, .. } if failure == Failure::protocol(ProtocolCode::PROCEDURE_FAILED, RouterSide::Server).record())
         );
     }
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[derive(Debug)]
@@ -496,7 +496,7 @@ async fn are_typed_a_refusal_of_admission_or_the_procedures_own_and_no_other() {
             dependencies,
         )
         .expect_err("a refusal is an admission failure");
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]

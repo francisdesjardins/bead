@@ -609,7 +609,6 @@ crate::broker::server
     fn names(&self) -> &[String]
     fn ready_state(&self) -> ReadyState
     fn start(&self) -> BoxFuture<Result<TransportServerAddress, RouterError>>
-    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     fn clients(&self) -> Vec<TransportServerClient>
     implements Debug, ServerTransport
     derives Clone
@@ -1315,7 +1314,6 @@ crate::http::server
     fn new(options: &HttpTransportServerOptions) -> Result<Self, ProgrammerError>
     fn ready_state(&self) -> ReadyState
     fn start(&self, options: &TransportServerStartOptions) -> BoxFuture<Result<TransportServerAddress, RouterError>>
-    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     fn clients(&self) -> Vec<TransportServerClient>
     implements Debug, ServerTransport
     derives Clone #[cfg(feature = "http")]
@@ -1878,7 +1876,6 @@ crate::memory
     fn new(options: &MemoryTransportServerOptions) -> Result<Self, ProgrammerError>
     fn ready_state(&self) -> ReadyState
     fn start(&self) -> BoxFuture<Result<TransportServerAddress, RouterError>>
-    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     fn clients(&self) -> Vec<TransportServerClient>
     implements Debug, ServerTransport
     derives Clone
@@ -2153,7 +2150,7 @@ crate::router::client
     fn unregister_notification(&self, notification: &Arc<dyn NotificationLike>, options: &UnregisterNotificationOptions) -> BoxFuture<()>
     fn request(&self, payload: Bytes, request: RouterRequest) -> Result<Call, ProgrammerError>
     fn gauges(&self) -> BoxFuture<Result<Gauges, ProgrammerError>>
-    fn dispose(&self) -> BoxFuture<()>
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     fn reserve(&self, call_id: u32, timeout: Option<Duration>) -> Result<BoxFuture<()>, ProgrammerError>
     fn cancel(&self, call_id: u32, timeout: Option<Duration>) -> Result<BoxFuture<()>, ProgrammerError>
     fn is_reserved(&self, call_id: u32) -> BoxFuture<bool>
@@ -2280,7 +2277,7 @@ crate::router::server
     fn register_destination(&self, target: crate::router::relay::RelayTarget, options: &crate::router::relay::DestinationOptions) -> Result<crate::router::relay::DestinationRegistration, ProgrammerError>
     fn destinations(&self) -> Vec<crate::router::relay::Destination>
     fn gauges(&self) -> BoxFuture<Result<Gauges, ProgrammerError>>
-    fn dispose(&self) -> BoxFuture<()>
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     async fn settle(&self)
     implements Debug
     derives Clone
@@ -2876,6 +2873,7 @@ crate::transport
     fn names_procedures(&self) -> bool
     fn takes_procedure(&self, _connection_handle: &ConnectionHandle, _address: ProcedureAddress) -> bool
     fn stop(&self) -> BoxFuture<Result<(), RouterError>>
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     fn gauges(&self) -> Option<Gauges>
     fn transport_type(&self) -> Option<&str>
   trait ClientListener: Send + Sync
@@ -3046,7 +3044,6 @@ crate::websocket::server
     fn new(options: &WebSocketTransportServerOptions) -> Result<Self, ProgrammerError>
     fn ready_state(&self) -> ReadyState
     fn start(&self, options: &TransportServerStartOptions) -> BoxFuture<Result<TransportServerAddress, RouterError>>
-    fn dispose(&self) -> BoxFuture<Result<(), RouterError>>
     fn clients(&self) -> Vec<TransportServerClient>
     implements Debug, ServerTransport
     derives Clone #[cfg(feature = "websocket")]

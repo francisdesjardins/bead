@@ -82,8 +82,8 @@ impl Routers {
     }
 
     async fn dispose(&self) {
-        self.client.dispose().await;
-        self.server.dispose().await;
+        self.client.dispose().await.expect("disposed");
+        self.server.dispose().await.expect("disposed");
     }
 }
 

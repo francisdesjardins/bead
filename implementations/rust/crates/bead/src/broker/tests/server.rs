@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 
 use super::{
-    AtPing, AtServer, BrokerPair, BrokerPairOptions, Calling, ServerTold, adapter_of, broker,
-    locked, participant_of, peer_of, publish_to, until,
+    AtPing, AtServer, BrokerPair, BrokerPairOptions, Calling, PATIENCE, ServerTold, adapter_of,
+    broker, locked, participant_of, peer_of, publish_to, until,
 };
 use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerError, BrokerListener,
@@ -35,6 +35,8 @@ use crate::errors::{ProgrammerError, Refusal, TransportError};
 use crate::failure::ProcedureAddress;
 use crate::identity::IdentityRefusal;
 use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
+use crate::server::{Server, ServerOptions};
+use crate::testing::acting::{ActingAdapter, settled};
 use crate::transport::{
     ReadyState, RouterClientTransport, ServerListener, ServerTransport,
     TransportClientDisconnectOptions, TransportClientReconnectDelay,
@@ -1138,58 +1140,218 @@ async fn starts_once_its_broker_holds_each_name_it_serves_fails_its_start_on_a_n
     assert_eq!(names_of(&server), Some(0), "none held");
 }
 
-// spec 15.1: a stop while it starts is refused, as the other sides' transport server life refuses
-// one; the start goes on, and a stop once it opened stops it
+// what a start its stop or its dispose met fails with
+const OVERTAKEN: &str = "the transport server stopped as it started";
+
+// how long what must not come is waited for
+const LATER: Duration = Duration::from_millis(2_500);
+
 #[tokio::test]
-async fn rejects_a_stop_while_starting() {
+async fn lets_go_of_its_names_as_it_stops_while_its_broker_has_them_to_grant_and_settles_once_each_let_go_is_answered_spec_15_21()
+ {
     let broker = broker();
-    let holding = Arc::new(Holding::of(adapter_of(&broker, "server")));
-    let adapter: Arc<dyn BrokerAdapter> = Arc::<Holding>::clone(&holding);
-    let participant = BrokerParticipant::new(adapter, &BrokerParticipantOptions::default())
-        .expect("a participant");
-    let server = participant
+    let calling = Arc::new(Calling {
+        holds_names: true,
+        holds_unsubscribes: true,
+        ..Calling::of(adapter_of(&broker, "server"))
+    });
+    let participant = BrokerParticipant::new(
+        Arc::<Calling>::clone(&calling),
+        &BrokerParticipantOptions::default(),
+    )
+    .expect("a participant");
+    let sibling = participant
         .server(&BrokerTransportServerOptions::new(["echo"]))
+        .expect("a sibling");
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
         .expect("a server");
+    let names = names_told(&participant);
+    let opening = crate::testing::spawn(sibling.start());
+
+    until(|| calling.naming() == 1, "its sibling's name asked").await;
+    assert!(calling.grant_name(), "its sibling's name granted");
+    opening.await.expect("joined").expect("its sibling started");
+
     let starting = crate::testing::spawn(server.start());
 
-    until(
-        || locked(&holding.subscribing).len() == 1,
-        "its name asked of its broker",
-    )
-    .await;
-
-    let refused = server.stop().await;
-
-    assert_eq!(
-        refused
-            .map_err(|error: RouterError| error.to_string())
-            .expect_err("refused while it starts"),
-        "the transport server is starting",
-        "said why"
-    );
-    assert_eq!(
-        server.ready_state(),
-        ReadyState::Connecting,
-        "starting still"
-    );
-
-    Holding::settle(&holding.subscribing, Ok(()));
-    starting.await.expect("joined").expect("started");
-    assert_eq!(server.ready_state(), ReadyState::Open, "opened");
+    until(|| calling.naming() == 1, "its name asked").await;
 
     let stopping = crate::testing::spawn(server.stop());
 
-    until(
-        || locked(&holding.unsubscribing).len() == 1,
-        "its name let go of",
+    until(|| calling.unsubscribing() == 1, "its name let go of").await;
+    super::settle().await;
+    assert!(!stopping.is_finished(), "awaiting its broker's word");
+    assert!(calling.settle_unsubscribe(Ok(())), "let go");
+    stopping.await.expect("joined").expect("stopped");
+    assert_eq!(calling.naming(), 1, "its subscription unanswered still");
+    assert_eq!(
+        settled(async { starting.await.expect("joined") }).await,
+        Err(OVERTAKEN.to_owned()),
+        "its start failed"
+    );
+
+    // * answered once its server stopped: held by none
+    assert!(calling.grant_name(), "its subscription answered");
+    crate::testing::rest(LATER).await;
+    assert_eq!(
+        *locked(&names),
+        [("echo".to_owned(), true)],
+        "its name never told held"
+    );
+    assert_eq!(
+        (server.ready_state(), names_of(&server)),
+        (ReadyState::Closed, Some(0)),
+        "stopped"
+    );
+    assert_eq!(calling.unsubscribing(), 0, "its let-go asked once");
+    assert_eq!(sibling.ready_state(), ReadyState::Open, "its sibling kept");
+
+    let ending = crate::testing::spawn(sibling.stop());
+
+    until(|| calling.unsubscribing() == 1, "its sibling's name").await;
+    assert!(calling.settle_unsubscribe(Ok(())), "let go");
+    ending.await.expect("joined").expect("its sibling stopped");
+    participant.stop().await;
+}
+
+#[tokio::test]
+async fn gives_up_its_own_wait_as_it_stops_while_its_participant_links_its_participant_s_link_and_its_sibling_s_start_kept_spec_15_21()
+ {
+    let broker = broker();
+    let calling = Arc::new(Calling::of(adapter_of(&broker, "server")));
+
+    calling
+        .holding_starts
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let participant = BrokerParticipant::new(
+        Arc::<Calling>::clone(&calling),
+        &BrokerParticipantOptions::default(),
     )
-    .await;
-    Holding::settle(&holding.unsubscribing, Ok(()));
-    stopping
-        .await
-        .expect("joined")
-        .expect("stopped once it opened");
+    .expect("a participant");
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a server");
+    let sibling = participant
+        .server(&BrokerTransportServerOptions::new(["echo"]))
+        .expect("a sibling");
+    let starting = crate::testing::spawn(server.start());
+    let opening = crate::testing::spawn(sibling.start());
+
+    until(|| calling.holding() == 1, "its adapter starting").await;
+
+    assert_eq!(settled(server.stop()).await, Ok(()), "stopped");
+    assert_eq!(
+        settled(async { starting.await.expect("joined") }).await,
+        Err(OVERTAKEN.to_owned()),
+        "its start failed"
+    );
+    assert_eq!(calling.holding(), 1, "its adapter starting still");
+
+    assert!(calling.release(), "its adapter released");
+    opening.await.expect("joined").expect("its sibling started");
+    crate::testing::rest(LATER).await;
+
+    let calls = calling.calls();
+
+    assert_eq!(
+        sibling.ready_state(),
+        ReadyState::Open,
+        "its sibling serves"
+    );
+    assert_eq!(server.ready_state(), ReadyState::Closed, "stopped");
+    assert_eq!(
+        calls.iter().filter(|call| *call == "start").count(),
+        1,
+        "its adapter started once"
+    );
+    assert!(
+        !calls.contains(&"subscribe bead/s/interop".to_owned()),
+        "its name never asked: {calls:?}"
+    );
+    participant.stop().await;
+}
+
+#[tokio::test]
+async fn settles_a_dispose_its_participant_s_start_awaits() {
+    let broker = broker();
+    let adapter = ActingAdapter::new(adapter_of(&broker, "server"));
+    let participant = BrokerParticipant::new(
+        Arc::<ActingAdapter>::clone(&adapter),
+        &BrokerParticipantOptions::default(),
+    )
+    .expect("a participant");
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a server");
+    let disposing = server.clone();
+    let (tell, told) = oneshot::channel();
+
+    // * its adapter's start, its application's code, disposes of the server and awaits it
+    adapter.starts_after(Box::pin(async move {
+        tell.send(disposing.dispose().await).ok();
+    }));
+
+    assert_eq!(
+        settled(server.start()).await,
+        Err(OVERTAKEN.to_owned()),
+        "its start failed"
+    );
+    assert_eq!(
+        settled(async { told.await.expect("told") }).await,
+        Ok(()),
+        "disposed"
+    );
     assert_eq!(server.ready_state(), ReadyState::Closed, "closed");
+    until(|| participant.is_linked(), "its participant linked").await;
+    participant.stop().await;
+}
+
+#[tokio::test]
+async fn refuses_a_name_again_while_the_disposed_server_transport_that_served_it_is_held() {
+    let broker = broker();
+    let participant = participant_of(
+        &adapter_of(&broker, "server"),
+        &BrokerParticipantOptions::default(),
+    );
+    let options = BrokerTransportServerOptions::new(["interop"]);
+    let transport = participant.server(&options).expect("a server");
+    let wire: Arc<dyn ServerTransport> = Arc::new(transport.clone());
+    let server = Server::new(wire, &ServerOptions::default()).expect("a server");
+
+    transport.start().await.expect("started");
+    server.dispose().await.expect("disposed");
+    assert_eq!(transport.ready_state(), ReadyState::Closed, "closed");
+
+    let refused = participant.server(&options).expect_err("refused");
+
+    assert_eq!(
+        refused.message(),
+        "the name interop is served already by a server transport of this participant",
+        "held still"
+    );
+
+    // * let go of by its application: free again
+    drop(server);
+    drop(transport);
+
+    // a last turn of what was dropped may hold it a moment more
+    let next = crate::testing::patience(PATIENCE, async {
+        loop {
+            if let Ok(next) = participant.server(&options) {
+                break next;
+            }
+
+            crate::testing::rest(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("taken again");
+
+    next.start().await.expect("started");
+    assert_eq!(next.ready_state(), ReadyState::Open, "it serves");
+    next.stop().await.expect("stopped");
     participant.stop().await;
 }
 
