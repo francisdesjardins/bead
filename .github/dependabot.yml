@@ -52,6 +52,8 @@ updates:
       # the half's `typescript` is the side's `typescript-7` alias, which Dependabot leaves alone,
       # as it does every `npm:` alias: both move by hand
       - dependency-name: typescript
+      # the half takes the side by `portal:`, and npm answers 404 for it, which fails the whole run
+      - dependency-name: '@francisdesjardins/bead'
 
   # Each other Yarn project by its own lock, a pull request a week for its minor and patch updates
   # and one for its majors: beadc, the page's render, and the two folders of Jazzer.js, which only
