@@ -4,6 +4,8 @@
 
 use core::any::Any;
 use core::fmt;
+use core::pin::Pin;
+use core::task::Poll;
 use std::error::Error;
 use std::sync::{Arc, Mutex, Weak};
 
@@ -24,8 +26,12 @@ use crate::payloads::PayloadCodec;
 use crate::router::client::{NotificationLike, UnregisterNotificationOptions};
 use crate::router::core::DISPOSED;
 use crate::router::types::{BoxFuture, RouterError};
+use crate::transport::{caught, caught_future};
 
 /// What hears a notification's payload: what it settles with is reported when it fails.
+///
+/// What it panics is its failure. A notification's callbacks run together, one that waits holding
+/// back none of the others, and the notification settles once each has.
 pub type NotificationCallback<T> =
     Arc<dyn Fn(T) -> BoxFuture<Result<(), Arc<dyn Error + Send + Sync>>> + Send + Sync>;
 
@@ -341,21 +347,52 @@ where
             .iter()
             .map(|(_, callback)| Arc::clone(callback))
             .collect();
-        let settling: Vec<BoxFuture<Result<(), Arc<dyn Error + Send + Sync>>>> = callbacks
+        // one that panics before it gives its future has settled: reported in this turn, the ones
+        // after it called
+        let settling = callbacks
             .iter()
-            .map(|callback| callback(value.clone()))
+            .filter_map(|callback| {
+                caught(("a callback", || callback(value.clone())))
+                    .map_err(|panicked| self.router.report(&panicked.into(), None))
+                    .ok()
+            })
             .collect();
 
-        Ok(Box::pin(async move {
-            let mut settled = Vec::new();
-
-            for each in settling {
-                settled.push(each.await);
-            }
-
-            settled
-        }))
+        Ok(Box::pin(settled(settling)))
     }
+}
+
+type CallbackSettled = Result<(), Arc<dyn Error + Send + Sync>>;
+
+// what each callback settled to, in their order, once all have: polled together, so one that waits
+// holds back none; a panic as one is polled is its error
+async fn settled(settling: Vec<BoxFuture<CallbackSettled>>) -> Vec<CallbackSettled> {
+    let mut waiting: Vec<_> = settling
+        .into_iter()
+        .map(|callback| (caught_future(("a callback", callback)), None))
+        .collect();
+
+    core::future::poll_fn(move |context| {
+        for (callback, settled) in &mut waiting {
+            if settled.is_none()
+                && let Poll::Ready(given) = Pin::new(callback).poll(context)
+            {
+                *settled = Some(given.unwrap_or_else(|panicked| Err(Arc::new(panicked))));
+            }
+        }
+
+        if waiting.iter().any(|(_, settled)| settled.is_none()) {
+            return Poll::Pending;
+        }
+
+        Poll::Ready(
+            waiting
+                .iter_mut()
+                .filter_map(|(_, settled)| settled.take())
+                .collect(),
+        )
+    })
+    .await
 }
 
 // what takes a registration away, its types set aside

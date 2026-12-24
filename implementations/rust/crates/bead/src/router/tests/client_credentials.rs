@@ -779,3 +779,36 @@ async fn withdraws_nothing_when_session_required_that_ends_a_subscription_overta
     assert_eq!(scripted.router.credential(), Some(jwt()));
     assert_eq!(scripted.codes(), ["CALL_UNKNOWN"]);
 }
+
+// spec 9.0
+#[tokio::test]
+async fn a_credential_withdrawn_listener_that_throws_is_reported_the_listeners_after_it_told_and_the_call_fails_as_its_server_refused_it()
+ {
+    let scripted = scripted(jwt());
+
+    scripted
+        .router
+        .on_credential_withdrawn(Arc::new(|scheme| panic!("{scheme:?} panics")));
+
+    let withdrawn = withdrawals(&scripted);
+    let call = ask(&scripted, None);
+
+    scripted.settle().await;
+    scripted
+        .transport
+        .deliver(&failure_of(1, (ProtocolCode::SESSION_REQUIRED, None)));
+
+    let failure = required(call).await;
+
+    scripted.settle().await;
+    assert_eq!(failure.origin(), FailureOrigin::Peer);
+    assert_eq!(*locked(&withdrawn), [CredentialScheme::JWT]);
+    assert_eq!(
+        scripted.codes(),
+        [format!(
+            "a listener panicked: {:?} panics",
+            CredentialScheme::JWT
+        )]
+    );
+    scripted.router.dispose().await;
+}

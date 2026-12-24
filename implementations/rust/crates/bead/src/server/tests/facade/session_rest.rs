@@ -49,19 +49,8 @@ fn recording(options: &ServerOptions) -> (Fixture, Arc<RecordedClock>) {
         arms: std::sync::Mutex::default(),
     });
     let shared: crate::SharedClock = Arc::<RecordedClock>::clone(&recorded);
-    let transport = crate::testing::scripted::ScriptedServer::new(shared);
-    let wire: Arc<dyn crate::ServerTransport> =
-        Arc::<crate::testing::scripted::ScriptedServer>::clone(&transport);
-    let server = crate::Server::new(wire, options).expect("a server");
-    (
-        Fixture {
-            clock,
-            transport,
-            server,
-            first: super::handle_of(1),
-        },
-        recorded,
-    )
+
+    (Fixture::on((shared, clock), options), recorded)
 }
 
 #[tokio::test]

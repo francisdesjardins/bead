@@ -157,15 +157,27 @@ fn told(state: &mut ServerState, events: Vec<SessionEvent>) {
         let Some(facade) = state.facade.as_ref() else {
             continue;
         };
-        for listener in facade.listeners.all() {
-            let called =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(&event)));
+        facade.listeners.each((
+            |listener: &(dyn Fn(&SessionEvent) + Send + Sync + 'static)| listener(&event),
+            |error| {
+                state.listeners.report(&error, Some(connection_of(&event)));
+            },
+        ));
+    }
+}
 
-            if let Err(panicked) = called {
-                state
-                    .listeners
-                    .report(&crate::transport::panic_error(&*panicked), None);
-            }
+const fn connection_of(event: &SessionEvent) -> &ConnectionHandle {
+    match event {
+        SessionEvent::Created(session)
+        | SessionEvent::Updated(session)
+        | SessionEvent::Deleted(session)
+        | SessionEvent::ConnectionInactivityTimeoutReached(session)
+        | SessionEvent::SessionInactivityTimeoutReached(session)
+        | SessionEvent::DataChanged { session, .. }
+        | SessionEvent::LastActivityChanged { session, .. }
+        | SessionEvent::ConnectionInactivityTimeoutChanged { session, .. }
+        | SessionEvent::SessionInactivityTimeoutChanged { session, .. } => {
+            &session.connection_handle
         }
     }
 }
@@ -770,7 +782,8 @@ impl SessionManager {
     }
 
     /// Hears what happens to its sessions from now on; the id given takes it off again, with
-    /// [`SessionManager::off`].
+    /// [`SessionManager::off`]. What a listener panics is reported on its server's router with the
+    /// session's connection, and changes nothing.
     pub fn on(&self, listener: SessionListener) -> ListenerId {
         self.listeners.add(listener)
     }

@@ -212,8 +212,7 @@ async fn reports_a_notification_under_no_subscription_and_one_whose_callback_thr
     );
 
     // the first, under no subscription, is not told as activity; the second is, though its
-    // trigger failed: this side triggers on its router's owner, so it tells a notification as it
-    // arrives, as the C# side does
+    // trigger failed, on every side
     assert_eq!(
         locked(&activity)
             .iter()
@@ -579,5 +578,45 @@ async fn drops_what_an_error_listener_throws_the_next_error_listener_told_and_th
         heard[0].to_string().contains("listener bug"),
         "the debug listener's: {}",
         heard[0]
+    );
+}
+
+// spec 9.0
+#[tokio::test]
+async fn an_activity_listener_that_throws_is_reported_the_listeners_after_it_told_and_the_call_goes_on()
+ {
+    let scripted = Scripted::new();
+    let activity: Arc<Mutex<Vec<RouterActivity>>> = Arc::default();
+    let hearing = Arc::clone(&activity);
+
+    scripted
+        .router
+        .on_activity(Arc::new(|what| panic!("{what:?} panics")));
+    scripted
+        .router
+        .on_activity(Arc::new(move |what| locked(&hearing).push(what)));
+
+    let call = scripted
+        .router
+        .request(Bytes::new(), super::request_of((None, super::TIMEOUT)))
+        .expect("a request");
+
+    scripted.settle().await;
+    scripted.transport.deliver(&result_of(1, None));
+    super::answered(call).await.expect("the call goes on");
+    scripted.settle().await;
+
+    assert_eq!(
+        *locked(&activity),
+        [RouterActivity::Request, RouterActivity::Response],
+        "the listener after it told"
+    );
+    assert_eq!(
+        scripted.codes(),
+        [
+            "a listener panicked: Request panics",
+            "a listener panicked: Response panics",
+        ],
+        "each panic reported once"
     );
 }

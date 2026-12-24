@@ -33,7 +33,8 @@ fn result(call_id: u32, payload: Bytes) -> Envelope {
 
 // Rust's unwind boundary contains a callback panic separately from a returned error.
 #[tokio::test]
-async fn a_deprecated_listener_s_panic_is_reported_and_later_listeners_and_calls_go_on() {
+async fn a_deprecated_listener_that_throws_is_reported_through_the_router_the_listeners_after_it_told_and_the_call_goes_on()
+ {
     let fixture = ClientFixture::new();
     let ServiceRouter::Client(router) = fixture.manager.router() else {
         panic!("the manager holds its client router");

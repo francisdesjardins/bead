@@ -362,9 +362,7 @@ impl Inner {
     // tells debug about one step of a call, each listener within a guard: what one panics is
     // reported through the router with the call's connection, and changes nothing of the call
     fn trace(&self, procedure: &Procedure, step: Step) {
-        let listeners = self.debug.all();
-
-        if listeners.is_empty() {
+        if self.debug.is_empty() {
             return;
         }
 
@@ -404,18 +402,12 @@ impl Inner {
             call_type: step.call_type,
         };
 
-        for listener in listeners {
-            let called = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        self.debug.each((
+            |listener: &(dyn Fn(Option<&TracedError>, &DebugEvent) + Send + Sync + 'static)| {
                 listener(step.error.as_ref(), &event);
-            }));
-
-            if let Err(panicked) = called {
-                self.port.report(
-                    &crate::transport::panic_error(&*panicked),
-                    step.connection_handle.as_ref(),
-                );
-            }
-        }
+            },
+            |error: RouterError| self.port.report(&error, step.connection_handle.as_ref()),
+        ));
     }
 
     fn deprecated(&self, procedure: &Procedure) {
@@ -501,13 +493,15 @@ impl ServiceManager {
     }
 
     /// Hears each call of a procedure deprecated from now on; the id given takes it off again, with
-    /// [`ServiceManager::off`].
+    /// [`ServiceManager::off`]. What a listener panics is reported through its router and changes
+    /// nothing.
     pub fn on_deprecated(&self, listener: DeprecatedListener) -> ListenerId {
         self.inner.deprecated.add(listener)
     }
 
     /// Hears each subscription of a notification dropped from now on; the id given takes it off
-    /// again, with [`ServiceManager::off`].
+    /// again, with [`ServiceManager::off`]. What a listener panics is reported through its router and
+    /// changes nothing.
     pub fn on_dropped(&self, listener: DroppedListener) -> ListenerId {
         self.inner.dropped.add(listener)
     }
