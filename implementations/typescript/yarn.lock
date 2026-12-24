@@ -345,7 +345,7 @@ __metadata:
     c8: "npm:12.0.0"
     esbuild: "npm:0.28.2"
     mqtt: "npm:5.18.0"
-    mqtt-packet: "npm:9.0.2"
+    mqtt-packet: "npm:10.0.0"
     oxfmt: "npm:0.83.0"
     oxlint: "npm:^1.98.0"
     oxlint-tsgolint: "npm:7.0.2009"
@@ -722,6 +722,15 @@ __metadata:
   version: 1.98.0
   resolution: "@oxlint/binding-win32-x64-msvc@npm:1.98.0"
   conditions: os=win32 & cpu=x64
+  languageName: node
+  linkType: hard
+
+"@platformatic/dynamic-buffer@npm:^0.6.0":
+  version: 0.6.0
+  resolution: "@platformatic/dynamic-buffer@npm:0.6.0"
+  dependencies:
+    buffer: "npm:^6.0.3"
+  checksum: 10c0/9174a7a71a83f47883bd27284a9fab0202ff38909bed8cf12d34760326e3a485912632477efae4ff0dfbfa0199861f4abb6d7d50c305c5cfae1d3de926083eb5
   languageName: node
   linkType: hard
 
@@ -1433,7 +1442,20 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mqtt-packet@npm:9.0.2, mqtt-packet@npm:^9.0.2":
+"mqtt-packet@npm:10.0.0":
+  version: 10.0.0
+  resolution: "mqtt-packet@npm:10.0.0"
+  dependencies:
+    "@platformatic/dynamic-buffer": "npm:^0.6.0"
+    buffer: "npm:^6.0.3"
+    debug: "npm:^4.3.4"
+    events: "npm:^3.3.0"
+    process-nextick-args: "npm:^2.0.1"
+  checksum: 10c0/3145053baa61967fc5bcdf9b0f6da76f2bcc9751abca012e18d840ac52571eb5488123d425ab592e3bfd91cf7fe237ced93bd86dbd613f66758f0d78d54acbd0
+  languageName: node
+  linkType: hard
+
+"mqtt-packet@npm:^9.0.2":
   version: 9.0.2
   resolution: "mqtt-packet@npm:9.0.2"
   dependencies:
