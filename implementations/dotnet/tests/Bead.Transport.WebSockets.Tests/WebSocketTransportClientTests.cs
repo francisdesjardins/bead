@@ -5903,6 +5903,39 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Refuses_a_text_message_before_it_goes_its_connection_kept_spec_15_2()
+    {
+        var heard = Channel.CreateUnbounded<TransportMessage>();
+        var text = new TransportMessage("text"u8.ToArray(), true);
+
+        _server.Message += (message, _) =>
+        {
+            heard.Writer.TryWrite(message);
+        };
+        await _client.Connect(Target with { CancellationToken = Cancelled });
+
+        Assert.Equal("a WebSocket connection carries envelopes, as bytes (Parameter 'message')", (await Assert.ThrowsAsync<ArgumentException>(() =>
+        {
+            return _client.Send(text).WaitAsync(Patience, Cancelled);
+        })).Message);
+
+        // the bytes sent next come first and alone
+        await _client.Send(new TransportMessage("bytes"u8.ToArray(), false)).WaitAsync(Patience, Cancelled);
+
+        var first = await Next(heard);
+
+        Assert.Equal(("bytes", false), (Encoding.ASCII.GetString(first.Bytes.Span), first.IsText));
+        Assert.Equal((ReadyState.Open, 0), (_client.ReadyState, heard.Reader.Count));
+
+        // its state judged first
+        await _client.CloseConnection().WaitAsync(Patience, Cancelled);
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return _client.Send(text).WaitAsync(Patience, Cancelled);
+        });
+    }
+
+    [Fact]
     public Task A_dispose_settles_though_a_callback_on_its_connect_s_token_throws()
     {
         return ClientContract.DisposedWhateverItsHandlerRegistered(Benches.Over);

@@ -6771,4 +6771,33 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
         Assert.Equal("0\r\n\r\n"u8.ToArray(), ended);
     }
+
+    [Fact]
+    public async Task Refuses_a_text_message_before_it_goes_its_connection_kept_spec_15_2()
+    {
+        await Start();
+
+        var (connectionToken, connectionHandle) = await Connect(isListening: true);
+
+        // judged ahead of its handle, so for one nobody holds as for one it does
+        foreach (var handle in new[] { connectionHandle, "nobody" })
+        {
+            Assert.Equal("an HTTP exchange carries one envelope, as bytes (Parameter 'message')", (await Assert.ThrowsAsync<ArgumentException>(() =>
+            {
+                return _server.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Notification, 1), true), handle).WaitAsync(Patience, Cancelled);
+            })).Message);
+        }
+
+        // the bytes sent next come first and alone
+        var bytes = EnvelopeOf(EnvelopeKind.Notification, 3);
+
+        await _server.Send(new TransportMessage(bytes, false), connectionHandle).WaitAsync(Patience, Cancelled);
+
+        using var brought = await ListenOf(connectionToken);
+
+        Assert.Equal((200, "1"), ((int)brought.StatusCode, HeaderOf(brought, HttpTransport.SequenceHeader)));
+        Assert.Equal(BatchOf(bytes), await BytesOf(brought));
+        Assert.Equal([connectionHandle], _server.ConnectionHandles);
+        Assert.Empty(_closes);
+    }
 }

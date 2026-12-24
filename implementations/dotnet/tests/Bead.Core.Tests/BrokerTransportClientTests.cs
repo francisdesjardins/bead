@@ -617,9 +617,10 @@ public sealed class BrokerTransportClientTests
         {
             return client.Send(new TransportMessage((byte[])[0xA1], false) { Credential = " padded" });
         })).Message);
+        // the text judged ahead of its credential
         Assert.Equal("a broker connection carries envelopes, as bytes (Parameter 'message')", (await Assert.ThrowsAsync<ArgumentException>(() =>
         {
-            return client.Send(new TransportMessage("text"u8.ToArray(), true));
+            return client.Send(new TransportMessage("text"u8.ToArray(), true) { Credential = " padded" });
         })).Message);
         Assert.Equal(ReadyState.Open, client.ReadyState);
 

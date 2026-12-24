@@ -425,8 +425,8 @@ public sealed class HttpTransportClient : IClientTransport
     /// Posts one envelope, with its credential in the <c>Authorization</c> field when it has one,
     /// settling on the head of its answer; refused unless Open, before its open with a
     /// <see cref="ReadyStateException"/>, once its state is a close's with a
-    /// <see cref="DisconnectException"/> (debugging 9.7), and with an <see cref="ArgumentException"/>, its connection kept, for a credential no
-    /// field carries. A refusal the server marks is an <see cref="IOException"/>: nothing of it was
+    /// <see cref="DisconnectException"/> (debugging 9.7), and with an <see cref="ArgumentException"/>, its connection kept, for a text message
+    /// or a credential no field carries. A refusal the server marks is an <see cref="IOException"/>: nothing of it was
     /// tried.
     /// </summary>
     public Task Send(TransportMessage message)
@@ -443,6 +443,11 @@ public sealed class HttpTransportClient : IClientTransport
         if (readyState != ReadyState.Open || connection is null)
         {
             return Task.FromException(NotOpen.Of(readyState));
+        }
+
+        if (message.IsText)
+        {
+            return Task.FromException(new ArgumentException(HttpTransport.EnvelopeRefused, nameof(message)));
         }
 
         // refused before it goes, the connection kept: a field could not carry it as it is (RFC 9110
@@ -1346,8 +1351,9 @@ public sealed class HttpTransportClient : IClientTransport
         {
             using var request = RequestOf(connection, (HttpMethod.Post, connection.Uri));
 
-            // as it is given: a header parsed would be written again its own way
-            if (message.Credential is { } credential)
+            // as it is given: a header parsed would be written again its own way; none for an empty
+            // one, which is no credential (spec 15.1)
+            if (message.Credential is { Length: > 0 } credential)
             {
                 request.Headers.TryAddWithoutValidation(Microsoft.Net.Http.Headers.HeaderNames.Authorization, credential);
             }

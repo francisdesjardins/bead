@@ -1082,16 +1082,18 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     /// it went out; anything else — a late answer too — waits in the outbox of a connection whose
     /// client listens, and is refused with an <see cref="InvalidOperationException"/> on one whose
     /// client does not, but for an answer, which goes nowhere. A connection it does not hold takes
-    /// nothing, and says nothing. Neither carries a credential.
+    /// nothing, and says nothing. A text message, or one too short for an envelope, is an
+    /// <see cref="ArgumentException"/>, whichever connection it is given for (spec 15.1). Neither carries a credential.
     /// </summary>
     public Task Send(TransportMessage message, string connectionHandle)
     {
         // neither carries a credential: its router fails a command that presents one before it goes
         var bytes = message.Bytes;
 
-        if (bytes.Length < HttpTransport.PrefixBytes)
+        // ! judged ahead of its handle, so a text is refused whether or not its peer has just gone
+        if (message.IsText || bytes.Length < HttpTransport.PrefixBytes)
         {
-            return Task.FromException(new ArgumentException("an HTTP exchange carries one envelope, as bytes", nameof(message)));
+            return Task.FromException(new ArgumentException(HttpTransport.EnvelopeRefused, nameof(message)));
         }
 
         var kind = (EnvelopeKind)bytes.Span[1];

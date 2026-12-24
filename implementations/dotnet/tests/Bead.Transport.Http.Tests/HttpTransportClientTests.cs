@@ -1717,17 +1717,26 @@ public sealed partial class HttpTransportClientTests
         (await faked.Fetch.CallOf(2)).Answer(new Answer { Status = 204 });
         await bare.WaitAsync(Patience, Cancelled);
 
-        Assert.Equal((Bearer, (string?)null), (faked.Fetch.Calls[1].Authorization, faked.Fetch.Calls[2].Authorization));
+        // an empty one is none: no field is written, where the server would read an empty one
+        var empty = faked.Client.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Request, (3, 0)), false) { Credential = "" });
+
+        (await faked.Fetch.CallOf(3)).Answer(new Answer { Status = 204 });
+        await empty.WaitAsync(Patience, Cancelled);
+
+        Assert.Equal([Bearer, null, null], faked.Fetch.Calls.Skip(1).Select((call) =>
+        {
+            return call.Authorization;
+        }));
 
         foreach (var credential in new[] { "Bearer a\r\nb", "Bearer é", "Bearer \0" })
         {
             Assert.StartsWith("a credential holds visible ASCII, spaces and tabs alone", (await Assert.ThrowsAsync<ArgumentException>(() =>
             {
-                return faked.Client.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Request, (3, 0)), false) { Credential = credential });
+                return faked.Client.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Request, (5, 0)), false) { Credential = credential });
             })).Message, StringComparison.Ordinal);
         }
 
-        Assert.Equal((3, ReadyState.Open), (faked.Fetch.Calls.Count, faked.Client.ReadyState));
+        Assert.Equal((4, ReadyState.Open), (faked.Fetch.Calls.Count, faked.Client.ReadyState));
     }
 
     [Fact]
@@ -5446,6 +5455,36 @@ public sealed partial class HttpTransportClientTests
             // its server told that it goes, and nothing after
             Assert.Equal([HttpMethod.Post, wait == "busy" ? HttpMethod.Post : HttpMethod.Get, HttpMethod.Delete], MethodsOf(fetch));
         }
+    }
+
+    [Fact]
+    public async Task Refuses_a_text_message_before_it_goes_its_connection_kept_spec_15_2()
+    {
+        await using var faked = await ConnectFake(NotListening);
+        // the text judged ahead of its credential
+        var text = new TransportMessage(EnvelopeOf(EnvelopeKind.Request, (1, 0)), true) { Credential = " padded" };
+
+        Assert.Equal("an HTTP exchange carries one envelope, as bytes (Parameter 'message')", (await Assert.ThrowsAsync<ArgumentException>(() =>
+        {
+            return faked.Client.Send(text).WaitAsync(Patience, Cancelled);
+        })).Message);
+        Assert.Equal((1, ReadyState.Open), (faked.Fetch.Count, faked.Client.ReadyState));
+
+        // the bytes sent next go first and alone
+        var bytes = EnvelopeOf(EnvelopeKind.Request, (3, 0));
+        var sending = faked.Client.Send(new TransportMessage(bytes, false));
+
+        (await faked.Fetch.CallOf(1)).Answer(new Answer { Status = 204 });
+        await sending.WaitAsync(Patience, Cancelled);
+        Assert.Equal((2, ReadyState.Open), (faked.Fetch.Count, faked.Client.ReadyState));
+        Assert.Equal(bytes, faked.Fetch.Calls[1].Body);
+
+        // its state judged first
+        await faked.Client.CloseConnection().WaitAsync(Patience, Cancelled);
+        await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return faked.Client.Send(text).WaitAsync(Patience, Cancelled);
+        });
     }
 
     [Fact]

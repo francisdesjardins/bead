@@ -262,8 +262,8 @@ public sealed class MemoryTransportClient : IClientTransport
             return Task.FromException(new ArgumentException("a credential holds visible ASCII, spaces and tabs alone, none first or last", nameof(message)));
         }
 
-        // * copied as it is sent: the sender's buffer stays its own, as a socket's does; an empty
-        // credential carries none, as an empty field does
+        // * copied as it is sent: the sender's buffer stays its own; an empty credential
+        // carries none, as an empty field does
         connection.Server.Receive(connection, new TransportMessage(message.Bytes.ToArray(), message.IsText) { Credential = message.Credential is "" ? null : message.Credential });
 
         return Task.CompletedTask;

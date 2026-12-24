@@ -477,7 +477,8 @@ public sealed class WebSocketTransportClient : IClientTransport
     /// <summary>
     /// Hands the bytes of <paramref name="message"/> to the connection, as binary; refused unless
     /// Open, before its open with a <see cref="ReadyStateException"/>, once its state is a close's
-    /// with a <see cref="DisconnectException"/> (debugging 9.7), as the TypeScript side's is. Its
+    /// with a <see cref="DisconnectException"/> (debugging 9.7), as the TypeScript side's is, and
+    /// with an <see cref="ArgumentException"/>, its connection kept, for a text message. Its
     /// credential is not sent beside it: the connection carries its upgrade's alone, as its router
     /// fails before it goes a call presenting another.
     /// </summary>
@@ -492,9 +493,14 @@ public sealed class WebSocketTransportClient : IClientTransport
             readyState = _readyState;
         }
 
-        return readyState == ReadyState.Open && connection is not null
-            ? connection.Send(message.Bytes)
-            : Task.FromException(NotOpen.Of(readyState));
+        if (readyState != ReadyState.Open || connection is null)
+        {
+            return Task.FromException(NotOpen.Of(readyState));
+        }
+
+        return message.IsText
+            ? Task.FromException(new ArgumentException(WebSocketConnection.TextRefused, nameof(message)))
+            : connection.Send(message.Bytes);
     }
 
     /// <summary>

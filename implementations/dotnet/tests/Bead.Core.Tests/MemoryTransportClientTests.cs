@@ -347,7 +347,7 @@ public sealed class MemoryTransportClientTests
             Assert.Equal((ReadyState.Uninitialized, ReadyState.Open, "the transport client is uninitialized, not open"), (refused.Got, refused.Expected, refused.Message));
         }
 
-        // open: a text message refused before it goes, the connection kept
+        // open: a text message refused before it goes, ahead of its credential, the connection kept
         server.Message += (message, _) =>
         {
             heard.Add(Convert.ToHexString(message.Bytes.Span));
@@ -357,7 +357,7 @@ public sealed class MemoryTransportClientTests
 
         Assert.StartsWith("an in-memory connection carries envelopes, as bytes", (await Assert.ThrowsAsync<ArgumentException>(() =>
         {
-            return client.Send(new TransportMessage("text"u8.ToArray(), true));
+            return client.Send(new TransportMessage("text"u8.ToArray(), true) { Credential = " padded" });
         })).Message, StringComparison.Ordinal);
         await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
 
