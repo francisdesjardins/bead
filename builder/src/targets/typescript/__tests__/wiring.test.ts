@@ -242,7 +242,7 @@ test('a stop after a failed start settles and frees each port the start bound', 
 
   expect(await binds(ports.webSocket)).toBe(true);
   expect(await binds(ports.http)).toBe(true);
-  expect(await binds(ports.gateway)).toBe(true);
+  // ! the gateway's port stays unchecked: its start was never reached, so any test may hold it
 });
 
 test('a stop asks every part, whatever an earlier one did, and rejects with the first error', async () => {
