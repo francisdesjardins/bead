@@ -95,8 +95,12 @@ const unreleasedOf = (text) => {
   return at === -1 ? text : text.slice(0, at);
 };
 
-// each file of git's index that holds a curly apostrophe; git grep exits 1 when there is none
-const curly = spawnSync('git', ['grep', '--cached', '-lI', '\u2019'], { encoding: 'utf8' });
+const onlyStaged = process.argv.includes('--staged');
+// each file that holds a curly apostrophe, in the index for a commit and in the tree otherwise, as the
+// formatter reads it; git grep exits 1 when there is none
+const curly = spawnSync('git', ['grep', onlyStaged ? '--cached' : '--untracked', '-lI', '\u2019'], {
+  encoding: 'utf8',
+});
 
 if (curly.status !== 1) {
   console.error('format: a curly apostrophe, where the repository writes the straight one:');
@@ -104,7 +108,6 @@ if (curly.status !== 1) {
   process.exit(1);
 }
 
-const onlyStaged = process.argv.includes('--staged');
 const held = onlyStaged ? staged() : [...ROOT, CHANGELOG];
 const paths = held.filter((path) => {
   return path !== CHANGELOG;
