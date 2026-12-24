@@ -2598,7 +2598,7 @@ public sealed partial class HttpTransportClientTests
         {
             return lateConnecting.WaitAsync(Patience, Cancelled);
         })).Message);
-        Assert.True(slowly.IsAborted);
+        await slowly.Aborted.WaitAsync(Patience, Cancelled);
         Assert.Equal("/bead", new HttpTransportClientConnectOptions { Host = Host, Port = 80 }.Pathname);
     }
 
