@@ -137,7 +137,7 @@ carries an `Origin`.
 
 A client takes `tls: { authorities, certificate, key }` among its transport's options, each PEM text. The
 authorities replace the platform's roots, and the certificate and its key authenticate the client. Over
-WebSocket it needs `ws`'s `WebSocket`. Over HTTP it needs `undici@^8.12.4`, and no `fetch` of your own. A
+WebSocket it needs `ws`'s `WebSocket`. Over HTTP it needs `undici@^8.14.1`, and no `fetch` of your own. A
 page takes none. Where `tls` cannot be used, building the client throws a `ProgrammerError`. A connect
 without `secured: true` stays in the clear and leaves `tls` unused, with no error.
 
