@@ -171,12 +171,12 @@ impl WebSocketServer {
         self.server.health()
     }
 
-    /// Lets go of its layers in the reverse of the order they were built in, then stops its
+    /// Lets go of its layers in the reverse of the order they were built in, then disposes of its
     /// transport, as [`Server::dispose`] does.
     ///
     /// # Errors
     ///
-    /// What its transport refuses its stop with: one still starting, say.
+    /// What [`Server::dispose`] fails with.
     pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
         self.server.dispose()
     }

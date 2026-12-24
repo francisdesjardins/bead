@@ -333,7 +333,8 @@ export const createBrokerTransportClient = (
                 // * its link up first, within its time (spec 15.15); then its OPEN, its half drawn
                 // anew, and the first answer naming that half
                 const opening = async (): Promise<void> => {
-                  await port.linked({ signal });
+                  // ! without its signal, which would end the link its participant shares
+                  await port.linked();
 
                   if (attempt.isEnded || signal?.aborted === true) {
                     return;

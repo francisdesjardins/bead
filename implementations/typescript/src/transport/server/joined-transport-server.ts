@@ -295,8 +295,9 @@ export const joinTransports = <const Transports extends readonly IJoinableTransp
       : {}),
     stop: async () => {
       const stopped = await Promise.allSettled(
-        transports.map((transport) => {
-          return transport.stop();
+        // ! async, so one that throws as it is asked rejects its own promise, every other asked too
+        transports.map(async (transport) => {
+          await transport.stop();
         })
       );
 
@@ -311,10 +312,10 @@ export const joinTransports = <const Transports extends readonly IJoinableTransp
     [Symbol.asyncDispose]: () => {
       disposed ??= (async () => {
         const outcomes = await Promise.allSettled(
-          transports.map((transport) => {
-            return Symbol.asyncDispose in transport
+          transports.map(async (transport) => {
+            await (Symbol.asyncDispose in transport
               ? (transport as AsyncDisposable)[Symbol.asyncDispose]()
-              : transport.stop();
+              : transport.stop());
           })
         );
 

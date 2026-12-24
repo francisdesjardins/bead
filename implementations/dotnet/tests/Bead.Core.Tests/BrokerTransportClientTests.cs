@@ -709,6 +709,51 @@ public sealed class BrokerTransportClientTests
     }
 
     [Fact]
+    public async Task Gives_up_its_own_wait_as_its_connect_is_given_up_while_its_participant_links_a_sibling_server_s_start_kept_spec_15_21()
+    {
+        var calling = new CallingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "ada" })) { HoldsStart = 0 };
+        await using var participant = new BrokerParticipant(calling);
+        await using var client = participant.Client();
+        var server = participant.Server(new BrokerTransportServerOptions { Names = ["echo"] });
+        using var giving = new CancellationTokenSource();
+        var connecting = client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = giving.Token });
+        var starting = server.Start();
+
+        try
+        {
+            await BrokerPair.Until(
+                () =>
+                {
+                    return calling.Holding == 1;
+                },
+                "its adapter starting");
+            await giving.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            {
+                return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+            });
+            Assert.Equal((false, ReadyState.Connecting), (participant.IsLinked, server.ReadyState));
+
+            Assert.True(calling.Release());
+            await starting.WaitAsync(BrokerPair.Patience, Cancelled);
+
+            // * how long an OPEN that must not go is waited for: past the 2 s of spec 15.12
+            await Task.Delay(TimeSpan.FromMilliseconds(2_500), Cancelled);
+            Assert.Equal(ReadyState.Open, server.ReadyState);
+            Assert.Equal(1, calling.Calls.Count((call) =>
+            {
+                return call == "start";
+            }));
+            Assert.DoesNotContain("publish bead/s/interop", calling.Calls);
+        }
+        finally
+        {
+            // ! a test that fails first would wait on it for good, its participant's dispose awaiting it
+            calling.Release();
+        }
+    }
+
+    [Fact]
     public async Task Refuses_a_connect_while_one_is_under_way_or_one_given_up_already()
     {
         var broker = new MemoryBroker();

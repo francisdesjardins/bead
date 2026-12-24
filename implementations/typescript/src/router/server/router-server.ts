@@ -6,7 +6,7 @@ import type {
   TransportServerConnectionHandle,
   TransportServerEventMap,
 } from '../../transport/server/types';
-import { clockOf } from '../../transport/shared/clock';
+import { clockOf, guardedClock, runEach } from '../../transport/shared/clock';
 import { createEmitter, createTell, tellError } from '../../transport/shared/emitter';
 import { CancelError, ProgrammerError, toError } from '../../transport/shared/errors';
 import { CLOSE_EVENT, CONNECTION_EVENT, MESSAGE_EVENT } from '../../transport/shared/constants';
@@ -237,12 +237,17 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   const metrics = options?.metricsRegistry?.attach('server');
   // the series of each notification's resolver, which its subscriptions count into
   const notifyings = createProcedureMap<INotifyingSeries>();
+  // ! each of its timers is armed and cleared on this one, never on `clock`: one armed there would
+  // fire once its clear failed (decision 0011)
+  const timing = guardedClock(clock, (reason) => {
+    report(reason);
+  });
   // what resolves a JWT and an ELSEWHERE, on the router's clock: a key not shaped, a key set without
   // an issuer, and keys without an audience, whatever its relay does, are refused here
-  const credentials = createCredentialResolver(options?.credentials, { clock });
+  const credentials = createCredentialResolver(options?.credentials, { clock: timing });
   // the credentials' sessions its connections keep, each while it holds a subscription
   const credentialSessions = createCredentialSessions({
-    clock,
+    clock: timing,
     notifications: createNotificationManager({ pacing: options?.pacing }),
     onEnd: (subscriber) => {
       return endSession(subscriber, {
@@ -456,8 +461,11 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         tell('debug', [{ connectionHandle, direction, header }], { connectionHandle });
       },
     },
-    { clock, intake: options?.intake, limits, metrics, telling }
+    { clock: timing, intake: options?.intake, limits, metrics, telling }
   );
+
+  // what its dispose threw first, which a later one gives too
+  let failure: Error | undefined;
 
   // the handle's mark, set at once by its dispose: a call or an answer made after it fails unsent
   let isDisposeMarked = false;
@@ -558,6 +566,10 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     message: ITransportMessage,
     connectionHandle: TransportServerConnectionHandle
   ): void => {
+    if (isDisposeMarked) {
+      return;
+    }
+
     // a connection that speaks is open, even one opened before the router was built
     connections.set(connectionHandle, connectionHandle);
     core.receive(message, connectionHandle);
@@ -566,6 +578,10 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   const onConnection = (
     ...[, connectionHandle]: TransportServerEventMap[CONNECTION_EVENT]
   ): void => {
+    if (isDisposeMarked) {
+      return;
+    }
+
     connections.set(connectionHandle, connectionHandle);
   };
 
@@ -947,28 +963,48 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
       // what it holds let go then, or — disposed within a telling — in a later turn, behind what
       // that turn sends and what was made before it
       isDisposeMarked = true;
-      transport.off(CLOSE_EVENT, onClose);
-      transport.off(CONNECTION_EVENT, onConnection);
-      transport.off(MESSAGE_EVENT, onMessage);
-      telling.defer(() => {
-        const followed = [...connections.values()];
 
-        // what each connection held, answered, is dropped with the router
-        for (const connectionHandle of followed) {
-          dropWith(connectionHandle);
-        }
+      // ! a later dispose runs them again: a listener whose removal threw is taken off then
+      try {
+        runEach([
+          () => {
+            transport.off(CLOSE_EVENT, onClose);
+          },
+          () => {
+            transport.off(CONNECTION_EVENT, onConnection);
+          },
+          () => {
+            transport.off(MESSAGE_EVENT, onMessage);
+          },
+          () => {
+            telling.defer(() => {
+              const followed = [...connections.values()];
 
-        // no connection is followed any more, before any call hears of it: none is asked,
-        // subscribed or notified again
-        connections.clear();
-        places.clear();
-        credentialSessions[Symbol.dispose]();
-        core[Symbol.dispose]();
+              // what each connection held, answered, is dropped with the router
+              for (const connectionHandle of followed) {
+                dropWith(connectionHandle);
+              }
 
-        for (const connectionHandle of followed) {
-          notifications.clean(connectionHandle);
-        }
-      });
+              // no connection is followed any more, before any call hears of it: none is asked,
+              // subscribed or notified again
+              connections.clear();
+              places.clear();
+              credentialSessions[Symbol.dispose]();
+              core[Symbol.dispose]();
+
+              for (const connectionHandle of followed) {
+                notifications.clean(connectionHandle);
+              }
+            });
+          },
+        ]);
+      } catch (reason) {
+        failure ??= toError(reason);
+      }
+
+      if (failure !== undefined) {
+        throw failure;
+      }
     },
   };
 

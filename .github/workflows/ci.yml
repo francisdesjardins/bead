@@ -779,7 +779,7 @@ jobs:
   # ── MQTT 5 ───────────────────────────────────────────────────────────────────
   # The cases over MQTT 5, each adapter against the fixture over TCP and WebSocket, the interop over
   # MQTT 5 both ways, the internal demo's sign-up and a page's client over WebSocket, against a
-  # Mosquitto 2.1.2 of the run's own, by its digest, a password drawn for the run (decision 0041).
+  # Mosquitto 2.1.4 of the run's own, by its digest, a password drawn for the run (decision 0041).
   # On the runner's host, where Docker is: the Playwright image of the other jobs reaches none, and
   # a service container starts before any step could draw its password. The Rust side's are
   # mqtt-rust's, beside this job, against a broker of its own. `BEAD_MQTT_REQUIRED=1` turns a case
@@ -819,7 +819,7 @@ jobs:
       # builder/ through the Packages tab's
       - run: $YARN install --immutable
         working-directory: builder
-      - name: Mosquitto 2.1.2 by its digest, a password drawn for this run
+      - name: Mosquitto 2.1.4 by its digest, a password drawn for this run
         run: node tools/mqtt-broker.mjs start --github-env
       # the cases over MQTT 5, the adapter over WebSocket, and the TypeScript client over MQTT 5
       - run: $YARN test:mqtt --grep-invert "the Rust server"
@@ -882,7 +882,7 @@ jobs:
           restore-keys: yarn-cache-${{ runner.os }}-node${{ env.NODE_VERSION }}-
       - run: $YARN install --immutable
         working-directory: implementations/typescript
-      - name: Mosquitto 2.1.2 by its digest, a password drawn for this run
+      - name: Mosquitto 2.1.4 by its digest, a password drawn for this run
         run: node tools/mqtt-broker.mjs start --github-env
       # 1.99.1 and its components, as rust-toolchain.toml names them
       - run: rustup toolchain install
@@ -927,7 +927,7 @@ jobs:
 
   # ── AMQP 1.0 ─────────────────────────────────────────────────────────────────
   # The cases over AMQP 1.0, each adapter against the fixture, and the interop over AMQP 1.0 both
-  # ways, against a RabbitMQ 4.4.0 of the run's own, by its digest, a password drawn for the run, its
+  # ways, against a RabbitMQ 4.4.2 of the run's own, by its digest, a password drawn for the run, its
   # heartbeat lowered so that an id's lockout after a silent loss is waited out in about 40 s
   # (decision 0043). On the runner's host, as the MQTT 5 job is, and with no page leg: no page reaches
   # an AMQP 1.0 broker. `BEAD_AMQP_REQUIRED=1` turns a case that would skip without a broker into one
@@ -962,7 +962,7 @@ jobs:
           restore-keys: yarn-cache-${{ runner.os }}-node${{ env.NODE_VERSION }}-
       - run: $YARN install --immutable
         working-directory: implementations/typescript
-      - name: RabbitMQ 4.4.0 by its digest, a password and TLS certificates drawn for this run
+      - name: RabbitMQ 4.4.2 by its digest, a password and TLS certificates drawn for this run
         run: node tools/amqp-broker.mjs start --github-env
       # the cases over AMQP 1.0, the adapter against the fixture, and the TypeScript client over
       # AMQP 1.0, with the participants over TLS and SASL EXTERNAL among the adapter twins

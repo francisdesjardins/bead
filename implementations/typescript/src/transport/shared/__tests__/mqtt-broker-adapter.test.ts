@@ -1717,7 +1717,7 @@ test.describe('createMqttBrokerAdapter', () => {
   });
 
   test('sends one close of 1000 at its stop over an MQTT WebSocket whose broker closes as it reads its DISCONNECT', async () => {
-    // * as Mosquitto 2.1.2 does: its close, then its FIN, as it reads the DISCONNECT
+    // * as Mosquitto 2.1.4 does: its close, then its FIN, as it reads the DISCONNECT
     await using broker = await rawWsBrokerOf({
       onPacket: (link, packet) => {
         if (packet.cmd === 'disconnect') {
@@ -4639,7 +4639,7 @@ test.describe('createMqttBrokerAdapter', () => {
     const { downs } = heardOf(adapter);
     const link = await linkUp({ adapter, script });
 
-    // * a PUBACK of 0x95, as Mosquitto 2.1.2 sends one past its message_size_limit: refused, the
+    // * a PUBACK of 0x95, as Mosquitto 2.1.4 sends one past its message_size_limit: refused, the
     // next publication taken
     const refused = adapter.publish({ payload: Uint8Array.of(1), topic: NAME });
     const publish = await link.next('publish');

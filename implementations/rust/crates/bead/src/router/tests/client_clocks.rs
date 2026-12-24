@@ -49,7 +49,7 @@ async fn runs_on_its_transports_clock_and_refuses_another() {
     );
     assert_eq!(transport.listener_count(), before);
     for router in [on_transport, same, alone] {
-        router.dispose().await;
+        router.dispose().await.expect("disposed");
     }
     assert_eq!(transport.listener_count(), 0);
 }

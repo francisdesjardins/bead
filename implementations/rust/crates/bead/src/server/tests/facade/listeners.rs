@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 
 use super::{
-    Duration, Envelope, Fixture, RouterError, ServerListener, ServerOptions, ServerTransport,
-    locked,
+    Duration, Envelope, Fixture, IDLE, RouterError, ServerListener, ServerOptions, ServerTransport,
+    handle_of, is_empty, locked, timed,
 };
 use crate::duration::NEVER;
 use crate::managers::sessions::SessionEvent;
 use crate::router::types::ConnectionHandle;
+use crate::testing::acting::request_of;
 
 const fn name_of(event: &SessionEvent) -> &'static str {
     match event {
@@ -229,4 +230,64 @@ async fn what_a_session_listener_throws_as_a_message_or_a_close_comes_is_told_on
     assert_eq!(taken(&reports), [panic_of("deleted", &fixture)]);
     assert_eq!(taken(&transported), Vec::<String>::new());
     fixture.server.dispose().await.expect("disposed");
+}
+
+// spec 13.7
+#[tokio::test]
+async fn what_a_server_whose_router_alone_was_disposed_hears_of_its_transport() {
+    let fixture = Fixture::new(&timed());
+    fixture.open().await;
+    let sessions = fixture.server.sessions();
+    let session = sessions.create(Arc::clone(&fixture.first));
+    sessions.set(session).expect("held").await.expect("stored");
+    let heard = panicking(&fixture, &[]);
+
+    fixture.server.router().dispose().await.expect("disposed");
+    fixture.transport.close_connection(&fixture.first);
+    fixture.clock.settle().await;
+
+    let gauges = fixture.server.gauges().await.expect("gauges");
+    assert_eq!(
+        (
+            gauges.server.counts["connections"],
+            gauges.sessions.counts["sessions"]
+        ),
+        (0, 0)
+    );
+    assert_eq!(taken(&heard), ["deleted"]);
+
+    let second = handle_of(2);
+    fixture.transport.open(&second, true);
+    fixture.clock.settle().await;
+
+    let gauges = fixture.server.gauges().await.expect("gauges");
+    assert_eq!(
+        (
+            gauges.server.counts["connections"],
+            gauges.server.counts["idle"]
+        ),
+        (1, 1),
+        "counted and timed"
+    );
+
+    // * a message puts its close off, a listen held stops it, and that listen's end counts it afresh
+    fixture.clock.advance(IDLE * 3 / 4).await;
+    fixture.transport.deliver(&request_of(1), &second);
+    fixture.clock.advance(IDLE * 3 / 4).await;
+    assert_eq!(fixture.transport.closed(), [], "put off");
+    fixture.transport.tell_listen(true, &second);
+    fixture.clock.advance(IDLE * 2).await;
+    assert_eq!(fixture.transport.closed(), [], "a listen held");
+    fixture.transport.tell_listen(false, &second);
+    fixture.clock.advance(IDLE * 2).await;
+    assert_eq!(fixture.transport.closed(), [Arc::clone(&second)]);
+
+    fixture.transport.close_connection(&second);
+    fixture.clock.settle().await;
+
+    let gauges = fixture.server.gauges().await.expect("gauges");
+    assert!(is_empty(&gauges.server), "{gauges:?}");
+
+    fixture.server.dispose().await.expect("disposed");
+    assert_eq!(fixture.transport.listener_count(), 0);
 }

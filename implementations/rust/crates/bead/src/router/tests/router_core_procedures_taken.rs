@@ -237,7 +237,7 @@ async fn a_router_asks_its_transport_of_each_request_that_names_no_destination_a
         "refused as a destination unknown"
     );
 
-    asked.router.dispose().await;
+    asked.router.dispose().await.expect("disposed");
 }
 
 // spec 9.11: the twin of "a router whose transport names no procedures never asks"
@@ -274,5 +274,5 @@ async fn a_router_whose_transport_names_no_procedures_never_asks() {
         "an absent one answered as before"
     );
 
-    asked.router.dispose().await;
+    asked.router.dispose().await.expect("disposed");
 }

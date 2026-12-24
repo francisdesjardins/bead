@@ -366,12 +366,11 @@ export interface IBrokerParticipantPort {
    * links anew a participant whose link was taken over, which nothing else does. While its stop is
    * under way a start is refused as a misuse, and a connect fails, stopped as it connected, as it
    * does at once once a stop overtakes it; once disposed, either is a misuse. A connect's misuse its
-   * adapter meets fails it as a {@link ConnectError}, which another attempt may mend.
+   * adapter meets fails it as a {@link ConnectError}, which another attempt may mend. It takes no
+   * signal: the link is one every server and client of the participant shares, and a caller gives up
+   * its own wait.
    */
-  linked(options?: {
-    isStart?: boolean | undefined;
-    signal?: AbortSignal | undefined;
-  }): Promise<void>;
+  linked(options?: { isStart?: boolean | undefined }): Promise<void>;
   /**
    * Publishes an OPEN of `opener`'s half to a server's name, living `expiresAfter` milliseconds in
    * its broker where its adapter offers a message's life (spec 15.18). A word that fails is a

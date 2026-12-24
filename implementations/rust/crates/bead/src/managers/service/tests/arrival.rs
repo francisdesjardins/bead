@@ -151,7 +151,7 @@ async fn a_received_call_starts_as_it_arrives_its_admission_and_its_decoding_cou
             recording.answers(),
             [RouterAnswer::Result(Bytes::from_static(b"hi"))]
         );
-        router.dispose().await;
+        router.dispose().await.expect("disposed");
         assert_eq!(
             *locked(&seen),
             [

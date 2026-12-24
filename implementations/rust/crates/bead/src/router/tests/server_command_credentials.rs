@@ -100,7 +100,7 @@ async fn fails_a_command_presenting_elsewhere_over_a_transport_that_carries_none
         assert_eq!(header.credential, Some(credential));
         assert!(payload.is_empty());
     }
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     for call in [jwt, elsewhere] {
         assert!(matches!(
             answered(call).await,
@@ -124,5 +124,5 @@ async fn refuses_a_command_presenting_a_jwt_with_no_token_an_elsewhere_that_give
     served.settle().await;
     assert_eq!(served.transport.take(), Vec::new());
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }

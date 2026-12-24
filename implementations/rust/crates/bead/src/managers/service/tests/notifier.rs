@@ -96,7 +96,7 @@ async fn runs_on_its_routers_clock_and_refuses_another() {
     .expect_err("another clock");
     assert!(error.message().contains("clock"));
     assert!(Arc::ptr_eq(&fixture.manager.inner.clock, &own));
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -124,7 +124,7 @@ async fn registers_its_resolver_with_its_notify_for_its_router_to_declare_it_as_
         })
         .await
         .expect("both registered");
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -143,7 +143,7 @@ async fn notifies_through_the_router_with_the_encoded_notification() {
         matches!(&sent[0].1, Envelope::Notification { header, payload }
         if header.call_id == 7 && payload.as_ref() == "news é".as_bytes())
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -261,7 +261,7 @@ async fn names_a_connection_by_the_same_helpers_on_a_manager_s_command_and_its_n
         &b,
     );
     assert_eq!(call.await.expect("answered"), "who");
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[test]
@@ -366,7 +366,7 @@ async fn tells_the_router_what_a_notification_is_about_for_a_paced_subscription_
         values,
         [Bytes::from_static(b"number"), Bytes::from_static(b"text")]
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -404,5 +404,5 @@ async fn a_failed_notify_resolves_all_the_same_and_only_debug_hears_of_it() {
         );
         assert_eq!(event.started_at, heard[0].1.started_at);
     }
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }

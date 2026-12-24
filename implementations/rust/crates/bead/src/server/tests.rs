@@ -7,11 +7,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::json;
 
-use super::{HealthCheck, HealthStatus, LayerGauges, ServerGauges, health_of, layer_gauges_of};
+use super::{
+    HealthCheck, HealthStatus, LayerGauges, Server, ServerGauges, ServerOptions, health_of,
+    layer_gauges_of,
+};
+use crate::broker::memory::{MemoryBroker, MemoryBrokerAdapterOptions, MemoryBrokerOptions};
+use crate::broker::participant::{BrokerParticipant, BrokerParticipantOptions};
+use crate::broker::server::BrokerTransportServerOptions;
 use crate::managers::sessions::SessionEvent;
 use crate::router::types::{ConnectionHandle, Gauges};
 use crate::session_token::SessionToken;
+use crate::testing::acting::{ActingAdapter, settled};
 use crate::testing::pair::{Pair, PairOptions};
+use crate::transport::{ReadyState, ServerTransport};
 
 mod facade;
 
@@ -440,4 +448,113 @@ async fn set_refuses_a_timeout_spec_1_4_does_not_hold_as_it_is_made_and_stores_n
         .await
         .expect("stored");
     assert!(sessions.has(handle).await, "a sound one stored");
+}
+
+#[tokio::test]
+async fn ends_its_transport_s_start_as_it_is_disposed() {
+    let broker = MemoryBroker::new(&MemoryBrokerOptions::default()).expect("a broker");
+    let adapter = ActingAdapter::new(
+        broker
+            .adapter(&MemoryBrokerAdapterOptions::new("server"))
+            .expect("an adapter"),
+    );
+    let participant = BrokerParticipant::new(
+        Arc::<ActingAdapter>::clone(&adapter),
+        &BrokerParticipantOptions::default(),
+    )
+    .expect("a participant");
+    let transport = participant
+        .server(&BrokerTransportServerOptions::new(["interop"]))
+        .expect("a transport");
+    let wire: Arc<dyn ServerTransport> = Arc::new(transport.clone());
+    let server = Server::new(wire, &ServerOptions::default()).expect("a server");
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
+
+    adapter.starts_after(Box::pin(async move {
+        released.await.ok();
+    }));
+
+    let starting = crate::testing::spawn(transport.start());
+
+    crate::testing::patience(Duration::from_secs(10), async {
+        while !adapter.is_started() {
+            crate::testing::rest(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("its adapter starting");
+
+    // * its adapter's start held still
+    assert_eq!(settled(server.dispose()).await, Ok(()), "disposed");
+    assert_eq!(transport.ready_state(), ReadyState::Closed, "closed");
+    assert_eq!(
+        settled(async { starting.await.expect("joined") }).await,
+        Err("the transport server stopped as it started".to_owned()),
+        "its start failed"
+    );
+
+    release.send(()).expect("held till now");
+    participant.stop().await;
+}
+
+#[cfg(feature = "websocket")]
+#[tokio::test]
+async fn disposes_its_transport_for_good_a_start_after_it_refused() {
+    use crate::errors::ProgrammerError;
+    use crate::router::types::RouterError;
+    use crate::testing::acting::ActingServer;
+    use crate::testing::scripted::ScriptedServer;
+    use crate::testing::{SteppingClock, instants};
+    use crate::transport::TransportServerStartOptions;
+    use crate::websocket::server::{WebSocketTransportServer, WebSocketTransportServerOptions};
+
+    let transport = WebSocketTransportServer::new(&WebSocketTransportServerOptions::default())
+        .expect("a transport");
+    let wire: Arc<dyn ServerTransport> = Arc::new(transport.clone());
+    let server = Server::new(wire, &ServerOptions::default()).expect("a server");
+
+    server.dispose().await.expect("disposed");
+
+    let kept = transport.ready_state();
+    let refused = transport
+        .start(&TransportServerStartOptions::default())
+        .await
+        .expect_err("refused");
+
+    assert!(
+        matches!(
+            &refused,
+            RouterError::Other(error) if error.downcast_ref::<ProgrammerError>().is_some()
+        ),
+        "a misuse"
+    );
+    assert_eq!(
+        refused.to_string(),
+        "the transport server is disposed",
+        "its words"
+    );
+    assert_eq!(transport.ready_state(), kept, "its state kept");
+
+    // * a transport with no dispose of its own: stopped, once
+    let stopped = ScriptedServer::new(SteppingClock::new(instants::new_year()));
+    let wire: Arc<dyn ServerTransport> = Arc::<ScriptedServer>::clone(&stopped);
+    let server = Server::new(wire, &ServerOptions::default()).expect("a server");
+
+    server.dispose().await.expect("disposed");
+    server.dispose().await.expect("disposed alike");
+    assert_eq!(stopped.stops(), 1, "stopped once");
+
+    // * one whose dispose panics as it is asked
+    let breaking = ActingServer::new(SteppingClock::new(instants::new_year()));
+
+    breaking.disposed.gives(|| panic!("asked"));
+
+    let wire: Arc<dyn ServerTransport> = Arc::<ActingServer>::clone(&breaking);
+    let server = Server::new(wire, &ServerOptions::default()).expect("a server");
+
+    assert_eq!(
+        settled(server.dispose()).await,
+        Err("a transport panicked: asked".to_owned()),
+        "its dispose fails with it"
+    );
 }

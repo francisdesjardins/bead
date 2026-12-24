@@ -329,7 +329,8 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     /// way among them. Refused with an <see cref="ObjectDisposedException"/> once its participant is
     /// disposed, its state kept, before anything else (spec 15.21), then once it is disposed itself
     /// (decision 0003); then with an <see cref="InvalidOperationException"/> unless Uninitialized or
-    /// Closed.
+    /// Closed. It fails with an <see cref="IOException"/> when its stop or its dispose comes as it
+    /// starts, once that settled: its own wait given up, its participant's link kept.
     /// </summary>
     public Task<TransportServerAddress> Start()
     {
@@ -339,22 +340,27 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
             return Task.FromException<TransportServerAddress>(_participant.DisposedRefusal());
         }
 
-        return _life.Start(async () =>
+        return _life.Start(async (ending) =>
         {
             _hasGivenUp = false;
-            await _participant.Start();
+            await Within(_participant.Start(), ending);
             await _participant.Scheduler.Run(async () =>
             {
                 try
                 {
-                    await Relink();
+                    await Within(Relink(), ending);
                 }
                 catch
                 {
                     // * a start that fails serves nothing: each name its broker granted it, or grants
-                    // it late, let go as its stop lets it go, handed before it fails (spec 15.21)
+                    // it late, let go as its stop lets it go, handed before it fails (spec 15.21); a
+                    // stop that met it lets them go itself, asking each once
                     _hasGivenUp = true;
-                    _ = Leaving(NameLetGoCause.Stop);
+
+                    if (_life.ReadyState != ReadyState.Closing)
+                    {
+                        _ = Leaving(NameLetGoCause.Stop);
+                    }
 
                     throw;
                 }
@@ -368,14 +374,17 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     /// Takes no OPEN from now on, refusing 503 one that comes; lets its names go, and closes each
     /// connection with a CLOSE of 1001, its close told unclean, its names' unsubscriptions handed
     /// first; its participant's link is kept (spec 15.21). It settles once its broker let each name
-    /// go, a name its broker refuses to let go reported and held still, and ends Closed.
+    /// go, a name its broker refuses to let go reported and held still, and ends Closed. One that
+    /// comes as it starts ends that start, which fails with an <see cref="IOException"/>, and lets go
+    /// of each name already asked, never waiting for its subscription's answer; its participant's
+    /// link, and the starts of its other servers, go on.
     /// </summary>
     public Task Stop()
     {
         return _life.Stop(Stopping);
     }
 
-    /// <summary>As <see cref="Stop"/>: a server's facade stops its transport with it.</summary>
+    /// <summary>As <see cref="Stop"/>, by the name every server's transport has.</summary>
     public Task Shutdown()
     {
         return Stop();
@@ -389,6 +398,22 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     public async ValueTask DisposeAsync()
     {
         await _life.Dispose(Stopping);
+    }
+
+    // waits for `task` until `ending`: what it gives up goes on, and what that fails with later is
+    // observed
+    private static async Task Within(Task task, CancellationToken ending)
+    {
+        try
+        {
+            await task.WaitAsync(ending);
+        }
+        catch (OperationCanceledException) when (ending.IsCancellationRequested)
+        {
+            LateFailures.Observe(task);
+
+            throw;
+        }
     }
 
     // its stop's body, in its participant's turn: its names let go, then each connection closed

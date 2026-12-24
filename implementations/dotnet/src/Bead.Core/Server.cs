@@ -79,7 +79,13 @@ public interface IServerTransport : IRouterServerTransport
         return CloseConnection(connectionHandle);
     }
 
-    /// <summary>Closes every connection, and stops listening: the TypeScript side's <c>stop</c>.</summary>
+    /// <summary>
+    /// Closes every connection, and stops listening: the TypeScript side's <c>stop</c>. A server calls
+    /// it as it is disposed on a transport that is no <see cref="IAsyncDisposable"/>. One that is has
+    /// its dispose called and not this, so its dispose stops it first. A transport that awaits its
+    /// server's dispose from its own waits on itself: give that server a transport object with no
+    /// dispose.
+    /// </summary>
     Task Shutdown();
 
     /// <summary>
@@ -191,6 +197,9 @@ public sealed class Server<TData> : IBeadServer<TData>
     private readonly TimeSpan _connectionInactivityTimeout;
     private readonly TimeProvider _clock;
 
+    // its clock, what a timer throws as it is let go of told on its router's Error
+    private readonly TimeProvider _timing;
+
     // the connections the transport holds: only these keep a session; this server hears of each
     // before its router does, and forgets it first
     private readonly HashSet<string> _connections = [];
@@ -203,6 +212,9 @@ public sealed class Server<TData> : IBeadServer<TData>
 
     // the listens each connection holds: a second comes before the first it replaces ends
     private readonly Dictionary<string, int> _listens = [];
+
+    // what its dispose gives, kept for a later one; set, it marks the server disposed
+    private Task? _disposed;
 
     /// <summary>
     /// A server over <paramref name="transport"/>, its layers built in order, all on its transport's
@@ -221,6 +233,10 @@ public sealed class Server<TData> : IBeadServer<TData>
             options?.ConnectionInactivityTimeout ?? Timeout.InfiniteTimeSpan);
 
         _clock = Clocks.Of((options?.Clock, transport.Clock), ("a server", "its transport"));
+        _timing = new GuardedClock(_clock, (reason) =>
+        {
+            ReportListener(reason, null);
+        });
 
         var sessions = options?.Sessions ?? new SessionManagerOptions();
 
@@ -411,19 +427,86 @@ public sealed class Server<TData> : IBeadServer<TData>
     /// </summary>
     public BeforeRequest ShareLegBSession { get; }
 
-    /// <summary>Follows its transport no more, disposes its router and its sessions, then stops its transport.</summary>
-    public async ValueTask DisposeAsync()
+    /// <summary>
+    /// Follows its transport no more, disposes its router and its sessions, then disposes its
+    /// transport, or stops it where it has no dispose. A step that fails keeps no other from its end,
+    /// and the first failure is what it gives. A later dispose settles with the first and gives its
+    /// outcome.
+    /// </summary>
+    public ValueTask DisposeAsync()
     {
-        Transport.Connection -= OnConnection;
-        Transport.Message -= OnMessage;
-        Transport.Listen -= OnListen;
-        Transport.Close -= OnClose;
+        // ! ahead of the gate, by every dispose: a call made once any of them returned fails unsent
+        Router.MarkDisposed();
+
+        var disposing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        lock (_gate)
+        {
+            if (_disposed is { } shared)
+            {
+                return new ValueTask(shared);
+            }
+
+            _disposed = disposing.Task;
+        }
+
+        _ = Disposing(disposing);
+
+        return new ValueTask(disposing.Task);
+    }
+
+    // its dispose's body, run once, outside its gate, since no later dispose runs a step again. The
+    // reverse of the order its layers were built in; the router's teardown, posted to its scheduler,
+    // has run before the transport is disposed: what it forgot keeps no timer past it
+    private async Task Disposing(TaskCompletionSource disposed)
+    {
+        try
+        {
+            await Steps.AwaitEach([Unfollow, UnfollowSessions, ForgetAll, DisposeRouter, DisposeSessions, WhenRouterDisposed, DisposeTransport]);
+            disposed.SetResult();
+        }
+        catch (Exception reason)
+        {
+            disposed.SetException(reason);
+        }
+    }
+
+    private Task Unfollow()
+    {
+        Steps.RunEach(
+            () =>
+            {
+                Transport.Connection -= OnConnection;
+            },
+            () =>
+            {
+                Transport.Message -= OnMessage;
+            },
+            () =>
+            {
+                Transport.Listen -= OnListen;
+            },
+            () =>
+            {
+                Transport.Close -= OnClose;
+            });
+
+        return Task.CompletedTask;
+    }
+
+    private Task UnfollowSessions()
+    {
         Sessions.Created -= OnSessionCreated;
         Sessions.Updated -= OnSessionStored;
         Sessions.Deleted -= OnSessionDeleted;
         Sessions.ConnectionInactivityTimeoutReached -= OnConnectionInactive;
         Sessions.SessionInactivityTimeoutReached -= OnSessionInactive;
 
+        return Task.CompletedTask;
+    }
+
+    private Task ForgetAll()
+    {
         lock (_gate)
         {
             foreach (var timer in _idle.Values)
@@ -437,20 +520,32 @@ public sealed class Server<TData> : IBeadServer<TData>
             _closing.Clear();
         }
 
-        // the reverse of the order they were built in; the router's teardown, posted to its
-        // scheduler, has run before the transport stops: what it forgot keeps no timer past it. The
-        // transport stops whatever that teardown does
+        return Task.CompletedTask;
+    }
+
+    private Task DisposeRouter()
+    {
         Router.Dispose();
+
+        return Task.CompletedTask;
+    }
+
+    private Task DisposeSessions()
+    {
         Sessions.Dispose();
 
-        try
-        {
-            await Router.WhenDisposed;
-        }
-        finally
-        {
-            await Transport.Shutdown();
-        }
+        return Task.CompletedTask;
+    }
+
+    private Task WhenRouterDisposed()
+    {
+        return Router.WhenDisposed;
+    }
+
+    // a transport's dispose stops it first, so it is asked that alone
+    private Task DisposeTransport()
+    {
+        return Transport is IAsyncDisposable disposable ? disposable.DisposeAsync().AsTask() : Transport.Shutdown();
     }
 
     // what a listener of the sessions' events threw. ! The router is built after the sessions, so it
@@ -527,17 +622,32 @@ public sealed class Server<TData> : IBeadServer<TData>
     {
         lock (_gate)
         {
+            if (_disposed is not null)
+            {
+                return;
+            }
+
             var replaced = _idle.GetValueOrDefault(connectionHandle);
-            ITimer? armed;
+            ITimer? armed = null;
 
             // armed before the one it replaces stops: a refusal leaves that one to bound the silence
             try
             {
                 armed = _connectionInactivityTimeout == Timeout.InfiniteTimeSpan || _listens.ContainsKey(connectionHandle)
                     ? null
-                    : _clock.CreateTimer(
+                    : _timing.CreateTimer(
                         (_) =>
                         {
+                            // ! its clock may not have let go of one replaced, forgotten or left by the
+                            // dispose: it closes nothing
+                            lock (_gate)
+                            {
+                                if (armed is null || !ReferenceEquals(_idle.GetValueOrDefault(connectionHandle), armed))
+                                {
+                                    return;
+                                }
+                            }
+
                             Close(connectionHandle);
                         },
                         null,
@@ -604,6 +714,11 @@ public sealed class Server<TData> : IBeadServer<TData>
     {
         lock (_gate)
         {
+            if (_disposed is not null)
+            {
+                return;
+            }
+
             _connections.Add(connectionHandle);
         }
 
@@ -615,6 +730,11 @@ public sealed class Server<TData> : IBeadServer<TData>
     {
         lock (_gate)
         {
+            if (_disposed is not null)
+            {
+                return;
+            }
+
             _connections.Add(connectionHandle);
         }
 

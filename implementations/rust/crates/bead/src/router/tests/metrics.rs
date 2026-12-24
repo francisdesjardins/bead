@@ -536,7 +536,7 @@ async fn counts_a_call_whose_signal_ends_after_the_dispose_as_closed_failed_as_d
         let disposed = scripted.router.dispose();
 
         ending.cancel();
-        disposed.await;
+        disposed.await.expect("disposed");
 
         let ended = super::answered(waiting).await.expect_err("ended");
         // * a signal ended before its request's turn draws nothing, and is no call

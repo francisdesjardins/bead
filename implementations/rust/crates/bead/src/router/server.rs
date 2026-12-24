@@ -452,11 +452,21 @@ impl Side for ServerState {
             .unwrap_or_else(|panicked| Err(panicked.into()))
     }
 
-    // its calls failed with the panic, then let go of as its dispose does, the panic reported
+    // the panic told, its transport let go of, a server's too, since its owner runs no later job,
+    // then its calls failed with that panic, and the rest let go of as its dispose does.
+    // ! what its transport panicked with is told here and kept nowhere: the disposes to come give
+    // none
     fn ended(&mut self, panicked: &Panicked) {
+        self.core.mark_ended();
+        self.listeners.report(&panicked.clone().into(), None);
+        resume(self);
+
+        if let Err(panicked) = unlisten(self) {
+            self.listeners.report(&panicked.into(), None);
+        }
+
         crate::router::core::end(self, panicked);
         dispose(self);
-        self.listeners.report(&panicked.clone().into(), None);
     }
 
     fn is_telling_refusals(&self) -> bool {
@@ -1484,6 +1494,11 @@ pub(crate) fn on_message(
     state: &mut ServerState,
     (message, handle): (TransportMessage, &ConnectionHandle),
 ) {
+    // ! read here as in the core's `receive`: the connection is added ahead of it
+    if state.core.is_disposed() {
+        return;
+    }
+
     // a connection that speaks is open, even one opened before the router was built
     state.connections.insert(Arc::clone(handle), ());
     crate::router::relay::opened(&state.relay, handle);
@@ -1491,6 +1506,11 @@ pub(crate) fn on_message(
 }
 
 pub(crate) fn on_connection(state: &mut ServerState, handle: &ConnectionHandle) {
+    // ! its bridge posts it whatever the handle's mark: the dispose may have run ahead of this job
+    if state.core.is_disposed() {
+        return;
+    }
+
     state.connections.insert(Arc::clone(handle), ());
     crate::router::relay::opened(&state.relay, handle);
 }
@@ -1523,23 +1543,11 @@ pub(crate) fn dispose(state: &mut ServerState) {
         drop_with(state, handle);
     }
 
-    // * a transport outlives its router: each connection it paused resumed before it hears no
-    // more, and none paused after (decision 0046)
-    let transport = state.transport();
+    resume(state);
 
-    state.intake.end(|handle| {
-        if let Some(transport) = &transport {
-            caught(("a transport", || transport.resume(handle))).ok();
-        }
-    });
-
-    if let Some(listener) = state
-        .listener
-        .take()
-        .and_then(|listener| listener.upgrade())
-        && let Some(transport) = transport
-    {
-        transport.unlisten(&listener);
+    // * under a server, the listener is that server's, which its own dispose takes off
+    if state.facade.is_none() {
+        let_go(state);
     }
 
     state.connections.clear();
@@ -1560,6 +1568,47 @@ pub(crate) fn dispose(state: &mut ServerState) {
     }
 }
 
+// * a transport outlives its router: each connection it paused resumed before it hears no more, and
+// none paused after (decision 0046)
+fn resume(state: &ServerState) {
+    let transport = state.transport();
+    let mut unresumed = Vec::new();
+
+    state.intake.end(|handle| {
+        if let Some(transport) = &transport
+            && let Err(panicked) = caught(("a transport", || transport.resume(handle)))
+        {
+            unresumed.push((Arc::clone(handle), panicked));
+        }
+    });
+
+    // ! told once the count's lock is let go of: a listener of errors is the application's
+    for (handle, panicked) in unresumed {
+        state.listeners.report(&panicked.into(), Some(&handle));
+    }
+}
+
+/// Takes its listener off its transport, what that transport panics kept for each dispose to give.
+pub(crate) fn let_go(state: &mut ServerState) {
+    let unlistened = unlisten(state);
+
+    state.core.disposal.keep(unlistened);
+}
+
+// takes its listener off its transport, and gives what that transport panicked with
+fn unlisten(state: &mut ServerState) -> Result<(), Panicked> {
+    if let Some(listener) = state
+        .listener
+        .take()
+        .and_then(|listener| listener.upgrade())
+        && let Some(transport) = state.transport()
+    {
+        return caught(("a transport", || transport.unlisten(&listener)));
+    }
+
+    Ok(())
+}
+
 // what posts a transport's events at its router's owner's queue's tail, in the order the transport
 // tells them, one told from within its router's turn too, taken in a later turn (spec 9.0): ! a
 // handle to the owner, so a router lives as long as its transport holds it (decision 0044); its
@@ -1571,17 +1620,6 @@ struct Bridge {
     // holds it, paused and resumed by it (decision 0046)
     intake: Arc<Intake>,
     transport: Weak<dyn ServerTransport>,
-}
-
-impl Bridge {
-    // ! what its transport tells once its handle is disposed is dropped, as both other sides stop
-    // listening within their dispose: the rest of the dispose, its unlisten among it, comes in a
-    // later turn (decision 0045)
-    fn offer(&self, job: Box<dyn FnOnce(&mut ServerState) + Send>) {
-        if !self.disposal.is_set() {
-            self.owner.offer(job);
-        }
-    }
 }
 
 // the transport paused or resumed on a connection, what it panicked with given back to be reported
@@ -1603,10 +1641,13 @@ fn paced(
     .err()
 }
 
+// * a server hears its transport until its own dispose, though its router alone was disposed before
+// (spec 13.7): past the handle's mark, only the router's part is dropped (decision 0045)
 impl ServerListener for Bridge {
     fn on_connection(&self, connection_handle: &ConnectionHandle) {
         let handle = Arc::clone(connection_handle);
-        self.offer(Box::new(move |state: &mut ServerState| {
+        // each part reads its own mark in the job
+        self.owner.offer(Box::new(move |state: &mut ServerState| {
             crate::server::on_connection(state, &handle);
             on_connection(state, &handle);
         }));
@@ -1616,11 +1657,17 @@ impl ServerListener for Bridge {
     // that takes it returned; a turn that panics ends the owner, whose end resumes every
     // connection (decisions 0044 and 0046)
     fn on_message(&self, message: TransportMessage, connection_handle: &ConnectionHandle) {
+        let handle = Arc::clone(connection_handle);
+
+        // no turn of the router's takes it: nothing to count
         if self.disposal.is_set() {
+            self.owner.offer(Box::new(move |state: &mut ServerState| {
+                crate::server::on_message(state, &handle);
+            }));
+
             return;
         }
 
-        let handle = Arc::clone(connection_handle);
         let bytes = u64::try_from(message.data.len()).unwrap_or(u64::MAX);
         // ! counted before its job is posted, so no turn releases what is not counted yet; the
         // transport paused under the count's lock, and its pair takes no lock it holds as it tells
@@ -1629,11 +1676,12 @@ impl ServerListener for Bridge {
             broken = paced(&self.transport, (held, true));
         });
 
-        // what its transport panicked with as it paused, reported in a turn of its own
+        // what its transport panicked with as it paused, reported in a turn of its own, whether or
+        // not the router was disposed meanwhile
         if let Some(panicked) = broken {
             let reported = Arc::clone(&handle);
 
-            self.offer(Box::new(move |state: &mut ServerState| {
+            self.owner.offer(Box::new(move |state: &mut ServerState| {
                 state.listeners.report(&panicked.into(), Some(&reported));
             }));
         }
@@ -1668,15 +1716,19 @@ impl ServerListener for Bridge {
 
     fn on_close(&self, _was_clean: bool, connection_handle: &ConnectionHandle) {
         let handle = Arc::clone(connection_handle);
-        self.offer(Box::new(move |state: &mut ServerState| {
+        let is_routed = !self.disposal.is_set();
+        self.owner.offer(Box::new(move |state: &mut ServerState| {
             crate::server::on_close(state, &handle);
-            on_close(state, &handle);
+
+            if is_routed {
+                on_close(state, &handle);
+            }
         }));
     }
 
     fn on_listen(&self, is_held: bool, connection_handle: &ConnectionHandle) {
         let handle = Arc::clone(connection_handle);
-        self.offer(Box::new(move |state: &mut ServerState| {
+        self.owner.offer(Box::new(move |state: &mut ServerState| {
             crate::server::on_listen(state, (is_held, &handle));
         }));
     }
@@ -2187,14 +2239,33 @@ impl RouterServer {
     /// Disposes of it: every call ends, and nothing more goes out. Disposed at once, a call made
     /// after it fails unsent; what it holds is let go in a later turn, behind what came before it,
     /// a call made before it among it, and a listener's dispose too (spec 9.0, 9.1).
-    pub fn dispose(&self) -> BoxFuture<()> {
+    ///
+    /// A server's own part goes on until the server's dispose: it hears its transport, and closes a
+    /// connection silent past its timeout. Dispose of the server, not of its router alone, before
+    /// you drop it.
+    ///
+    /// # Errors
+    ///
+    /// What its transport panicked with as it is let go of, once the rest is let go of too. A
+    /// server's lets go of that transport itself, and gives it.
+    pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
         self.shared.disposal.set();
 
         let disposed = self.shared.owner.run(dispose);
+        let disposal = self.shared.disposal.clone();
 
         Box::pin(async move {
+            // * an owner that is gone has nothing more to tell: the panic that ended it was
+            // reported on `error`
             disposed.await.ok();
+
+            disposal.outcome()
         })
+    }
+
+    /// The mark its state and its handle share, which keeps what each dispose gives.
+    pub(crate) fn disposal(&self) -> Disposal {
+        self.shared.disposal.clone()
     }
 
     /// Whether the side settled: nothing queued, nothing running, nothing covered on a test's clock.

@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { createServer } from 'node:net';
+import { createServer, type Server } from 'node:net';
 
 /**
  * The addresses a server listens on, the one name it takes, and the forms it refuses (spec 15.12),
@@ -34,13 +34,14 @@ export const NO_LISTENING_ADDRESSES: readonly string[] = [
 ];
 
 /**
- * A socket of another process's, as it were, on the IPv6 loopback, on a port the system drew: the
- * capture a server on `localhost` leaves no room for. Disposing of it lets the port go.
+ * A socket of another process's, as it were, on the IPv6 loopback, on a port of
+ * {@link drawnNonEphemeral}: the capture a server on `localhost` leaves no room for. Disposing of it
+ * lets the port go.
  */
 export const holdIPv6Loopback = async () => {
   const holder = createServer();
 
-  holder.listen({ host: '::1', ipv6Only: true, port: 0 });
+  holder.listen({ host: '::1', ipv6Only: true, port: await drawnNonEphemeral() });
   await once(holder, 'listening');
 
   const address = holder.address();
@@ -108,4 +109,34 @@ export const drawnNonEphemeral = async (): Promise<number> => {
 /** An error a bind fails with, its `code` as Node gives it. */
 export const bindError = (code: string): Error => {
   return Object.assign(new Error(`listen ${code}`), { code });
+};
+
+/**
+ * Holds the `listen` on the IPv6 loopback of each server given to `hold` until `release`: a start on
+ * `localhost` then stands between its two binds, the first loopback listening, `asked` resolved.
+ */
+export const holdIPv6Listen = () => {
+  const asked = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+
+  return {
+    asked: asked.promise,
+    hold: (server: Server): void => {
+      const listen = server.listen.bind(server) as (...params: unknown[]) => Server;
+
+      server.listen = ((...params: unknown[]) => {
+        if (params[1] !== '::1') {
+          return listen(...params);
+        }
+
+        asked.resolve();
+        void released.promise.then(() => {
+          listen(...params);
+        });
+
+        return server;
+      }) as Server['listen'];
+    },
+    release: released.resolve,
+  };
 };

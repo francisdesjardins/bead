@@ -24,7 +24,13 @@ import type {
   TransportServerConnectionHandle,
   TransportServerEventMap,
 } from '../transport/server/types';
-import { assertHeld, clockOf, type TimeoutId } from '../transport/shared/clock';
+import {
+  assertHeld,
+  clockOf,
+  guardedClock,
+  runEach,
+  type TimeoutId,
+} from '../transport/shared/clock';
 import {
   CLOSE_EVENT,
   CONNECTION_EVENT,
@@ -191,9 +197,17 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   const idle = new Map<TransportServerConnectionHandle, TimeoutId | undefined>();
   // the listens each connection holds: a second comes before the first it replaces ends
   const listens = new Map<TransportServerConnectionHandle, number>();
+  // what its dispose gives, kept for a later one; set, it marks the server disposed
+  let disposed: Promise<void> | undefined;
+
+  // ! each of its timers is armed and cleared on this one, never on `clock`: one armed there would
+  // fire once its clear failed (decision 0011)
+  const timing = guardedClock(clock, (reason) => {
+    router.report(reason);
+  });
 
   const stopWaiting = (connectionHandle: TransportServerConnectionHandle): void => {
-    clock.clearTimeout(idle.get(connectionHandle));
+    timing.clearTimeout(idle.get(connectionHandle));
     idle.delete(connectionHandle);
   };
 
@@ -242,6 +256,10 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   // a connection without a session is closed once silent for the server's own timeout, counted
   // afresh; ! none runs while a listen is held, whose end arms it
   const wait = (connectionHandle: TransportServerConnectionHandle): void => {
+    if (disposed !== undefined) {
+      return;
+    }
+
     const replaced = idle.get(connectionHandle);
     let timeoutId: TimeoutId | undefined;
 
@@ -250,7 +268,7 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     try {
       timeoutId =
         Number.isFinite(connectionInactivityTimeout) && !listens.has(connectionHandle)
-          ? clock.setTimeout(() => {
+          ? timing.setTimeout(() => {
               close(connectionHandle);
             }, connectionInactivityTimeout)
           : undefined;
@@ -264,7 +282,7 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
       return;
     }
 
-    clock.clearTimeout(replaced);
+    timing.clearTimeout(replaced);
     idle.set(connectionHandle, timeoutId);
   };
 
@@ -278,6 +296,10 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   const onConnection = (
     ...[, connectionHandle]: TransportServerEventMap[CONNECTION_EVENT]
   ): void => {
+    if (disposed !== undefined) {
+      return;
+    }
+
     connections.add(connectionHandle);
     wait(connectionHandle);
   };
@@ -288,6 +310,10 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     _: ITransportMessage,
     connectionHandle: TransportServerConnectionHandle
   ): void => {
+    if (disposed !== undefined) {
+      return;
+    }
+
     connections.add(connectionHandle);
 
     let isTouched = true;
@@ -357,10 +383,20 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
 
   // what the server hears of its transport, and lets go of as it comes apart
   const release = (): void => {
-    transport.off(CONNECTION_EVENT, onConnection);
-    transport.off(MESSAGE_EVENT, onMessage);
-    transport.off(LISTEN_EVENT, onListen);
-    transport.off(CLOSE_EVENT, onClose);
+    runEach([
+      () => {
+        transport.off(CONNECTION_EVENT, onConnection);
+      },
+      () => {
+        transport.off(MESSAGE_EVENT, onMessage);
+      },
+      () => {
+        transport.off(LISTEN_EVENT, onListen);
+      },
+      () => {
+        transport.off(CLOSE_EVENT, onClose);
+      },
+    ]);
   };
 
   transport.on(CONNECTION_EVENT, onConnection);
@@ -503,6 +539,64 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   sessions.on(CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT, onConnectionInactive);
   sessions.on(SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT, onSessionInactive);
 
+  // what it hears of its sessions, let go of as it comes apart
+  const releaseSessions = (): void => {
+    sessions.off(CREATED_EVENT, onSessionCreated);
+    sessions.off(UPDATED_EVENT, onSessionStored);
+    sessions.off(DELETED_EVENT, onSessionDeleted);
+    sessions.off(CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT, onConnectionInactive);
+    sessions.off(SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT, onSessionInactive);
+  };
+
+  const forgetAll = (): void => {
+    for (const timeoutId of idle.values()) {
+      timing.clearTimeout(timeoutId);
+    }
+
+    idle.clear();
+    listens.clear();
+    connections.clear();
+    // the closes still under way settle on their own: the server asks nothing more of them
+    closing.clear();
+  };
+
+  // each step runs whatever one before it threw, since no later dispose runs it, and the first
+  // failure is what the dispose gives; the services hold nothing of their own
+  const dispose = async (): Promise<void> => {
+    const failures: unknown[] = [];
+
+    try {
+      // ! the router first: marked before any code of the application's runs, so a call made once a
+      // dispose returned fails unsent, a second one's too
+      // ! nothing awaited between them: all have run once the first dispose returns
+      runEach([
+        () => {
+          router[Symbol.dispose]();
+        },
+        release,
+        releaseSessions,
+        forgetAll,
+        () => {
+          sessions[Symbol.dispose]();
+        },
+      ]);
+    } catch (reason) {
+      failures.push(reason);
+    }
+
+    try {
+      await (Symbol.asyncDispose in transport
+        ? (transport as unknown as AsyncDisposable)[Symbol.asyncDispose]()
+        : transport.stop());
+    } catch (reason) {
+      failures.push(reason);
+    }
+
+    if (failures.length > 0) {
+      throw failures[0];
+    }
+  };
+
   return {
     router,
     services,
@@ -516,28 +610,16 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     requireCredential,
     requireSession,
     shareLegBSession,
-    [Symbol.asyncDispose]: async () => {
-      release();
-      sessions.off(CREATED_EVENT, onSessionCreated);
-      sessions.off(UPDATED_EVENT, onSessionStored);
-      sessions.off(DELETED_EVENT, onSessionDeleted);
-      sessions.off(CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT, onConnectionInactive);
-      sessions.off(SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT, onSessionInactive);
+    [Symbol.asyncDispose]: () => {
+      // kept before anything moves, so a dispose made meanwhile settles with this one
+      if (disposed === undefined) {
+        const { promise, reject, resolve } = Promise.withResolvers<void>();
 
-      for (const timeoutId of idle.values()) {
-        clock.clearTimeout(timeoutId);
+        disposed = promise;
+        dispose().then(resolve, reject);
       }
 
-      idle.clear();
-      listens.clear();
-      connections.clear();
-      // the closes still under way settle on their own: the server asks nothing more of them
-      closing.clear();
-
-      // the reverse of the order they were built in; the services hold nothing of their own
-      router[Symbol.dispose]();
-      sessions[Symbol.dispose]();
-      await transport.stop();
+      return disposed;
     },
   };
 };

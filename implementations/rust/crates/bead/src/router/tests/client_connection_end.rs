@@ -43,7 +43,7 @@ async fn rejects_every_request_still_waiting_when_the_connection_closes() {
     ));
     assert_eq!(scripted.router.session_token(), None);
     assert_eq!(scripted.codes(), ["CALL_UNKNOWN"]);
-    scripted.router.dispose().await;
+    scripted.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -95,7 +95,7 @@ async fn rejects_what_waits_once_its_connection_closed_and_forgets_its_session()
     assert!(matches!(refused, Err(CallError::Disconnected(_))));
     assert_eq!(scripted.router.session_token(), None);
     assert_eq!(scripted.codes(), ["CALL_UNKNOWN"]);
-    scripted.router.dispose().await;
+    scripted.router.dispose().await.expect("disposed");
 }
 
 async fn wrong_parity_command() {
@@ -122,7 +122,7 @@ async fn wrong_parity_command() {
         Vec::<crate::router::types::TransportMessage>::new()
     );
     assert_eq!(scripted.codes(), ["ENVELOPE_MALFORMED"]);
-    scripted.router.dispose().await;
+    scripted.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]

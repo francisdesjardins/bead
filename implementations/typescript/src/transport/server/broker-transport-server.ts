@@ -19,6 +19,7 @@ import {
 } from '../shared/broker-participant';
 import { assertHeldFinite, type TimeoutId } from '../shared/clock';
 import { CLOSE_EVENT, CONNECTION_EVENT, MESSAGE_EVENT, REFUSAL_EVENT } from '../shared/constants';
+import { createPromise } from '../shared/create-promise';
 import { notServedOf, ProgrammerError } from '../shared/errors';
 import { gaugesOf } from '../shared/gauges';
 import { transferableOf } from '../shared/transferable';
@@ -647,7 +648,14 @@ export const createBrokerTransportServer = (
         // * settles once its broker holds each name it serves, and fails on one refused; links anew
         // a participant whose link was taken over
         start: async ({ signal }) => {
-          await port.linked({ isStart: true, signal });
+          // ! its signal ends its own wait alone: its participant's link goes on, which every server
+          // and client of that participant shares
+          await createPromise(
+            (resolve, reject) => {
+              port.linked({ isStart: true }).then(resolve, reject);
+            },
+            { signal }
+          );
 
           for (const name of served) {
             port.serve(name, serving);
@@ -657,13 +665,21 @@ export const createBrokerTransportServer = (
           isFull = isInGroup && openCount() >= maximumConnections;
 
           try {
-            await place();
+            await createPromise(
+              (resolve, reject) => {
+                place().then(resolve, reject);
+              },
+              { signal }
+            );
           } catch (reason) {
             // * a start that fails serves nothing: each name its broker granted it, or grants it
             // late, let go as its stop lets it go, handed before it fails, and wanted no more (spec
-            // 15.21)
+            // 15.21); a stop that met it lets them go itself, asking each once
             isServing = false;
-            void place();
+
+            if (!server.isClosing()) {
+              void place();
+            }
 
             throw reason;
           }

@@ -2471,3 +2471,66 @@ async fn a_dispose_as_its_connect_opens_leaves_no_connection_open_behind_it() {
     until(|| kit.held() == 0, "none held").await;
     kit.stop().await;
 }
+
+#[tokio::test]
+async fn gives_up_its_own_wait_as_its_connect_is_given_up_while_its_participant_links_a_sibling_server_s_start_kept_spec_15_21()
+ {
+    let broker = broker();
+    let calling = Arc::new(Calling::of(adapter_of(&broker, "ada")));
+
+    calling.holding_starts.store(true, Ordering::SeqCst);
+
+    let participant = BrokerParticipant::new(
+        Arc::<Calling>::clone(&calling),
+        &BrokerParticipantOptions::default(),
+    )
+    .expect("a participant");
+    let client = participant
+        .client(&BrokerTransportClientOptions::default())
+        .expect("a client");
+    let server = participant
+        .server(&BrokerTransportServerOptions::new(["echo"]))
+        .expect("a sibling server");
+    let cancelling = CancellationToken::new();
+    let connecting = crate::testing::spawn(client.connect(&BrokerTransportClientConnectOptions {
+        signal: Some(cancelling.clone()),
+        ..BrokerTransportClientConnectOptions::new("interop")
+    }));
+    let starting = crate::testing::spawn(server.start());
+
+    until(|| calling.holding() == 1, "its adapter starting").await;
+    cancelling.cancel();
+    assert!(
+        matches!(
+            crate::testing::patience(PATIENCE, connecting)
+                .await
+                .expect("in time")
+                .expect("joined"),
+            Err(TransportError::Cancelled { .. })
+        ),
+        "cancelled"
+    );
+    assert_eq!(calling.holding(), 1, "its adapter starting still");
+
+    assert!(calling.release(), "its adapter released");
+    starting
+        .await
+        .expect("joined")
+        .expect("its sibling started");
+    // * how long an OPEN that must not come is waited for
+    crate::testing::rest(Duration::from_millis(2_500)).await;
+
+    let calls = calling.calls();
+
+    assert_eq!(server.ready_state(), ReadyState::Open, "its sibling serves");
+    assert_eq!(
+        calls.iter().filter(|call| *call == "start").count(),
+        1,
+        "its adapter started once"
+    );
+    assert!(
+        !calls.contains(&"publish bead/s/interop".to_owned()),
+        "no OPEN went: {calls:?}"
+    );
+    participant.stop().await;
+}

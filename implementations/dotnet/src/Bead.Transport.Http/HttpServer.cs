@@ -156,7 +156,7 @@ public sealed class HttpServer<TData> : IBeadServer<TData>
         return _server.Health();
     }
 
-    /// <summary>Lets go of its layers in the reverse of the order they were built in, then stops its transport.</summary>
+    /// <summary>Lets go of its layers in the reverse of the order they were built in, then disposes its transport.</summary>
     public ValueTask DisposeAsync()
     {
         return _server.DisposeAsync();

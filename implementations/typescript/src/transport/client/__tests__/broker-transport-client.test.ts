@@ -1,5 +1,6 @@
 // dependencies
 
+import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
 import { hexadecimalOf } from '../../../router/server/__tests__/expected-envelope';
 import {
@@ -29,6 +30,7 @@ import { noop } from '../../shared/noop';
 import { ReadyState } from '../../shared/ready-state';
 import type { BrokerTopic, IBrokerAdapter } from '../../shared/types';
 import { createTestClock, sendRefusalOf } from '../../shared/__tests__/fixtures';
+import { heldStartOf } from '../../shared/__tests__/held-adapter';
 import {
   BrokerRefusedError,
   CONNECT_DEFAULTS,
@@ -732,6 +734,41 @@ test.describe('createBrokerTransportClient', () => {
   });
 
   // spec 15.15
+  test("gives up its own wait as its connect is given up while its participant links, a sibling server's start kept (spec 15.21)", async () => {
+    const { asked, held, release } = heldStartOf(createMemoryBroker().adapter({ id: 'ada' }));
+    const participant = createBrokerParticipant({ adapter: held });
+    const client = participant.client();
+    const server = participant.server({ names: ['echo'] });
+    const giving = new AbortController();
+    const connecting = client.connect({ server: 'interop', signal: giving.signal });
+    const cancelled = expect(connecting).rejects.toBeInstanceOf(CancelError);
+    const starting = server.start();
+
+    await until(() => {
+      return asked.includes('start');
+    }, 'its adapter starting');
+    giving.abort();
+    await cancelled;
+    expect([participant.isLinked, server.isConnecting()], 'its adapter starting still').toEqual([
+      false,
+      true,
+    ]);
+
+    release();
+    await starting;
+    // * how long an OPEN that must not go is waited for
+    await sleep(2_500);
+    expect(server.isOpen(), 'its sibling serves').toBe(true);
+    expect(
+      asked.filter((what) => {
+        return what === 'start';
+      }),
+      'its adapter started once'
+    ).toHaveLength(1);
+    expect(asked, 'no OPEN went').not.toContain('publish bead/s/interop');
+    await participant.stop();
+  });
+
   test('a dispose between the open and the end of connect is not undone', async () => {
     // * the ACCEPT published, then the dispose after as many microtasks: before the connect's
     // continuation, or after it opened
