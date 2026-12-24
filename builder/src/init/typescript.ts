@@ -696,7 +696,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
               "  process.stderr.write(`${String(connectionHandle ?? 'no connection')}: ${lineOf(error)}\\n`);",
               '});',
               "wiring.server.transport.on('error', (error, connectionHandle) => {",
-              "  process.stderr.write(`${connectionHandle === '' ? 'no connection' : connectionHandle}: ${lineOf(error)}\\n`);",
+              "  process.stderr.write(`${connectionHandle ?? 'no connection'}: ${lineOf(error)}\\n`);",
               '});',
               "wiring.server.transport.on('refusal', ({ reason, status }) => {",
               '  process.stderr.write(`refused ${String(status)} ${reason}\\n`);',

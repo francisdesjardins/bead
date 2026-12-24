@@ -734,7 +734,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
               '};',
               'wiring.Server.Transport.Error += (reason, connectionHandle) =>',
               '{',
-              '    Console.Error.Write($"{(connectionHandle.Length == 0 ? "no connection" : connectionHandle)}: {Lines.Of(reason)}\\n");',
+              '    Console.Error.Write($"{connectionHandle ?? "no connection"}: {Lines.Of(reason)}\\n");',
               '};',
               'wiring.Server.Transport.Refusal += (refusal) =>',
               '{',

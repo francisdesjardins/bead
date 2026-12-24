@@ -162,7 +162,7 @@ server.Router.Error += (reason, connectionHandle) =>
 };
 server.Transport.Error += (reason, connectionHandle) =>
 {
-    Console.Error.WriteLine($"transport, {(connectionHandle.Length == 0 ? "no connection" : connectionHandle)}: {reason.Message}");
+    Console.Error.WriteLine($"transport, {connectionHandle ?? "no connection"}: {reason.Message}");
 };
 ```
 

@@ -1587,7 +1587,7 @@ test.describe('createServer', () => {
     // typed by what a server asks of its transport alone, as code over any transport sees it
     await using server: IServer = createServer({ transport });
     const refusals: [status: number, reason: string][] = [];
-    const errors: [message: string, connectionHandle: string][] = [];
+    const errors: [message: string, connectionHandle: string | undefined][] = [];
     const onRefusal = ({ reason, status }: ITransportServerRefusal) => {
       refusals.push([status, reason]);
 
@@ -1615,7 +1615,7 @@ test.describe('createServer', () => {
 
     expect(await post()).toEqual([405, 'method-refused']);
     expect(refusals).toEqual([[405, 'method-refused']]);
-    expect(errors).toEqual([['a refusal listener that throws', '']]);
+    expect(errors).toEqual([['a refusal listener that throws', undefined]]);
 
     // let go of, it hears nothing more
     server.transport.off('refusal', onRefusal);

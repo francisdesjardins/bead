@@ -125,8 +125,8 @@ connection: a refusal is a request's, and at a WebSocket's address none exists y
 built only when a listener listens.
 
 **A listener's throw is reported with no connection**: the TypeScript guard reports the last
-argument as the handle when it is a string, `''` otherwise, as the C# guard reads a one-argument
-event's argument `as string`; the C# `Error` carries the empty handle for a `Refusal` listener's
+argument as the handle when it is a string, `undefined` otherwise, as the C# guard reads a one-argument
+event's argument `as string`; the C# `Error` carries `null` for a `Refusal` listener's
 throw alone, never for the server's own failure; the Rust side catches a listener's panic and
 reports it on `on_error` with no handle, `a listener panicked: …`.
 

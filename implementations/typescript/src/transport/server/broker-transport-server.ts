@@ -243,7 +243,7 @@ export const createBrokerTransportServer = (
 
       // * what its participant reports of its own names no connection: a message that is no parcel
       participant.on('error', (error) => {
-        report(error, '');
+        report(error, undefined);
       });
 
       // every connection it holds, half-open ones among them, by its opener's id and half
@@ -302,7 +302,7 @@ export const createBrokerTransportServer = (
 
         for (const name of served) {
           wantOf(name).catch((reason: unknown) => {
-            report(notServedOf(name, reason), '');
+            report(notServedOf(name, reason), undefined);
           });
         }
       };
@@ -387,7 +387,7 @@ export const createBrokerTransportServer = (
               },
               // told always, with its handle once drawn
               report: (error) => {
-                report(error, entry.handle ?? '');
+                report(error, entry.handle);
 
                 return true;
               },

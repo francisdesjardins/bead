@@ -763,7 +763,7 @@ test.describe('createTransportServer', () => {
     const thrown = new Error('a listener that throws');
     const told: TransportServerConnectionHandle[] = [];
     const values: unknown[] = [];
-    const reported: [Error, string][] = [];
+    const reported: [Error, string | undefined][] = [];
 
     server.on('message', () => {
       throw thrown;
@@ -821,7 +821,7 @@ test.describe('createTransportServer', () => {
     expect(reported).toHaveLength(4);
   });
 
-  test('reports a throw of a listener told no connection with the empty handle', () => {
+  test('reports a throw of a listener told no connection with no handle', () => {
     const { defineOptions, server } = createStubServer();
     const thrown = new Error('a refusal listener that throws');
     const refusal = {
@@ -833,7 +833,7 @@ test.describe('createTransportServer', () => {
       status: 403,
     };
     const told: unknown[] = [];
-    const reported: [Error, string][] = [];
+    const reported: [Error, string | undefined][] = [];
 
     expect(defineOptions.isHeard('refusal')).toBe(false);
 
@@ -851,7 +851,7 @@ test.describe('createTransportServer', () => {
     expect(defineOptions.tell('refusal', [refusal])).toBe(true);
 
     expect(told).toEqual([refusal]);
-    expect(reported).toEqual([[thrown, '']]);
+    expect(reported).toEqual([[thrown, undefined]]);
   });
 
   test('counts the connections it holds, and gives their handles, for no one outside the process', () => {

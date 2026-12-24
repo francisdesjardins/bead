@@ -89,7 +89,7 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
         _accepting = options?.Accepting;
         _listeners = new ListenerGuard((reason, connectionHandle) =>
         {
-            ListenerGuard.TellError(Error, (reason, connectionHandle ?? ""));
+            ListenerGuard.TellError(Error, (reason, connectionHandle));
         });
     }
 
@@ -109,7 +109,7 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
     /// What a listener of its events threw, with its connection's handle, the transport going on as if
     /// it returned (spec 15.1): nothing else goes wrong in memory.
     /// </summary>
-    public event Action<Exception, string>? Error;
+    public event Action<Exception, string?>? Error;
 
     /// <summary>Its type, <see cref="TransportTypes.Memory"/>, which every handle it draws begins with.</summary>
     public string Type

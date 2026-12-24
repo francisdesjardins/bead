@@ -171,7 +171,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         _isSecure = options.Secure ?? participant.Adapter.IsSecure;
         _listeners = new ListenerGuard((reason, connectionHandle) =>
         {
-            ListenerGuard.TellError(Error, (reason, connectionHandle ?? ""));
+            ListenerGuard.TellError(Error, (reason, connectionHandle));
         });
     }
 
@@ -197,7 +197,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     /// of no connection its broker refused — with none (spec 15.1, 15.21); and what a listener of
     /// its events threw.
     /// </summary>
-    public event Action<Exception, string>? Error;
+    public event Action<Exception, string?>? Error;
 
     /// <summary>Its handles' type: its adapter's.</summary>
     public string Type
@@ -588,7 +588,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
     bool IBrokerConnectionOwner.Reported(BrokerConnection connection, Exception reason)
     {
-        ListenerGuard.TellError(Error, (reason, connection.ConnectionHandle ?? ""));
+        ListenerGuard.TellError(Error, (reason, connection.ConnectionHandle));
 
         return true;
     }
@@ -615,7 +615,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         // a half-open connection lost is reported with no handle, as its router was never told it
         if (end.Reported is { } reported)
         {
-            ListenerGuard.TellError(Error, (reported, handle ?? ""));
+            ListenerGuard.TellError(Error, (reported, handle));
         }
 
         if (handle is not null)
@@ -808,7 +808,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
         {
             _participant.Trace(new ParticipantDebugEvent { Event = "report", Report = reason.Message });
         }
-        ListenerGuard.TellError(Error, (reason, ""));
+        ListenerGuard.TellError(Error, (reason, null));
     }
 
     // the connections its third leg opened, never a half-open one

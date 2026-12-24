@@ -103,7 +103,7 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
         });
         _listeners = new ListenerGuard((reason, connectionHandle) =>
         {
-            ListenerGuard.TellError(Error, (reason, connectionHandle ?? ""));
+            ListenerGuard.TellError(Error, (reason, connectionHandle));
         });
 
         _told = [.. _transports.Select((_) =>
@@ -172,7 +172,7 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
     /// What went wrong on a connection of any of its transports, as each told it, and what a
     /// listener of the join's own events threw, the join going on as if it returned (spec 15.1).
     /// </summary>
-    public event Action<Exception, string>? Error;
+    public event Action<Exception, string?>? Error;
 
     /// <summary>None: its handles are of several types, its transports'.</summary>
     public string? Type

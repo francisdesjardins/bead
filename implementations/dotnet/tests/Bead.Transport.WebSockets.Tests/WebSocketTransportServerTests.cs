@@ -833,7 +833,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         await Start(new WebSocketTransportServerOptions { Hosts = ["bead.test"] });
 
         var thrown = new InvalidOperationException("a refusal listener that throws");
-        var errors = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var errors = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Refusal += (_) =>
         {
@@ -852,18 +852,18 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             return !errors.IsEmpty;
         });
 
-        // the listener before it told, the throw reported with the empty handle, and the next
+        // the listener before it told, the throw reported with no handle, and the next
         // upgrade taken as ever
         Assert.Equal([WebSocketRefusals.Host], _refusals.Select((refusal) =>
         {
             return refusal.Reason;
         }));
-        Assert.Equal([(thrown, "")], errors);
+        Assert.Equal([(thrown, null)], errors);
         var method = await AnswerOf(HandshakeOf("POST / HTTP/1.1"));
         Assert.Equal((405, WebSocketRefusals.Method), (method.Status, method.Fields["bead-refusal"]));
         await Until(() => { return errors.Count == 2 && after.Count == 2; });
         Assert.Equal([WebSocketRefusals.Host, WebSocketRefusals.Method], after.Select((refusal) => { return refusal.Reason; }));
-        Assert.Equal([(thrown, ""), (thrown, "")], errors);
+        Assert.Equal([(thrown, null), (thrown, null)], errors);
 
         var (client, _) = await Connect();
 
@@ -1669,7 +1669,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     }
 
     // what a server tells of a connection, in order, from the events a test listens to
-    private static (string Name, string ConnectionHandle)[] NamesOf(IEnumerable<(string Name, Exception? Reason, string ConnectionHandle)> events)
+    private static (string Name, string? ConnectionHandle)[] NamesOf(IEnumerable<(string Name, Exception? Reason, string? ConnectionHandle)> events)
     {
         return [.. events.Select((told) =>
         {
@@ -1678,9 +1678,9 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     }
 
     // what the server tells of its connections from now on: each error, and each close, clean or not
-    private ConcurrentQueue<(string Name, Exception? Reason, string ConnectionHandle)> Told()
+    private ConcurrentQueue<(string Name, Exception? Reason, string? ConnectionHandle)> Told()
     {
-        var events = new ConcurrentQueue<(string Name, Exception? Reason, string ConnectionHandle)>();
+        var events = new ConcurrentQueue<(string Name, Exception? Reason, string? ConnectionHandle)>();
 
         _server.Error += (reason, connectionHandle) =>
         {
@@ -1951,7 +1951,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     {
         var server = new WebSocketTransportServer();
         var thrown = new InvalidOperationException("a connection listener that throws");
-        var errors = Channel.CreateUnbounded<(Exception Reason, string ConnectionHandle)>();
+        var errors = Channel.CreateUnbounded<(Exception Reason, string? ConnectionHandle)>();
 
         // before the tests' own listeners, which are told all the same
         server.Connection += (_) =>
@@ -1997,7 +1997,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     {
         var server = new WebSocketTransportServer();
         var thrown = new InvalidOperationException("a message listener that throws");
-        var errors = Channel.CreateUnbounded<(Exception Reason, string ConnectionHandle)>();
+        var errors = Channel.CreateUnbounded<(Exception Reason, string? ConnectionHandle)>();
         var throws = 1;
 
         // before the tests' own listeners, which are told all the same
@@ -2870,7 +2870,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     [Fact]
     public async Task Raises_an_error_with_the_handle_then_that_connection_s_close_on_a_protocol_error()
     {
-        var events = new ConcurrentQueue<(string Name, string ConnectionHandle)>();
+        var events = new ConcurrentQueue<(string Name, string? ConnectionHandle)>();
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Exception? error = null;
 
@@ -2941,7 +2941,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     [Fact]
     public async Task Tells_a_peer_that_drops_without_its_closing_handshake_by_its_unclean_close_alone_no_error()
     {
-        var errors = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var errors = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Error += (reason, connectionHandle) =>
         {
@@ -3930,7 +3930,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             },
         });
 
-        var reported = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Error += (reason, connectionHandle) =>
         {
@@ -3972,7 +3972,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             },
         });
 
-        var reported = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Error += (reason, connectionHandle) =>
         {

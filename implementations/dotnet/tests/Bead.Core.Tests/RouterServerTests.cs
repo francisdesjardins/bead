@@ -177,7 +177,7 @@ public sealed partial class RouterServerTests : IDisposable
     {
         await using var link = await ServiceLink.Open();
         var broken = new InvalidOperationException("this listener breaks, on purpose");
-        var reported = new TaskCompletionSource<(Exception Reason, string ConnectionHandle)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reported = new TaskCompletionSource<(Exception Reason, string? ConnectionHandle)>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         link.Server.Services.GetRequestResolver(Echo, new RequestResolverDependencies<string, string> { Serializer = Text })((request, response) =>
         {

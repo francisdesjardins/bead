@@ -1,1 +1,9 @@
 #nullable enable
+*REMOVED*Bead.BrokerTransportServer.Error -> System.Action<System.Exception!, string!>?
+Bead.BrokerTransportServer.Error -> System.Action<System.Exception!, string?>?
+*REMOVED*Bead.IServerTransport.Error -> System.Action<System.Exception!, string!>?
+Bead.IServerTransport.Error -> System.Action<System.Exception!, string?>?
+*REMOVED*Bead.JoinedServerTransport.Error -> System.Action<System.Exception!, string!>?
+Bead.JoinedServerTransport.Error -> System.Action<System.Exception!, string?>?
+*REMOVED*Bead.MemoryTransportServer.Error -> System.Action<System.Exception!, string!>?
+Bead.MemoryTransportServer.Error -> System.Action<System.Exception!, string?>?

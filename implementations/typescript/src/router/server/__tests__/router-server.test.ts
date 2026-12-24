@@ -6985,7 +6985,7 @@ test("a listener's panic is reported and the transport goes on", async () => {
   await using transport = createMemoryTransportClient();
   using client = createRouterClient(transport);
   const caller = createServiceManager(client);
-  const reported = Promise.withResolvers<{ error: Error; connectionHandle: Handle | '' }>();
+  const reported = Promise.withResolvers<{ error: Error; connectionHandle: Handle | undefined }>();
   const routerReports: unknown[] = [];
   const broken = new Error('this listener breaks, on purpose');
 

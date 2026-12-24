@@ -1,1 +1,3 @@
 #nullable enable
+*REMOVED*Bead.Transport.WebSockets.WebSocketTransportServer.Error -> System.Action<System.Exception!, string!>?
+Bead.Transport.WebSockets.WebSocketTransportServer.Error -> System.Action<System.Exception!, string?>?

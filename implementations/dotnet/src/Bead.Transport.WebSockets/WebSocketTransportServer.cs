@@ -348,7 +348,7 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
         _isSecure = _options.Secure ?? false;
         _listeners = new ListenerGuard((reason, connectionHandle) =>
         {
-            ListenerGuard.TellError(Error, (reason, connectionHandle ?? ""));
+            ListenerGuard.TellError(Error, (reason, connectionHandle));
         });
     }
 
@@ -384,11 +384,11 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
     /// without its closing handshake, its TCP connection ended or reset, which its unclean
     /// <see cref="Close"/> tells, nor a peer its heartbeat drops, nor its own abort of a peer that
     /// never answered a close within <see cref="WebSocketTransportServerOptions.CloseTimeout"/>. With
-    /// an empty handle for a throw of a <see cref="Refusal"/> listener alone, which names no
+    /// no handle for a throw of a <see cref="Refusal"/> listener alone, which names no
     /// connection; never the server's own failure, as the TypeScript side's can be: Kestrel tells a
     /// failure after it listens only to its logs.
     /// </summary>
-    public event Action<Exception, string>? Error;
+    public event Action<Exception, string?>? Error;
 
     /// <summary>Each application a start builds, as it is built: the tests' way to see it disposed.</summary>
     internal event Action<WebApplication>? Built;

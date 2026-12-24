@@ -220,7 +220,7 @@ export interface IServerTransportLike extends IRouterServerTransportLike {
   off(
     event: 'error',
     listener: EmitterListener<
-      [error: Error, connectionHandle: TransportServerConnectionHandle | '']
+      [error: Error, connectionHandle: TransportServerConnectionHandle | undefined]
     >
   ): unknown;
   off(
@@ -247,13 +247,13 @@ export interface IServerTransportLike extends IRouterServerTransportLike {
     >
   ): unknown;
   /**
-   * What went wrong on a connection, or what a listener of its events threw; an empty handle is the
-   * transport's own, or a `refusal` listener's.
+   * What went wrong on a connection, or what a listener of its events threw; no handle, `undefined`,
+   * for the transport's own, or a `refusal` listener's.
    */
   on(
     event: 'error',
     listener: EmitterListener<
-      [error: Error, connectionHandle: TransportServerConnectionHandle | '']
+      [error: Error, connectionHandle: TransportServerConnectionHandle | undefined]
     >
   ): unknown;
   /** A listen held on a connection, `isHeld`, and its end; one that has no listen never says it. */

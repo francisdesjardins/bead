@@ -527,7 +527,7 @@ test.describe('createBrokerTransportServer', () => {
     const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
     const server = participant.transportServer({ names: ['interop'] });
     const peer = await rawPeerOf(broker, 'peer');
-    const reported: [string, string][] = [];
+    const reported: [string, string | undefined][] = [];
     const refusals: number[] = [];
     const longest = 'A'.repeat(65);
 
@@ -573,7 +573,10 @@ test.describe('createBrokerTransportServer', () => {
     expect(kindsOf(peer.heard)).toEqual([ParcelKind.ACCEPT]);
     expect(reported).toEqual(
       opens.map(() => {
-        return ['an OPEN to the name interop does not read, dropped: an id that is no token', ''];
+        return [
+          'an OPEN to the name interop does not read, dropped: an id that is no token',
+          undefined,
+        ];
       })
     );
     expect(refusals).toEqual([]);
@@ -752,13 +755,13 @@ test.describe('createBrokerTransportServer', () => {
     const server = participant.transportServer({ maximumUnsentBytes: 1, names: ['interop'] });
     const peer = broker.adapter({ id: 'peer' });
     const heard: [number | undefined, number | undefined, number | undefined][] = [];
-    const told: [string, string][] = [];
+    const told: [string, string | undefined][] = [];
 
     server.on('error', ({ message }, connectionHandle) => {
       told.push([message, connectionHandle]);
     });
     server.on('connection', () => {
-      told.push(['connection', '']);
+      told.push(['connection', undefined]);
     });
     peer.on('message', ({ payload, settle }) => {
       const read = readParcel(payload);
@@ -793,7 +796,7 @@ test.describe('createBrokerTransportServer', () => {
     expect(told).toEqual([
       [
         'a half-open connection of peer is closed with 4000: what waits for its broker would pass maximumUnsentBytes, 1 byte',
-        '',
+        undefined,
       ],
     ]);
     expect(server.gauges().counts).toMatchObject({ connections: 0, halfOpen: 0 });
@@ -808,7 +811,7 @@ test.describe('createBrokerTransportServer', () => {
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
     const first = ada.transportClient();
     const second = ada.transportClient();
-    const told: [string, string][] = [];
+    const told: [string, string | undefined][] = [];
 
     server.on('connection', () => {
       throw new Error('a connection listener threw');
@@ -831,7 +834,7 @@ test.describe('createBrokerTransportServer', () => {
     expect((refused as Error).cause).toMatchObject({ reason: 'busy', status: 503 });
     expect(told).toEqual([
       ['a connection listener threw', 'type=BROKER;participant=ada;ordinal=1'],
-      ['a refusal listener threw', ''],
+      ['a refusal listener threw', undefined],
     ]);
     expect(first.isOpen()).toBe(true);
 

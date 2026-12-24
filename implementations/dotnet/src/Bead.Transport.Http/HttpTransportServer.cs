@@ -647,7 +647,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         _clock = _options.Clock ?? _platform;
         _listeners = new ListenerGuard((reason, connectionHandle) =>
         {
-            ListenerGuard.TellError(Error, (reason, connectionHandle ?? ""));
+            ListenerGuard.TellError(Error, (reason, connectionHandle));
         });
         _exchange = new HttpRequestExchange<Drawn>(new HttpRequestExchange<Drawn>.Port
         {
@@ -715,11 +715,11 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     /// begun, before its unclean <see cref="Close"/>, so a listener that throws keeps nothing open; or
     /// what a listener of its events threw, as it threw, the transport going on as if it returned.
     /// Never a client gone, an exchange lost, or a connection closed past its exchange or inactivity
-    /// timeout, which its unclean <see cref="Close"/> tells. With an empty handle for a throw of a
+    /// timeout, which its unclean <see cref="Close"/> tells. With no handle for a throw of a
     /// <see cref="Refusal"/> listener alone, which names no connection; never the server's own
     /// failure, as the TypeScript side's can be: Kestrel tells a failure of its own only to its logs.
     /// </summary>
-    public event Action<Exception, string>? Error;
+    public event Action<Exception, string?>? Error;
 
     /// <summary>Each application a start builds, as it is built: the tests' way to read what it set on Kestrel.</summary>
     internal event Action<WebApplication>? Built;

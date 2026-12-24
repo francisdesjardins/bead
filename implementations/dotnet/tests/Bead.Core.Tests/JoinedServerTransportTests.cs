@@ -634,7 +634,7 @@ public sealed class JoinedServerTransportTests
 
         public event Action<TransportServerRefusal>? Refusal;
 
-        public event Action<Exception, string>? Error;
+        public event Action<Exception, string?>? Error;
 
         public string? Type
         {

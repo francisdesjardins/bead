@@ -1364,7 +1364,7 @@ public sealed class WebSocketServerTests
             },
             Transport = new WebSocketTransportServerOptions { MaximumUnsentBytes = 256 },
         });
-        var reported = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
         var opened = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         hub.Transport.Error += (reason, connectionHandle) =>

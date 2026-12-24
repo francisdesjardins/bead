@@ -256,7 +256,7 @@ export const createTransportServer = <Socket extends object, Request>(
   // returned
   const report = (
     error: Error,
-    connectionHandle: TransportServerConnectionHandle | ''
+    connectionHandle: TransportServerConnectionHandle | undefined
   ): boolean => {
     return tellError(emitter, [error, connectionHandle]);
   };
@@ -270,10 +270,10 @@ export const createTransportServer = <Socket extends object, Request>(
       params: TransportServerEventMap<Socket, Request>[K]
     ) => {
       // ! every event but `error` and `refusal` carries its connection's handle last; a refusal
-      // names none, so what its listener throws is reported with the empty handle
+      // names none, so what its listener throws is reported with none
       const last: unknown = params.at(-1);
       const connectionHandle =
-        typeof last === 'string' ? (last as TransportServerConnectionHandle) : '';
+        typeof last === 'string' ? (last as TransportServerConnectionHandle) : undefined;
 
       return emitter.emitEach(event, {
         onError: (error) => {

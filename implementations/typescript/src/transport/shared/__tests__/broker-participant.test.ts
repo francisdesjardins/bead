@@ -2470,7 +2470,7 @@ test.describe('broker participant', () => {
     const participant = createBrokerParticipant({ adapter: scripted });
     const server = participant.transportServer({ names: ['interop'] });
     const peer = await peerOf(broker, { id: 'peer' });
-    const reported: [string, string][] = [];
+    const reported: [string, string | undefined][] = [];
 
     server.on('error', ({ message }, connectionHandle) => {
       reported.push([message, connectionHandle]);
@@ -2504,7 +2504,7 @@ test.describe('broker participant', () => {
 
     expect(inboxes).toEqual(['ada', 'bob']);
     expect(reported).toEqual([
-      ['its broker refused an ACCEPT: a PUBACK of 0x87, Not authorized', ''],
+      ['its broker refused an ACCEPT: a PUBACK of 0x87, Not authorized', undefined],
     ]);
 
     await Promise.all([participant.stop(), peer.adapter.stop()]);
@@ -3186,7 +3186,7 @@ test.describe('broker participant', () => {
     const server = participant.transportServer({ names: ['interop'] });
     const peer = await peerOf(broker, { id: 'peer' });
     const opener = Uint8Array.of(0xb0, 0, 0, 0, 0, 0, 0, 1);
-    const reported: [string, string][] = [];
+    const reported: [string, string | undefined][] = [];
     const traced: [string | undefined, string | undefined][] = [];
 
     participant.on('debug', (event) => {
@@ -3283,7 +3283,7 @@ test.describe('broker participant', () => {
     const told = hearing(participant);
     const server = participant.transportServer({ names: ['interop'] });
     const peer = await peerOf(broker, { id: 'peer' });
-    const reported: [string, string][] = [];
+    const reported: [string, string | undefined][] = [];
 
     server.on('error', ({ message }, connectionHandle) => {
       reported.push([message, connectionHandle]);
@@ -3313,7 +3313,7 @@ test.describe('broker participant', () => {
       })
     ).toEqual(['its broker refused a RESET: a PUBACK of 0x87, Not authorized']);
     expect(reported).toEqual([
-      ['its broker refused a RESET: a PUBACK of 0x87, Not authorized', ''],
+      ['its broker refused a RESET: a PUBACK of 0x87, Not authorized', undefined],
     ]);
 
     await Promise.all([participant.stop(), peer.adapter.stop()]);
@@ -4047,7 +4047,7 @@ test.describe('broker participant', () => {
     const client = ada.transportClient();
     const tester = await peerOf(broker, { id: 'tester' });
     const reported: string[] = [];
-    const told: [string, string][] = [];
+    const told: [string, string | undefined][] = [];
 
     participant.on('error', ({ message }) => {
       reported.push(message);
@@ -4119,7 +4119,7 @@ test.describe('broker participant', () => {
     expect(reported).toEqual(reports);
     expect(told).toEqual(
       reports.map((message) => {
-        return [message, ''];
+        return [message, undefined];
       })
     );
     expect([tester.heard, client.isOpen(), transport.clients.length]).toEqual([[], true, 1]);

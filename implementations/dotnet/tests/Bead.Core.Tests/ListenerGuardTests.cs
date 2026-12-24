@@ -124,7 +124,7 @@ public sealed class ListenerGuardTests
     }
 
     [Fact]
-    public void Reports_a_throw_of_a_listener_told_no_connection_with_the_empty_handle()
+    public void Reports_a_throw_of_a_listener_told_no_connection_with_no_handle()
     {
         var reported = new List<(Exception Reason, string? ConnectionHandle)>();
         var guard = new ListenerGuard((reason, connectionHandle) =>
@@ -136,8 +136,8 @@ public sealed class ListenerGuardTests
         var refusal = new TransportServerRefusal { Address = "127.0.0.1", Authority = "rebind.example:8080", Port = 50_000, Reason = "host-refused", Status = 403 };
         Action<TransportServerRefusal>? refused = null;
 
-        // a refusal names no connection: its listener's throw is reported with none, which a
-        // transport reports with the empty handle, and the listeners after it are told all the same
+        // a refusal names no connection: its listener's throw is reported with no handle, and the
+        // listeners after it are told all the same
         refused += (_) =>
         {
             throw thrown;
@@ -155,8 +155,8 @@ public sealed class ListenerGuardTests
     public void TellError_tells_Error_to_each_listener_within_a_guard_dropping_what_one_throws()
     {
         var told = new InvalidOperationException("told");
-        var heard = new List<(Exception Reason, string ConnectionHandle)>();
-        Action<Exception, string>? error = null;
+        var heard = new List<(Exception Reason, string? ConnectionHandle)>();
+        Action<Exception, string?>? error = null;
 
         // none listening: nothing told, nothing thrown
         ListenerGuard.TellError(error, (told, Handle));

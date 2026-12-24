@@ -67,6 +67,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   beadc. `messages: external` is built and played over hello's own sources by
   `tools/hello-external.mjs`, from a project under each side's `tools/`, and beadc's README says what a
   project's own build writes in each language.
+- **Breaking:** a transport's `error` with no connection gives `undefined` on the TypeScript side and
+  `null` on the C# side, where it gave an empty string. In TypeScript, a test for `''` no longer
+  compiles; a JavaScript application, which no compiler warns, tests for `undefined`. In C#,
+  `connectionHandle.Length` warns, and throws if the warning is ignored.
 
 ### Fixed
 

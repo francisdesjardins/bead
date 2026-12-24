@@ -162,7 +162,7 @@ server.router.on('error', (error, connectionHandle) => {
   console.error(connectionHandle ?? 'no connection', error);
 });
 server.transport.on('error', (error, connectionHandle) => {
-  console.error(connectionHandle === '' ? 'the transport' : connectionHandle, error);
+  console.error(connectionHandle ?? 'the transport', error);
 });
 server.transport.on('refusal', ({ reason, status }) => {
   console.warn(`refused ${String(status)} ${reason}`);

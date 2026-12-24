@@ -811,7 +811,7 @@ public sealed class BrokerParticipantTests
         await using var participant = new BrokerParticipant(refusing);
         await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
         var peer = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "peer" });
-        var reported = new ConcurrentQueue<(string Message, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(string Message, string? ConnectionHandle)>();
 
         server.Error += (reason, connectionHandle) =>
         {
@@ -846,7 +846,7 @@ public sealed class BrokerParticipantTests
             "both half-open connections ended");
 
         Assert.Equal(["ada", "bob"], refusing.Inboxes);
-        Assert.Equal([("its broker refused an ACCEPT: a PUBACK of 0x87, Not authorized", "")], reported);
+        Assert.Equal([("its broker refused an ACCEPT: a PUBACK of 0x87, Not authorized", null)], reported);
         await peer.Stop();
     }
 
@@ -1053,7 +1053,7 @@ public sealed class BrokerParticipantTests
         var peer = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "peer" });
         var heard = new ConcurrentQueue<BrokerParcel>();
         var opened = new ConcurrentQueue<string>();
-        var reported = new ConcurrentQueue<(string Message, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(string Message, string? ConnectionHandle)>();
         var traced = new ConcurrentQueue<(string? Report, string? ConnectionHandle)>();
 
         participant.Debug += (traceEvent) =>
@@ -1139,7 +1139,7 @@ public sealed class BrokerParticipantTests
         await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
         var peer = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "peer" });
         var told = new ConcurrentQueue<string>();
-        var reported = new ConcurrentQueue<(string Message, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(string Message, string? ConnectionHandle)>();
 
         participant.Error += (reason) =>
         {
@@ -1174,7 +1174,7 @@ public sealed class BrokerParticipantTests
 
         Assert.Equal(["ada", "bob"], refusing.Inboxes);
         Assert.Equal(["its broker refused a RESET: a PUBACK of 0x87, Not authorized"], told);
-        Assert.Equal([("its broker refused a RESET: a PUBACK of 0x87, Not authorized", "")], reported);
+        Assert.Equal([("its broker refused a RESET: a PUBACK of 0x87, Not authorized", null)], reported);
         await peer.Stop();
     }
 
@@ -2529,7 +2529,7 @@ public sealed class BrokerParticipantTests
         var tester = pair.Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "tester" });
         var heard = new ConcurrentQueue<byte[]>();
         var reported = new ConcurrentQueue<string>();
-        var told = new ConcurrentQueue<(string Message, string ConnectionHandle)>();
+        var told = new ConcurrentQueue<(string Message, string? ConnectionHandle)>();
         const ulong Half = 0xA1_00_00_00_00_00_00_01;
 
         tester.Message += (message) =>
@@ -2587,7 +2587,7 @@ public sealed class BrokerParticipantTests
         Assert.Equal(reports, reported);
         Assert.Equal(reports.Select((message) =>
         {
-            return (message, "");
+            return (message, (string?)null);
         }), told);
         Assert.Equal((0, ReadyState.Open, 1), (heard.Count, client.ReadyState, pair.Server.Clients.Count));
     }

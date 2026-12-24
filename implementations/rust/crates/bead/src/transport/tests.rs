@@ -272,7 +272,7 @@ impl ServerListener for Refusing {
 }
 
 #[test]
-fn reports_a_throw_of_a_listener_told_no_connection_with_the_empty_handle() {
+fn reports_a_throw_of_a_listener_told_no_connection_with_no_handle() {
     let listeners: Listeners<dyn ServerListener> = Listeners::default();
     let told = Arc::new(Mutex::new(Vec::new()));
     let mut refusal = TransportServerRefusal::new(403, "host-refused");

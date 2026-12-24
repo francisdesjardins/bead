@@ -34,7 +34,7 @@ public static class Serving
         // of its own, which no router forwards
         server.Transport.Error += (reason, connectionHandle) =>
         {
-            Console.Error.Write($"{(connectionHandle.Length == 0 ? "no connection" : connectionHandle)}: {Lines.Of(reason)}\n");
+            Console.Error.Write($"{connectionHandle ?? "no connection"}: {Lines.Of(reason)}\n");
         };
         server.Transport.Refusal += (refusal) =>
         {

@@ -1079,7 +1079,7 @@ public sealed class ServerTests : IAsyncLifetime
         {
             told.Add("refusal");
         };
-        Action<Exception, string> error = (_, _) =>
+        Action<Exception, string?> error = (_, _) =>
         {
             told.Add("error");
         };
@@ -1114,7 +1114,7 @@ public sealed class ServerTests : IAsyncLifetime
 
         _transport.Report(thrown, Handle);
         _transport.Refuse(refusal);
-        // a refusal's listener's throw, reported with the empty handle
+        // a refusal's listener's throw, reported with no handle
         _transport.Report(thrown, string.Empty);
 
         Assert.Equal(
@@ -1901,7 +1901,7 @@ public sealed class ServerTests : IAsyncLifetime
 
         public event Action<TransportServerRefusal>? Refusal;
 
-        public event Action<Exception, string>? Error;
+        public event Action<Exception, string?>? Error;
 
         public List<ReadOnlyMemory<byte>> Sent { get; } = [];
 

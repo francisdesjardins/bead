@@ -2598,13 +2598,13 @@ src/server/types.ts IServerTransportLike
     gauges?(): IGauges<TransportServerConnectionHandle>
     off(event: 'close', listener: EmitterListener<[wasClean: boolean, connectionHandle: TransportServerConnectionHandle]>): unknown
     off(event: 'connection', listener: EmitterListener<[connection: ITransportServerConnection, connectionHandle: TransportServerConnectionHandle]>): unknown
-    off(event: 'error', listener: EmitterListener<[error: Error, connectionHandle: TransportServerConnectionHandle | '']>): unknown
+    off(event: 'error', listener: EmitterListener<[error: Error, connectionHandle: TransportServerConnectionHandle | undefined]>): unknown
     off(event: 'listen', listener: EmitterListener<[isHeld: boolean, connectionHandle: TransportServerConnectionHandle]>): unknown
     off(event: 'message', listener: EmitterListener<[message: ITransportMessage, connectionHandle: TransportServerConnectionHandle]>): unknown
     off(event: 'refusal', listener: EmitterListener<[refusal: ITransportServerRefusal]>): unknown
     on(event: 'close', listener: EmitterListener<[wasClean: boolean, connectionHandle: TransportServerConnectionHandle]>): unknown
     on(event: 'connection', listener: EmitterListener<[connection: ITransportServerConnection, connectionHandle: TransportServerConnectionHandle]>): unknown
-    on(event: 'error', listener: EmitterListener<[error: Error, connectionHandle: TransportServerConnectionHandle | '']>): unknown
+    on(event: 'error', listener: EmitterListener<[error: Error, connectionHandle: TransportServerConnectionHandle | undefined]>): unknown
     on(event: 'listen', listener: EmitterListener<[isHeld: boolean, connectionHandle: TransportServerConnectionHandle]>): unknown
     on(event: 'message', listener: EmitterListener<[message: ITransportMessage, connectionHandle: TransportServerConnectionHandle]>): unknown
     on(event: 'refusal', listener: EmitterListener<[refusal: ITransportServerRefusal]>): unknown
@@ -3689,7 +3689,7 @@ src/transport/server/types.ts ITransportServerConnection
 src/transport/server/types.ts ITransportServerDefineOptions
   interface ITransportServerDefineOptions<Socket = unknown, Request = unknown>
     readonly isHeard: (event: TransportServerToldEvent) => boolean
-    readonly report: (error: Error, connectionHandle: TransportServerConnectionHandle | '') => boolean
+    readonly report: (error: Error, connectionHandle: TransportServerConnectionHandle | undefined) => boolean
     readonly tell: <K extends TransportServerToldEvent>(event: K, params: TransportServerEventMap<Socket, Request>[K]) => boolean
 src/transport/server/types.ts ITransportServerHandleInfo
   interface ITransportServerHandleInfo
@@ -3791,7 +3791,7 @@ src/transport/server/types.ts TransportServerConnectionHandle
 src/transport/server/types.ts TransportServerConnections
   type TransportServerConnections<Socket> = Map<TransportServerConnectionHandle, ITransportServerClientAware<Socket>>
 src/transport/server/types.ts TransportServerEventMap
-  type TransportServerEventMap<Socket = unknown, Request = unknown> = {close: [wasClean: boolean, connectionHandle: TransportServerConnectionHandle]; connection: [connection: ITransportServerConnection<Socket, Request>, connectionHandle: TransportServerConnectionHandle]; error: [error: Error, connectionHandle: TransportServerConnectionHandle | '']; listen: [isHeld: boolean, connectionHandle: TransportServerConnectionHandle]; message: [message: ITransportMessage, connectionHandle: TransportServerConnectionHandle]; refusal: [refusal: ITransportServerRefusal]}
+  type TransportServerEventMap<Socket = unknown, Request = unknown> = {close: [wasClean: boolean, connectionHandle: TransportServerConnectionHandle]; connection: [connection: ITransportServerConnection<Socket, Request>, connectionHandle: TransportServerConnectionHandle]; error: [error: Error, connectionHandle: TransportServerConnectionHandle | undefined]; listen: [isHeld: boolean, connectionHandle: TransportServerConnectionHandle]; message: [message: ITransportMessage, connectionHandle: TransportServerConnectionHandle]; refusal: [refusal: ITransportServerRefusal]}
 src/transport/server/types.ts TransportServerOnCloseCallback
   type TransportServerOnCloseCallback = EmitterListener<TransportServerEventMap[CLOSE_EVENT]>
 src/transport/server/types.ts TransportServerOnConnectionCallback
