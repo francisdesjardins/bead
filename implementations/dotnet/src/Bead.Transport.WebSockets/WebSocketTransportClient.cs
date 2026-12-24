@@ -210,10 +210,10 @@ public sealed class WebSocketTransportClient : IClientTransport
     private WebSocketTransportClientConnectOptions? _lastConnectOptions;
     // the target its last connect read from those options, which it is judged secure by
     private ConnectTarget? _lastConnectTarget;
-    // the socket of a connect under way, taken before anything is awaited: a dispose aborts it
+    // the socket of a connect under way, which its opening is told by
     private ClientWebSocket? _connecting;
-    // what ends a connect when its client is disposed
-    private CancellationTokenSource? _connectDisposed;
+    // the end of the connect under way
+    private ConnectEnd? _connectEnd;
     // one call per provider identity; an earlier attempt's outcome serves none after it
     private readonly Dictionary<Func<CancellationToken, ValueTask<string>>, Task<string>> _credentialPending = new(ReferenceEqualityComparer.Instance);
     // the open connection; a connection this side dropped is none, and its end tells nothing
@@ -507,7 +507,13 @@ public sealed class WebSocketTransportClient : IClientTransport
     /// close is unclean (spec 15.1). A dispose meanwhile drops the socket and raises this close
     /// itself, once, before it settles. It ends Closed.
     /// </summary>
-    public async Task CloseConnection(TransportClientDisconnectOptions? options = null)
+    public Task CloseConnection(TransportClientDisconnectOptions? options = null)
+    {
+        return Closing(options, null);
+    }
+
+    // its close; of what the reconnection of the token `attempted` opened alone, when one is given
+    private async Task Closing(TransportClientDisconnectOptions? options, CancellationToken? attempted)
     {
         var isClean = options?.IsClean ?? true;
         var isQuick = options?.IsQuick ?? false;
@@ -516,7 +522,7 @@ public sealed class WebSocketTransportClient : IClientTransport
 
         lock (_gate)
         {
-            if (_readyState != ReadyState.Open || _connection is null)
+            if (_readyState != ReadyState.Open || _connection is null || (attempted is { } reconnection && !_life.IsAttemptOf(reconnection)))
             {
                 throw new ReadyStateException(_readyState, ReadyState.Open);
             }
@@ -579,8 +585,9 @@ public sealed class WebSocketTransportClient : IClientTransport
     /// starts. The first attempt goes at once, each next one after its
     /// <see cref="TransportClientReconnectOptions.Delay"/>. Attempts that run out end Closed without a
     /// close, with a <see cref="ReconnectException"/>; a cancel stops them with an
-    /// <see cref="OperationCanceledException"/>, ending Closed, and one after a success disconnects,
-    /// which raises a close. A reconnection under way, never connected, connecting or closing is an
+    /// <see cref="OperationCanceledException"/>, ending Closed, and one once an attempt opened
+    /// closes the connection that attempt opened, if the client still holds it open, which raises a
+    /// close. A reconnection under way, never connected, connecting or closing is an
     /// <see cref="InvalidOperationException"/>, and so is a delay that throws, ending Closed; a fixed
     /// delay out of bounds is an <see cref="ArgumentOutOfRangeException"/> as it is called, after
     /// those and before the token; a misuse, such a delay or a token cancelled already leaves the
@@ -651,21 +658,6 @@ public sealed class WebSocketTransportClient : IClientTransport
                     return Connecting(target, (token, true));
                 },
                 (reconnect, _clock));
-
-            // the last attempt opened as the token was cancelled: what it opened goes with it
-            if (token.IsCancellationRequested)
-            {
-                try
-                {
-                    await CloseConnection();
-                }
-                catch (ReadyStateException)
-                {
-                    // closed meanwhile: there is nothing left to close
-                }
-
-                throw new OperationCanceledException(TransportReconnection.Cancelled, token);
-            }
         }
         catch
         {
@@ -676,6 +668,21 @@ public sealed class WebSocketTransportClient : IClientTransport
 
             throw;
         }
+
+        // ! an attempt opened: the state is its connection's from here on, never this reconnection's
+        if (token.IsCancellationRequested)
+        {
+            try
+            {
+                await Closing(null, token);
+            }
+            catch (ReadyStateException)
+            {
+                // its client let go of it already
+            }
+
+            throw new OperationCanceledException(TransportReconnection.Cancelled, token);
+        }
     }
 
     // its dispose's own part, its reconnection cancelled: an open connection closed cleanly, then
@@ -684,6 +691,19 @@ public sealed class WebSocketTransportClient : IClientTransport
     {
         try
         {
+            ConnectEnd? connecting;
+
+            // ! its connect taken first: nothing opens from here on, so the state read next is the
+            // last word
+            lock (_gate)
+            {
+                connecting = _connectEnd;
+                _connectEnd = null;
+                _connecting = null;
+            }
+
+            connecting?.Disposed();
+
             var wasOpen = _readyState == ReadyState.Open;
 
             if (wasOpen)
@@ -969,6 +989,15 @@ public sealed class WebSocketTransportClient : IClientTransport
         return credential.Length == 0 ? null : credential;
     }
 
+    // whether `reason` is what the platform throws of a connect its end cut short: its token, or an
+    // invoker its dispose let go of, never a refusal its server answered
+    private static bool IsOfItsEnd(Exception reason, ClientWebSocket socket)
+    {
+        return reason is OperationCanceledException or ObjectDisposedException
+            || (reason is WebSocketException { InnerException: OperationCanceledException or ObjectDisposedException }
+                && socket.HttpStatusCode is 0 or HttpStatusCode.SwitchingProtocols);
+    }
+
     // closes a connection this side let go of, without waiting on it: its close goes out going
     // away, 1001, where a browser's close() sends none, which this socket cannot; the server says it
     // was not clean either way, and the close timeout drops one that never answers
@@ -1009,11 +1038,14 @@ public sealed class WebSocketTransportClient : IClientTransport
         var uri = UriOf(options, (target, path));
         var (token, isAttempt) = call;
         ClientWebSocket socket;
-        CancellationTokenSource disposed;
+        ConnectEnd end;
+        HttpMessageInvoker invoker;
 
         lock (_gate)
         {
             _life.AssertConnects(_readyState, (token, isAttempt));
+
+            invoker = InvokerOf();
 
             _lastConnectOptions = options;
             _lastConnectTarget = target;
@@ -1024,7 +1056,7 @@ public sealed class WebSocketTransportClient : IClientTransport
             }
 
             socket = _connecting = new ClientWebSocket();
-            disposed = _connectDisposed = new CancellationTokenSource();
+            end = _connectEnd = new ConnectEnd(token);
         }
 
         WebSocketConnection connection;
@@ -1055,8 +1087,7 @@ public sealed class WebSocketTransportClient : IClientTransport
                 socket.Options.AddSubProtocol(protocol);
             }
 
-            using var timeout = options.Timeout > TimeSpan.Zero ? new CancellationTokenSource(options.Timeout, _clock) : null;
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, timeout?.Token ?? CancellationToken.None, disposed.Token);
+            end.Arm(options.Timeout, _clock);
 
             // the provider's token, cancelled once its attempt is over, an open one's included
             string? credential;
@@ -1064,33 +1095,22 @@ public sealed class WebSocketTransportClient : IClientTransport
             try
             {
                 // * the source is asked once at a time, within this attempt's own cancellation bound
-                credential = await CredentialOf(options, (linked.Token, attempt.Token));
+                credential = await CredentialOf(options, (end.Token, attempt.Token));
 
                 if (credential is not null)
                 {
                     socket.Options.SetRequestHeader("Authorization", credential);
                 }
 
-                linked.Token.ThrowIfCancellationRequested();
-                using var upgrading = gate.Upgrading(InvokerOf());
-                var opening = socket.ConnectAsync(uri, upgrading, linked.Token);
+                end.Token.ThrowIfCancellationRequested();
+                using var upgrading = gate.Upgrading(invoker);
+                var opening = socket.ConnectAsync(uri, upgrading, end.Token);
                 LateFailures.Observe(opening);
-                await opening.WaitAsync(linked.Token);
+                await opening.WaitAsync(end.Token);
             }
-            catch (OperationCanceledException reason) when (timeout is { IsCancellationRequested: true } && !token.IsCancellationRequested)
+            catch (Exception reason) when (end.HasCome && IsOfItsEnd(reason, socket))
             {
-                throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"timed out after {options.Timeout.TotalMilliseconds}ms"), reason);
-            }
-            catch (Exception reason) when (disposed.IsCancellationRequested)
-            {
-                // ! CancelAsync runs linked callbacks apart: an aborted socket can fail first
-                token.ThrowIfCancellationRequested();
-                if (timeout is { IsCancellationRequested: true })
-                {
-                    throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"timed out after {options.Timeout.TotalMilliseconds}ms"), reason);
-                }
-
-                throw new WebSocketException(WebSocketError.InvalidState, "the transport client was disposed as it connected", reason);
+                throw end.Failure(static (words) => { return new WebSocketException(WebSocketError.InvalidState, words); });
             }
             catch (WebSocketException reason) when (socket.HttpStatusCode is not (0 or HttpStatusCode.SwitchingProtocols))
             {
@@ -1126,13 +1146,13 @@ public sealed class WebSocketTransportClient : IClientTransport
             lock (_gate)
             {
                 // a dispose as it opened took its socket: there is nothing to keep
-                if (_connecting != socket)
+                if (_connecting != socket || end.HasCome)
                 {
-                    throw new WebSocketException(WebSocketError.InvalidState, "the transport client was disposed as it connected");
+                    throw end.Failure(static (words) => { return new WebSocketException(WebSocketError.InvalidState, words); });
                 }
 
                 _connecting = null;
-                _connectDisposed = null;
+                _connectEnd = null;
                 _connection = connection = new WebSocketConnection(socket, new WebSocketConnection.Bounds
                 {
                     MaximumMessageBytes = MaximumMessageBytes,
@@ -1174,10 +1194,13 @@ public sealed class WebSocketTransportClient : IClientTransport
         {
             lock (_gate)
             {
-                if (_connectDisposed == disposed) { _connectDisposed = null; }
+                if (_connectEnd == end)
+                {
+                    _connectEnd = null;
+                }
             }
             EndAttempt(attempt);
-            disposed.Dispose();
+            end.Dispose();
         }
 
         _ = Follow(connection);
@@ -1194,15 +1217,13 @@ public sealed class WebSocketTransportClient : IClientTransport
     // the drop itself, which gives back the close under way it took, for its caller to settle
     private (WebSocketConnection Connection, TaskCompletionSource<bool> Closed, bool IsClean)? Dropping()
     {
-        ClientWebSocket? connecting;
         WebSocketConnection? connection;
         (WebSocketConnection Connection, TaskCompletionSource<bool> Closed, bool IsClean)? disconnecting;
-        CancellationTokenSource? disposed;
+        ConnectEnd? end;
 
         lock (_gate)
         {
-            connecting = _connecting;
-            disposed = _connectDisposed;
+            end = _connectEnd;
             connection = _connection;
             disconnecting = _disconnecting;
             _connecting = null;
@@ -1215,22 +1236,8 @@ public sealed class WebSocketTransportClient : IClientTransport
             }
         }
 
-        // an abort, not a dispose: only an abort ends the handshake under way
-        if (disposed is not null)
-        {
-            try { _ = disposed.CancelAsync().ContinueWith((completed) => { _ = completed.Exception; }, TaskScheduler.Default); }
-            catch (ObjectDisposedException) { /* the connect's own ending releases its source */ }
-        }
-        // ! a drop always completes: a socket still connecting is held by no connection, so what its
-        // abort throws has no error to carry it
-        try
-        {
-            connecting?.Abort();
-        }
-        catch (Exception)
-        {
-            // the dispose goes on
-        }
+        // its token alone ends the handshake under way, and its connect lets go of the socket
+        end?.Disposed();
 
         if (connection is not null)
         {

@@ -5239,4 +5239,256 @@ public sealed partial class HttpTransportClientTests
 
         Assert.Equal(ReadyState.Uninitialized, taken.ReadyState);
     }
+
+    // one behaviour, whatever the transport (decision 0063)
+
+    private sealed class Benches : IClientBenches
+    {
+        public async Task<ClientBench> Live(TimeProvider clock)
+        {
+            var started = await Started.Start();
+
+            return Of(NotListening with { Clock = clock }, new BenchEnds
+            {
+                Port = started.Port,
+                Server = started.Server,
+                Release = () =>
+                {
+                    return started.DisposeAsync().AsTask();
+                },
+            });
+        }
+
+        public Task<ClientBench> Silent(TimeProvider clock)
+        {
+            var silent = new SilentListener();
+
+            return Task.FromResult(Of(NotListening with { Clock = clock }, new BenchEnds
+            {
+                Port = silent.Port,
+                Reached = () =>
+                {
+                    return silent.Reached;
+                },
+                Release = () =>
+                {
+                    return silent.DisposeAsync().AsTask();
+                },
+            }));
+        }
+
+        // a client whose exchanges go through the handler given, to no server
+        public static ClientBench Over(HttpMessageHandler handler)
+        {
+            return Of(NotListening with { Handler = handler }, new BenchEnds
+            {
+                Port = 8_080,
+                Release = () =>
+                {
+                    return Task.CompletedTask;
+                },
+            });
+        }
+
+        private static ClientBench Of(HttpTransportClientOptions options, BenchEnds ends)
+        {
+            var client = new HttpTransportClient(options);
+
+            return new ClientBench(client, new ClientBenchOptions
+            {
+                State = () =>
+                {
+                    return client.ReadyState;
+                },
+                Connect = (call) =>
+                {
+                    return client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = ends.Port, Timeout = call.Timeout, CancellationToken = call.Token });
+                },
+                DisposedAs = typeof(HttpRequestException),
+                Server = ends.Server,
+                Reached = ends.Reached,
+                Quiet = Quiet,
+                Release = ends.Release,
+            });
+        }
+
+        private sealed record BenchEnds
+        {
+            public required int Port { get; init; }
+
+            public IServerTransport? Server { get; init; }
+
+            public Func<int>? Reached { get; init; }
+
+            public required Func<Task> Release { get; init; }
+        }
+    }
+
+    // past what could still tell something once both ends told all they had to
+    private static Task Quiet()
+    {
+        return Task.Delay(TimeSpan.FromSeconds(2), TimeProvider.System, Cancelled);
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task Tells_reconnect_once_its_client_is_reconnecting_a_send_a_disconnect_a_connect_and_a_second_reconnect_its_listener_asks_are_refused_and_no_close_is_told()
+    {
+        return ClientContract.TellsReconnectOnceReconnecting(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task A_dispose_made_by_a_listener_of_reconnect_leaves_its_client_closed_the_reconnection_cancelled()
+    {
+        return ClientContract.DisposedByAListenerOfReconnect(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task Closes_what_the_last_attempt_of_a_reconnection_opened_as_it_was_ended_and_nothing_its_client_opened_since()
+    {
+        return ClientContract.ClosesWhatTheLastAttemptOpened(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task Fails_a_connect_whose_timeout_its_clock_cannot_arm_its_client_closed_its_server_never_reached()
+    {
+        return ClientContract.FailsAConnectItsClockCannotArm(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task Fails_a_connect_by_the_first_of_its_ends_to_come_cancelled_disposed_or_timed_out()
+    {
+        return ClientContract.FailsByTheFirstOfItsEnds(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task A_dispose_as_its_connect_opens_leaves_no_connection_open_behind_it()
+    {
+        return ClientContract.DisposedAsItOpens(new Benches(), 0);
+    }
+
+    // spec 15.9, 15.15
+    [Fact]
+    public async Task Loses_its_connection_when_its_clock_arms_none_of_its_waits_what_the_clock_refused_told_before_its_close()
+    {
+        var pause = TimeSpan.FromMilliseconds(50);
+        var inactivity = TimeSpan.FromSeconds(37);
+        var clock = new RefusingClock(TimeProvider.System);
+
+        foreach (var (wait, options) in new[]
+        {
+            ("pause", new HttpTransportClientOptions { Pause = pause }),
+            ("inactivity", new HttpTransportClientOptions { InactivityTimeout = inactivity }),
+            ("busy", NotListening),
+        })
+        {
+            clock.Refused = null;
+
+            var fetch = new Fetch();
+            await using var faked = new Faked(new HttpTransportClient(options with { Clock = clock, Handler = fetch }), fetch);
+            var told = new ConcurrentQueue<string>();
+            var errors = new ConcurrentQueue<Exception>();
+
+            faked.Client.Error += (reason) =>
+            {
+                errors.Enqueue(reason);
+                told.Enqueue("error");
+            };
+            faked.Client.Close += (wasClean, wasQuick) =>
+            {
+                told.Enqueue($"close {wasClean} {wasQuick}");
+            };
+
+            // * a connect of no timeout arms nothing
+            var connecting = faked.Client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = 8_080, Timeout = Timeout.InfiniteTimeSpan, CancellationToken = Cancelled });
+
+            (await fetch.CallOf(0)).Answer(DrawnOf(options.IsListening));
+            await connecting.WaitAsync(Patience, Cancelled);
+
+            if (wait == "busy")
+            {
+                clock.Refused = TimeSpan.FromSeconds(2);
+
+                var sending = faked.Client.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Cancel, (1, 0)), false));
+
+                (await fetch.CallOf(1)).Answer(BusyOf(503, "2"));
+
+                // settled, as any whose connection drops
+                await sending.WaitAsync(Patience, Cancelled);
+            }
+            else if (wait == "pause")
+            {
+                clock.Refused = pause;
+                (await fetch.CallOf(1)).Answer(new Answer { Status = 204 });
+            }
+            else
+            {
+                clock.Refused = inactivity;
+                (await fetch.CallOf(1)).Fail();
+            }
+
+            Assert.Equal((false, false), await faked.Closed());
+            await fetch.CallOf(2);
+            await Quiet();
+            Assert.Equal((wait, ReadyState.Closed), (wait, faked.Client.ReadyState));
+            Assert.Equal(["error", "close False False"], told);
+
+            var failure = Assert.Single(errors);
+
+            Assert.Equal(clock.Refusal.Message, failure.Message);
+            Assert.Same(clock.Refusal, failure.InnerException);
+
+            // its server told that it goes, and nothing after
+            Assert.Equal([HttpMethod.Post, wait == "busy" ? HttpMethod.Post : HttpMethod.Get, HttpMethod.Delete], MethodsOf(fetch));
+        }
+    }
+
+    [Fact]
+    public Task A_dispose_settles_though_a_callback_on_its_connect_s_token_throws()
+    {
+        return ClientContract.DisposedWhateverItsHandlerRegistered(Benches.Over);
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Refuses_a_connect_its_supplied_executor_makes_within_a_reconnection_s_attempt_the_attempt_going_on()
+    {
+        var target = new HttpTransportClientConnectOptions { Host = Host, Port = 8_080, CancellationToken = Cancelled };
+        HttpTransportClient? client = null;
+        Task? made = null;
+        var draws = 0;
+        var fetch = new Fetch((call) =>
+        {
+            if (call.Method != HttpMethod.Post)
+            {
+                return new Answer { Status = 204 };
+            }
+
+            draws += 1;
+
+            if (draws == 2)
+            {
+                // * the reconnection's own token given to it too: it is no attempt all the same
+                made = client?.Connect(target);
+            }
+
+            return DrawnOf(false);
+        });
+        await using var faked = await ConnectFake(NotListening, fetch);
+
+        client = faked.Client;
+        await client.Reconnect(new TransportClientReconnectOptions { MaximumAttempts = 1, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
+
+        Assert.NotNull(made);
+        Assert.Equal("the transport client is already reconnecting", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return made;
+        })).Message);
+        Assert.Equal((ReadyState.Open, 2), (client.ReadyState, draws));
+    }
 }

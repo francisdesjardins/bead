@@ -81,8 +81,8 @@ public sealed record TransportClientReconnectOptions
     /// <summary>
     /// Read before each attempt, the first included, and during each wait: cancelling it stops the
     /// attempts with an <see cref="OperationCanceledException"/>, a transport client's attempt under
-    /// way included, where a broker participant's is not cut short, or disconnects a transport
-    /// client's success.
+    /// way included, where a broker participant's is not cut short, or closes the connection a
+    /// transport client's attempt opened, if the client still holds it open.
     /// </summary>
     public CancellationToken CancellationToken { get; init; }
 

@@ -22,6 +22,8 @@ internal sealed class TransportClientLife
     // ! cancelled by its dispose, never let go of: each reconnection's token joins it, so its
     // dispose ends one under way as that token does
     private readonly CancellationTokenSource _disposal = new();
+    // the token of the reconnection whose attempt was the last connect let through; none for another
+    private CancellationToken _attempted;
 
     /// <summary>
     /// Refuses a connect or a reconnect once disposed, its application's misuse, with an
@@ -57,7 +59,22 @@ internal sealed class TransportClientLife
             throw new InvalidOperationException($"the transport client is already {NotOpen.NameOf(readyState)}");
         }
 
-        call.Token.ThrowIfCancellationRequested();
+        if (call.Token.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ConnectEnd.CancelledWords, call.Token);
+        }
+
+        _attempted = call.IsAttempt ? call.Token : CancellationToken.None;
+    }
+
+    /// <summary>
+    /// Whether an attempt of the reconnection of <paramref name="token"/> was the last connect let
+    /// through, so what its client holds open is what that attempt opened. Called under the
+    /// transport's own lock, as <see cref="AssertConnects"/> is.
+    /// </summary>
+    public bool IsAttemptOf(CancellationToken token)
+    {
+        return _attempted == token;
     }
 
     /// <summary>

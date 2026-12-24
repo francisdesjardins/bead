@@ -88,7 +88,7 @@ internal static class TransportReconnection
 
                 return;
             }
-            catch (Exception reason) when (reason is not ArgumentException)
+            catch (Exception reason) when (reason is not (ArgumentException or ClockRefusedException))
             {
                 if (token.IsCancellationRequested)
                 {
@@ -118,7 +118,16 @@ internal static class TransportReconnection
 
             using var pausing = CancellationTokenSource.CreateLinkedTokenSource(token);
             // none armed at zero, which takes a turn of its scheduler or context once its tap was told
-            var waiting = nextDelay == TimeSpan.Zero ? null : Task.Delay(nextDelay, clock, pausing.Token);
+            Task? waiting;
+
+            try
+            {
+                waiting = nextDelay == TimeSpan.Zero ? null : Task.Delay(nextDelay, clock, pausing.Token);
+            }
+            catch (Exception reason)
+            {
+                throw new ClockRefusedException(reason);
+            }
 
             try
             {

@@ -35,6 +35,14 @@
     <Compile Include="../Shared/Addresses.cs" Link="Addresses.cs" />
     <!-- what a client transport's send gives in each state, as the TypeScript side's sendRefusalOf reads it -->
     <Compile Include="../Shared/SendRefusals.cs" Link="SendRefusals.cs" />
+    <!-- the clock that refuses a timer, for what a client does of one its clock refuses -->
+    <Compile Include="../Shared/RefusingClock.cs" Link="RefusingClock.cs" />
+    <!-- what every transport's client does alike, and one transport's client with its server, driven by it -->
+    <Compile Include="../Shared/ClientContract.cs" Link="ClientContract.cs" />
+    <Compile Include="../Shared/ClientBench.cs" Link="ClientBench.cs" />
+    <Compile Include="../Shared/HookedClock.cs" Link="HookedClock.cs" />
+    <Compile Include="../Shared/HeldContinuations.cs" Link="HeldContinuations.cs" />
+    <Compile Include="../Shared/SilentListener.cs" Link="SilentListener.cs" />
     <!-- the connect targets of the conformance vectors a client refuses before anything moves -->
     <Compile Include="../Shared/ConnectTargetRefusals.cs" Link="ConnectTargetRefusals.cs" />
   </ItemGroup>
