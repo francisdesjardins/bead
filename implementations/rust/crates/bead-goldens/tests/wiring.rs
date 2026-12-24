@@ -354,7 +354,7 @@ async fn a_stop_after_a_failed_start_settles_and_frees_each_port_the_start_bound
 
     assert!(binds(ports.web_socket), "the WebSocket transport's port");
     assert!(binds(ports.http), "the HTTP transport's port");
-    assert!(binds(ports.gateway), "the gateway's port");
+    // ! the gateway's port stays unchecked: its start was never reached, so any test may hold it
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
