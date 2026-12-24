@@ -1048,6 +1048,13 @@ impl ServerTransport for WebSocketTransportServer {
         message: TransportMessage,
         connection_handle: &ConnectionHandle,
     ) -> Result<Sent, RouterError> {
+        // refused before it goes, the connection kept: a text message is no envelope (spec 15.1)
+        if message.is_text {
+            return Err(RouterError::Other(Arc::new(ProgrammerError::new(
+                crate::websocket::TEXT_REFUSED,
+            ))));
+        }
+
         if let Some(commands) = self.commands_of(connection_handle) {
             commands.send(message.data);
         }

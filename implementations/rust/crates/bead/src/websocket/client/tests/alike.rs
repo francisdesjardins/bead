@@ -251,3 +251,58 @@ async fn a_dispose_as_its_connect_opens_leaves_no_connection_open_behind_it() {
     assert_eq!(kit.held(), 0, "none held");
     kit.stop().await;
 }
+
+#[tokio::test]
+async fn refuses_a_text_message_before_it_goes_its_connection_kept() {
+    let server = hearing(None).await;
+    let client = client();
+    let text = || TransportMessage {
+        data: Bytes::from_static(b"text"),
+        is_text: true,
+        ..TransportMessage::default()
+    };
+    let words_of =
+        |refused: Result<Sent, RouterError>| refused.err().map(|refused| refused.to_string());
+
+    settled(client.connect(&to(server.port))).await.unwrap();
+
+    let mut peer = server.next_upgraded().await;
+
+    assert_eq!(
+        words_of(client.send(text())).as_deref(),
+        Some("a WebSocket connection carries envelopes, as bytes")
+    );
+    assert!(is_state(&client, ReadyState::Open), "kept");
+    client
+        .send(TransportMessage {
+            data: Bytes::from_static(&[7]),
+            ..TransportMessage::default()
+        })
+        .unwrap();
+    assert_eq!(
+        peer.next().await,
+        Some(Message::Binary(Bytes::from_static(&[7]))),
+        "the first to go"
+    );
+    drop(
+        client
+            .disconnect(&TransportClientDisconnectOptions {
+                is_quick: Some(true),
+                ..TransportClientDisconnectOptions::default()
+            })
+            .unwrap(),
+    );
+    assert!(
+        !matches!(
+            peer.next().await,
+            Some(Message::Text(_) | Message::Binary(_))
+        ),
+        "and alone"
+    );
+
+    // * its state judged first
+    assert_eq!(
+        words_of(client.send(text())).as_deref(),
+        Some("the transport client is closed, not open")
+    );
+}

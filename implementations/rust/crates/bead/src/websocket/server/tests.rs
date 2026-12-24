@@ -1367,20 +1367,65 @@ async fn compares_an_unknown_send() {
     let (server, recorder, port) = started(&briefly_closing()).await;
     let _client = client(port).await;
     recorder.connections(1).await;
-    for (is_text, bytes, handle) in [
-        (false, &[1][..], "type=WS;ip=127.0.0.1;port=1;ordinal=1"),
-        (true, &b"hello"[..], "type=WS;ip=0.0.0.0;port=1;ordinal=1"),
+    for handle in [
+        "type=WS;ip=127.0.0.1;port=1;ordinal=1",
+        "type=WS;ip=0.0.0.0;port=1;ordinal=1",
     ] {
         let sent = server.send(
             TransportMessage {
-                data: Bytes::copy_from_slice(bytes),
-                is_text,
+                data: Bytes::from_static(&[1]),
                 ..TransportMessage::default()
             },
             &Arc::from(handle),
         );
         assert!(matches!(sent, Ok(Sent::Done)), "done");
     }
+    stopped(&server).await;
+}
+
+#[tokio::test]
+async fn refuses_a_text_message_before_it_goes_its_connection_kept() {
+    let (server, recorder, port) = started(&briefly_closing()).await;
+    let mut client = client(port).await;
+    let handle = recorder.connections(1).await.remove(0);
+
+    // one nobody holds beside it: judged before its handle is looked for
+    for told in [
+        Arc::clone(&handle),
+        Arc::from("type=WS;ip=0.0.0.0;port=1;ordinal=999"),
+    ] {
+        let refused = server.send(
+            TransportMessage {
+                data: Bytes::from_static(b"text"),
+                is_text: true,
+                ..TransportMessage::default()
+            },
+            &told,
+        );
+
+        assert!(
+            matches!(&refused, Err(RouterError::Other(error))
+                if error.to_string() == "a WebSocket connection carries envelopes, as bytes"),
+            "{told}"
+        );
+    }
+
+    server
+        .send(
+            TransportMessage {
+                data: Bytes::from_static(&[1, 2]),
+                ..TransportMessage::default()
+            },
+            &handle,
+        )
+        .unwrap();
+
+    assert_eq!(
+        next_of(&mut client).await.unwrap().unwrap(),
+        binary(&[1, 2]),
+        "the bytes sent next, first"
+    );
+    assert_eq!(server.clients().len(), 1, "its connection kept");
     stopped(&server).await;
 }
 

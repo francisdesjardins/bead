@@ -252,3 +252,37 @@ async fn a_dispose_as_its_connect_opens_leaves_no_connection_open_behind_it() {
     assert_eq!(kit.held(), 0, "none held");
     kit.stop().await;
 }
+
+#[tokio::test]
+async fn refuses_a_text_message_before_it_goes_its_connection_kept() {
+    let faked = connected(fake().await, &not_listening()).await;
+    // the text judged ahead of its credential
+    let text = || TransportMessage {
+        credential: Some(" padded".to_owned()),
+        is_text: true,
+        ..request(1)
+    };
+    let words_of =
+        |refused: Result<Sent, RouterError>| refused.err().map(|refused| refused.to_string());
+
+    assert_eq!(
+        words_of(faked.client.send(text())).as_deref(),
+        Some("an HTTP exchange carries one envelope, as bytes")
+    );
+    assert_eq!(faked.client.ready_state(), ReadyState::Open, "kept");
+
+    let bytes = sending(&faked.client, request(2));
+    let call = faked.fake.call_of(1).await;
+
+    assert_eq!(call.body, envelope_of(REQUEST, (2, 0)), "the first to go");
+    call.answer(&Answer::of(204));
+    within(bytes).await.expect("handed over");
+    assert_eq!(faked.fake.count(), 2, "and alone");
+
+    // * its state judged first
+    disconnected(&faked.client, &quick()).await;
+    assert_eq!(
+        words_of(faked.client.send(text())).as_deref(),
+        Some("the transport client is closed, not open")
+    );
+}

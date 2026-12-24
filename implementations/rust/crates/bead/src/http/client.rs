@@ -982,7 +982,12 @@ impl ClientInner {
         let first_at = self.clock.monotonic();
         let mut fields = vec![("content-type", BEAD_MEDIA_TYPE.to_owned())];
 
-        if let Some(credential) = &message.credential {
+        // an empty credential is none: no field is written
+        if let Some(credential) = message
+            .credential
+            .as_ref()
+            .filter(|credential| !credential.is_empty())
+        {
             fields.push((AUTHORIZATION.as_str(), credential.clone()));
         }
 
@@ -1859,6 +1864,13 @@ impl RouterClientTransport for HttpTransportClient {
                 }
             }
         };
+
+        // refused before it goes, the connection kept: a text message is no envelope (spec 15.1)
+        if message.is_text {
+            return Err(RouterError::Other(Arc::new(ProgrammerError::new(
+                crate::http::TEXT_REFUSED,
+            ))));
+        }
 
         // refused before it goes, the connection kept: a field could not carry it as it is, and
         // one with a space or a tab first or last the server would read trimmed

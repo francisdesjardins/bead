@@ -364,15 +364,27 @@ async fn writes_authorization_only_with_a_credential_and_refuses_one_no_field_ca
     faked.fake.call_of(2).await.answer(&Answer::of(204));
     within(bare).await.unwrap();
 
+    let empty = sending(
+        &faked.client,
+        TransportMessage {
+            credential: Some(String::new()),
+            ..cancel(2)
+        },
+    );
+
+    faked.fake.call_of(3).await.answer(&Answer::of(204));
+    within(empty).await.unwrap();
+
     let calls = faked.fake.calls();
 
     assert_eq!(
         (
             calls[1].field("authorization"),
-            calls[2].field("authorization")
+            calls[2].field("authorization"),
+            calls[3].field("authorization")
         ),
-        (Some(BEARER), None),
-        "its Authorization"
+        (Some(BEARER), None, None),
+        "its Authorization, none for an empty credential"
     );
 
     for credential in ["Bearer a\r\nb", "Bearer \u{e9}", "Bearer \u{0}"] {
@@ -389,7 +401,7 @@ async fn writes_authorization_only_with_a_credential_and_refuses_one_no_field_ca
 
     assert_eq!(
         (faked.fake.count(), faked.client.ready_state()),
-        (3, ReadyState::Open),
+        (4, ReadyState::Open),
         "nothing sent, its connection kept"
     );
 }

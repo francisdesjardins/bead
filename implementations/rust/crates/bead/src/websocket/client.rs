@@ -1201,6 +1201,11 @@ impl RouterClientTransport for WebSocketTransportClient {
         let state = locked(&self.inner.state);
 
         match (&state.current, state.ready) {
+            // refused before it goes, the connection kept: a text message is no envelope (spec
+            // 15.1)
+            (Some(_), ReadyState::Open) if message.is_text => Err(RouterError::Other(Arc::new(
+                ProgrammerError::new(crate::websocket::TEXT_REFUSED),
+            ))),
             (Some(open), ReadyState::Open) => {
                 open.commands.send(message.data);
 

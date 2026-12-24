@@ -10,3 +10,6 @@ pub(crate) mod fields;
 pub(crate) mod peer;
 pub(crate) mod server;
 pub(crate) mod wire;
+
+// what refuses a text message at either end, as the other sides word it (spec 15.1)
+const TEXT_REFUSED: &str = "an HTTP exchange carries one envelope, as bytes";

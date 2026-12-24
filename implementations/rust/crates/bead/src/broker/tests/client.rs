@@ -541,9 +541,11 @@ async fn refuses_to_send_a_credential_no_field_carries_or_what_is_no_envelope_ke
     );
     assert_eq!(client.ready_state(), ReadyState::Open, "kept");
 
-    // * a text is no envelope: refused before anything goes, its connection kept (spec 15.2)
+    // * a text is no envelope: refused before anything goes, ahead of its credential, its
+    // connection kept (spec 15.2)
     let text = client
         .send(TransportMessage {
+            credential: Some(" padded".to_owned()),
             is_text: true,
             ..data(b"hi")
         })

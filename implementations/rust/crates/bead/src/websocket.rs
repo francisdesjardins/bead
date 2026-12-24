@@ -13,6 +13,9 @@ pub(crate) mod heartbeat;
 pub(crate) mod meter;
 pub(crate) mod server;
 
+// what refuses a text message at either end, as the other sides word it (spec 15.1)
+const TEXT_REFUSED: &str = "a WebSocket connection carries envelopes, as bytes";
+
 // spec 15.3's range, with the router's envelope where the builder takes its limits
 fn message_bytes_of(value: u64, minimum: u64) -> Result<u64, crate::errors::ProgrammerError> {
     if !(minimum..=1_073_741_823).contains(&value) {
