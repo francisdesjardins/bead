@@ -270,6 +270,7 @@ public sealed partial class RouterCoreTests
     private sealed class Link : IServerTransport, IAsyncDisposable
     {
         private readonly SerialScheduler? _serverScheduler;
+        private bool _isDisposed;
 
         public Link(RouterCoreOptions? options = null, Action<RouterServer>? server = null)
         {
@@ -370,8 +371,15 @@ public sealed partial class RouterCoreTests
             return Task.CompletedTask;
         }
 
+        // ! its server disposes of it, which it owns: a dispose made from its server's awaits nothing
         public async ValueTask DisposeAsync()
         {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            _isDisposed = true;
             Close?.Invoke(false, Handle);
             await Facade.DisposeAsync();
             Client.Dispose();

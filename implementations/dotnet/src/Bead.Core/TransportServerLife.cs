@@ -1,3 +1,5 @@
+using System.Runtime.ExceptionServices;
+
 namespace Bead;
 
 /// <summary>
@@ -7,9 +9,11 @@ namespace Bead;
 /// </summary>
 internal sealed class TransportServerLife
 {
-    // what a start and a stop decide by: the state, and the stop under way
+    // what a start and a stop decide by: the state, the start and the stop under way. ! The state and
+    // the start change together, under the gate: a stop meets a start it ends, or an open server
     private readonly Lock _gate = new();
     private volatile ReadyState _readyState = ReadyState.Uninitialized;
+    private Begun? _begun;
     private Task? _stopping;
     // its dispose, which every later one shares: a start after it is refused
     private Task? _disposed;
@@ -23,12 +27,12 @@ internal sealed class TransportServerLife
         }
     }
 
-    /// <summary>Whether a stop began, or ended: what comes now is taken by no connection.</summary>
-    public bool IsStopping
+    /// <summary>Whether it takes a connection: only once its start settled, and until its stop begins (spec 15.1).</summary>
+    public bool IsOpen
     {
         get
         {
-            return _readyState is ReadyState.Closing or ReadyState.Closed;
+            return _readyState == ReadyState.Open;
         }
     }
 
@@ -49,10 +53,15 @@ internal sealed class TransportServerLife
     /// <see cref="ObjectDisposedException"/> once disposed, its state kept, before anything else
     /// (decision 0003); then with an <see cref="InvalidOperationException"/> unless Uninitialized or
     /// Closed — a second start even while the first is under way; one that fails ends Closed, ready
-    /// to start again.
+    /// to start again. The token <paramref name="starting"/> is given is cancelled with
+    /// <paramref name="cancellationToken"/>, or by a stop or a dispose that comes as it starts: it
+    /// then fails with an <see cref="IOException"/>, once that stop let go of what it bound.
     /// </summary>
-    public async Task<TransportServerAddress> Start(Func<Task<TransportServerAddress>> starting)
+    public async Task<TransportServerAddress> Start(Func<CancellationToken, Task<TransportServerAddress>> starting, CancellationToken cancellationToken = default)
     {
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var begun = new Begun(ending);
+
         lock (_gate)
         {
             if (_disposed is not null)
@@ -66,22 +75,48 @@ internal sealed class TransportServerLife
             }
 
             _readyState = ReadyState.Connecting;
+            _begun = begun;
         }
 
-        TransportServerAddress bound;
+        TransportServerAddress bound = default;
+        Exception? failure = null;
 
         try
         {
-            bound = await starting();
+            bound = await starting(ending.Token);
         }
-        catch
+        catch (Exception reason)
         {
-            _readyState = ReadyState.Closed;
-
-            throw;
+            failure = reason;
         }
 
-        _readyState = ReadyState.Open;
+        Task? met;
+
+        lock (_gate)
+        {
+            _begun = null;
+            met = _stopping;
+
+            if (met is null)
+            {
+                _readyState = failure is null ? ReadyState.Open : ReadyState.Closed;
+            }
+        }
+
+        if (met is not null)
+        {
+            // * what it bound is that stop's to let go of, and its caller finds it Closed
+            begun.Ended.SetResult();
+            await met.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+            // its cancellation is the stop's doing, and says nothing of what went wrong
+            throw new IOException("the transport server stopped as it started", failure is OperationCanceledException ? null : failure);
+        }
+
+        if (failure is not null)
+        {
+            ExceptionDispatchInfo.Throw(failure);
+        }
 
         return bound;
     }
@@ -89,8 +124,9 @@ internal sealed class TransportServerLife
     /// <summary>
     /// Stops, as <paramref name="stopping"/> does; it ends Closed, even when that throws. It settles
     /// at once when Uninitialized or Closed; a second stop, or one from a listener of what the stop
-    /// causes, shares the stop under way; one while starting is an
-    /// <see cref="InvalidOperationException"/>.
+    /// causes, shares the stop under way; one that comes as it starts ends that start, which fails
+    /// with an <see cref="IOException"/>, and runs <paramref name="stopping"/> once it ended, whether
+    /// it bound or failed.
     /// </summary>
     public Task Stop(Func<Task> stopping)
     {
@@ -106,13 +142,8 @@ internal sealed class TransportServerLife
                 return shared;
             }
 
-            if (_readyState == ReadyState.Connecting)
-            {
-                return Task.FromException(new InvalidOperationException("the transport server is starting"));
-            }
-
             _readyState = ReadyState.Closing;
-            _stopping = Stopping(stopping);
+            _stopping = Stopping((stopping, _begun));
 
             return _stopping;
         }
@@ -164,13 +195,14 @@ internal sealed class TransportServerLife
 
     // yields first, as the TypeScript side's stop starts from a settled promise: the stop is shared
     // before any close it causes is raised, and what throws in it is its fault, not its caller's
-    private async Task Stopping(Func<Task> stopping)
+    private async Task Stopping((Func<Task> Body, Begun? Met) stop)
     {
         await Task.Yield();
 
         try
         {
-            await stopping();
+            await End(stop.Met);
+            await stop.Body();
         }
         finally
         {
@@ -180,5 +212,26 @@ internal sealed class TransportServerLife
                 _stopping = null;
             }
         }
+    }
+
+    // ends the start a stop met, if any, and waits for its body. ! Outside the gate, since a
+    // cancellation runs the transport's code; and its source is disposed once that stop settled,
+    // since its start waits for it
+    private static async Task End(Begun? met)
+    {
+        if (met is null)
+        {
+            return;
+        }
+
+        // ! what a callback of the transport's throws keeps no stop from letting go of what was bound
+        await met.Ending.CancelAsync().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await met.Ended.Task;
+    }
+
+    // a start under way: what ends it, and what settles once its body did
+    private sealed record Begun(CancellationTokenSource Ending)
+    {
+        public TaskCompletionSource Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }

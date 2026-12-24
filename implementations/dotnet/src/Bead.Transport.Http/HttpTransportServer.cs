@@ -724,6 +724,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     /// <summary>Each application a start builds, as it is built: the tests' way to read what it set on Kestrel.</summary>
     internal event Action<WebApplication>? Built;
 
+    /// <summary>What a start awaits once its host listens, before it settles: the tests' way to hold it there.</summary>
+    internal Func<Task>? Bound { get; set; }
+
     /// <summary>
     /// What each connection Kestrel takes goes through before its exchanges: the tests' way to stall
     /// a socket's writes, as a client that stops reading stalls them where its platform's buffers
@@ -881,16 +884,20 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     /// <summary>
     /// Listens, and gives where. Refused with an <see cref="ObjectDisposedException"/> once disposed,
     /// its state kept; then with an <see cref="InvalidOperationException"/> unless Uninitialized or
-    /// Closed; one that fails ends Closed, ready to start again.
+    /// Closed; one that fails ends Closed, ready to start again. It takes no connection before it
+    /// settled. It fails with an <see cref="IOException"/> when a stop or a dispose comes as it
+    /// starts, once that settled, its port free.
     /// </summary>
     public Task<TransportServerAddress> Start(TransportServerStartOptions? options = null)
     {
         var start = options ?? new TransportServerStartOptions();
 
-        return _life.Start(() =>
-        {
-            return Starting((start, start.CancellationToken));
-        });
+        return _life.Start(
+            (ending) =>
+            {
+                return Starting((start, ending));
+            },
+            start.CancellationToken);
     }
 
     /// <summary>
@@ -898,7 +905,8 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     /// stops listening; it ends Closed. From its start it draws no connection and holds none: a
     /// connect is refused 503, busy, and an exchange that presents a token is answered the 404 marked
     /// connection-unknown (spec 15.7). It settles at once when Uninitialized or Closed; a second
-    /// stop shares the stop under way; one while starting is an <see cref="InvalidOperationException"/>.
+    /// stop shares the stop under way; one that comes as it starts ends that start, which fails with an
+    /// <see cref="IOException"/>.
     /// </summary>
     public Task Stop()
     {
@@ -925,6 +933,11 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
 
         _isSecure = _options.Secure ?? TransportSecurity.IsSecure((_options.Certificate is not null, address));
         _application = application;
+
+        if (Bound is { } held)
+        {
+            await held();
+        }
 
         return new TransportServerAddress(address, port);
     }
@@ -1028,7 +1041,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         return Task.FromResult(true);
     }
 
-    /// <summary>As <see cref="Stop"/>: a server's facade stops its transport with it.</summary>
+    /// <summary>As <see cref="Stop"/>, by the name every server's transport has.</summary>
     public Task Shutdown()
     {
         return Stop();
@@ -1584,9 +1597,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             return;
         }
 
-        // once its stop began it holds no connection: the token is not looked up, and nothing of the
-        // exchange is handed on, as the stop answers each listen it holds
-        if (_life.IsStopping)
+        // before its start settled and once its stop began it holds no connection: the token is not
+        // looked up, and nothing of the exchange is handed on, as the stop answers each listen it holds
+        if (!_life.IsOpen)
         {
             await Finish(context, Unknown);
 
@@ -1650,8 +1663,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         lock (_gate)
         {
             // ! judged under the lock, as a stop's snapshot of what it closes is taken under it: one
-            // drawn as a stop began is refused, busy, never left registered and never closed
-            if (!_life.IsStopping && _drawn.Count < _options.MaximumConnections && _perAddress.GetValueOrDefault(address) < _options.MaximumConnectionsPerAddress)
+            // drawn as a stop began is refused, busy, never left registered and never closed; as is
+            // one that comes before the start settled
+            if (_life.IsOpen && _drawn.Count < _options.MaximumConnections && _perAddress.GetValueOrDefault(address) < _options.MaximumConnectionsPerAddress)
             {
                 _ordinal += 1;
                 connection = new Drawn(

@@ -950,6 +950,29 @@ public sealed class JoinedServerTransportTests
         }
     }
 
+    // spec 15.14
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Asks_every_transport_it_joined_though_one_throws_as_it_is_asked_its_stop_and_its_dispose_failing_with_it(bool isDisposed)
+    {
+        Func<Task> asked = () =>
+        {
+            throw new IOException("asked");
+        };
+        var memory = new MemoryTransportServer();
+
+        // * the first asked throws within its call, its stop where it has no dispose
+        IServerTransport throwing = isDisposed
+            ? new ActingServerTransport { Ending = asked }
+            : new PairedTransport(new SerialScheduler()) { Stopping = asked };
+        var joined = new JoinedServerTransport([throwing, memory]);
+
+        await memory.Start();
+        Assert.Equal("asked", await Acting.OutcomeOf(isDisposed ? joined.DisposeAsync().AsTask() : joined.Shutdown()));
+        Assert.Equal(ReadyState.Closed, memory.ReadyState);
+    }
+
     // decision 0003
     [Fact]
     public async Task Refuses_a_start_once_disposed_its_state_kept_and_disposes_once_stopping_it_first()
@@ -957,14 +980,17 @@ public sealed class JoinedServerTransportTests
         var memory = new MemoryTransportServer();
         await using var participant = new BrokerParticipant(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }));
         var broker = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
-        var joined = new JoinedServerTransport([memory, broker]);
+        // what cannot be disposed: stopped alone
+        var silent = new SilentTransport();
+        var joined = new JoinedServerTransport([memory, broker, silent]);
 
         await memory.Start();
         await broker.Start();
 
-        // * two disposes: each transport it joined disposed, its dispose final
+        // * two disposes: each transport it joined disposed once, stopped first, which both settle with
         await Task.WhenAll(joined.DisposeAsync().AsTask(), joined.DisposeAsync().AsTask());
         Assert.Equal((ReadyState.Closed, ReadyState.Closed), (memory.ReadyState, broker.ReadyState));
+        Assert.Equal(["shutdown"], silent.Calls);
 
         // * a start of a transport it joined, after it: its application's misuse, its state kept
         Assert.Equal("the transport server is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
@@ -976,5 +1002,9 @@ public sealed class JoinedServerTransportTests
             return broker.Start();
         })).Message);
         Assert.Equal((ReadyState.Closed, ReadyState.Closed), (memory.ReadyState, broker.ReadyState));
+
+        // * a later dispose settles with the first, nothing asked again
+        await joined.DisposeAsync();
+        Assert.Equal(["shutdown"], silent.Calls);
     }
 }

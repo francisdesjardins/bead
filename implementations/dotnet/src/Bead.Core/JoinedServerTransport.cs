@@ -33,6 +33,9 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
     private readonly IReadOnlyList<ConcurrentDictionary<string, bool>> _told;
     // whether any of its transports names the procedures its connections take, asked once
     private readonly bool _namesProcedures;
+    private readonly Lock _disposeGate = new();
+    // its dispose, which every later one shares
+    private Task? _disposed;
 
     /// <summary>
     /// A join of <paramref name="transports"/>, each told on from now. It is refused for the first
@@ -271,9 +274,10 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
     /// <summary>Stops every transport it joined, and settles once all have, with what each threw.</summary>
     public Task Shutdown()
     {
-        return Task.WhenAll(_transports.Select((transport) =>
+        // ! each asked within a task of its own: one that throws as it is asked stops no other
+        return Task.WhenAll(_transports.Select(async (transport) =>
         {
-            return transport.Shutdown();
+            await transport.Shutdown();
         }));
     }
 
@@ -326,14 +330,43 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
     /// <summary>
     /// Disposes every transport it joined, each one's dispose final, a start after it its
     /// application's misuse (decision 0003); one that disposes nothing is stopped. It settles once
-    /// all have, with what each threw.
+    /// all have, with what each threw. A later dispose settles with the first and gives its outcome.
     /// </summary>
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        await Task.WhenAll(_transports.Select((transport) =>
+        var disposing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        lock (_disposeGate)
         {
-            return transport is IAsyncDisposable disposable ? disposable.DisposeAsync().AsTask() : transport.Shutdown();
-        }));
+            if (_disposed is { } shared)
+            {
+                return new ValueTask(shared);
+            }
+
+            _disposed = disposing.Task;
+        }
+
+        _ = Disposing(disposing);
+
+        return new ValueTask(disposing.Task);
+    }
+
+    // its dispose's body, run once, outside its gate: what it gives settles every dispose
+    private async Task Disposing(TaskCompletionSource disposed)
+    {
+        try
+        {
+            // ! each asked within a task of its own, as its stop asks them
+            await Task.WhenAll(_transports.Select(async (transport) =>
+            {
+                await (transport is IAsyncDisposable disposable ? disposable.DisposeAsync().AsTask() : transport.Shutdown());
+            }));
+            disposed.SetResult();
+        }
+        catch (Exception reason)
+        {
+            disposed.SetException(reason);
+        }
     }
 
     // the transport that drew a handle, by the type it begins with; none for one of another type

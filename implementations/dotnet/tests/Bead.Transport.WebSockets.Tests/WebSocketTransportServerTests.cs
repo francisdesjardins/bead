@@ -33,6 +33,9 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
+    // how long what must not come is waited for: past the 2 s of spec 15.12 and Kestrel's heartbeat
+    private static readonly TimeSpan Late = TimeSpan.FromMilliseconds(2_500);
+
     // the addresses a server is secure on, the loopback's, and those it is not, the wildcards
     private static readonly string[] OnTheLoopbackOrNot = ["::1", "127.0.0.1", "127.0.0.2", "0.0.0.0", "::"];
 
@@ -2044,6 +2047,54 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         }
     }
 
+    // spec 15.1, 15.2.8
+    [Fact]
+    public async Task Refuses_an_upgrade_that_comes_before_its_start_settled_503_busy_told_when_to_come_back()
+    {
+        var bound = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var server = new WebSocketTransportServer
+        {
+            Bound = () =>
+            {
+                bound.SetResult();
+
+                return release.Task;
+            },
+        };
+        var start = NonEphemeral();
+        var starting = Start(server, start);
+
+        try
+        {
+            await bound.Task.WaitAsync(Patience, Cancelled);
+            _port = start.Port;
+
+            var (status, fields, _) = await AnswerOf(UpgradeRequest(("127.0.0.1", null)));
+
+            Assert.Equal((503, WebSocketRefusals.Busy, "1"), (status, fields.GetValueOrDefault("bead-refusal"), fields.GetValueOrDefault("retry-after")));
+
+            // * a connection told late would be told by now
+            await Task.Delay(Late, Cancelled);
+            Assert.Equal((0, ReadyState.Connecting), (_connections.Reader.Count, server.ReadyState));
+            Assert.Empty(server.Clients);
+        }
+        finally
+        {
+            // ! its stop would wait for the start held
+            release.SetResult();
+        }
+
+        await starting.WaitAsync(Patience, Cancelled);
+
+        var (client, _) = await Connect();
+
+        using (client)
+        {
+            Assert.Single(server.Clients);
+        }
+    }
+
     // spec 15.2.8
     [Fact]
     public async Task Refuses_an_upgrade_that_comes_as_it_stops_503_busy_told_when_to_come_back()
@@ -2400,41 +2451,81 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         await client.ConnectAsync(UriOf(address.Port), Cancelled);
     }
 
-    [Fact]
-    public async Task Refuses_a_stop_while_starting_and_stops_once_started()
+    // decision 0003: held as it builds, its bind not made yet, and held once it listens
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Stops_as_it_starts_its_start_failed_and_its_port_free_once_the_stop_settled(bool isDisposed, bool isBound)
     {
         await using var server = new WebSocketTransportServer();
         using var gate = new ManualResetEventSlim();
-        var building = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var port = NonEphemeralPorts.Drawn();
 
-        // held as it builds, as the start above is
-        server.Built += (_) =>
+        if (isBound)
         {
-            if (building.TrySetResult())
+            server.Bound = () =>
             {
-                gate.Wait(Patience, Cancelled);
-            }
-        };
+                return Task.Run(Hold, Cancelled);
+            };
+        }
+        else
+        {
+            server.Built += (_) =>
+            {
+                Hold();
+            };
+        }
 
         var starting = Task.Run(() =>
         {
-            return server.Start(NonEphemeral());
+            return server.Start(new TransportServerStartOptions { Port = port, CancellationToken = Cancelled });
         }, Cancelled);
+        Task stopping;
 
-        await building.Task.WaitAsync(Patience, Cancelled);
-        Assert.Equal("the transport server is starting", (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        try
         {
-            return server.Stop();
-        })).Message);
-        Assert.Equal(ReadyState.Connecting, server.ReadyState);
-        gate.Set();
+            await held.Task.WaitAsync(Patience, Cancelled);
+            stopping = isDisposed ? server.DisposeAsync().AsTask() : server.Stop();
+            Assert.Equal(ReadyState.Closing, server.ReadyState);
+            await Task.Yield();
+            Assert.False(stopping.IsCompleted, "its start under way");
+        }
+        finally
+        {
+            gate.Set();
+        }
 
-        var address = await starting.WaitAsync(Patience, Cancelled);
-
-        await server.Stop().WaitAsync(Patience, Cancelled);
-
+        await stopping.WaitAsync(Patience, Cancelled);
+        AssertFree(port);
         Assert.Equal(ReadyState.Closed, server.ReadyState);
-        await AssertRefused(address.Port);
+        Assert.Equal("the transport server stopped as it started", (await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return starting.WaitAsync(Patience, Cancelled);
+        })).Message);
+
+        // * past the 2 s of spec 15.12 and Kestrel's heartbeat: a listener that came back is seen
+        await Task.Delay(Late, Cancelled);
+        AssertFree(port);
+
+        void Hold()
+        {
+            held.TrySetResult();
+            gate.Wait(Patience, Cancelled);
+        }
+    }
+
+    // a plain listener binds the port on each loopback, and lets it go
+    private static void AssertFree(int port)
+    {
+        foreach (var address in Addresses.ReachedByLocalhost())
+        {
+            using var listener = new TcpListener(IPAddress.Parse(address), port);
+
+            listener.Start();
+        }
     }
 
     [Fact]
@@ -2642,7 +2733,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     [Fact]
     public async Task Shutdown_stops_it_as_Stop_does()
     {
-        // the name a server's facade stops its transport by, which only the C# side has
+        // the name every server's transport stops by, which only the C# side has
         await Start(new WebSocketTransportServer(), NonEphemeral());
 
         var (client, _) = await Connect();

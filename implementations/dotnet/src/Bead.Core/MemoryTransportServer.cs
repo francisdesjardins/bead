@@ -188,11 +188,12 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
     /// Takes connects from now on, and gives where: <c>local</c>, port 0, since it serves no port.
     /// Refused with an <see cref="ObjectDisposedException"/> once disposed, its state kept; then with
     /// an <see cref="InvalidOperationException"/> unless Uninitialized or Closed — a second start
-    /// even while the first is under way.
+    /// even while the first is under way. It fails with an <see cref="IOException"/> when a stop or a
+    /// dispose comes as it starts, once that settled.
     /// </summary>
     public Task<TransportServerAddress> Start()
     {
-        return _life.Start(() =>
+        return _life.Start((_) =>
         {
             return Task.FromResult(new TransportServerAddress(Local, 0));
         });
@@ -201,15 +202,15 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
     /// <summary>
     /// Takes no connect from now on, and closes every connection, each told, clean, and its client
     /// told in a turn of its own; it ends Closed. It settles at once when Uninitialized or Closed; a
-    /// second stop, or one from a close listener, shares the stop under way; one while starting is an
-    /// <see cref="InvalidOperationException"/>.
+    /// second stop, or one from a close listener, shares the stop under way; one that comes as it
+    /// starts ends that start, which fails with an <see cref="IOException"/>.
     /// </summary>
     public Task Stop()
     {
         return _life.Stop(Stopping);
     }
 
-    /// <summary>As <see cref="Stop"/>: a server's facade stops its transport with it.</summary>
+    /// <summary>As <see cref="Stop"/>, by the name every server's transport has.</summary>
     public Task Shutdown()
     {
         return Stop();

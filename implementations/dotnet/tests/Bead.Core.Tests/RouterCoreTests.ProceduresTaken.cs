@@ -206,9 +206,10 @@ public sealed partial class RouterCoreTests
         {
             Close?.Invoke(false, Connected);
 
-            if (_server is not null)
+            // ! its server disposes of it, which it owns: a dispose made from its server's awaits nothing
+            if (Interlocked.Exchange(ref _server, null) is { } server)
             {
-                await _server.DisposeAsync();
+                await server.DisposeAsync();
             }
         }
 
