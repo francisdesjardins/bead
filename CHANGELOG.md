@@ -13,9 +13,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   whatever its payload's encoding. A `json` or a `raw` one threw a `NullReferenceException`.
 - **Breaking:** the TypeScript side's optional peers start at the version its tests run: `ws`
   `^8.23.4`, where it took `^8.23.0`, `mqtt` `^5.18.0`, where it took `^5.17.0`, and `undici`
-  `^8.12.4`, where it took `^8`. A service `beadc init` writes takes the same ranges.
-  `node tools/check-examples.mjs` holds each peer to the version `yarn.lock` gives its tests, so an
-  update of one moves the other.
+  `^8.14.1`, where it took `^8`: undici 8.14.1 fixes thirteen vulnerabilities. A service `beadc init`
+  writes takes the same ranges. `node tools/check-examples.mjs` holds each peer to the version
+  `yarn.lock` gives its tests, so an update of one moves the other.
 - The TypeScript wiring beadc writes no longer requires a WebSocket client's options: `client` is
   optional there, as it is over HTTP and in the C# wiring; the Rust one takes
   `WebSocketClientOptions::default()`.
