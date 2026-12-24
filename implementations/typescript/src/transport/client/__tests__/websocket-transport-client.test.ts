@@ -1876,36 +1876,43 @@ test.describe('WebSocketTransportClient, with a scripted WebSocket', () => {
     }
   });
 
-  test('a close that throws on disconnect drops the socket, ends CLOSED, and rejects with a ProgrammerError', async () => {
-    const { FakeWebSocket, sockets } = createFakeWebSocket();
-    const client = createWebSocketTransportClient({ WebSocket: FakeWebSocket });
-    const closes: unknown[] = [];
+  test('a close that throws on disconnect drops the socket, ends CLOSED, and tells what it threw, then its close unclean', async () => {
+    for (const isQuick of [false, true]) {
+      const { FakeWebSocket, sockets } = createFakeWebSocket();
+      const client = createWebSocketTransportClient({ WebSocket: FakeWebSocket });
+      const told: unknown[][] = [];
+      let again: Promise<void> | undefined;
 
-    client.on('close', (...params) => {
-      closes.push(params);
-    });
+      client.on('error', (error) => {
+        told.push(['error', error.message, client.isClosed()]);
+      });
+      // it can connect again, from its close even
+      client.once('close', (...params) => {
+        told.push(['close', ...params, client.socket]);
+        again = client.connect({ host: 'h', port: 1 });
+      });
 
-    const connecting = client.connect({ host: 'h', port: 1 });
+      const connecting = client.connect({ host: 'h', port: 1 });
 
-    sockets[0]?.fireOpen();
-    await connecting;
+      sockets[0]?.fireOpen();
+      await connecting;
 
-    if (sockets[0] !== undefined) {
-      sockets[0].closeBehaviour = 'throw';
+      if (sockets[0] !== undefined) {
+        sockets[0].closeBehaviour = 'throw';
+      }
+
+      await expect(client.disconnect({ isQuick })).resolves.toBeUndefined();
+      expect(told).toEqual([
+        ['error', 'close refused', true],
+        ['close', false, isQuick, null],
+      ]);
+      expect(client.isConnecting()).toBe(true);
+
+      sockets[1]?.fireOpen();
+      await again;
+
+      expect(client.isOpen()).toBe(true);
     }
-
-    await expect(client.disconnect()).rejects.toBeInstanceOf(ProgrammerError);
-    expect(client.isClosed()).toBe(true);
-    expect(client.socket).toBeNull();
-    expect(closes).toEqual([]);
-
-    // and it can connect again
-    const again = client.connect({ host: 'h', port: 1 });
-
-    sockets[1]?.fireOpen();
-    await again;
-
-    expect(client.isOpen()).toBe(true);
   });
 
   test('a second disconnect, rejected, leaves the first for a drop to settle, with no close', async () => {

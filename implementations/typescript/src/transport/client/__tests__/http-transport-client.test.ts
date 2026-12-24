@@ -805,7 +805,7 @@ test('loses an exchange whose executor fails and reports it once before closing'
         }
         await expect(sending).resolves.toBeUndefined();
       }
-      expect(await closed).toEqual([path === 'close', false]);
+      expect(await closed).toEqual([false, false]);
       expect(client.isClosed()).toBe(true);
       expect(told).toEqual(['error', 'close']);
       expect(errors).toHaveLength(1);

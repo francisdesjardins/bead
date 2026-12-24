@@ -1123,7 +1123,7 @@ export const createHTTPTransportClient = (
             report(failure);
           }
 
-          tell(CLOSE_EVENT, [isClean, false]);
+          tell(CLOSE_EVENT, [failure === undefined && isClean, false]);
         },
 
         send: ({ credential, data }) => {

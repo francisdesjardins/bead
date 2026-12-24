@@ -130,9 +130,9 @@ export interface ITransportClient<
    */
   connect(...[options]: ConnectParameters<ConnectOptions>): Promise<void>;
   /**
-   * Closes the connection and emits `close`. Rejects with a {@link ReadyStateError} unless OPEN, or a
-   * {@link ProgrammerError} when the socket's close throws; the socket is then dropped, as
-   * `[dispose]` drops one, ending CLOSED without a `close`.
+   * Closes the connection and emits `close`. Rejects with a {@link ReadyStateError} unless OPEN. What
+   * fails as it closes, the socket's close or over HTTP the `DELETE` of a `fetch` given, is told on
+   * `error`, then the close, unclean; it resolves all the same.
    */
   disconnect(options?: ITransportClientDisconnectOptions): Promise<void>;
   emit<K extends TRANSPORT_CLIENT_EVENTS>(event: K, ...params: TransportClientEventMap[K]): boolean;

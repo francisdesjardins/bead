@@ -88,6 +88,12 @@ export type {
   WebSocketTransportClient,
 } from './types';
 
+// types
+
+// how a disconnect ended: its close handshake, a drop that let its socket go meanwhile, or a close
+// its socket threw, its end told already
+type DisconnectEnd = 'closed' | 'dropped' | 'told';
+
 // constants
 
 /** The largest message by default: a router's largest envelope by default (spec 15.3). */
@@ -282,10 +288,9 @@ export const createWebSocketTransportClient = (
       // settle the connect or the disconnect in flight, so a socket dropped under either cannot leave
       // it pending, and the client with it
       let rejectConnect: ((reason: Error) => void) | undefined;
-      // the disconnect waiting on its peer's Close, and what it asked: told whether a drop let the
-      // socket go, rather than its close handshake ending
+      // the disconnect waiting on its peer's Close, and what it asked
       let resolveDisconnect:
-        | { isClean: boolean; resolve: (isDropped: boolean) => void }
+        | { isClean: boolean; resolve: (end: DisconnectEnd) => void }
         | undefined;
       // the open socket's, when it can ping, and what it holds that its socket was not handed yet,
       // so its ping goes ahead of it (spec 15.3)
@@ -374,6 +379,14 @@ export const createWebSocketTransportClient = (
       const dropQueue = (): void => {
         queue?.clear();
         queue = undefined;
+      };
+      // a disconnect whose socket's close threw `reason`, which nothing can close: the socket
+      // dropped, `reason` told, then its close, unclean (spec 15.1)
+      const endUnclosed = (reason: unknown, isQuick: boolean): void => {
+        client[dispose]();
+        setReadyStateClosed(client);
+        report(toError(reason));
+        tell(CLOSE_EVENT, [false, isQuick]);
       };
 
       return {
@@ -927,6 +940,17 @@ export const createWebSocketTransportClient = (
             stopBeating();
             hold.drop();
             socket.resume?.();
+            socket.onclose = noop;
+
+            try {
+              flushQueue();
+              socket.close();
+            } catch (reason) {
+              endUnclosed(reason, true);
+
+              return;
+            }
+
             client[dispose]();
             setReadyStateClosed(client);
             tell(CLOSE_EVENT, [isClean, true]);
@@ -937,7 +961,7 @@ export const createWebSocketTransportClient = (
           // this call's own resolver, so that only this call clears the shared one
           let ownResolve: typeof resolveDisconnect;
 
-          const closing = createPromise<boolean>((resolve, reject) => {
+          const closing = createPromise<DisconnectEnd>((resolve, reject) => {
             const { socket } = client;
 
             if (!client.isOpen() || socket === null) {
@@ -960,14 +984,17 @@ export const createWebSocketTransportClient = (
               if (resolveDisconnect === ownResolve) {
                 resolveDisconnect = undefined;
               }
-              resolve(false);
+              resolve('closed');
             };
 
             try {
               flushQueue();
               socket.close(NORMAL_CLOSURE); // @see https://developer.mozilla.org/en-US/docs/Web/API/CloseEvent
             } catch (reason) {
-              return (reject(wrapReason(ProgrammerError, reason)), undefined);
+              // ! its end told within this call, as a quick one's: nothing after it writes the state
+              resolveDisconnect = undefined;
+              endUnclosed(reason, false);
+              resolve('told');
             }
 
             return undefined;
@@ -978,26 +1005,17 @@ export const createWebSocketTransportClient = (
             }
           });
 
-          let isDropped: boolean;
+          const end = await closing;
 
-          try {
-            isDropped = await closing;
-          } catch (reason) {
-            // a close that throws leaves a socket nothing can close: it is dropped as `[dispose]`
-            // drops one, without a `close`, and the client ends CLOSED rather than stuck CLOSING
-            if (reason instanceof ProgrammerError) {
-              client[dispose]();
-              setReadyStateClosed(client);
-            }
-
-            throw reason;
+          if (end === 'told') {
+            return;
           }
 
           setReadyStateClosed(client);
 
           // a drop let the socket go meanwhile, without a handshake: it tells no `close`, and a
           // dispose tells it
-          if (!isDropped) {
+          if (end === 'closed') {
             tell(CLOSE_EVENT, [isClean, isQuick]);
           }
         },
@@ -1087,7 +1105,7 @@ export const createWebSocketTransportClient = (
           // is let go, then the disconnect settled as dropped
           if (waiting !== undefined) {
             dropped(waiting.isClean, false);
-            waiting.resolve(true);
+            waiting.resolve('dropped');
           }
         },
       };
