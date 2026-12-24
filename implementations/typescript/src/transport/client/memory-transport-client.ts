@@ -7,6 +7,7 @@ import { createPromise } from '../shared/create-promise';
 import {
   ConnectError,
   credentialRefusal,
+  firstEndOf,
   notOpenOf,
   ProgrammerError,
   ReadyStateError,
@@ -146,6 +147,7 @@ export const createMemoryTransportClient = ({
           // held in an object, which its ends' calls change behind the narrowing of a `let`
           const attempt: {
             accepted?: IMemoryEndLike | undefined;
+            endedBy?: Error | undefined;
             isClosedEarly: boolean;
             isGivenUp: boolean;
             isOpened: boolean;
@@ -196,8 +198,9 @@ export const createMemoryTransportClient = ({
 
                 giveUp = (reason) => {
                   attempt.isGivenUp = true;
-                  givenUp.abort(reason);
-                  reject(reason);
+                  attempt.endedBy = firstEndOf(signal, reason);
+                  givenUp.abort(attempt.endedBy);
+                  reject(attempt.endedBy);
                 };
                 server
                   .accept(peer, {
@@ -230,8 +233,8 @@ export const createMemoryTransportClient = ({
 
             // given up on as its connection was drawn, which the catch below closes; or closed by
             // its server
-            if (attempt.isGivenUp) {
-              throw new ConnectError('the transport client was disposed as it connected');
+            if (attempt.endedBy !== undefined) {
+              throw attempt.endedBy;
             }
 
             if (attempt.isClosedEarly) {

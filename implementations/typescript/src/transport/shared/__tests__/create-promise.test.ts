@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { type IClock, PLATFORM_CLOCK, type TimeoutId } from '../clock';
 import { createPromise } from '../create-promise';
+import { noop } from '../noop';
 import { CancelError, ConnectError, GenericError, ProgrammerError, TimeoutError } from '../errors';
 import { DURATIONS, givenOf, isExcused, outcomeOf, placeHolding, refusalOf } from './durations';
 import { createTestClock, delaysOn } from './fixtures';
@@ -185,6 +186,32 @@ test.describe('createPromise', () => {
         }
       }
     }
+
+    // nor for a timer its clock refuses
+    const reason = new Error('the clock arms no timer');
+
+    for (const given of [{ delay: 10 }, { timeout: 10 }, { delay: 10, timeout: 10 }]) {
+      const clock = createTestClock();
+      let ran = false;
+
+      clock.setTimeout = () => {
+        throw reason;
+      };
+
+      const pending = createPromise(
+        () => {
+          ran = true;
+        },
+        { clock, ...given }
+      );
+
+      await expect(pending, JSON.stringify(given)).rejects.toMatchObject({
+        cause: reason,
+        message: reason.message,
+        name: 'ProgrammerError',
+      });
+      expect(ran, JSON.stringify(given)).toBe(false);
+    }
   });
 
   test('rejects with a TimeoutError that names its timeout', async () => {
@@ -197,6 +224,20 @@ test.describe('createPromise', () => {
 
     await expect(pending).rejects.toBeInstanceOf(TimeoutError);
     await expect(pending).rejects.toHaveProperty('timeout', 30);
+
+    // its signal aborted first, a timeout met before the promise heard of it comes second
+    const clock = createTestClock();
+    const controller = new AbortController();
+
+    controller.signal.addEventListener('abort', () => {
+      clock.tick(30);
+    });
+
+    const cancelled = createPromise(noop, { clock, signal: controller.signal, timeout: 30 });
+
+    controller.abort('why');
+    await expect(cancelled).rejects.toBeInstanceOf(CancelError);
+    await expect(cancelled).rejects.toHaveProperty('cause', 'why');
   });
 
   test('never times out without a timeout', async () => {

@@ -29,6 +29,7 @@ import {
   byteCountOf,
   ConnectError,
   credentialRefusal,
+  firstEndOf,
   GenericError,
   notOpenOf,
   ProgrammerError,
@@ -569,7 +570,7 @@ export const createHTTPTransportClient = (
       // same, a listener of `error` that throws its platform's (spec 15.1)
       const lose = (
         connection: IDrawn,
-        { failure, isReleased }: { failure?: GenericError | undefined; isReleased: boolean }
+        { failure, isReleased }: { failure?: Error | undefined; isReleased: boolean }
       ): void => {
         if (drawn !== connection) {
           return;
@@ -759,15 +760,26 @@ export const createHTTPTransportClient = (
         return heard > 0 ? 'heard' : unreadOf('it holds no envelope');
       };
 
-      // a wait between two listens, which `signal` cuts short: the connection's end, or the end of
-      // its inactivity timeout
-      const pauseFor = (signal: AbortSignal, delay: number): Promise<void> => {
-        return createPromise(
-          (resolve) => {
-            resolve();
-          },
-          { clock: client.clock, delay, signal }
-        ).catch(noop);
+      // a wait of `connection`'s, before a listen or a send made again, which `signal` cuts short:
+      // its end, or the end of its inactivity timeout
+      const pauseFor = async (
+        connection: IDrawn,
+        { delay, signal }: { delay: number; signal: AbortSignal }
+      ): Promise<void> => {
+        try {
+          await createPromise(
+            (resolve) => {
+              resolve();
+            },
+            { clock: client.clock, delay, signal }
+          );
+        } catch (reason) {
+          // ! a clock that arms none loses the connection, which would listen or send again at once,
+          // without end (spec 15.15)
+          if (!signal.aborted) {
+            lose(connection, { failure: toError(reason), isReleased: true });
+          }
+        }
       };
 
       // the inactivity timeout of a count of losses, armed at its first, which aborts `expiry` as it
@@ -815,17 +827,25 @@ export const createHTTPTransportClient = (
 
               if (expiry === undefined) {
                 expiry = new AbortController();
-                timeoutId = expireAfter(expiry);
+
+                try {
+                  timeoutId = expireAfter(expiry);
+                } catch (reason) {
+                  const failure = wrapReason(ProgrammerError, reason);
+
+                  // ! no listen goes on without the bound of its losses (spec 15.15)
+                  return (lose(connection, { failure, isReleased: true }), undefined);
+                }
               }
 
               if (expiry.signal.aborted) {
                 return (lose(connection, { isReleased: true }), undefined);
               }
 
-              await pauseFor(
-                AbortSignal.any([connection.controller.signal, expiry.signal]),
-                retryDelayOf(losses)
-              );
+              await pauseFor(connection, {
+                delay: retryDelayOf(losses),
+                signal: AbortSignal.any([connection.controller.signal, expiry.signal]),
+              });
 
               continue;
             }
@@ -844,7 +864,7 @@ export const createHTTPTransportClient = (
             losses = 0;
 
             if (listened === 'nothing') {
-              await pauseFor(connection.controller.signal, pause);
+              await pauseFor(connection, { delay: pause, signal: connection.controller.signal });
             }
           }
         } finally {
@@ -894,7 +914,10 @@ export const createHTTPTransportClient = (
           const url = urlOf(target, { path: pathnameOf(pathname) ?? '/', secured });
 
           isSecure = secured || target.isLoopback;
-          const attempt = { controller: new AbortController(), isDisposed: false };
+          const attempt: { controller: AbortController; endedBy: Error | undefined } = {
+            controller: new AbortController(),
+            endedBy: undefined,
+          };
           let connection: IDrawn | undefined;
           let opened: IDrawn;
 
@@ -906,8 +929,8 @@ export const createHTTPTransportClient = (
                 }
 
                 rejectConnect = (reason) => {
-                  attempt.isDisposed = true;
-                  reject(reason);
+                  attempt.endedBy = firstEndOf(signal, reason);
+                  reject(attempt.endedBy);
                 };
 
                 fetchImpl(url, {
@@ -964,7 +987,7 @@ export const createHTTPTransportClient = (
                       url,
                     };
 
-                    if (attempt.controller.signal.aborted || attempt.isDisposed) {
+                    if (attempt.controller.signal.aborted || attempt.endedBy !== undefined) {
                       void release(connection);
                       connection = undefined;
                       return undefined;
@@ -980,8 +1003,8 @@ export const createHTTPTransportClient = (
               { clock: client.clock, signal, timeout }
             );
 
-            if (attempt.isDisposed) {
-              throw new ConnectError('the transport client was disposed as it connected');
+            if (attempt.endedBy !== undefined) {
+              throw attempt.endedBy;
             }
           } catch (reason) {
             // given up — timed out, cancelled, disposed — as it came: the connection drawn meanwhile
@@ -1180,7 +1203,10 @@ export const createHTTPTransportClient = (
                         LONGEST_TIMER
                       );
 
-                      void pauseFor(connection.controller.signal, delay).then(() => {
+                      void pauseFor(connection, {
+                        delay,
+                        signal: connection.controller.signal,
+                      }).then(() => {
                         // its connection gone meanwhile: as any send whose connection drops
                         if (drawn !== connection) {
                           return (resolve(), undefined);

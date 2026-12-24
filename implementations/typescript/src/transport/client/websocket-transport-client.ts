@@ -20,6 +20,7 @@ import {
   closedWithOf,
   ConnectError,
   credentialRefusal,
+  firstEndOf,
   notOpenOf,
   ProgrammerError,
   ReadyStateError,
@@ -462,13 +463,13 @@ export const createWebSocketTransportClient = (
           // connect still tells then, a reconnection's attempt telling none as it closes
           const attempt: {
             controller: AbortController;
+            endedBy: Error | undefined;
             isClosedEarly: boolean;
-            isDisposed: boolean;
             untoldEnd: (() => void) | undefined;
           } = {
             controller: new AbortController(),
+            endedBy: undefined,
             isClosedEarly: false,
-            isDisposed: false,
             untoldEnd: undefined,
           };
           let ended = false;
@@ -489,9 +490,9 @@ export const createWebSocketTransportClient = (
                 }
 
                 rejectConnect = ownReject = (reason) => {
-                  attempt.isDisposed = true;
+                  attempt.endedBy = firstEndOf(signal, reason);
                   ended = true;
-                  reject(reason);
+                  reject(attempt.endedBy);
                 };
 
                 // ! no `followRedirects`: a 3xx answered to the upgrade fails it, its status named,
@@ -854,10 +855,10 @@ export const createWebSocketTransportClient = (
 
             // * a dispose between the open and here fails the connect in its own words (spec 15.15),
             // its socket reading on to its server's Close
-            if (attempt.isDisposed) {
+            if (attempt.endedBy !== undefined) {
               opened?.resume?.();
 
-              throw new ConnectError('the transport client was disposed as it connected');
+              throw attempt.endedBy;
             }
           } catch (reason) {
             if (!client.isReconnecting()) {

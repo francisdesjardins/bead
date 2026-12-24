@@ -20,6 +20,7 @@ import { createPromise } from '../shared/create-promise';
 import {
   ConnectError,
   credentialRefusal,
+  firstEndOf,
   GenericError,
   notOpenOf,
   ProgrammerError,
@@ -162,8 +163,10 @@ export const createBrokerTransportClient = (
       let current: IAttempt | undefined;
       // the attempt its connect returned open last, whose connection a refusal is told of
       let lastOpened: IAttempt | undefined;
-      // gives up on the connect in flight, so a dispose under it cannot leave it pending
-      let giveUp: ((reason: Error) => void) | undefined;
+      // the connect in flight, given up on so that a dispose under it cannot leave it pending
+      let connecting:
+        | { giveUp: (reason: Error) => void; signal: AbortSignal | undefined }
+        | undefined;
       let isPeerSecure = false;
       // * paused whole by its router, a pause outlasting its connection: its participant holds what
       // comes on the connection, never its link; what came before its connect returned is held here
@@ -308,17 +311,22 @@ export const createBrokerTransportClient = (
           };
 
           const overtaken = (): void => {
-            giveUp?.(new ConnectError(`the participant ${port.id} stopped as it connected`));
+            connecting?.giveUp(
+              new ConnectError(`the participant ${port.id} stopped as it connected`)
+            );
           };
 
           try {
             await createPromise(
               (resolve, reject) => {
                 // ! ended at once: a link that comes up after it sends no OPEN
-                giveUp = (reason) => {
-                  attempt.isEnded = true;
-                  attempt.givenUpBy ??= reason;
-                  reject(reason);
+                connecting = {
+                  giveUp: (reason) => {
+                    attempt.isEnded = true;
+                    attempt.givenUpBy ??= reason;
+                    reject(reason);
+                  },
+                  signal,
                 };
 
                 stopped.addEventListener('abort', overtaken, { once: true });
@@ -416,7 +424,7 @@ export const createBrokerTransportClient = (
             throw toError(reason);
           } finally {
             stopped.removeEventListener('abort', overtaken);
-            giveUp = undefined;
+            connecting = undefined;
           }
 
           current = attempt;
@@ -495,7 +503,12 @@ export const createBrokerTransportClient = (
         },
 
         [dispose]: () => {
-          giveUp?.(new ConnectError('the transport client was disposed as it connected'));
+          connecting?.giveUp(
+            firstEndOf(
+              connecting.signal,
+              new ConnectError('the transport client was disposed as it connected')
+            )
+          );
           drop()?.connection?.reset();
         },
       };

@@ -84,8 +84,9 @@ export interface ITransportClientReconnectOptions {
   maximumAttempts?: number | undefined;
   /**
    * Aborting it stops the attempts with a {@link CancelError}: it is read before each attempt and
-   * during each wait. A transport client's attempt under way is handed it, and a success it comes
-   * after is disconnected; a broker participant's attempt under way is not cut short.
+   * during each wait. A transport client's attempt under way is handed it, and a connection it
+   * opened is closed, if the client still holds it open; a broker participant's attempt under way
+   * is not cut short.
    */
   signal?: AbortSignal | undefined;
   /** Told the wait and the number of the attempt that failed, before waiting. */
@@ -120,11 +121,12 @@ export interface ITransportClient<
    * Opens the connection. Refused with a {@link ProgrammerError} for a timeout `timeout` does not
    * take, or an option its transport does not, which leaves the state, and the target a
    * reconnection replays, as they were; with a {@link ProgrammerError} unless UNINITIALIZED or
-   * CLOSED; and with a
-   * {@link CancelError}, nothing changed, when its signal is aborted already. Then it rejects with a
-   * {@link ConnectError} when it cannot open, a {@link TimeoutError}, or a {@link CancelError}. Its
-   * options are optional where every member of them is, as a worker's are, and required where one
-   * is, as where an address or a server is.
+   * CLOSED; and with a {@link CancelError}, nothing changed, when its signal is aborted already.
+   * Then it rejects with a {@link ConnectError} when it cannot open or is disposed meanwhile, a
+   * {@link TimeoutError}, or a {@link CancelError}, by the first of these to come, or with a
+   * {@link ProgrammerError} when its clock arms no timer for its timeout. Its options are optional
+   * where every member of them is, as a worker's are, and required where one is, as where an
+   * address or a server is.
    */
   connect(...[options]: ConnectParameters<ConnectOptions>): Promise<void>;
   /**
@@ -162,13 +164,14 @@ export interface ITransportClient<
    */
   pause(): void;
   /**
-   * Connects again with the options of the last accepted `connect`, replacing an open socket without
-   * a `close`. Attempts that run out end CLOSED without a `close`; a cancel after a successful
-   * attempt disconnects, which emits one; a misuse, a fixed `delay` out of bounds among them, or an
-   * already aborted signal leaves the state as it was, no `reconnect` emitted. Rejects with a
-   * {@link ProgrammerError}, a {@link ReconnectError} or a {@link CancelError}, `the reconnection
-   * was cancelled`, its signal's reason its `cause`, or its client's dispose's, a
-   * {@link DisconnectError}; an error thrown by `tap` passes through, and so
+   * Connects again with the options of the last accepted `connect`, replacing an open socket
+   * without a `close`; it is RECONNECTING as `reconnect` is emitted. Attempts that run out end
+   * CLOSED without a `close`; a cancel once an attempt opened closes the connection that attempt
+   * opened, if the client still holds it open, which emits one; a misuse, a fixed `delay` out of
+   * bounds among them, or an already aborted signal leaves the state as it was, no `reconnect`
+   * emitted. Rejects with a {@link ProgrammerError}, a {@link ReconnectError} or a
+   * {@link CancelError}, `the reconnection was cancelled`, its signal's reason its `cause`, or its
+   * client's dispose's, a {@link DisconnectError}; an error thrown by `tap` passes through, and so
    * does a {@link ProgrammerError} an attempt rejects with, which the next would meet again.
    */
   reconnect(options?: ITransportClientReconnectOptions): Promise<void>;

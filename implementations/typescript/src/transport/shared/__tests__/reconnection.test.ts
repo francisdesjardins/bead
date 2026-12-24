@@ -177,6 +177,6 @@ test('reports a clock failure while scheduling a reconnection delay', async () =
 
   await expect(
     attemptReconnection(retrying.attempt, { clock, delay: 10, maximumAttempts: 3 })
-  ).rejects.toBe(reason);
+  ).rejects.toMatchObject({ cause: reason, message: reason.message, name: 'ProgrammerError' });
   expect(retrying.attempts).toEqual([undefined]);
 });

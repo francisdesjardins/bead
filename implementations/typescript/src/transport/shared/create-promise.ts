@@ -7,7 +7,14 @@ import {
   PLATFORM_CLOCK,
   type TimeoutId,
 } from './clock';
-import { ProgrammerError, TimeoutError, toCancelError, toError } from './errors';
+import {
+  firstEndOf,
+  ProgrammerError,
+  TimeoutError,
+  toCancelError,
+  toError,
+  wrapReason,
+} from './errors';
 import type { ICreatePromiseOptions, PromiseExecutor } from './types';
 
 // helpers
@@ -33,7 +40,8 @@ const heldOf = ({
  * held as {@link assertHeldDelay} holds one, 0 at once and the default; its timeout as
  * {@link assertHeld} does, never 0, and without end for `Infinity` and the default. One refused
  * rejects with a {@link ProgrammerError}, the executor never run; so does a timeout and its delay
- * together past {@link LONGEST_TIMER}.
+ * together past {@link LONGEST_TIMER}, and a timer its clock refuses, its cause what the clock threw.
+ * Its timeout that finds its signal already aborted comes second to it.
  */
 export const createPromise = <T = void>(
   executor: PromiseExecutor<T>,
@@ -81,12 +89,6 @@ export const createPromise = <T = void>(
 
   signal?.addEventListener('abort', onAbort, { once: true });
 
-  if (Number.isFinite(timeout)) {
-    timeoutId = clock.setTimeout(() => {
-      reject(new TimeoutError(total));
-    }, total);
-  }
-
   const execute = (): void => {
     try {
       executor(resolve, reject);
@@ -95,15 +97,33 @@ export const createPromise = <T = void>(
     }
   };
 
-  if (delay > 0) {
-    delayId = clock.setTimeout(execute, delay);
-  } else {
-    execute();
-  }
-
-  return promise.finally(() => {
+  const settled = promise.finally(() => {
     clock.clearTimeout(delayId);
     clock.clearTimeout(timeoutId);
     signal?.removeEventListener('abort', onAbort);
   });
+
+  try {
+    if (Number.isFinite(timeout)) {
+      timeoutId = clock.setTimeout(() => {
+        reject(firstEndOf(signal, new TimeoutError(total)));
+      }, total);
+    }
+
+    if (delay > 0) {
+      delayId = clock.setTimeout(execute, delay);
+    }
+  } catch (reason) {
+    // ! a clock that arms no timer is its application's misuse (decision 0011): nothing is executed
+    // without its bound
+    reject(wrapReason(ProgrammerError, reason));
+
+    return settled;
+  }
+
+  if (delay === 0) {
+    execute();
+  }
+
+  return settled;
 };

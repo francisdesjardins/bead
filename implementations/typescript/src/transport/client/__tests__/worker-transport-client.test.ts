@@ -9,6 +9,7 @@ import {
   ReadyStateError,
   TimeoutError,
 } from '../../shared/errors';
+import type { IClock } from '../../shared/clock';
 import { noop } from '../../shared/noop';
 import { ReadyState } from '../../shared/ready-state';
 import type { ITransportMessage } from '../../shared/types';
@@ -25,6 +26,17 @@ import {
   WORKER_MESSAGES,
   type WorkerTransportClient,
 } from '../worker-transport-client';
+import {
+  countsOf,
+  type IPlayed,
+  playCrossing,
+  playFirstEnd,
+  playReconnectDisposed,
+  playReconnectionEnded,
+  playReconnectTold,
+  playUnarmedConnect,
+  twoTurns,
+} from './client-plays';
 
 // helpers
 
@@ -74,6 +86,63 @@ const startWorker = async () => {
       scope.port2.close();
     },
   };
+};
+
+/** A server in a worker and a client of it, on `clock`, for what every transport's client does. */
+const startPlayed = async (clock?: IClock): Promise<IPlayed> => {
+  const started = await startWorker();
+  const client = createWorkerTransportClient({ clock, worker: started.worker });
+
+  return {
+    client,
+    connect: (options) => {
+      return client.connect(options);
+    },
+    counts: countsOf(started.server),
+    pass: twoTurns,
+    [Symbol.asyncDispose]: async () => {
+      await client[Symbol.asyncDispose]();
+      await started[Symbol.asyncDispose]();
+    },
+  };
+};
+
+/** Channels of the test's own, whose kept port fires what the test says at once. */
+const createScriptedChannel = () => {
+  const ports: (IWorkerPortLike & { closed: boolean; fire: (data: unknown) => void })[] = [];
+  const posted: unknown[] = [];
+
+  class ScriptedChannel implements IWorkerChannelLike {
+    public readonly port1: IWorkerPortLike;
+    public readonly port2: unknown = {};
+
+    public constructor() {
+      const listeners: ((event: IWorkerMessageEventLike) => void)[] = [];
+      const port = {
+        addEventListener: (_: 'message', listener: (event: IWorkerMessageEventLike) => void) => {
+          listeners.push(listener);
+        },
+        close: () => {
+          port.closed = true;
+        },
+        closed: false,
+        fire: (data: unknown) => {
+          for (const listener of listeners) {
+            listener({ data, ports: [] });
+          }
+        },
+        postMessage: (message: unknown) => {
+          posted.push(message);
+        },
+        start: noop,
+      };
+
+      ports.push(port);
+      this.port1 = port;
+    }
+  }
+
+  return { ports, posted, ScriptedChannel };
 };
 
 /** What the client tells of its end, in order: each error by its class and words, each close. */
@@ -506,43 +575,7 @@ test.describe('createWorkerTransportClient', () => {
   // spec 15.15
   test('a dispose between the open and the end of connect is not undone', async () => {
     for (const how of ['dispose', 'drop'] as const) {
-      // * a channel of the test's own, whose kept port fires what the test says at once
-      const ports: (IWorkerPortLike & { closed: boolean; fire: (data: unknown) => void })[] = [];
-      const posted: unknown[] = [];
-
-      class ScriptedChannel implements IWorkerChannelLike {
-        public readonly port1: IWorkerPortLike;
-        public readonly port2: unknown = {};
-
-        public constructor() {
-          const listeners: ((event: IWorkerMessageEventLike) => void)[] = [];
-          const port = {
-            addEventListener: (
-              _: 'message',
-              listener: (event: IWorkerMessageEventLike) => void
-            ) => {
-              listeners.push(listener);
-            },
-            close: () => {
-              port.closed = true;
-            },
-            closed: false,
-            fire: (data: unknown) => {
-              for (const listener of listeners) {
-                listener({ data, ports: [] });
-              }
-            },
-            postMessage: (message: unknown) => {
-              posted.push(message);
-            },
-            start: noop,
-          };
-
-          ports.push(port);
-          this.port1 = port;
-        }
-      }
-
+      const { ports, posted, ScriptedChannel } = createScriptedChannel();
       const worker: IWorkerLike = { postMessage: noop };
       const client = createWorkerTransportClient({ MessageChannel: ScriptedChannel, worker });
       const told = recordEnds(client);
@@ -771,5 +804,72 @@ test.describe('createWorkerTransportClient', () => {
         return started.serverEvents;
       })
       .toEqual([['close', true, 'type=WORKER;ip=local;ordinal=1']]);
+  });
+});
+
+// spec 15.15
+test('tells reconnect once its client is reconnecting: a send, a disconnect, a connect and a second reconnect its listener asks are refused, and no close is told', async () => {
+  await playReconnectTold(startPlayed);
+});
+
+test('a dispose made by a listener of reconnect leaves its client closed, the reconnection cancelled', async () => {
+  await playReconnectDisposed(startPlayed);
+});
+
+test('closes what the last attempt of a reconnection opened as it was ended, and nothing its client opened since', async () => {
+  await playReconnectionEnded(startPlayed);
+});
+
+test('fails a connect whose timeout its clock cannot arm, its client closed, its server never reached', async () => {
+  await playUnarmedConnect((clock) => {
+    const counts = { drawn: 0, ended: 0 };
+    const client = createWorkerTransportClient({
+      clock,
+      worker: {
+        postMessage: () => {
+          counts.drawn += 1;
+        },
+      },
+    });
+
+    return Promise.resolve({
+      client,
+      connect: (options) => {
+        return client.connect(options);
+      },
+      counts,
+      pass: twoTurns,
+      [Symbol.asyncDispose]: () => {
+        return client[Symbol.asyncDispose]();
+      },
+    });
+  });
+});
+
+test('fails a connect by the first of its ends to come, cancelled, disposed or timed out', async () => {
+  await playFirstEnd(startPlayed);
+});
+
+test('a dispose as its connect opens leaves no connection open behind it', async () => {
+  await playCrossing(() => {
+    const { ports, posted, ScriptedChannel } = createScriptedChannel();
+    const client = createWorkerTransportClient({
+      MessageChannel: ScriptedChannel,
+      worker: { postMessage: noop },
+    });
+
+    return Promise.resolve({
+      answer: () => {
+        ports[0]?.fire(WORKER_MESSAGES.OPEN);
+      },
+      clean: [WORKER_MESSAGES.CLOSE],
+      client,
+      connect: () => {
+        return client.connect();
+      },
+      heard: () => {
+        return posted;
+      },
+    });
   });
 });

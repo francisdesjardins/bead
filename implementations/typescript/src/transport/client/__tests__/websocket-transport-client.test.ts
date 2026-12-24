@@ -11,7 +11,7 @@ import { expect, test } from '@playwright/test';
 import { WebSocket as WsClient, type WebSocket as WsWebSocket, WebSocketServer } from 'ws';
 import { createRouterClient } from '../../../router/client/router-client';
 import { bytesOf } from '../../../router/shared/envelope';
-import { PLATFORM } from '../../shared/clock';
+import { type IClock, PLATFORM } from '../../shared/clock';
 import {
   CancelError,
   ConnectError,
@@ -68,6 +68,18 @@ import type { TransportServerConnectionHandle } from '../../server/types';
 import { createWebSocketTransportServer } from '../../server/websocket-transport-server';
 import { hasIPv6Loopback } from '../../server/__tests__/addresses';
 import { TLS_FIXTURE } from '../../server/__tests__/tls-fixture';
+import {
+  countsOf,
+  type IPlayed,
+  playCrossing,
+  playFirstEnd,
+  playReconnectDisposed,
+  playReconnectionEnded,
+  playReconnectTold,
+  playUnarmedConnect,
+  type StartPlayed,
+  twoSeconds,
+} from './client-plays';
 import { createFakeWebSocket } from './fake-websocket';
 import { codesOf, createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
 import { VECTORS } from '../../../router/shared/__tests__/vectors';
@@ -267,6 +279,35 @@ const judgedOf = async (target: { host: string; secured?: boolean; port?: number
   await client.connect({ port: 8_080, ...target }).catch(() => {});
 
   return [client.carries(BEARER), client.isSecure];
+};
+
+/**
+ * `play` over the client of each implementation, a server and a client of it on the clock it gives,
+ * for what every transport's client does; both at once, for their waits to run together.
+ */
+const playEach = async (play: (start: StartPlayed) => Promise<void>): Promise<void> => {
+  await Promise.all(
+    IMPLEMENTATIONS.map(([, WebSocket]) => {
+      return play(async (clock?: IClock): Promise<IPlayed> => {
+        const server = createWebSocketTransportServer({ WebSocketServer });
+        const { port } = await server.start({ address: host, findOpenPort: true });
+        const client = createWebSocketTransportClient({ clock, WebSocket });
+
+        return {
+          client,
+          connect: (options) => {
+            return client.connect({ ...options, host, port });
+          },
+          counts: countsOf(server),
+          pass: twoSeconds,
+          [Symbol.asyncDispose]: async () => {
+            await client[Symbol.asyncDispose]();
+            await server.stop();
+          },
+        };
+      });
+    })
+  );
 };
 
 /** What a reconnection its signal ended rejects with, as both sides word it. */
@@ -5691,4 +5732,118 @@ test('refuses application TLS options in a browser before it constructs a WebSoc
       Object.defineProperty(globalThis, 'process', descriptor);
     }
   }
+});
+
+// spec 15.15
+test('tells reconnect once its client is reconnecting: a send, a disconnect, a connect and a second reconnect its listener asks are refused, and no close is told', async () => {
+  await playEach(playReconnectTold);
+});
+
+test('a dispose made by a listener of reconnect leaves its client closed, the reconnection cancelled', async () => {
+  await playEach(playReconnectDisposed);
+});
+
+test('closes what the last attempt of a reconnection opened as it was ended, and nothing its client opened since', async () => {
+  await playEach(playReconnectionEnded);
+
+  // ended by a disconnect then its signal, by a server that withholds its Close until let go
+  await Promise.all(
+    IMPLEMENTATIONS.map(async ([, WebSocket]) => {
+      const server = await startServer();
+      const target = { host, port: portOf(server) };
+      await using client = createWebSocketTransportClient({ WebSocket });
+      const closes: unknown[] = [];
+      const cancelling = new AbortController();
+      const { connect } = client;
+      let disconnecting: Promise<void> | undefined;
+      let withholding: WsWebSocket | undefined;
+
+      try {
+        await client.connect(target);
+        client.on('close', (...flags) => {
+          closes.push(flags);
+        });
+        // it reads nothing of its connection, the client's Close among it
+        server.once('connection', (socket) => {
+          withholding = socket;
+          socket.pause();
+        });
+        client.connect = async (options) => {
+          await connect(options);
+          disconnecting = client.disconnect();
+          cancelling.abort();
+        };
+
+        await expect(client.reconnect({ signal: cancelling.signal })).rejects.toMatchObject(
+          RECONNECTION_CANCELLED
+        );
+        client.connect = connect;
+        expect([client.isClosing(), closes]).toEqual([true, []]);
+        await expect(client.connect(target)).rejects.toThrow(
+          new ProgrammerError('the transport client is already closing')
+        );
+        withholding?.resume();
+        await disconnecting;
+        expect(closes).toEqual([[true, false]]);
+        await client.connect(target);
+        await twoSeconds();
+        expect([client.isOpen(), closes]).toEqual([true, [[true, false]]]);
+      } finally {
+        withholding?.resume();
+        await client[Symbol.asyncDispose]();
+        await stopServer(server);
+      }
+    })
+  );
+});
+
+test('fails a connect whose timeout its clock cannot arm, its client closed, its server never reached', async () => {
+  await Promise.all(
+    IMPLEMENTATIONS.map(([, WebSocket]) => {
+      return playUnarmedConnect(async (clock) => {
+        const { counted, port, ...listener } = await startCounting();
+        const client = createWebSocketTransportClient({ clock, WebSocket });
+
+        return {
+          client,
+          connect: (options) => {
+            return client.connect({ ...options, host, port });
+          },
+          counts: {
+            get drawn() {
+              return counted.sockets;
+            },
+            ended: 0,
+          },
+          pass: twoSeconds,
+          ...listener,
+        };
+      });
+    })
+  );
+});
+
+test('fails a connect by the first of its ends to come, cancelled, disposed or timed out', async () => {
+  await playEach(playFirstEnd);
+});
+
+test('a dispose as its connect opens leaves no connection open behind it', async () => {
+  await playCrossing(() => {
+    const { FakeWebSocket, sockets } = createFakeWebSocket();
+    const client = createWebSocketTransportClient({ WebSocket: FakeWebSocket });
+
+    return Promise.resolve({
+      answer: () => {
+        sockets[0]?.fireOpen();
+      },
+      clean: [1000],
+      client,
+      connect: () => {
+        return client.connect({ host: 'h', port: 1 });
+      },
+      heard: () => {
+        return sockets[0]?.closeCodes;
+      },
+    });
+  });
 });
