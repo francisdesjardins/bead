@@ -1,9 +1,10 @@
 # 0011 — Every side takes its time from a clock it is given
 
 - **Status**: accepted
-- **Scope**: every implementation, the timers the spec states and section 15.10's clock, the
-  conformance files and their harnesses. What a side holds of a duration an application gives it,
-  spec 1.4, is [0014](0014-every-place-that-takes-a-duration-is-a-row-of-one-file.md)'s.
+- **Scope**: every implementation, the timers the spec states and section 15.10's clock, what a
+  server does of a timer its clock refuses, section 13.7, the conformance files and their
+  harnesses. What a side holds of a duration an application gives it, spec 1.4, is
+  [0014](0014-every-place-that-takes-a-duration-is-a-row-of-one-file.md)'s.
 
 ## Context
 
@@ -133,9 +134,17 @@ and that ceiling, is [0014](0014-every-place-that-takes-a-duration-is-a-row-of-o
 commits anything: a session manager stores a session, or changes a timeout, only once every timer it
 needs is armed, and a reset arms the successor before it stops the timer it replaces, so a refusal
 stores nothing and tells nothing. A wait the timer would bound fails at once, its cause the clock's
-error: a key set's deadline (spec 13.9.3). A session's activity stamps before it restarts its
-timers, on every side alike. The round that settled it is
-[0004](0004-one-behaviour-in-every-language.md)'s, on the converse twins' six divergences.
+error: a key set's deadline (spec 13.9.3). A timer an application asks for, of a session manager
+say, fails that call. One a server restarts of its own has no caller: the refusal is reported on the
+router's `error` with the connection, and the timer before it runs on. A connection left with no
+timer to bound its silence, as it opens or as its session or its last listen ends, is closed, in a
+later turn than the event that met the refusal: a transport may tell a close within the call, ahead
+of what its router has yet to hear. A session's own timer refused closes nothing, since its timeout
+ends the session alone (spec 13.7). A session's activity stamps before it restarts its timers, on
+every side alike. The round that settled the first of these rules is
+[0004](0004-one-behaviour-in-every-language.md)'s, on the converse twins' six divergences, and the
+one on a timer a server restarts is
+[0023](0023-a-transport-goes-on-through-its-listeners-throw-and-takes-nothing-new-as-it-stops.md)'s.
 
 **`advance` steps.** It settles the side; takes the earliest timer due by now plus its milliseconds;
 sets both readings to that due; fires it; settles; and so on, then sets the readings to now plus its
@@ -217,6 +226,16 @@ waits its close timeout at most, 5 seconds by default (spec 15.3,
 global `WebSocket` leaves its close to its platform, a platform row of the support matrix ("A
 WebSocket client's message limit, its ping and its close timeout"). The TypeScript client's is
 `ws`'s own timer, which stays real.
+
+**No conformance case holds a timer a server's clock refuses**, since no step has a clock that
+refuses. Twins hold it on each side:
+
+- `closes a connection whose timer its clock refuses as it opens, the refusal reported with it, and nothing keeps it`;
+- `closes a connection whose timer its clock refuses as its session ends, the refusal reported with it, and the delete returns`;
+- `closes a connection whose timer its clock refuses as its last listen ends, the refusal reported with it`;
+- `keeps a connection whose timer its clock refuses as a message comes, the refusal reported with it, its call answered and the timer it had running on`;
+- `keeps a connection whose timer its clock refuses as a message comes during a listen, its call answered and no connection timer left running`;
+- `an update, a reset or a touch whose timer its clock refuses fails its caller, the timer before it running on, and nothing is reported`.
 
 ## The Tenth Man
 

@@ -26,6 +26,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   language's install and the checks of a release's archives, [Building Bead](docs/building.md) how each
   part builds and tests, and [`spec/README.md`](spec/README.md) the conformance files and how to change
   one. The guides, each language's README and beadc's are shorter. The `BEADC-TODO.md` that `beadc init` writes names the new install guide.
+- **Breaking:** on the Rust side, `SessionManager`'s `touch`, its two `update_*_inactivity_timeout`
+  and its two `reset_*_inactivity_timeout` give a `CallError::Refused` when the clock refuses their
+  timer, and the timer before it runs on. An update gave `None`, as for a connection with no session,
+  a reset said nothing, and a touch closed the connection.
 
 ### Fixed
 
@@ -41,6 +45,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `OperationCanceledException` that its caller never asked for.
 - On the C# side, a broker client disposed as its connect opens leaves no connection open behind it.
   A dispose that came between the two could leave its server a connection nobody would close.
+- A listener that throws no longer changes what its side does, and the listeners after it are still
+  called, for every event. On the TypeScript and C# sides this now holds for `activity`,
+  `credentialWithdrawn`, `deprecated`, `dropped` and the sessions' events, whose throw is reported
+  on the router's `error`, with the session's connection for a session's event. Such a throw could
+  fail a call to a deprecated procedure, come out of `sessions.set` after it stored the session, or
+  end the process from a session's timer. What a session listener throws as a message or a close
+  comes is now told on the router's `error`, no longer on the transport's, and so is what a
+  TypeScript client's `activity` listener throws as an answer comes. On the Rust side, a session
+  listener's panic is reported with its connection.
+- A notification's callback that throws before it returns no longer keeps the callbacks after it
+  from being called. On the Rust side, an `async` callback that waits no longer holds back the ones
+  after it.
+- A server whose clock refuses an inactivity timer does the same on every side. The refusal is told
+  on the router's `error` with the connection. Met as a message comes, the connection stays and the
+  timer it had runs on. Met as a connection opens, or as its session or its last listen ends, the
+  connection is closed. The TypeScript and C# sides left such a connection open with no timer, and
+  the Rust side closed one at a message and said nothing at a listen's end.
+- On the TypeScript side, a client's `activity` tells a notification that does not decode, as the
+  other sides do.
 
 ## [0.19.0] - 2026-12-23
 

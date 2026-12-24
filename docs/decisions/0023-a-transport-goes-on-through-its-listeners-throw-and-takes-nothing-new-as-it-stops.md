@@ -2,14 +2,17 @@
 
 - **Status**: accepted
 - **Scope**: the protocol, and every implementation's transports, server and client: the guard on a
-  transport's listeners in section 15.1 of [`spec/spec.md`](../../spec/spec.md), and what a
-  listener of any `error` event a side tells throws: a transport's, a router's, a broker
-  participant's, a gateway's; what a connection's socket throws as its transport drops it or sends
-  its close, in 15.1 too; and what a stop answers what arrives as it runs, 15.2, 15.3, 15.6 and
-  15.7; the bounds a WebSocket server's upgrade is judged by beside its stop, 15.2's step 8, are
-  [0033](0033-a-side-bounds-what-a-peer-holds-of-it.md)'s. HTTP's draw of a connection is
-  [0020](0020-http-draws-a-connection-by-a-token-and-a-listen-holds-it.md)'s, and a debug listener's
-  throw [0013](0013-every-language-debugs-alike-at-no-cost-when-off.md)'s.
+  transport's listeners in section 15.1 of [`spec/spec.md`](../../spec/spec.md); the guard on the
+  listeners of a router's, a service manager's and a session manager's events, and on a
+  notification's callbacks, in 9.0; what a listener of any `error` event a side tells throws: a
+  transport's, a router's, a broker participant's, a gateway's; what a connection's socket throws as
+  its transport drops it or sends its close, in 15.1 too; and what a stop answers what arrives as it
+  runs, 15.2, 15.3, 15.6 and 15.7; the bounds a WebSocket server's upgrade is judged by beside its
+  stop, 15.2's step 8, are [0033](0033-a-side-bounds-what-a-peer-holds-of-it.md)'s. HTTP's draw of a
+  connection is [0020](0020-http-draws-a-connection-by-a-token-and-a-listen-holds-it.md)'s, and a
+  debug listener's throw [0013](0013-every-language-debugs-alike-at-no-cost-when-off.md)'s. What a
+  server does of a timer its clock refuses is
+  [0011](0011-every-side-takes-its-time-from-a-clock-it-is-given.md)'s.
 
 ## Context
 
@@ -91,6 +94,37 @@ raised
 ([WHATWG HTML §8.1.4.6](https://html.spec.whatwg.org/multipage/webappapis.html#report-an-exception)).
 What a listener returns is its platform's: a side awaits nothing of it.
 
+**Every other event keeps the same rule** (spec 9.0). A side calls each listener of its router's,
+its services' and its sessions' events within a guard. What one throws is reported once, on that
+router's `error`, with the connection the event names. Each event of a server's router and of a
+session names one, and a service manager's `debug` its call's; a client router's events,
+`deprecated` and `dropped` name none. The listeners after it are called all the same, and the call,
+the notification, the session or the timer goes on as if the listener returned.
+
+**A notification's callbacks are guarded too.** Each is called, whatever the others do, and one that
+waits holds back none of the others: on the Rust side their futures are polled together. One that
+throws before it returns is reported in the turn it throws, and has settled. The notification
+settles once every callback has, so a paced subscription's credit waits for them all (spec 11.11),
+and what each settled to is then reported in the order they registered. On the Rust side a callback
+whose future panics as it is polled has settled with that panic. For the exception, the DOM's inner
+invoke is the standard here as for a transport.
+
+**An event is told to the listeners it had as the telling began**, as Node's `EventEmitter` does
+([0045](0045-a-router-takes-what-its-application-makes-in-one-queue-behind-the-turn-that-tells-it.md)).
+One added meanwhile hears the next event. One taken off meanwhile still hears this one, where the
+DOM skips it; a TypeScript `once` listener that already fired is the exception. A throw changes none
+of this.
+
+**A session manager reports through its server**, by a port its package keeps to itself: a member
+keyed by the symbol `REPORT_TO`, which no entry exports, on the TypeScript side, and the internal
+`Report` of `SessionManagerOptions` on the C# side. The Rust side's `SessionManager` is a handle to
+its server and needs none. A manager its server cannot reach reports nowhere: one an application
+runs with no server, on the TypeScript and C# sides, or one it gives its TypeScript server behind an
+object that calls it method by method. There the throw is unseen, as for an `error` nobody listens
+to, the listeners after it are called, and the operation and its timers go on. A wrapper made by a
+spread keeps the port. The manager has no `error` event of its own, which would be a third place to
+listen.
+
 **The transport's `error` is where it is told.** Every TypeScript transport carries one, and its
 emitter returns `false` for an `error` nobody listens to, so a report ends nothing. On the C# side,
 `HttpTransportServer` and `HttpTransportClient` carry `Error` in their WebSocket siblings' shapes,
@@ -149,9 +183,11 @@ the server's state once the connection is registered, the stop having taken its 
 
 **A throw nobody listens for is unseen, on every side alike**: the cost
 [0013](0013-every-language-debugs-alike-at-no-cost-when-off.md) takes for a debug listener. A throw
-ends no process. A listener's rejection is its platform's: Node's unhandled rejection ends its
-process, and an async listener of a C# event is `async void`, whose exception ends its process. So a
-listener catches its own. On the C# side, the threading analyzers' VSTHRD100 and VSTHRD101 find
+ends no process. A session manager with no server, and one given to its TypeScript server behind an
+object that calls it method by method, have no router to report on, so a throw of their listeners is
+unseen whoever listens. A listener's rejection is its platform's: Node's unhandled rejection ends
+its process, and an async listener of a C# event is `async void`, whose exception ends its process.
+So a listener catches its own. On the C# side, the threading analyzers' VSTHRD100 and VSTHRD101 find
 such a listener at build: Bead's own projects are held to them
 ([0007](0007-csharp-interfaces-blocks-two-parameters-no-warning.md)), and an application's may be,
 as the C# README says. A listener of Bead's own that throws, its router's or its server's, is
@@ -165,9 +201,11 @@ matrix's row "A panic under `panic = "abort"`".
 
 **An application listens for errors in two places**: on its router, for what spec 9.0 reports, and
 on its transport, for what it ends a connection for of its own
-([0033](0033-a-side-bounds-what-a-peer-holds-of-it.md), spec 15.1) and a listener's throw. A router
-that re-emits its transport's `error` widens `IRouterServerTransport` and `IRouterClientTransport`
-for every transport, and is a decision of its own, which meets the Tenth Man.
+([0033](0033-a-side-bounds-what-a-peer-holds-of-it.md), spec 15.1). The transport's `error` tells
+what a listener of the transport's own events throws, and the router's `error` what one of the
+router's, the services' or the sessions' throws. A router that re-emits its transport's `error`
+widens `IRouterServerTransport` and `IRouterClientTransport` for every transport, and is a decision
+of its own, which meets the Tenth Man.
 
 **A transport server's error with no connection stays a row of the support matrix**: Kestrel's own
 late errors go to its logger alone, so the C# side raises `Error` for a listener's throw and none
@@ -212,10 +250,23 @@ and the gateways'
 `writes a stream its result then each notification, each event an id`
 ([0004](0004-one-behaviour-in-every-language.md)).
 
+No step installs a listener that throws on a router's, a service manager's or a session manager's
+event, nor a callback that throws beside others. Twins hold these too:
+
+- `a dropped listener that throws is reported through the router, the listeners after it told`;
+- `a deprecated listener that throws is reported through the router, the listeners after it told, and the call goes on`;
+- `an activity listener that throws is reported, the listeners after it told, and the call goes on`;
+- `an activity listener that throws is reported once with its connection, the listeners after it told, and the notification goes`;
+- `a credentialWithdrawn listener that throws is reported, the listeners after it told, and the call fails as its server refused it`;
+- `a session listener that throws as a call changes a session is reported on the router with its connection, the listeners after it told, and the change stands`;
+- `a session listener that throws as a timer reaches its timeout is reported on the router with its connection, the listeners after it told, and the timeout does what it does`;
+- `what a session listener throws as a message or a close comes is told on the router's error, never the transport's`;
+- `calls each callback of a notification though one throws, waits for them all, and reports each fault once`.
+
 ## The Tenth Man
 
 The decision met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) in
-four rounds. Their objections, each with the answer that holds:
+six rounds. Their objections, each with the answer that holds:
 
 ### On a transport's listener that throws, and a stop crossed by an arrival
 
@@ -256,3 +307,57 @@ four rounds. Their objections, each with the answer that holds:
 | The TypeScript server ends the connection on its books alone: its place and its TCP connection stay held past the close it told and past the stop (15.2, step 8), where the C# side gives the place back and aborts the socket                                                                                                                                                                                                                                                       | Accepted: the TypeScript server gives the place back as the connection ends, once, whichever comes first of that end and its raw socket's close, and destroys the upgrade's raw socket, so its TCP connection ends (RFC 6455 §7.1.1). Over a real port, through a `ws` `WebSocketServer` whose sockets' `terminate` throws, `gives back the place of a connection whose drop throws before its close is told, and ends its TCP connection` admits a new upgrade from the same address and sees the TCP connection end                                                                                                                                                                                                                                                                                                                                        |
 | The C# side passes a cancellable token to every `ReceiveAsync` for a case that seldom comes                                                                                                                                                                                                                                                                                                                                                                                          | Refused, mostly: the token is what completes the drop, since a socket whose abort threw may never end its read. The task of its `CancelAsync` is observed, as the client's dispose observes its own                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | The guards are untested: a bound's drop, a close and a drop that both throw, a heartbeat's drop, a refused upgrade, the C# client's abort                                                                                                                                                                                                                                                                                                                                            | In part: a bound's drop and a close and a drop that both throw are tested on the TypeScript server, and so are a heartbeat's drop, `ends a connection whose heartbeat's drop throws, telling what it threw once and its close`, and a refused upgrade, `fails its connect on an upgrade refused whose socket's terminate throws, what it threw the cause`. The C# client's own `ClientWebSocket` takes no socket a test puts in, but it reads and writes the stream of the `Handler` it is given: `WebSocketTransportClientTests.Ends_a_connection_whose_drop_throws_after_its_answer_to_a_close_fails_telling_what_it_threw_once_and_its_close` gives it one whose dispose throws as the client aborts its socket, and `WebSocketConnectionTests.Settles_a_close_when_its_socket_throws_during_abort_keeping_what_it_threw` holds what the connection keeps |
+
+### On every other event's listener that throws
+
+| Objection                                                                                                                                                                 | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| T1. A notification's callbacks are an unguarded loop too, on every side: one that throws keeps the later ones from being called and loses the fault of one already called | Accepted. The callbacks come in on the three sides. One that throws before it returns has settled with that error, the later ones are called, and the notification settles once each has, so credit waits for them all (11.11). Each fault is reported once, in the callbacks' order. On the Rust side the panic of a callback's future counts as its failure too. When a throw is reported is revised below, R5                                                                                                                                       |
+| T2. A session manager no server holds has nowhere to report, and the rule does not say what becomes of the throw                                                          | Accepted. The throw is unseen, the later listeners are called, and the operation or the timer goes on, as for an `error` nobody listens to. The record and the managers' comments say so. The Rust side has no such manager, and `docs/support.md` has the row                                                                                                                                                                                                                                                                                         |
+| T3. The C# guard reads the connection from the last argument, and these events carry it elsewhere: their reports lose it                                                  | Accepted in part. `ListenerGuard.TellAbout` takes the handle beside the arguments, the routers and the managers use it, and the C# twins assert the handle. Refused: moving the transports' calls. `implementations/dotnet/src/Bead.Core/ListenerGuard.cs` states what makes their reading right, "a server's event carries its connection's handle last"                                                                                                                                                                                              |
+| T4. The server's own reactions are listeners of the session manager: guarded, a timer the clock refuses is swallowed and the connection stays open for good               | Accepted in part. `wait` reports the refusal with the connection and closes it on the TypeScript and C# sides, as the Rust side does (13.7; record 0011, "A wait the timer would bound fails at once"). Refused: leaving Bead's own listeners out of the guard. This record has "A listener of Bead's own that throws, its router's or its server's, is reported the same way". A refusal as a message or a listen's end restarts a session's timer differs between the sides today, and was left open. What a refusal does is revised below, R1 to R4 |
+| T5. The session manager needs a way to its server's report, and on the TypeScript side a manager the builder wraps defeats a `WeakMap`, an option or a check of identity  | Accepted in part. The C# side has an internal member of `SessionManagerOptions`, set with the clock. The TypeScript side has a member keyed by a symbol no entry exports. Refused: that the server set that member. `implementations/typescript/src/server/__tests__/server.test.ts` wraps the manager with `...inner`, and what is set on the wrapper never reaches it. The manager defines a function, the spread copies it, and the server calls it. A test covers a wrapped manager. What a wrapper hides is revised below, R7                     |
+| T6. Reports move from the transport's `error` to the router's, and no document says it                                                                                    | Accepted. The CHANGELOG names both moves, a session's listener told by a message or a close and a TypeScript client's `activity`. The TypeScript README and record 0023's "two places" say which `error` hears what                                                                                                                                                                                                                                                                                                                                    |
+| T7. A guard called with arguments already built costs an allocation for each touch nobody listens to                                                                      | Accepted. Each telling that builds its arguments first checks that someone listens, a TypeScript router's `activity` included. A C# test holds that a touch nobody listens to allocates nothing for the event. Measured for the telling alone: 0 bytes with the check, 56 with an unchecked guard, beside the 224 a touch allocates today                                                                                                                                                                                                              |
+| T8. The Rust side is not already done: a session listener's panic loses its connection, the loop is written five times, and its tests carry other names                   | Accepted. `told` reports with the session's handle, the loops become `Listened::each`, two tests take their twins' titles, and the missing ones are written. How the loops call `each` is revised below, R9                                                                                                                                                                                                                                                                                                                                            |
+| T9. The text must not promise when a listener's own call goes: `deprecated` and the session's events are told in their caller's turn on every side                        | Accepted. The rule is a paragraph of 9.0 apart from the one on turns, and says nothing of order. The gap with 9.0 is there today, and is a change of its own                                                                                                                                                                                                                                                                                                                                                                                           |
+| T10. The motive is overstated: a sent notification is not reported as failed, only the next listener is not called                                                        | Accepted in part. The proof for a server's `activity` is the second listener and the one report. Refused: that this is the whole defect. Told with no guard, `deprecated` failed the call it warned of in `implementations/typescript/src/router/shared/service-manager.ts`, and a session's event in `implementations/typescript/src/router/server/session-manager.ts` let a throw out of `set` after it stored, and out of a timer, which ended the process                                                                                          |
+| T11. The DOM is no model for a listener removed while an event is told: it skips it, and Bead calls it                                                                    | Accepted in part. The record names Node's `EventEmitter` for which listeners hear an event. Refused: that the DOM was cited for a removed listener. This record cites it for "The throw reported, and the next listener called", and `implementations/typescript/src/transport/shared/__tests__/emitter.test.ts:98`, "an emit runs over a snapshot", holds the other half                                                                                                                                                                              |
+| T12. One helper should replace the repeated closures, and the public `emit` still throws to its caller                                                                    | Accepted. `createTell` serves both routers and the managers, the transports left out below, R8. The comments of `emit` say that a listener's throw reaches its caller, but for `error`                                                                                                                                                                                                                                                                                                                                                                 |
+
+Judged: `spec/spec.md`, `spec/debugging.md`, records 0011, 0023 and 0045, `docs/support.md`,
+`CHANGELOG.md`, `implementations/typescript/README.md`, `emitter.ts`, `lifecycle.ts`,
+`router-client.ts`, `router-server.ts`, `service-manager.ts`, `notification.ts`,
+`session-manager.ts`, `server/server.ts`, `ListenerGuard.cs`, `RouterClient.cs`, `RouterServer.cs`,
+`ServiceManager.cs`, `SessionManager.cs`, `Notification.cs`, `Server.cs`, `BrokerParticipant.cs`,
+`transport.rs`, `router/client.rs`, `router/server.rs`, `managers/service.rs`,
+`managers/service/notification.rs`, `managers/sessions.rs`, `server.rs` and their tests, on
+`develop` at `67cb8c9d`, the probes run at `0cdfa172` and the lines read again at `3716de62`;
+dissent by claude-opus-5-6 at xhigh effort.
+
+### On a refused timer, and on what the guard's revision added
+
+Round 1 here is the one of the table above, T1 to T12.
+
+| Objection                                                                                                                            | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R1. The close of a refused timer is told inside the transport's own telling, and the router then keeps a connection that is gone     | Accepted, revises round 1, T4. The close goes in a later turn: a microtask on the TypeScript side, a job of the router's scheduler behind the report on the C# side. The Rust side's jobs keep the order already. The twin of a connection that opens is over HTTP on the first two sides, and reads the router's connections and the health check                                                                                                                                                  |
+| R2. A change of a session's timeout must answer its caller, and on the Rust side it does not                                         | Accepted in part. A call the application makes fails with the clock's error, reports nothing and closes nothing. On the Rust side the two updates, the two resets and the touch give that refusal, a breaking change, with a twin on every side that covers the resets too. Refused: "None of them is called outside the crate". `implementations/rust/crates/bead/tests/durations.rs`, `match sessions.update_connection_inactivity_timeout({`, is another crate, and its player changes with them |
+| R3. At a message the connection should be kept, since a timer still bounds it                                                        | Accepted in part, revises round 1, T4. The three `wait` arm before they stop, a refusal at a message is reported and the connection kept on every side, and the Rust side's close there goes. Refused: a close whenever "no connection timer is left to bound it". Spec 13.7 has "past its session timeout, the session ends, and the connection stays", and a session whose connection timeout is without end has no such timer by its own setting. A refused session timer never closes           |
+| R4. During a listen, a message arms a connection timer only to stop it, and its refusal would close a connection no timeout runs for | Accepted. The refusal is reported and nothing closes. The server stops the connection timer after a refused touch as after any other, which also stops the one that stayed when the session timer was refused. A touch that arms none would add a parameter to a public method                                                                                                                                                                                                                      |
+| R5. A callback's throw is told only once every callback has settled, and never if one never does                                     | Accepted, revises round 1, T1. It is reported in the turn it throws, as spec 9.0 has it, and that callback counts as settled. The credit still waits for them all                                                                                                                                                                                                                                                                                                                                   |
+| R6. On the Rust side the callbacks after one that waits still do not run                                                             | Accepted. Their futures are polled together, with no dependency added, and the twin reads the third callback's work before the first settles                                                                                                                                                                                                                                                                                                                                                        |
+| R7. The symbol port is silent for a manager wrapped method by method, though its server holds it                                     | Accepted, revises round 1, T5. The port stays, the matrix and the comments say what such a wrapper hides and that a spread keeps the report, and a test holds both. An option handed to the builder misses a manager built before the builder runs                                                                                                                                                                                                                                                  |
+| R8. This change and the transport clients' meet in the same paragraph of the spec and the same files                                 | Accepted in part, revises round 1, T12. The transports' files are left out, record 0011 states the rule of a refused timer once, and the design names each place where the second to land finds the first. Refused: that the second "will rewrite the first one's text". In spec 15.1, after "and the router never sees it.", the one inserts its sentences there, the other replaces those that follow                                                                                             |
+| R9. The Rust routers' `guarded` cannot keep its call sites                                                                           | Accepted, revises round 1, T8. Its six closures take the listener's own `dyn Fn`, as the service manager's do. It was built, and clippy passes                                                                                                                                                                                                                                                                                                                                                      |
+| R10. Passages of the design still say that the row on refused timers is open                                                         | Accepted. The design is written whole again: one table of refusals, six twins for them, no open row, and the C# README says where a throw of each listener goes                                                                                                                                                                                                                                                                                                                                     |
+
+Judged: the first round's `design.md` and `rationale.md`, the change of the transport clients'
+`design.md`, `spec/spec.md`, records 0002, 0011, 0023 and 0045, `docs/support.md`,
+`server/server.ts`, `session-manager.ts`, `notification.ts`, `router-client.ts`, `router-server.ts`,
+`http-transport-server.ts`, `memory-transport-server.ts`, `worker-transport-server.ts`,
+`broker-transport-server.ts`, `Server.cs`, `SessionManager.cs`, `Notification.cs`,
+`RouterClient.cs`, `RouterServer.cs`, `HttpTransportServer.cs`, `server.rs`, `managers/sessions.rs`,
+`managers/service/notification.rs`, `router/client.rs`, `router/server.rs`, their tests, and the
+demo, the DevTools extension, `examples/hello`, beadc's wiring and the interop's servers, on
+`develop` at `3716de62`; dissent by claude-opus-5-6 at xhigh effort.
