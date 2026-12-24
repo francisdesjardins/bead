@@ -3776,7 +3776,7 @@ async fn reads_an_acknowledgement_of_0x80_or_more_its_table_does_not_name_as_a_r
     let heard = heard_of(&adapter);
     let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
 
-    // * a PUBACK of 0x95 as Mosquitto 2.1.2 sends it past its `message_size_limit`
+    // * a PUBACK of 0x95 as Mosquitto 2.1.4 sends it past its `message_size_limit`
     let publishing = spawn(adapter.publish(publication(name(), &[1])));
     let sent = link.next(Some(Kind::Publish), PATIENCE).await.unwrap();
 

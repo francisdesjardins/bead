@@ -21,7 +21,7 @@ export const LARGEST_PAGE_MESSAGE = 16_384;
 export const withSlicedSends = <Socket extends Pick<WebSocket, 'send'>>(socket: Socket): Socket => {
   const send = socket.send.bind(socket);
 
-  // ! no message Chromium fragments: amid one, Mosquitto 2.1.2 frames its own as a continuation
+  // ! no message Chromium fragments: amid one, Mosquitto 2.1.4 frames its own as a continuation
   socket.send = (data) => {
     if (typeof data === 'string' || data instanceof Blob) {
       send(data);
