@@ -4969,7 +4969,7 @@ public sealed partial class HttpTransportClientTests
                     else { call.Answer(new Answer { Status = 200, Headers = new Dictionary<string, string> { ["content-type"] = HttpTransport.MediaType }, Pieces = [], Cut = reason }); }
                     await sending.WaitAsync(Patience, Cancelled);
                 }
-                Assert.Equal((path == "close", false), await faked.Closed().WaitAsync(Patience, Cancelled));
+                Assert.Equal((false, false), await faked.Closed().WaitAsync(Patience, Cancelled));
                 Assert.Equal(ReadyState.Closed, client.ReadyState);
                 Assert.Equal(["error", "close"], told);
                 var failure = Assert.Single(errors);

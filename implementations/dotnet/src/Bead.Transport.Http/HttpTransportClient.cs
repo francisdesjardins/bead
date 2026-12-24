@@ -557,7 +557,8 @@ public sealed class HttpTransportClient : IClientTransport
                     ListenerGuard.TellError(Error, failure);
                 }
 
-                _listeners.Tell(Close, (isClean, false));
+                // unclean where its DELETE failed, whatever it asked (spec 15.1)
+                _listeners.Tell(Close, (isClean && failure is null, false));
             }
         }
     }
