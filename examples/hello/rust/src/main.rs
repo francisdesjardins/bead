@@ -1,6 +1,6 @@
 //! `hello`, `HelloService`'s Rust server and client, as the TypeScript and C# halves run them.
 //!
-//! Its messages are the ones beadc wrote with protoc-gen-buffa, under `src/generated/generate`.
+//! Its messages are the ones beadc wrote with protoc-gen-buffa, under `src/generated`.
 //! `serve`, on any free port, `serve <port>`, on the port given, and `call <port>`, a port its
 //! digits alone, at most 65535; any other arguments, the usage, and exit 2.
 //!
@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 // what beadc wrote for this output: the messages under `messages`, the service under `services`,
 // the procedures each transport of its server takes, and its routes under `bead_http`
-#[path = "generated/generate/mod.rs"]
+#[path = "generated/mod.rs"]
 pub mod generated;
 
 mod calling;

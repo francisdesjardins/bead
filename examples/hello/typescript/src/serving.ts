@@ -14,7 +14,7 @@ import { createMemoryTransportServer } from '@francisdesjardins/bead/memory-tran
 import { createServer } from '@francisdesjardins/bead/server';
 import { createWebSocketTransportServer } from '@francisdesjardins/bead/websocket-transport-server';
 import { WebSocketServer } from 'ws';
-import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from '#hello/http';
+import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from '../generated/bead_http.ts';
 import { lineOf } from './lines.ts';
 import { offerHello } from './resolvers.ts';
 

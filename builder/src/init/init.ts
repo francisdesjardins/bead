@@ -203,11 +203,11 @@ const KEYS: Readonly<Record<TransportKind, string>> = Object.freeze({
   amqp: 'amqp',
 });
 
-// * each language's generated code under its service's folder: `gen/`, or Rust's module of its
-// crate's `src/`, `generated`, since edition 2024 reserves `gen` (RFC 3513)
+// * each language's generated code under its service's folder, one name in the three: Rust's is a
+// module of its crate, and edition 2024 reserves `gen` (RFC 3513)
 const OUT: Readonly<Record<Language, string>> = Object.freeze({
-  [Language.TYPESCRIPT]: 'gen',
-  [Language.CSHARP]: 'gen',
+  [Language.TYPESCRIPT]: 'generated',
+  [Language.CSHARP]: 'generated',
   [Language.RUST]: 'src/generated',
 });
 
@@ -864,11 +864,13 @@ export const initProject = async (
     });
   }
 
+  // * where a project already written has its generated code, which a later init leaves there
+  const out = heldOutput === undefined ? OUT[language] : shownOf(folder, heldOutput.out);
   // the output a service's choices write
   const outputOf = (chosen: IChoices): IOutputRecord => {
     return {
       language,
-      out: OUT[language],
+      out,
       ...(chosen.server === undefined ? {} : { server: transportsOf(chosen.server) }),
       ...(chosen.client === undefined ? {} : { client: transportsOf(chosen.client) }),
       procedures: chosen.procedures,
@@ -967,7 +969,7 @@ export const initProject = async (
         name,
         version,
         layout: merged.layout,
-        out: OUT[language],
+        out,
         services: plannedOf({
           cut: cutOf(blueprint, sides),
           namespaceOf: (file) => {
@@ -1091,12 +1093,12 @@ export const initProject = async (
       ...new Set([...(gitLines.get('.gitignore') ?? []), ...SERVICE_IGNORED[language]]),
     ]);
 
-    if (language === 'rust') {
-      gitLines.set('.gitattributes', [
+    gitLines.set('.gitattributes', [
+      ...new Set([
         ...(gitLines.get('.gitattributes') ?? []),
-        'src/generated/** text eol=lf linguist-generated=true',
-      ]);
-    }
+        `${out}/** text eol=lf linguist-generated=true`,
+      ]),
+    ]);
 
     if (brokerKindsOf(project).length > 0) {
       gitLines.set('.gitattributes', [

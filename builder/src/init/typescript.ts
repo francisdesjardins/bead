@@ -45,7 +45,7 @@ const TSCONFIG = `{
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["src/**/*", "gen/**/*"]
+  "include": ["src/**/*", "generated/**/*"]
 }
 `;
 
@@ -473,7 +473,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
       : []),
     ...(fromWs.length === 0 ? [] : [`import { ${fromWs.join(', ')} } from 'ws';`]),
     RUNTIME_IMPORT,
-    "import { createWiring } from '../gen/bead_wiring.ts';",
+    `import { createWiring } from '../${project.out}/bead_wiring.ts';`,
     ...(calling.length > 0
       ? [
           `import { ${calling

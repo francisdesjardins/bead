@@ -90,6 +90,30 @@ const fixtureInput = (root: string, files?: readonly string[]): ITargetInput => 
   };
 };
 
+// spec/transcoding.proto through check, its warnings the gateway's gates answer and no error, beside
+// the document a gateway's output embeds
+const transcodingInput = (): {
+  readonly input: ITargetInput & { readonly set: Uint8Array };
+  readonly document: string;
+} => {
+  const checked = checkRoots([SPEC], { files: [TRANSCODING_PROTO] });
+
+  expect(hasError(checked.diagnostics)).toBe(false);
+
+  if (checked.blueprint === undefined || checked.set === undefined) {
+    throw new Error('spec/transcoding.proto: no blueprint');
+  }
+
+  return {
+    input: {
+      blueprint: checked.blueprint,
+      set: checked.set,
+      sources: { proto: new Map([[TRANSCODING_PROTO, '../spec/transcoding.proto']]) },
+    },
+    document: documentOf(checked.blueprint, { prefix: '/api' }),
+  };
+};
+
 const contentOf = (files: readonly IGeneratedFile[], name: string): string => {
   const file = files.find((each) => {
     return each.name === name;
@@ -295,20 +319,7 @@ test('writes the deprecations and the keywords fixtures, the interop patched, as
 });
 
 test("writes spec/transcoding.proto's output with a gateway as its goldens byte for byte: its route table, the document a string literal of beadc's own bytes", () => {
-  const checked = checkRoots([SPEC], { files: [TRANSCODING_PROTO] });
-
-  expect(hasError(checked.diagnostics)).toBe(false);
-
-  if (checked.blueprint === undefined || checked.set === undefined) {
-    throw new Error('spec/transcoding.proto: no blueprint');
-  }
-
-  const document = readFileSync(DOCUMENT_GOLDEN, 'utf8');
-  const input: ITargetInput = {
-    blueprint: checked.blueprint,
-    set: checked.set,
-    sources: { proto: new Map([[TRANSCODING_PROTO, '../spec/transcoding.proto']]) },
-  };
+  const { input, document } = transcodingInput();
   // * the plugin's files where the pinned plugin runs; beadc's header names the pin, so its own
   // files need none
   const plugin = hasPinnedBuffa();
@@ -320,22 +331,22 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
     });
   }
 
-  const request = buffaRequestOf(checked.set, { blueprint: checked.blueprint });
+  const request = buffaRequestOf(input.set, { blueprint: input.blueprint });
   const written = [
-    ...(plugin ? generateRustMessages(checked.set, { blueprint: checked.blueprint }) : []),
+    ...(plugin ? generateRustMessages(input.set, { blueprint: input.blueprint }) : []),
     ...rustTarget.generate(input, {
       ...DEFAULTS,
       http: { prefix: '/api', document, problemTypes: 'https://example.com/problems/' },
     }),
   ];
 
-  expect(documentOf(checked.blueprint, { prefix: '/api' })).toBe(document);
+  expect(document).toBe(readFileSync(DOCUMENT_GOLDEN, 'utf8'));
 
   if (plugin) {
     holdGolden({
       folder: HTTP_GOLDEN,
       written,
-      specVersion: checked.blueprint.specVersion,
+      specVersion: input.blueprint.specVersion,
       ...(request === undefined ? {} : { set: request.set }),
     });
   } else {
@@ -344,7 +355,7 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
       expect(file.content, file.name).toBe(
         today(
           readFileSync(join(GOLDEN, HTTP_GOLDEN, file.name), 'utf8').replaceAll('\r\n', '\n'),
-          checked.blueprint.specVersion
+          input.blueprint.specVersion
         )
       );
     }
@@ -821,6 +832,46 @@ test("names an external output's messages by their path under messages, and name
 
   for (const file of written) {
     expect(file.content, file.name).not.toContain('// Messages:');
+  }
+});
+
+test("an external output is generate's line for line, but for the line that names the messages' generator and the place they come from", () => {
+  const transcoding = transcodingInput();
+  const http = { prefix: '/api', document: transcoding.document };
+  const messages = fixtureInput(MESSAGES);
+  const messagesHttp = { ...http, document: documentOf(messages.blueprint, { prefix: '/api' }) };
+  // the header's line, which only an output whose messages beadc writes has
+  const generator = /^\/\/ Messages: .+\n/mu;
+
+  for (const [input, options] of [
+    [messages, { ...DEFAULTS, http: messagesHttp }],
+    [transcoding.input, { ...DEFAULTS, http }],
+  ] as const) {
+    const generated = rustTarget.generate(input, options);
+    const external = rustTarget.generate(input, { ...options, messages: Messages.EXTERNAL });
+
+    expect(
+      generated.some((file) => {
+        return generator.test(file.content);
+      })
+    ).toBe(true);
+    expect(contentOf(generated, 'mod.rs')).toContain('\npub mod messages;\n');
+    expect(external).toEqual(
+      generated.map((file) => {
+        const content = file.content.replace(generator, '');
+
+        return {
+          ...file,
+          content:
+            file.name === 'mod.rs'
+              ? content.replace(
+                  '\npub mod messages;\n',
+                  '\npub mod messages {\n    include!(concat!(env!("OUT_DIR"), "/_include.rs"));\n}\n'
+                )
+              : content,
+        };
+      })
+    );
   }
 });
 

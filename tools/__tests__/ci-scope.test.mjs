@@ -387,6 +387,7 @@ const CASES = [
   ['tools/check-transcoding.mjs', ['commits', 'builder']],
   ['tools/cargo-lock-align.mjs', ['commits', 'rust']],
   ['tools/check-examples.mjs', ['commits', 'examples']],
+  ['tools/hello-external.mjs', ['commits', 'examples']],
   ['tools/__tests__/check-init.test.mjs', ['commits', 'init']],
   ['tools/init-rows.json', ['commits', 'init']],
   ['tools/protobuf-conformance/runner.json', ['commits', 'spec', 'protobuf-conformance']],
@@ -490,6 +491,7 @@ const CASES = [
     'implementations/typescript/tools/protovalidate-differential/testee.ts',
     ['typescript', 'protovalidate-differential'],
   ],
+  ['implementations/typescript/tools/hello-external/buf.gen.yaml', ['typescript', 'examples']],
   ['implementations/typescript/tsconfig.json', ['typescript']],
   ['implementations/typescript/.oxfmtrc.json', ['commits', 'typescript', 'examples']],
   [
@@ -513,6 +515,7 @@ const CASES = [
     'implementations/dotnet/tools/Bead.ProtovalidateDifferential/Program.cs',
     ['protovalidate-differential'],
   ],
+  ['implementations/dotnet/tools/Hello.External/packages.lock.json', ['examples']],
   ['implementations/dotnet/tools/Bead.Benchmarks/Program.cs', ['dotnet']],
   [
     'implementations/dotnet/tests/Shared/Vectors.cs',
@@ -551,6 +554,7 @@ const CASES = [
     'implementations/rust/tools/protovalidate-differential/src/main.rs',
     ['rust', 'protovalidate-differential'],
   ],
+  ['implementations/rust/tools/hello-external/build.rs', ['rust', 'examples']],
   ['implementations/rust/crates/bead-house/src/lib.rs', ['rust']],
   [
     'implementations/rust/crates/bead/src/envelope.rs',
@@ -1055,27 +1059,24 @@ describe('the local commands', () => {
   });
 
   for (const [side, command] of [
-    ['typescript', 'yarn build && yarn build:external'],
-    ['dotnet', 'dotnet build && dotnet build -p:HelloMessages=external'],
-    [
-      'rust',
-      'cargo clippy --all-targets --locked && cargo clippy --all-targets --features external --locked',
-    ],
-    ['rust', 'cargo build --locked && cargo build --features external --locked'],
+    ['typescript', 'yarn build'],
+    ['dotnet', 'dotnet build'],
+    ['rust', 'cargo clippy --all-targets --locked'],
+    ['rust', 'cargo build --locked'],
   ]) {
-    test(`hello's ${command} precedes the pairs that run both message modes`, () => {
+    test(`hello's ${command} precedes the pairs that play both message modes`, () => {
       const ciCommand = command.replaceAll('yarn ', '$YARN ');
       const body = CI.get('examples').body;
-      const built = body.indexOf(ciCommand);
+      const built = body.indexOf(`run: ${ciCommand}\n`);
       assert.ok(built >= 0);
-      assert.ok(body.indexOf('node examples/hello/pairs.mjs') > built);
+      assert.ok(body.indexOf('run: node tools/hello-external.mjs pairs\n') > built);
       for (const platform of ['linux', 'darwin', 'win32']) {
         const steps = stepsOf(['examples'], [], { platform });
         const at = steps.findIndex((each) => {
           return each.folder === `examples/hello/${side}` && each.command === command;
         });
         assert.ok(at > 0);
-        assert.equal(steps.at(-1).command, 'node examples/hello/pairs.mjs');
+        assert.equal(steps.at(-1).command, 'node tools/hello-external.mjs pairs');
         assert.equal(steps[at].skip, undefined);
         assert.ok(
           stepsOf(['examples'], [], { platform, gates: true }).some((each) => {
@@ -1085,6 +1086,38 @@ describe('the local commands', () => {
       }
     });
   }
+
+  test("the external halves build after hello's own and before the pairs, under --gates too", () => {
+    const body = CI.get('examples').body;
+    const installed = body.lastIndexOf('run: $YARN install --immutable\n');
+    const built = body.indexOf('run: node tools/hello-external.mjs build\n');
+    assert.ok(installed > body.indexOf('run: cargo build --locked\n'));
+    assert.ok(built > installed);
+    assert.ok(body.indexOf('run: node tools/hello-external.mjs pairs\n') > built);
+    for (const platform of ['linux', 'darwin', 'win32']) {
+      for (const gates of [false, true]) {
+        const steps = stepsOf(['examples'], [], { platform, gates });
+        const at = steps.findIndex((each) => {
+          return each.command === 'node tools/hello-external.mjs build';
+        });
+        const own = steps.findLastIndex((each) => {
+          return each.folder.startsWith('examples/hello');
+        });
+        assert.ok(own >= 0);
+        assert.ok(at > own);
+        assert.equal(steps[at].folder, '.');
+        assert.equal(steps[at].skip, undefined);
+        assert.equal(steps[at - 1].folder, 'implementations/typescript');
+        assert.equal(steps[at - 1].command, 'yarn install --immutable');
+        assert.deepEqual(
+          steps.slice(at + 1).map((each) => {
+            return each.command;
+          }),
+          gates ? [] : ['node tools/hello-external.mjs pairs']
+        );
+      }
+    }
+  });
 
   for (const [area, folder, project] of [
     ['protobuf-conformance', 'Bead.ProtobufConformance', 'protobuf-conformance'],

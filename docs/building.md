@@ -80,6 +80,7 @@ cargo deny --locked check
 cargo deny --manifest-path fuzz/Cargo.toml --locked check
 cargo deny --manifest-path tools/protobuf-conformance/Cargo.toml --locked check
 cargo deny --manifest-path tools/protovalidate-differential/Cargo.toml --locked check
+cargo deny --manifest-path tools/hello-external/Cargo.toml --locked check
 cargo deny --manifest-path ../../examples/hello/rust/Cargo.toml --locked check
 ```
 
@@ -136,9 +137,12 @@ how to build it.
 
 [`examples/hello`](../examples/hello/README.md) is a small service written the way a project outside this
 repository would write it, in the three languages. Its README says how to generate, build and run it.
-[`pairs.mjs`](../examples/hello/pairs.mjs) plays each client against each server, in both of the ways
-each half can be built. That makes thirty-six pairs, and what they print is held to
-[`transcript.txt`](../examples/hello/transcript.txt) byte for byte.
+[`pairs.mjs`](../examples/hello/pairs.mjs) plays each client against each server, nine pairs, and what
+they print is held to [`transcript.txt`](../examples/hello/transcript.txt) byte for byte.
+
+`node tools/hello-external.mjs build` builds the three halves again with the messages each platform's own
+build writes, and `node tools/hello-external.mjs pairs` plays all six against each other: thirty-six pairs.
+Build hello's own halves first.
 
 ## The interop
 

@@ -190,8 +190,8 @@ Its choices are flags, since the wrappers run without a terminal:
 A name is in lower snake case, 57 characters at most. Rust refuses `amqp`, which the
 [support matrix](../docs/support.md) lists as ahead.
 
-The service is written for you to edit, but for the generated code, in `gen/`, or `src/generated/` in Rust.
-Read `BEADC-TODO.md` first, which git ignores. It says how to download and check Bead's libraries, which
+The service is written for you to edit, but for the generated code, in `generated/`, or `src/generated/` in
+Rust. Read `BEADC-TODO.md` first, which git ignores. It says how to download and check Bead's libraries, which
 variables the service reads with their defaults, and which commands build and run it.
 
 The service runs before you write anything:
@@ -486,6 +486,7 @@ With `messages: generate`, beadc also writes the protobuf messages, with the gen
 developers already use. With `messages: external`, your own build writes them and the generated code imports
 them. The messages beadc writes carry neither protovalidate's options nor `google.api.http`, unless the
 output sets `keepValidateOptions` or `keepHttpOptions`.
+[Messages your own build writes](#messages-your-own-build-writes) gives each language's setup.
 
 Writing the C# messages needs protoc, and writing the Rust ones protoc-gen-buffa, at the versions
 [`protoc.json`](protoc.json) and [`protoc-gen-buffa.json`](protoc-gen-buffa.json) pin. Those files also name
@@ -550,7 +551,7 @@ A Rust output is one module tree, which the application mounts with `mod generat
 ([decision 0051](../docs/decisions/0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)).
 Each package is a module under `services`, such as `services::hello::v1`, and Buffa's messages are under
 `messages`. With `messages: external`, the application's build script writes them, by
-`bead_protobuf_build::config_of`.
+`bead_protobuf_build::config_of` ([how](#messages-your-own-build-writes)).
 
 An output with a `gateway` needs the feature `gateway` of the `bead` crate and `transcoding` of
 `bead-protobuf`. A `wiring` needs the feature of each kind it names: `websocket`, `http` or `mqtt`.
@@ -563,6 +564,25 @@ of a type its parent package's service gives, and, under a `gateway`, a procedur
 
 A deprecation is `#[deprecated]` on beadc's items. Buffa marks nothing protobuf deprecates. `cargo fmt`
 leaves the generated files as they are.
+
+### Messages your own build writes
+
+With `messages: external`, beadc writes the service code alone. `beadc generate` also copies the options your
+`.proto` imports into `.beadc/include/`, which git ignores, so run it once in a fresh clone before you build.
+[`tools/hello-external.mjs`](../tools/hello-external.mjs) builds one project a language this way in CI.
+
+- TypeScript: `messagesOut` names the folder protoc-gen-es writes to. `buf generate` runs it with `target=ts`
+  and the `import_extension` your output has, over a `buf.yaml` whose modules are your `.proto` folder and
+  `.beadc/include` ([its files](../implementations/typescript/tools/hello-external)).
+- C#: reference `Grpc.Tools` with `PrivateAssets="all"`. One `<Protobuf>` item names your `.proto`, with
+  `AdditionalImportDirs` at `.beadc/include`. Two more name `bead/options.proto` and
+  `buf/validate/validate.proto`, with `Access="Internal"`. Each has `GrpcServices="None"`
+  ([its project](../implementations/dotnet/tools/Hello.External/Hello.External.csproj)).
+- Rust: your build script writes a descriptor set, by `buf build --as-file-descriptor-set` say, and gives it to
+  `bead_protobuf_build::config_of(&set, &files)?.include_file("_include.rs").compile()`. The output's
+  `messages` module includes the file this writes. `bead-protobuf-build` is a build dependency, taken by the
+  release's tag as the other crates are
+  ([its build script](../implementations/rust/tools/hello-external/build.rs)).
 
 ## The rules
 

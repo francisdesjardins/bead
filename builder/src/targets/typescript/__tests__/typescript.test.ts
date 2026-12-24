@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, join, posix, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { expect, test } from '@playwright/test';
@@ -123,6 +123,30 @@ const fixtureInput = (root: string, files?: readonly string[]): ITargetInput => 
   };
 };
 
+// spec/transcoding.proto through check, its warnings the gateway's gates answer and no error, beside
+// the document a gateway's output embeds
+const transcodingInput = (): {
+  readonly input: ITargetInput & { readonly set: Uint8Array };
+  readonly document: string;
+} => {
+  const checked = checkRoots([SPEC], { files: [TRANSCODING_PROTO] });
+
+  expect(hasError(checked.diagnostics)).toBe(false);
+
+  if (checked.blueprint === undefined || checked.set === undefined) {
+    throw new Error('spec/transcoding.proto: no blueprint');
+  }
+
+  return {
+    input: {
+      blueprint: checked.blueprint,
+      set: checked.set,
+      sources: { proto: new Map([[TRANSCODING_PROTO, '../spec/transcoding.proto']]) },
+    },
+    document: documentOf(checked.blueprint, { prefix: '/api' }),
+  };
+};
+
 // what an output holds: the messages, then the services
 const outputOf = (input: ITargetInput, options: ITypeScriptOptions): readonly IGeneratedFile[] => {
   return [
@@ -210,21 +234,7 @@ test("writes the comments fixture's and the messages fixture's goldens byte for 
 });
 
 test("writes spec/transcoding.proto's output with a gateway as its goldens byte for byte: its route table, the document embedded as beadc writes it", () => {
-  // * the spec's own .proto, its warnings the gateway's gates answer, no error
-  const checked = checkRoots([SPEC], { files: [TRANSCODING_PROTO] });
-
-  expect(hasError(checked.diagnostics)).toBe(false);
-
-  if (checked.blueprint === undefined || checked.set === undefined) {
-    throw new Error('spec/transcoding.proto: no blueprint');
-  }
-
-  const document = documentOf(checked.blueprint, { prefix: '/api' });
-  const input: ITargetInput = {
-    blueprint: checked.blueprint,
-    set: checked.set,
-    sources: { proto: new Map([[TRANSCODING_PROTO, '../spec/transcoding.proto']]) },
-  };
+  const { input, document } = transcodingInput();
   const written = outputOf(input, {
     ...DEFAULTS,
     http: {
@@ -255,10 +265,7 @@ test("writes spec/transcoding.proto's output with a gateway as its goldens byte 
 
   for (const file of written) {
     expect(file.content, file.name).toBe(
-      today(
-        readFileSync(join(GOLDEN, HTTP_GOLDEN, file.name), 'utf8'),
-        checked.blueprint.specVersion
-      )
+      today(readFileSync(join(GOLDEN, HTTP_GOLDEN, file.name), 'utf8'), input.blueprint.specVersion)
     );
   }
 
@@ -754,6 +761,48 @@ test("imports an external output's messages from messagesOut, at each file's dep
     'import { Farewell_ReplySchema, FarewellSchema, Greeting_ReplySchema, GreetingSchema } from "../../../../messages/bead/messages/v1/messages_pb.ts";\n'
   );
   expect(content).not.toContain('// Messages:');
+});
+
+test("an external output is generate's line for line, but for the line that names the messages' generator and the place they come from", () => {
+  const transcoding = transcodingInput();
+  const http = { prefix: '/api', document: transcoding.document, runtime: DEFAULT_HTTP_RUNTIME };
+  const messages = fixtureInput(MESSAGES);
+  const messagesHttp = { ...http, document: documentOf(messages.blueprint, { prefix: '/api' }) };
+  // the header's line, which only an output whose messages beadc writes has
+  const generator = /^\/\/ Messages: .+\n/mu;
+
+  for (const [input, options] of [
+    [messages, { ...DEFAULTS, http: messagesHttp }],
+    [transcoding.input, { ...DEFAULTS, http }],
+  ] as const) {
+    const generated = typescriptTarget.generate(input, options);
+    const external = typescriptTarget.generate(input, {
+      ...options,
+      messages: Messages.EXTERNAL,
+      messagesOut: '../messages',
+    });
+
+    expect(
+      generated.some((file) => {
+        return generator.test(file.content);
+      })
+    ).toBe(true);
+    expect(external).toEqual(
+      generated.map((file) => {
+        const folder = posix.dirname(file.name);
+
+        return {
+          ...file,
+          content: file.content
+            .replace(generator, '')
+            // a messages file at its .proto's path under messagesOut, from the file's own folder
+            .replaceAll(/(?<= from ")\.[^"]*_pb\.ts(?=";$)/gmu, (path) => {
+              return posix.relative(folder, posix.join('../messages', folder, path));
+            }),
+        };
+      })
+    );
+  }
 });
 
 test("writes the interop's file as implementations/typescript commits it", () => {

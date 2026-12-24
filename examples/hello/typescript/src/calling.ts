@@ -14,7 +14,7 @@ import {
 } from '@francisdesjardins/bead/client';
 import { type IViolation, violationsOf } from '@francisdesjardins/bead/service';
 import { createWebSocketClient } from '@francisdesjardins/bead/websocket-client';
-import { HelloClient, HelloFailures } from '#hello';
+import { HelloClient, HelloFailures } from '../generated/hello/v1/hello_bead.ts';
 
 // constants
 

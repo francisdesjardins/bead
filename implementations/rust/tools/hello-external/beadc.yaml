@@ -1,0 +1,14 @@
+# hello with the messages this side's build writes (messages: external), which tools/hello-external.mjs
+# builds and plays: .work/ holds its copy of hello's .proto and sources.
+version: 1
+source:
+  proto: [.work/proto]
+blueprint: .work/hello.blueprint.json
+outputs:
+  - language: rust
+    # init's place for a Rust output, which hello's main.rs mounts
+    out: .work/src/generated
+    messages: external
+    gateway: {}
+openapi:
+  out: .work/openapi.json

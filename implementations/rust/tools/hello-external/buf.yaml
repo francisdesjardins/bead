@@ -1,0 +1,6 @@
+# buf's workspace, which this half's build of its messages reads: hello's .proto, and the options it
+# imports, which beadc generate copies into .beadc/include
+version: v2
+modules:
+  - path: .work/proto
+  - path: .beadc/include

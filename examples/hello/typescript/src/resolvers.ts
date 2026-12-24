@@ -6,7 +6,7 @@
 // dependencies
 
 import type { IServer, IServerTransportLike } from '@francisdesjardins/bead/server';
-import { HelloFailures, HelloServer } from '#hello';
+import { HelloFailures, HelloServer } from '../generated/hello/v1/hello_bead.ts';
 
 // constants
 

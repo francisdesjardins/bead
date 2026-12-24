@@ -60,6 +60,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   side. The TypeScript `CancelError` had an empty message, and the C# exception the platform's, which
   it localizes.
 - The documentation of a transport's `send` says who owns the bytes: the transport, from the call on.
+- A TypeScript or C# service that `beadc init` writes has its generated code in `generated/`, where it
+  was in `gen/`, as Rust has it in `src/generated/`. A project already written keeps the folder its
+  `beadc.yaml` names.
+- `examples/hello` has one output a language, at the paths `beadc init` writes, its messages written by
+  beadc. `messages: external` is built and played over hello's own sources by
+  `tools/hello-external.mjs`, from a project under each side's `tools/`, and beadc's README says what a
+  project's own build writes in each language.
 
 ### Fixed
 

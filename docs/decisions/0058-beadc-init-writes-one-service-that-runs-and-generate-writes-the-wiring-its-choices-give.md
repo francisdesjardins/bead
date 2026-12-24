@@ -222,7 +222,7 @@ source:
 blueprint: gen/station.blueprint.json
 outputs:
   - language: typescript
-    out: gen
+    out: generated
     importExtension: ts
     server:
       procedures: { include: [Station/*] }
@@ -281,7 +281,8 @@ clean: true
 ### What init writes
 
 Init plans its files from the choices and the contract's blueprint, generates, then moves every file
-into place, all or nothing. beadc's own files go under `gen/`, Rust's under `src/generated`.
+into place, all or nothing. The blueprint goes under `gen/`, and beadc's code under `generated/`,
+`src/generated/` in Rust.
 
 | File                   | TypeScript                                                                                                                            | C#                                                                                                                                                                         | Rust                                                                                       |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -688,7 +689,7 @@ before its tag. Nothing init wrote is edited.
 | `beadc.yaml` names the contract, its version and its subset     | `source.contract: { path, version }`, held against the contract's own `contract.version`                                                                       | SemVer 2.0.0                                                                                        |
 | the contract by a pinned git commit                             | the commit by a submodule's gitlink, outside beadc; beadc reads the path, holds the version and, by the blueprint, the content                                 | no git in the image; gitsubmodules(7)                                                               |
 | dependencies added by `npm`, `dotnet add package`, `cargo add`  | the first init writes each manifest whole                                                                                                                      | no SDK and no network in the image; `dotnet new`, `cargo generate` and `npm create` write manifests |
-| after init it compiles; after generate a call answers           | init ends by generating, so both hold after init                                                                                                               | `main` imports `gen/`, which only generate writes                                                   |
+| after init it compiles; after generate a call answers           | init ends by generating, so both hold after init                                                                                                               | `main` imports `generated/`, which only generate writes                                             |
 | `export const open: SessionResolvers['open']`                   | a factory over the service, `(hello) => HelloResolvers['open']`                                                                                                | a resolver's `command` and `notify` are its service's                                               |
 | C#: a `partial class`, or a class per handler                   | a record of `required` delegates; a static class per handler in `procedure`                                                                                    | one surface ([0047](0047-every-side-shows-one-public-surface.md)); CS9035                           |
 | Rust: wired in `mod.rs`                                         | `resolvers.rs` beside `resolvers/`                                                                                                                             | edition 2018's layout; `mod_module_files`                                                           |
