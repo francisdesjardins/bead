@@ -1498,6 +1498,83 @@ public sealed class BrokerTransportClientTests
     }
 
     // spec 15.15
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Names_one_of_two_ends_its_own_and_its_participant_s_stop_for_a_connect_or_a_reconnection_spec_15_15(bool isStopFirst)
+    {
+        const string Stopped = "the participant ada stopped as it connected";
+        const string Disposed = "the transport client was disposed as it connected";
+
+        // a connect awaiting its participant's link, ended twice in a row
+        var holding = new CallingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "ada" })) { HoldsStart = 0 };
+        await using var participant = new BrokerParticipant(holding);
+        await using var connected = participant.Client();
+        var connecting = connected.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+
+        await BrokerPair.Until(
+            () =>
+            {
+                return holding.Holding == 1;
+            },
+            "its link's start held");
+
+        var early = isStopFirst ? participant.Stop() : connected.DisposeAsync().AsTask();
+        var late = isStopFirst ? connected.DisposeAsync().AsTask() : participant.Stop();
+        var failed = await Assert.ThrowsAsync<ConnectException>(() =>
+        {
+            return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
+        });
+
+        // ! a dispose made first is named only where the connect resumed before the stop came
+        Assert.Contains(failed.Message, isStopFirst ? [Stopped] : new[] { Stopped, Disposed });
+        Assert.True(holding.Release());
+        await Task.WhenAll(early, late).WaitAsync(BrokerPair.Patience, Cancelled);
+
+        // a reconnection in its wait, cancelled and its participant stopped, in a row
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var broker = new MemoryBroker(new MemoryBrokerOptions { Clock = clock });
+        await using var serving = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }), new BrokerParticipantOptions { Clock = clock });
+        await using var server = serving.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        await using var ada = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }), new BrokerParticipantOptions { Clock = clock });
+        await using var client = ada.Client();
+
+        await server.Start();
+        await client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+        await server.Stop();
+        await BrokerPair.Until(
+            () =>
+            {
+                return client.ReadyState == ReadyState.Closed;
+            },
+            "closed as its server stops");
+
+        using var giving = new CancellationTokenSource();
+        var (tapped, waiting) = Tapping(TimeSpan.FromSeconds(60));
+        var reconnecting = client.Reconnect(waiting with { CancellationToken = giving.Token });
+
+        await BrokerPair.Until(
+            () =>
+            {
+                return tapped.Count == 1;
+            },
+            "its wait told");
+
+        var first = isStopFirst ? ada.Stop() : giving.CancelAsync();
+        var second = isStopFirst ? giving.CancelAsync() : ada.Stop();
+
+        var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        {
+            return reconnecting.WaitAsync(BrokerPair.Patience, Cancelled);
+        });
+
+        // ! a cancel made first carries the stop too, unless the reconnection resumed before it
+        Assert.Equal(TransportReconnection.Cancelled, cancelled.Message);
+        Assert.Contains(cancelled.InnerException?.Message, isStopFirst ? ["the participant ada stopped"] : new[] { "the participant ada stopped", null });
+        await Task.WhenAll(first, second).WaitAsync(BrokerPair.Patience, Cancelled);
+    }
+
+    // spec 15.15
     [Fact]
     public Task Fails_a_connect_by_the_first_of_its_ends_to_come_cancelled_disposed_or_timed_out()
     {

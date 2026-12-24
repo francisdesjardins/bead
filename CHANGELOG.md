@@ -100,7 +100,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a client's `activity` tells a notification that does not decode, as the
   other sides do.
 - A connect ended twice before it settles fails by the first end on every side: its cancel, its
-  dispose or its timeout.
+  dispose or its timeout. Over a broker, where a participant's stop or a server's close
+  is one of the two, the end named may be the second: `docs/support.md` says which, as an open row.
 - On the C# side, the exception of a cancelled connect, or of a broker client's cancelled
   reconnection, carries the token its caller cancelled. A connect ended by a dispose says the same
   words over every transport, with no inner exception. Over HTTP, and over WebSocket with a `Tls` of
@@ -138,6 +139,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An HTTP client writes no `Authorization` for an empty credential.
 - A close that fails is told unclean. The TypeScript WebSocket client's `disconnect` settles, where it
   rejected and told no close; the TypeScript and C# HTTP clients said it was clean.
+- On the TypeScript side, a WebSocket client whose socket throws from `send` as it disconnects or is
+  disposed of closes that socket. It could leave it open.
 - On the C# side, a client in memory goes from open to closed as it closes, never through closing.
 - On the TypeScript side, an AMQP link that ends as it starts says that it ended before its OPEN and
   sessions.

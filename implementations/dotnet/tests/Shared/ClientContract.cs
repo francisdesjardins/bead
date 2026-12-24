@@ -341,24 +341,25 @@ internal static class ClientContract
         }
 
         var opens = await continuations.Next();
-        Task? disposing = null;
+        var disposing = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposer = new Thread(() =>
+        {
+            disposing.SetResult(bench.Client.DisposeAsync().AsTask());
+        })
+        {
+            IsBackground = true,
+        };
         var opened = ReadyState.Uninitialized;
 
         Assert.Equal(ReadyState.Connecting, bench.State);
         await Task.Run(
             () =>
             {
-                // ! the dispose reaches the gate while it is held, then waits for it: the turn that
-                // opens runs first, whatever the machine does
+                // ! the turn that opens runs once the dispose's own thread waits, for the gate held here
                 lock (gate)
                 {
-                    disposing = Task.Run(
-                        async () =>
-                        {
-                            await bench.Client.DisposeAsync();
-                        },
-                        Cancelled);
-                    Thread.Sleep(TimeSpan.FromMilliseconds(100));
+                    disposer.Start();
+                    Assert.True(SpinWait.SpinUntil(() => { return disposer.ThreadState.HasFlag(ThreadState.WaitSleepJoin); }, ClientBench.Patience));
                     opens();
                     opened = bench.State;
                 }
@@ -368,8 +369,7 @@ internal static class ClientContract
         Assert.Equal(ReadyState.Open, opened);
         await continuations.Until(connecting);
         await connecting;
-        Assert.NotNull(disposing);
-        await disposing.WaitAsync(ClientBench.Patience, Cancelled);
+        await (await disposing.Task.WaitAsync(ClientBench.Patience, Cancelled)).WaitAsync(ClientBench.Patience, Cancelled);
         await bench.AllEnded(1);
         await bench.Quiet();
         Assert.Equal(ReadyState.Closed, bench.State);
