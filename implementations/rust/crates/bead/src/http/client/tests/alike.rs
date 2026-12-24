@@ -216,6 +216,14 @@ async fn fails_a_connect_by_the_first_of_its_ends_to_come_cancelled_disposed_or_
     };
 
     client_life::fails_by_the_first_of_its_ends(&kit, &stepping).await;
+
+    let told = ToldClock::over(Arc::clone(&kit.clock));
+    let kit = Kit {
+        clock: Arc::<ToldClock>::clone(&told),
+        ..kit
+    };
+
+    client_life::fails_disposed_by_its_clock(&kit, &told).await;
     kit.stop().await;
 }
 

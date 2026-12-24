@@ -668,9 +668,14 @@ impl ClientInner {
                 // * each polled so that it wakes the attempt; which came first is on record already
                 let _is_cancelled = cancelled.as_mut().poll(context);
                 let _is_given_up = given_up.as_mut().poll(context);
-                let _is_timed_out = timed_out
+
+                // a clock that let its timer go unfired bounds nothing more: its timeout, all the same
+                if timed_out
                     .as_mut()
-                    .is_some_and(|wait| Pin::new(wait).poll(context).is_ready());
+                    .is_some_and(|wait| Pin::new(wait).poll(context).is_ready())
+                {
+                    attempt.end.come(ConnectEnd::TimedOut);
+                }
 
                 if let Some(ended) = attempt.end.first() {
                     return Poll::Ready(Err(ended));
@@ -864,6 +869,17 @@ impl ClientInner {
         }
 
         self.tell(|listener: &dyn ClientListener| listener.on_close(false, false));
+    }
+
+    // its clock armed no timer: closed before anything goes to its server (spec 15.15), but a
+    // reconnection's attempt, whose end closes it
+    fn unarmed(&self, attempt: &Arc<Attempt>) {
+        let mut state = locked(&self.state);
+        let held = state.attempt.take_if(|held| Arc::ptr_eq(held, attempt));
+
+        if held.is_some() && state.ready != ReadyState::Reconnecting {
+            state.ready = ReadyState::Closed;
+        }
     }
 
     // gives up on the connect under way, so a dispose under it cannot leave it pending
@@ -1084,24 +1100,10 @@ impl WebSocketTransportClient {
                 state.ready = ReadyState::Connecting;
             }
 
-            // * armed as the connect is asked, on its clock: whoever moves the clock once the
-            // connect returned moves it past its timeout
-            let end = Arc::new(FirstEnd::of(options.signal.clone(), timeout));
-            let ending = Arc::clone(&end);
-            let timer = timer_of((&inner.clock, timeout), move || {
-                ending.come(ConnectEnd::TimedOut);
-            })
-            .inspect_err(|_refused| {
-                // ! its clock armed no timer: closed before anything goes to its server (spec
-                // 15.15), but a reconnection's attempt, whose end closes it
-                if state.ready != ReadyState::Reconnecting {
-                    state.ready = ReadyState::Closed;
-                }
-            })?;
             let attempt = Arc::new(Attempt {
                 given_up: CancellationToken::new(),
-                end,
-                timer: Mutex::new(timer),
+                end: Arc::new(FirstEnd::of(options.signal.clone(), timeout)),
+                timer: Mutex::new(None),
                 target,
             });
 
@@ -1109,6 +1111,22 @@ impl WebSocketTransportClient {
 
             attempt
         };
+        let ending = Arc::clone(&attempt.end);
+
+        // * armed as the connect is asked, on its clock: whoever moves the clock once the connect
+        // returned moves it past its timeout. ! Out of its lock, which a clock that disposes the
+        // client takes
+        match timer_of((&inner.clock, timeout), move || {
+            ending.come(ConnectEnd::TimedOut);
+        }) {
+            Ok(timer) => *locked(&attempt.timer) = timer,
+            Err(refused) => {
+                inner.unarmed(&attempt);
+
+                return Err(refused.into());
+            }
+        }
+
         let (reply, outcome) = oneshot::channel();
 
         drop(platform::spawn(

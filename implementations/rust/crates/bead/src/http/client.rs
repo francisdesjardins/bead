@@ -1346,7 +1346,8 @@ impl ClientInner {
 
             Box::pin(async move { inner.drawing(url).await })
         };
-        let mut is_settled = false;
+        // whether its exchange was begun and goes on: one never begun sends nothing
+        let mut is_under_way = false;
         let outcome = {
             let mut cancelled = pin!(signal.cancelled());
             let mut given_up = pin!(attempt.given_up.cancelled());
@@ -1356,9 +1357,14 @@ impl ClientInner {
                 // * each polled so that it wakes the attempt; which came first is on record already
                 let _is_cancelled = cancelled.as_mut().poll(context);
                 let _is_given_up = given_up.as_mut().poll(context);
-                let _is_timed_out = timed_out
+
+                // a clock that let its timer go unfired bounds nothing more: its timeout, all the same
+                if timed_out
                     .as_mut()
-                    .is_some_and(|wait| Pin::new(wait).poll(context).is_ready());
+                    .is_some_and(|wait| Pin::new(wait).poll(context).is_ready())
+                {
+                    attempt.end.come(ConnectEnd::TimedOut);
+                }
 
                 if let Some(ended) = attempt.end.first() {
                     return Poll::Ready(Err(ended));
@@ -1366,7 +1372,7 @@ impl ClientInner {
 
                 let drawn = drawing.as_mut().poll(context);
 
-                is_settled = drawn.is_ready();
+                is_under_way = drawn.is_pending();
 
                 drawn
             })
@@ -1376,7 +1382,7 @@ impl ClientInner {
         // * given up as it came — timed out, cancelled, disposed — its exchange still goes on, its
         // server's answer awaited on the platform's clock as a disconnect's: the connection drawn
         // meanwhile is let go, and the server told
-        if !is_settled {
+        if is_under_way {
             self.release_late(drawing);
         }
 
@@ -1469,6 +1475,17 @@ impl ClientInner {
 
                 reply.send(Ok(())).ok();
             }
+        }
+    }
+
+    // its clock armed no timer: closed before anything goes to its server (spec 15.15), but a
+    // reconnection's attempt, whose end closes it
+    fn unarmed(&self, attempt: &Arc<Attempt>) {
+        let mut state = locked(&self.state);
+        let held = state.attempt.take_if(|held| Arc::ptr_eq(held, attempt));
+
+        if held.is_some() && state.ready != ReadyState::Reconnecting {
+            state.ready = ReadyState::Closed;
         }
     }
 
@@ -1691,24 +1708,10 @@ impl HttpTransportClient {
 
             state.is_secure = options.secured.unwrap_or(false) || target.read.is_loopback;
 
-            // * armed as the connect is asked, on its clock: whoever moves the clock once the
-            // connect returned moves it past its timeout
-            let end = Arc::new(FirstEnd::of(options.signal.clone(), timeout));
-            let ending = Arc::clone(&end);
-            let timer = timer_of((&inner.clock, timeout), move || {
-                ending.come(ConnectEnd::TimedOut);
-            })
-            .inspect_err(|_refused| {
-                // ! its clock armed no timer: closed before anything goes to its server (spec
-                // 15.15), but a reconnection's attempt, whose end closes it
-                if state.ready != ReadyState::Reconnecting {
-                    state.ready = ReadyState::Closed;
-                }
-            })?;
             let attempt = Arc::new(Attempt {
                 given_up: CancellationToken::new(),
-                end,
-                timer: Mutex::new(timer),
+                end: Arc::new(FirstEnd::of(options.signal.clone(), timeout)),
+                timer: Mutex::new(None),
                 url: target.url,
             });
 
@@ -1716,6 +1719,22 @@ impl HttpTransportClient {
 
             attempt
         };
+        let ending = Arc::clone(&attempt.end);
+
+        // * armed as the connect is asked, on its clock: whoever moves the clock once the connect
+        // returned moves it past its timeout. ! Out of its lock, which a clock that disposes the
+        // client takes
+        match timer_of((&inner.clock, timeout), move || {
+            ending.come(ConnectEnd::TimedOut);
+        }) {
+            Ok(timer) => *locked(&attempt.timer) = timer,
+            Err(refused) => {
+                inner.unarmed(&attempt);
+
+                return Err(refused.into());
+            }
+        }
+
         let (reply, outcome) = oneshot::channel();
 
         drop(platform::spawn(
