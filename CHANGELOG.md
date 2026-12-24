@@ -17,10 +17,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `node tools/check-examples.mjs` holds each peer to the version `yarn.lock` gives its tests, so an
   update of one moves the other.
 - The TypeScript wiring beadc writes no longer requires a WebSocket client's options: `client` is
-  optional there, as it is over HTTP and in the C# and Rust wirings.
-- `BEAD_INTEROP_REQUIRED=1` asks for the whole interop. The TypeScript and C# tests against the Rust
-  server fail where they skipped when `BEAD_INTEROP_RUST_SERVER` names no server, and the Rust
-  client's trials run. `BEAD_INTEROP_RUST`, which asked for those trials, is gone.
+  optional there, as it is over HTTP and in the C# wiring; the Rust one takes
+  `WebSocketClientOptions::default()`.
+- `BEAD_INTEROP_REQUIRED=1` asks for the whole interop over WebSocket and HTTP; a broker's has its own
+  variable. The TypeScript and C# tests against the Rust server fail where they skipped when
+  `BEAD_INTEROP_RUST_SERVER` names no server, and the Rust client's trials run. `BEAD_INTEROP_RUST`,
+  which asked for those trials, is gone.
   `tools/ci-scope.mjs --run` sets the variable where CI's job does.
 - The README is a short introduction to Bead. [Installing Bead](docs/guides/installing.md) has each
   language's install and the checks of a release's archives, [Building Bead](docs/building.md) how each
@@ -30,6 +32,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and its two `reset_*_inactivity_timeout` give a `CallError::Refused` when the clock refuses their
   timer, and the timer before it runs on. An update gave `None`, as for a connection with no session,
   a reset said nothing, and a touch closed the connection.
+- The refusal of `origins: ['*']` on the TypeScript and Rust sides, DevTools' labels and the names of five
+  cases of `spec/transports.json` are written with the straight apostrophe. The comments of beadc's C# and
+  Rust wirings say what the TypeScript one says.
+- The gates refuse a test skipped on every run that `docs/support.md` does not declare, a reason of
+  `tools/twins.tsv` that says `Differences,` and names no row of them, a curly apostrophe, and a
+  null-forgiving operator in the C# side's `src` (BEAD001).
 
 ### Fixed
 
@@ -43,6 +51,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# side, a publication, a subscription or an unsubscription under way over MQTT as its broker
   ends the connection fails with the `IOException` of a lost link. It could fail with an
   `OperationCanceledException` that its caller never asked for.
+- On the C# side, a stream whose client left a gateway writes nothing more once its exchange is over. The
+  failure that ends it could be written late, on the response of the next exchange when its host reuses
+  its context, as Kestrel does over HTTP/2.
+- On the Rust side, a debug filter given as a function may cause an event of its own router. It waited
+  forever on the lock it was asked under.
 - On the C# side, a broker client disposed as its connect opens leaves no connection open behind it.
   A dispose that came between the two could leave its server a connection nobody would close.
 - A listener that throws no longer changes what its side does, and the listeners after it are still

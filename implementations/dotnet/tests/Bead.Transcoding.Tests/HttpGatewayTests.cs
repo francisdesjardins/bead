@@ -5467,6 +5467,68 @@ public sealed class HttpGatewayTests
         }
     }
 
+    // Kestrel hands the context of an HTTP/2 stream that ended to the next one of its connection
+    [Fact]
+    public async Task Writes_nothing_of_a_stream_whose_client_left_on_the_context_its_host_gives_the_next_exchange()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var context = PaceContext("event", cancelling.Token);
+        using var body = new DeafStreamBody();
+        context.Response.Body = body;
+        var reported = ReportedBy(gateway);
+        var serving = gateway.Answer(context);
+
+        await body.FirstWritten.Task.WaitAsync(Patience, Cancelled);
+        await service.Watched(2);
+        await body.Held.Task.WaitAsync(Patience, Cancelled);
+
+        // * its client leaves as a notification is written: the failure that ends it waits behind that write
+        await cancelling.CancelAsync();
+        await serving.WaitAsync(Patience, Cancelled);
+        await Until(() => { return service.Memory.ConnectionHandles.Count == 0; });
+
+        using var next = new MemoryStream();
+        context.Features.Set<IHttpResponseFeature>(new HttpResponseFeature());
+        context.Features.Set<IHttpResponseBodyFeature>(new StreamResponseBodyFeature(next));
+        context.RequestAborted = Cancelled;
+        body.Released.TrySetResult();
+        await Task.Delay(TimeSpan.FromMilliseconds(200), Cancelled);
+
+        Assert.Null(context.Response.ContentType);
+        Assert.Empty(context.Response.Headers);
+        Assert.Empty(next.ToArray());
+        Assert.Empty(reported);
+    }
+
+    // its second write is held whatever cancels it
+    private sealed class DeafStreamBody : MemoryStream
+    {
+        private int _writes;
+
+        public TaskCompletionSource FirstWritten { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            _writes += 1;
+
+            if (_writes == 1)
+            {
+                FirstWritten.TrySetResult();
+
+                return;
+            }
+
+            Held.TrySetResult();
+            await Released.Task;
+        }
+    }
+
     private sealed class FailedStreamBody : MemoryStream
     {
         public TaskCompletionSource FirstWritten { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

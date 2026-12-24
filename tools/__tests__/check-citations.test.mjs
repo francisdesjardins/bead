@@ -558,6 +558,14 @@ describe('skipsOf', () => {
         '    () => {}',
         '  );',
         "  test.describe.skip('the hubs', () => {});",
+        '  test( // its rim',
+        "    'balances a wheel', () => {",
+        '    test.skip( // it wobbles',
+        '      /* on every',
+        '         platform */ true, REASON);',
+        '    test.skip( // it wobbles',
+        '      isMissing, REASON);',
+        '  });',
         '});'
       ),
       [
@@ -570,6 +578,7 @@ describe('skipsOf', () => {
         ['paints a wheel', 27],
         ['trues a wheel, its rim', 28],
         ['the hubs', 33],
+        ['balances a wheel', 36],
       ]
     );
     assert.deepEqual(readSkips('tools/__tests__/a.test.mjs', "  test.skip(true, 'x');"), []);

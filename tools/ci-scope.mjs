@@ -416,9 +416,9 @@ export const RULES = Object.freeze([
     areas: ['examples', 'builder'],
   },
   {
-    why: "the TypeScript side's README, whose examples yarn check holds",
+    why: "the TypeScript side's README: yarn check holds its examples, check-examples its peers' ranges",
     patterns: ['implementations/typescript/README.md'],
-    areas: ['commits', 'typescript'],
+    areas: ['commits', 'typescript', 'examples'],
   },
   {
     why: "the demo's service, which beadc generates",
