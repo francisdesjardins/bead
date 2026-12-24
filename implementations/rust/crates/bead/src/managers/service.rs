@@ -180,6 +180,40 @@ pub struct RequestOptions {
     pub signal: Option<CancellationToken>,
 }
 
+impl RequestOptions {
+    /// Sets its timeout.
+    #[must_use]
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+
+        self
+    }
+
+    /// Sets what it is for behind the peer.
+    #[must_use]
+    pub fn destination_id(mut self, destination_id: u32) -> Self {
+        self.destination_id = Some(destination_id);
+
+        self
+    }
+
+    /// Sets the credential it presents.
+    #[must_use]
+    pub fn credential(mut self, credential: RequestCredential) -> Self {
+        self.credential = Some(credential);
+
+        self
+    }
+
+    /// Sets what cancels it.
+    #[must_use]
+    pub fn signal(mut self, signal: CancellationToken) -> Self {
+        self.signal = Some(signal);
+
+        self
+    }
+}
+
 /// What a command takes: a request's options, the connection it goes to and its close on timeout.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -211,6 +245,46 @@ impl CommandOptions {
             signal: None,
         }
     }
+
+    /// Sets whether it closes its connection unanswered past its timeout.
+    #[must_use]
+    pub fn close_on_timeout(mut self, close_on_timeout: bool) -> Self {
+        self.close_on_timeout = Some(close_on_timeout);
+
+        self
+    }
+
+    /// Sets its timeout.
+    #[must_use]
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+
+        self
+    }
+
+    /// Sets what it is for behind the peer.
+    #[must_use]
+    pub fn destination_id(mut self, destination_id: u32) -> Self {
+        self.destination_id = Some(destination_id);
+
+        self
+    }
+
+    /// Sets the credential it presents.
+    #[must_use]
+    pub fn credential(mut self, credential: RequestCredential) -> Self {
+        self.credential = Some(credential);
+
+        self
+    }
+
+    /// Sets what cancels it.
+    #[must_use]
+    pub fn signal(mut self, signal: CancellationToken) -> Self {
+        self.signal = Some(signal);
+
+        self
+    }
 }
 
 /// What a notification's registration takes: its subscribing call presents no credential, its
@@ -224,6 +298,32 @@ pub struct RegistrationOptions {
     pub destination_id: Option<u32>,
     /// What cancels its subscribing call.
     pub signal: Option<CancellationToken>,
+}
+
+impl RegistrationOptions {
+    /// Sets its subscribing call's timeout.
+    #[must_use]
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+
+        self
+    }
+
+    /// Sets what it is for behind the peer.
+    #[must_use]
+    pub fn destination_id(mut self, destination_id: u32) -> Self {
+        self.destination_id = Some(destination_id);
+
+        self
+    }
+
+    /// Sets what cancels its subscribing call.
+    #[must_use]
+    pub fn signal(mut self, signal: CancellationToken) -> Self {
+        self.signal = Some(signal);
+
+        self
+    }
 }
 
 /// How a manager judges a value by its rules (spec 18.2).
@@ -2265,6 +2365,32 @@ impl fmt::Debug for NotifyOptions {
             .field("exclude", &self.exclude)
             .field("key", &self.key)
             .finish_non_exhaustive()
+    }
+}
+
+impl NotifyOptions {
+    /// Sets a connection it does not go to.
+    #[must_use]
+    pub fn exclude(mut self, exclude: ConnectionHandle) -> Self {
+        self.exclude = Some(exclude);
+
+        self
+    }
+
+    /// Sets the subscriptions it goes to: each it keeps.
+    #[must_use]
+    pub fn filter(mut self, filter: SubscriberFilter) -> Self {
+        self.filter = Some(filter);
+
+        self
+    }
+
+    /// Sets what a paced subscription's queue keeps the last of.
+    #[must_use]
+    pub fn key(mut self, key: NotificationKey) -> Self {
+        self.key = Some(key);
+
+        self
     }
 }
 

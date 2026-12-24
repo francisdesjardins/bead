@@ -81,7 +81,8 @@ client
 ```
 
 Options are structs you fill by assignment, over `default()` or over the `new` that takes the required ones,
-as in the blocks below. Those beadc generates in your own crate can also be written as literals, as here.
+as in the blocks below. Those a call takes have a setter for each field too, so you can write them in the
+call. Those beadc generates in your own crate can also be written as literals, as here.
 
 `client.services()` makes the calls, `client.router()` holds the client's credential, and `client.transport()`
 the connection. `HttpClient` is the same client over HTTP. `pathname` is `/` by default over WebSocket and

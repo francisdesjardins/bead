@@ -1694,6 +1694,10 @@ crate::managers::service
     pub destination_id: Option<u32>
     pub credential: Option<RequestCredential>
     pub signal: Option<CancellationToken>
+    fn timeout(mut self, timeout: Duration) -> Self
+    fn destination_id(mut self, destination_id: u32) -> Self
+    fn credential(mut self, credential: RequestCredential) -> Self
+    fn signal(mut self, signal: CancellationToken) -> Self
     derives Clone, Debug, Default
   struct CommandOptions #[non_exhaustive]
     pub connection_handle: ConnectionHandle
@@ -1703,11 +1707,19 @@ crate::managers::service
     pub credential: Option<RequestCredential>
     pub signal: Option<CancellationToken>
     const fn new(connection_handle: ConnectionHandle) -> Self
+    fn close_on_timeout(mut self, close_on_timeout: bool) -> Self
+    fn timeout(mut self, timeout: Duration) -> Self
+    fn destination_id(mut self, destination_id: u32) -> Self
+    fn credential(mut self, credential: RequestCredential) -> Self
+    fn signal(mut self, signal: CancellationToken) -> Self
     derives Clone, Debug
   struct RegistrationOptions #[non_exhaustive]
     pub timeout: Option<Duration>
     pub destination_id: Option<u32>
     pub signal: Option<CancellationToken>
+    fn timeout(mut self, timeout: Duration) -> Self
+    fn destination_id(mut self, destination_id: u32) -> Self
+    fn signal(mut self, signal: CancellationToken) -> Self
     derives Clone, Debug, Default
   struct ValidateOptions #[non_exhaustive]
     pub fail_fast: Option<bool>
@@ -1810,6 +1822,9 @@ crate::managers::service
     pub exclude: Option<ConnectionHandle>
     pub filter: Option<SubscriberFilter>
     pub key: Option<NotificationKey>
+    fn exclude(mut self, exclude: ConnectionHandle) -> Self
+    fn filter(mut self, filter: SubscriberFilter) -> Self
+    fn key(mut self, key: NotificationKey) -> Self
     implements Debug
     derives Clone, Default
   struct NotificationResolverOf<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>

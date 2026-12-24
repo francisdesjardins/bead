@@ -72,6 +72,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   compiles; a JavaScript application, which no compiler warns, tests for `undefined`. In C#,
   `connectionHandle.Length` warns, and throws if the warning is ignored.
 
+### Added
+
+- On the Rust side, `RequestOptions`, `CommandOptions`, `RegistrationOptions` and `NotifyOptions` have
+  a setter beside each field: `&RequestOptions::default().timeout(two_seconds)`.
+
 ### Fixed
 
 - On the TypeScript side, a client or a server built with its transport, `createWebSocketClient` or

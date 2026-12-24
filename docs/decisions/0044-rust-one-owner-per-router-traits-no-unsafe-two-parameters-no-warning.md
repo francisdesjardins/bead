@@ -553,8 +553,19 @@ let router = RouterClient::new(transport, &options)?;
 
 From another crate the fields stay assignable and only the literal is refused, so an option added
 later breaks no caller: C-STRUCT-PRIVATE's aim, reached by RFC 2008's attribute rather than
-accessors, and the constructor of the required members is C-BUILDER's. One form: no `with_*` setters
-beside it, no builder where the other sides take an options object. `&` lets a caller keep and reuse
+accessors, and the constructor of the required members is C-BUILDER's. Beside each field of an
+options struct a call takes, a setter of its name takes the value without `Some` and gives the
+options back, so that a call writes its options inside it, as the other sides' calls do. No `with_*`
+name, and no builder type where the other sides take an options object. The four such structs are
+`RequestOptions`, `CommandOptions`, `RegistrationOptions` and `NotifyOptions`:
+
+```rust
+let two_seconds = Duration::from_secs(2);
+let answer = hello.request().say_hello.call(request, &RequestOptions::default().timeout(two_seconds)).await?;
+```
+
+The form is hyper's, whose `max_headers` takes a number where its field is an `Option`; its reasons
+and its round are [0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)'s. `&` lets a caller keep and reuse
 its options, as the other sides' callers keep their object, where C-CALLER-CONTROL would hand
 ownership over: a function that keeps a part clones it, a count or a few words. An options struct is
 never `Copy`, since clippy's `trivially_copy_pass_by_ref` refuses `&` of a small `Copy` one and
@@ -563,7 +574,8 @@ some instantiations alone, the side states it by a type of its own where the typ
 `CommandOptions`, whose `new` takes its connection, and otherwise takes it as an `Option` refused
 where the object is used, a row of the matrix. A callback Bead declares takes its options as
 `&…Options` too. Clippy's `too_many_arguments` at 4, since it counts the receiver, and
-`bead-house`'s tests hold it: the parameters, each public `…Options` struct's shape, and each
+`bead-house`'s tests hold it: the parameters, each public `…Options` struct's shape, a setter beside
+each optional field of the four a call takes and of any other that has one, and each
 options parameter by `&`, as `max-params`, `bead/options-last` and `tools/check-surface.mjs` hold
 the TypeScript side's. The count binds every function. Inside the crate a tuple counts as one
 parameter, and `bead-house` counts the tuples of three elements or more a function takes, its
@@ -838,7 +850,8 @@ bench's comparison in CI, and its broker trial plays every case no row of the ma
   where the C# side goes on; it never runs on over a state half changed.
 - **Bead's own JSON stack**, a reader, a writer and a serializer, where most crates take
   `serde_json` whole: the price of RFC 8785, spec 17.5's checks and a NaN refused.
-- **Options by assignment**: a line more than a literal, for options that never break a caller.
+- **Options by assignment**: a line more than a literal, for options that never break a caller. A
+  call's options have setters, and are written inside it.
 - **The time driver's check**: one caught panic at the construction of a part built on a misbuilt
   runtime, a router, the in-memory transport or broker, a broker's participant, a clock or a socket
   transport, whose IO driver is checked so too
