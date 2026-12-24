@@ -1596,7 +1596,7 @@ const filesOf = (folder: string, under = folder): string[] => {
   });
 };
 
-test("each wrapper generates the messages fixture in both languages through the image, protoc's C# among it, and beadc on Node finds nothing to change", () => {
+test("each wrapper generates the messages fixture through the image, protoc's C# and each language's external output among it, and beadc on Node finds nothing to change", () => {
   test.setTimeout(240_000);
 
   const bash = needsShells();
@@ -1621,6 +1621,21 @@ test("each wrapper generates the messages fixture in both languages through the 
         '    out: gen/typescript',
         '  - language: csharp',
         '    out: gen/csharp',
+        '  - language: typescript',
+        '    out: gen/external/typescript',
+        '    messages: external',
+        '    messagesOut: gen/external/messages',
+        '    gateway: {}',
+        '  - language: csharp',
+        '    out: gen/external/csharp',
+        '    messages: external',
+        '    gateway: {}',
+        '  - language: rust',
+        '    out: gen/external/rust',
+        '    messages: external',
+        '    gateway: {}',
+        'openapi:',
+        '  out: gen/openapi.json',
         '',
       ].join('\n')
     );
@@ -1640,6 +1655,7 @@ test("each wrapper generates the messages fixture in both languages through the 
 
   expect(files).toContain('csharp/Bead/Messages/V1/Messages.cs');
   expect(files).toContain('typescript/bead/messages/v1/messages_pb.ts');
+  expect(files).toContain('external/rust/bead_http.rs');
   expect(filesOf(join(second, 'gen'))).toEqual(files);
 
   for (const folder of projects) {
