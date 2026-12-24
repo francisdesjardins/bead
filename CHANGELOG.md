@@ -152,6 +152,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, an AMQP link that ends as it starts says that it ended before its OPEN and
   sessions.
 
+### Security
+
+- `beadc init` pins Mosquitto 2.1.4, where it pinned 2.1.2: 2.1.3 fixes an out-of-bounds memory access
+  in its WebSocket listener and a crash of its dynamic security plugin. In a service it has already
+  written, set the image of `compose.yaml` to `eclipse-mosquitto:2.1.4-alpine`. RabbitMQ goes from
+  4.4.0 to 4.4.2.
+
 ## [0.19.0] - 2026-12-23
 
 ### Added

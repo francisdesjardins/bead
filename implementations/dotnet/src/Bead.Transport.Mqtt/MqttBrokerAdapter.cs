@@ -1310,7 +1310,7 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                 webSocket.WithUri(uri.AbsoluteUri).WithSubProtocols(["mqtt"]);
             })
                 // ! each message one binary frame (spec 15.25): MQTTnet sends a payload as a
-                // continuation by default, and Mosquitto 2.1.2 frames what it writes amid one as one
+                // continuation by default, and Mosquitto 2.1.4 frames what it writes amid one as one
                 .WithoutPacketFragmentation()
             : builder.WithTcpServer(host, uri.IsDefaultPort || uri.Port < 0 ? (isTls ? 8883 : 1883) : uri.Port)
                 // * its broker's name raced, a localhost name connected to the loopback (spec 13.4)

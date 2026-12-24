@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A RabbitMQ 4.4.0 of the run's own, which every AMQP 1.0 case, adapter suite and interop leg plays
+// A RabbitMQ 4.4.2 of the run's own, which every AMQP 1.0 case, adapter suite and interop leg plays
 // against (spec 15.32 to 15.38, decision 0043): the broker `spec/transports.json`'s `brokers.amqp`
 // describes, its root's topic exchange and its names' queues provisioned, its permissions 15.38's for
 // the cases' users and the interop's, a password drawn for the run, under a container name and a
@@ -46,7 +46,7 @@ export { INTEROP };
 
 // ! the image by its digest alone: a tag names whatever was pushed under it last
 export const IMAGE =
-  'rabbitmq:4.4.0-management@sha256:c200fd496482cda18c412be4e6f244830e1e75949b8cf5f0e887cea9ea456109';
+  'rabbitmq:4.4.2-management@sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5';
 
 // the ports RabbitMQ listens on inside its container, AMQP over TCP and over TLS
 const AMQP_PORT = 5672;

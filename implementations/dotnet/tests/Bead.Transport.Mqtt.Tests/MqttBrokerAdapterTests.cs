@@ -5944,7 +5944,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         var (messages, downs) = HeardOf(adapter);
         var link = await LinkUp((adapter, _script));
 
-        // * a PUBACK of 0x95, as Mosquitto 2.1.2 sends it past its message_size_limit: refused,
+        // * a PUBACK of 0x95, as Mosquitto 2.1.4 sends it past its message_size_limit: refused,
         // naming it, then the next publication taken
         var refused = adapter.Publish(new BrokerPublication { Topic = Name, Payload = (byte[])[1] });
         var publish = await link.Next<MqttPublishPacket>();

@@ -161,7 +161,7 @@ fn reads_each_acknowledgement_its_reason_code_left_out_or_given() {
     );
 
     // * a code of 0x80 or more its table does not name read all the same, a refusal its adapter
-    // tells by its code: 0x95, which Mosquitto 2.1.2 sends past its `message_size_limit`
+    // tells by its code: 0x95, which Mosquitto 2.1.4 sends past its `message_size_limit`
     for (bytes, read) in [
         (
             [0x40, 0x03, 0x00, 0x05, 0x95].as_slice(),

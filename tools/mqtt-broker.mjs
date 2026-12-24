@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A Mosquitto 2.1.2 of the run's own, which every MQTT 5 case, adapter suite and interop leg plays
+// A Mosquitto 2.1.4 of the run's own, which every MQTT 5 case, adapter suite and interop leg plays
 // against (spec 15.25 to 15.31, decision 0041): the broker `spec/transports.json`'s `brokers.mqtt`
 // describes, under its dynamic security plugin, its access control 15.31's for the cases' users and
 // the interop's, a password drawn for the run, under a container name and loopback ports of its
@@ -57,7 +57,7 @@ export { INTEROP };
 
 // ! the image by its digest alone: a tag names whatever was pushed under it last
 export const IMAGE =
-  'eclipse-mosquitto:2.1.2-alpine@sha256:860aeb5d63ce509508f6dcfb2bc8a1c1dd2bc60555b562b45ce90e52d8dabb0f';
+  'eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4';
 
 // the ports Mosquitto listens on inside its container, MQTT over TCP and over a WebSocket
 const MQTT_PORT = 1883;
@@ -675,7 +675,7 @@ const executableIn = (native, name) => {
 
   if (!existsSync(path)) {
     throw new Error(
-      `${path} is not there: --native names the folder Mosquitto 2.1.2 is installed in`
+      `${path} is not there: --native names the folder Mosquitto 2.1.4 is installed in`
     );
   }
 
@@ -683,7 +683,7 @@ const executableIn = (native, name) => {
 };
 
 // the dynamic security plugin's library a native broker loads: the one --plugin names, or, on
-// Windows, the one Mosquitto 2.1.2's installer puts beside mosquitto.exe; elsewhere its place
+// Windows, the one Mosquitto 2.1.4's installer puts beside mosquitto.exe; elsewhere its place
 // varies, so --native takes --plugin
 export const pluginOf = ({ native, plugin }, platform = process.platform) => {
   if (plugin !== undefined) {
