@@ -650,7 +650,8 @@ async fn refuses_an_authorization_but_elsewhere_or_bearer_jwt_and_a_bound_that_i
  {
     // * an authorization but the two is no value of `GatewayAuthorization`, and a stream window of
     // 1.5 none of a `u64`: their types hold them (row `A gateway's stream window that is no whole
-    // number`); each bound of 0 is refused as the gateway is built, but a rate's, which holds none
+    // number`); each bound of 0 is refused as the gateway is built, but the rate an answer is taken at,
+    // which holds none
     let fixture = started().await;
     let options_of = |change: &dyn Fn(&mut HttpGatewayOptions)| {
         let mut options = HttpGatewayOptions::new(fixture.memory.clone(), Vec::new());
@@ -703,6 +704,12 @@ async fn refuses_an_authorization_but_elsewhere_or_bearer_jwt_and_a_bound_that_i
             }),
         ),
         (
+            "minimumBodyBytesPerSecond",
+            options_of(&|options| {
+                options.minimum_body_bytes_per_second = Some(0);
+            }),
+        ),
+        (
             "window",
             options_of(&|options| {
                 options.window = Some(0);
@@ -720,7 +727,6 @@ async fn refuses_an_authorization_but_elsewhere_or_bearer_jwt_and_a_bound_that_i
     }
 
     let unpaced = bead::HttpGateway::new(&options_of(&|options| {
-        options.minimum_body_bytes_per_second = Some(0);
         options.minimum_send_bytes_per_second = Some(0);
     }))
     .expect("a rate of 0 taken");
@@ -7588,30 +7594,31 @@ async fn answers_500_a_result_its_mapping_holds_no_form_of_reported_in_the_mappi
 
 // transcoding 10.2
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn reads_a_held_body_past_its_grace_when_its_minimum_rate_is_zero() {
+async fn reads_a_held_body_past_its_grace_while_its_bytes_keep_its_minimum_rate() {
     use tokio::io::AsyncWriteExt as _;
 
     let fixture = started_with((
         |options: &mut HttpGatewayOptions| {
             options.body_grace_period = Some(Duration::from_millis(50));
-            options.minimum_body_bytes_per_second = Some(0);
+            options.minimum_body_bytes_per_second = Some(1);
         },
         true,
     ))
     .await;
     let reported = reported_by(&fixture);
     let mut octets = format!(
-        "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {HOST}:{}\r\n{JSON}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n",
+        "POST /api/Transcoding/echo HTTP/1.1\r\nhost: {HOST}:{}\r\n{JSON}\r\ncontent-length: 9\r\nconnection: close\r\n\r\n",
         fixture.port
     )
     .into_bytes();
 
-    octets.push(b'{');
+    // * at a byte a second, its first eight give the last one eight seconds to come in
+    octets.extend(b"{       ");
 
     let mut socket = sent(fixture.port, &octets).await;
 
-    // * twice its grace on the platform's clock, its body held: no connection drawn, none dropped
-    rest(Duration::from_millis(100)).await;
+    // * well past its grace on the platform's clock, its body held: no connection drawn, none dropped
+    rest(Duration::from_secs(2)).await;
     assert!(fixture.memory.clients().is_empty(), "no call yet");
     socket.write_all(b"}").await.expect("the rest of its body");
 

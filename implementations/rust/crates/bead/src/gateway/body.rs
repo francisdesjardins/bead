@@ -210,7 +210,7 @@ pub(crate) struct Reading {
     pub(crate) body_bytes_budget: u64,
     /// What every body under way holds, counted as it comes.
     pub(crate) budget: Arc<AtomicU64>,
-    /// The slowest a body may come once its grace passed; 0 holds none.
+    /// The slowest a body may come once its grace passed, above 0.
     pub(crate) minimum_body_bytes_per_second: u64,
     /// How long a body comes before its rate is held.
     pub(crate) body_grace_period: Duration,
@@ -275,10 +275,6 @@ impl Slow {
             timer.cancel();
         }
 
-        if reading.minimum_body_bytes_per_second == 0 {
-            return;
-        }
-
         // ! a millisecond at least, counted whole: Bead arms no timer for less (decision 0011)
         let left = due.saturating_sub(reading.clock.monotonic());
         let wait = Duration::from_millis(
@@ -306,7 +302,7 @@ impl Drop for Slow {
 // when a body of `received` bytes from `head_at` is due: the longer of its grace and what its
 // bytes take at its rate
 fn due_of(reading: &Reading, (head_at, received): (Duration, u64)) -> Duration {
-    let rate = reading.minimum_body_bytes_per_second.max(1);
+    let rate = reading.minimum_body_bytes_per_second;
     let takes = Duration::from_millis(received.saturating_mul(1_000).div_ceil(rate));
 
     head_at.saturating_add(reading.body_grace_period.max(takes))

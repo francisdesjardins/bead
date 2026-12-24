@@ -106,6 +106,10 @@ impl HttpPolicy {
                 "maximumConnectionsPerAddress",
                 options.maximum_connections_per_address,
             ),
+            (
+                "minimumBodyBytesPerSecond",
+                options.minimum_body_bytes_per_second,
+            ),
         ] {
             if count == Some(0) {
                 return Err(ProgrammerError::new(format!(
@@ -175,8 +179,7 @@ impl HttpPolicy {
         self.given.maximum_connections_per_address
     }
 
-    /// The slowest a request's body may come once its grace passed, in bytes a second; 0 holds
-    /// none.
+    /// The slowest a request's body may come once its grace passed, in bytes a second.
     #[must_use]
     pub const fn minimum_body_bytes_per_second(&self) -> Option<u64> {
         self.given.minimum_body_bytes_per_second

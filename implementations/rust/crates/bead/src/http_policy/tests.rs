@@ -14,6 +14,7 @@ fn refused_options() -> Vec<HttpPolicyOptions> {
     let mut proxies = HttpPolicyOptions::default();
     let mut unnamed = HttpPolicyOptions::default();
     let mut body = HttpPolicyOptions::default();
+    let mut rate = HttpPolicyOptions::default();
     let mut headers = HttpPolicyOptions::default();
 
     hosts.hosts = Some(vec!["https://api.example".to_owned()]);
@@ -21,8 +22,9 @@ fn refused_options() -> Vec<HttpPolicyOptions> {
     proxies.trusted_proxies = Some(vec!["not an address".to_owned()]);
     unnamed.unnamed_proxies = Some(9);
     body.maximum_body_bytes = Some(0);
+    rate.minimum_body_bytes_per_second = Some(0);
     headers.headers_timeout = Some(NEVER);
-    refused.extend([hosts, origins, proxies, unnamed, body, headers]);
+    refused.extend([hosts, origins, proxies, unnamed, body, rate, headers]);
 
     refused
 }
