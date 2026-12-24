@@ -98,7 +98,9 @@ export interface IServer<
   /**
    * What `await using` calls: the layers come apart in the reverse of the order they were built in
    * — the router stops listening to the transport, rejecting what still waits for an answer, the
-   * sessions stop their timers, then the transport stops.
+   * sessions stop their timers, then the transport is disposed, or stopped where it has no
+   * dispose. A step that fails keeps no other from its end, and the first failure is what it gives.
+   * A later dispose settles with the first and gives its outcome.
    */
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -269,5 +271,11 @@ export interface IServerTransportLike extends IRouterServerTransportLike {
   ): unknown;
   /** Each refusal it judges of its own, once written (spec 15.1); a worker's never refuses. */
   on(event: 'refusal', listener: EmitterListener<[refusal: ITransportServerRefusal]>): unknown;
+  /**
+   * Closes every connection, and stops listening. A server calls it as it is disposed on a
+   * transport that has no `Symbol.asyncDispose`. One that has it is disposed and not stopped, so
+   * its dispose stops it first. A transport that awaits its server's dispose from its own waits on
+   * itself: give that server a transport object with no dispose.
+   */
   stop(): Promise<void>;
 }

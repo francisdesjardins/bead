@@ -1655,6 +1655,12 @@ export const createRouterCore = <Handle extends string>(
       );
     }
 
+    // ! handed ahead of a dispose whose own step came first: what that step cleared would be kept
+    // for good
+    if (isDisposed) {
+      return;
+    }
+
     const {
       address,
       credential: transportCredential,

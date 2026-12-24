@@ -56,6 +56,9 @@ const LISTED_RESTS = Object.freeze({
   'createFakeSocket.socket.on(...unknown[])': 'that listener, handed to its emitter',
   'IFakeSocket.hear(...unknown[])':
     "an event a fake socket hears, and its values, as `ws`'s socket emits them",
+  'holdIPv6Listen.hold(...unknown[])':
+    "a server's `listen` in the place of Node's own, of any form",
+  'holdIPv6Listen.hold.listen(...unknown[])': "Node's own `listen`, given what the held one was",
 });
 
 const MESSAGES = Object.freeze({

@@ -354,7 +354,7 @@ export interface ISessionManager<Data> {
    * @internal
    */
   [REPORT_TO]?(
-    report: (error: Error, connectionHandle: TransportServerConnectionHandle) => void
+    report: (error: Error, connectionHandle?: TransportServerConnectionHandle) => void
   ): void;
   /**
    * What `using` calls: stops every timer and forgets every session, without events. A `set` after
@@ -566,7 +566,8 @@ export interface IRouterServer<
    * subscribed to, rejects every request still waiting with a {@link DisconnectError}, and aborts
    * the signal of each call still being answered with one. Nothing more goes out, not even a
    * cancel: a request or an answer after it is a {@link DisconnectError}, and a notification
-   * reaches no one.
+   * reaches no one. What its transport throws as it is let go of is thrown once the rest is let go
+   * of too, by every dispose.
    */
   [Symbol.dispose](): void;
 }
