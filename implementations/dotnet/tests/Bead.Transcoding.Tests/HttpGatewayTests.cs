@@ -154,51 +154,123 @@ public sealed class HttpGatewayTests
     }
 
     [Fact]
-    public async Task Settles_a_start_its_stop_or_its_dispose_overtook_with_its_address_and_listens_on_none_once_that_settles()
+    public async Task Fails_a_start_its_stop_or_its_dispose_met_and_listens_on_none_once_that_settles()
     {
         await using var service = await TranscodingService.Start();
 
-        foreach (var overtaking in new[] { "stop", "dispose" })
+        foreach (var how in new[] { "stop", "dispose" })
         {
             var (gateway, held) = HeldGatewayOf(service);
-            var settled = new ConcurrentQueue<string>();
-
-            async Task Noted(Task settling, string name)
-            {
-                await settling;
-                settled.Enqueue(name);
-            }
 
             // ! its port probed once it let it go: one below the ephemeral range, which no other test's
             // bind of port 0 takes meanwhile
-            var starting = gateway.Start(new HttpGatewayStartOptions { Address = "127.0.0.1", Port = NonEphemeralPorts.Drawn(), CancellationToken = Cancelled });
-            var started = Noted(starting, "start");
+            var port = NonEphemeralPorts.Drawn();
+            var starting = gateway.Start(new HttpGatewayStartOptions { Address = "127.0.0.1", Port = port, CancellationToken = Cancelled });
 
             await held.Binding.Task.WaitAsync(Patience, Cancelled);
 
-            var ending = Noted(overtaking == "stop" ? gateway.Stop() : gateway.DisposeAsync().AsTask(), overtaking);
+            var ending = EndedBy(gateway, how);
 
             await Task.Delay(TimeSpan.FromMilliseconds(20), Cancelled);
 
-            // * the stop waits for the start that binds
-            Assert.Empty(settled);
+            // * it waits for the start that binds
+            Assert.False(ending.IsCompleted, how);
+            Assert.False(starting.IsCompleted, how);
             held.Bound.SetResult();
-            await Task.WhenAll(started, ending).WaitAsync(Patience, Cancelled);
+            await ending.WaitAsync(Patience, Cancelled);
+            await AssertNoneListens(port);
 
-            var address = await starting;
-
-            Assert.True(address.Port > 0, overtaking);
-            Assert.Equal(["start", overtaking], settled);
-
-            // * nothing listens on it once that settles
-            using var tcp = new TcpClient();
-
-            await Assert.ThrowsAnyAsync<SocketException>(() =>
+            var failed = await Assert.ThrowsAsync<IOException>(() =>
             {
-                return tcp.ConnectAsync(IPAddress.Loopback, address.Port, Cancelled).AsTask();
+                return starting.WaitAsync(Patience, Cancelled);
             });
+
+            Assert.Equal("the gateway stopped as it started", failed.Message);
+
+            // * past Kestrel's one-second heartbeat: a listener that came back is seen
+            await Task.Delay(TimeSpan.FromMilliseconds(2_500), Cancelled);
+            await AssertNoneListens(port);
             await gateway.DisposeAsync();
         }
+    }
+
+    [Fact]
+    public async Task Settles_a_second_dispose_with_the_first()
+    {
+        await using var service = await TranscodingService.Start();
+        var (gateway, held) = HeldGatewayOf(service);
+        var starting = gateway.Start(new HttpGatewayStartOptions { Address = "127.0.0.1", FindOpenPort = true, CancellationToken = Cancelled });
+
+        await held.Binding.Task.WaitAsync(Patience, Cancelled);
+
+        var first = gateway.DisposeAsync().AsTask();
+        var second = gateway.DisposeAsync().AsTask();
+
+        await Task.Delay(TimeSpan.FromMilliseconds(20), Cancelled);
+
+        // the first held by the start that binds
+        Assert.False(first.IsCompleted);
+        Assert.False(second.IsCompleted);
+        held.Bound.SetResult();
+        await Task.WhenAll(first, second).WaitAsync(Patience, Cancelled);
+        await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return starting.WaitAsync(Patience, Cancelled);
+        });
+    }
+
+    [Fact]
+    public async Task Takes_nothing_on_its_own_listener_once_its_stop_began()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null));
+        var bound = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var port = NonEphemeralPorts.Drawn();
+        var calls = 0;
+
+        // one connection a call
+        service.Memory.Connection += (_) => { Interlocked.Increment(ref calls); };
+        gateway.Bound = () =>
+        {
+            bound.SetResult();
+
+            return released.Task;
+        };
+
+        var starting = gateway.Start(new HttpGatewayStartOptions { Address = "127.0.0.1", Port = port, CancellationToken = Cancelled });
+
+        await bound.Task.WaitAsync(Patience, Cancelled);
+
+        using var before = await Opened(port, []);
+        var ending = gateway.Stop();
+
+        try
+        {
+            using var after = await Opened(port, []);
+            var call = Encoding.ASCII.GetBytes($"POST /api/Transcoding/echo HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{{}}");
+
+            foreach (var socket in new[] { before, after })
+            {
+                await socket.SendAsync(call, Cancelled);
+                Assert.Equal("", await ReadToCut(socket));
+            }
+
+            // * past Kestrel's one-second heartbeat: a call made late is counted
+            await Task.Delay(TimeSpan.FromMilliseconds(2_500), Cancelled);
+            Assert.Equal(0, Volatile.Read(ref calls));
+        }
+        finally
+        {
+            // ! its stop waits for the start held
+            released.SetResult();
+            await ending.WaitAsync(Patience, Cancelled);
+        }
+
+        await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return starting.WaitAsync(Patience, Cancelled);
+        });
     }
 
     [Theory]
@@ -916,6 +988,17 @@ public sealed class HttpGatewayTests
 
         Assert.DoesNotContain("event: failure", stream, StringComparison.Ordinal);
         Assert.False(stream.EndsWith("0\r\n\r\n", StringComparison.Ordinal), stream);
+    }
+
+    // a connection to the port refused
+    private static async Task AssertNoneListens(int port)
+    {
+        using var tcp = new TcpClient();
+
+        await Assert.ThrowsAnyAsync<SocketException>(() =>
+        {
+            return tcp.ConnectAsync(IPAddress.Loopback, port, Cancelled).AsTask();
+        });
     }
 
     // what a socket still brings, to its close or its reset

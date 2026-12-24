@@ -39,8 +39,12 @@ import {
   toError,
 } from '../transport/shared/errors';
 import { HEARTBEAT } from '../transport/shared/heartbeat';
-import { noop } from '../transport/shared/noop';
-import type { EmitterListener, IMemoryTransportServerLike } from '../transport/shared/types';
+import { createReadyStateMethods } from '../transport/shared/lifecycle';
+import type {
+  EmitterListener,
+  IMemoryTransportServerLike,
+  IReadyStateMethods,
+} from '../transport/shared/types';
 import { writtenOf } from '../transport/shared/written-of';
 import {
   assertHosts,
@@ -99,6 +103,7 @@ import {
   resetOn,
   SEND_GRACE_PERIOD,
 } from '../transport/server/server-bounds';
+import { createTransportServerLife } from '../transport/server/shared/transport-server-life';
 import {
   type ITransportServerBound,
   listenOn,
@@ -230,7 +235,11 @@ export type HTTPGatewayEventMap = {
   error: [error: Error];
 };
 
-/** A gateway: its handler, its own listener's start and stop, and what it reports. */
+/**
+ * A gateway: its handler, its own listener's start and stop, and what it reports. Its dispose is its
+ * stop, then final: a start after it is refused, and a later dispose settles with the first. What its
+ * application's own server routes to it once that settled is answered.
+ */
 export interface IHTTPGateway extends AsyncDisposable {
   /**
    * Answers an exchange whose path one of its routes or its document matches, and gives `true`;
@@ -251,13 +260,16 @@ export interface IHTTPGateway extends AsyncDisposable {
   /**
    * Listens on its own listener, built by `createServer`, once until it stops, and gives where: its
    * address, `localhost` where both loopbacks took it, and its port. Refused once disposed, then
-   * for its address, then while it listens or binds.
+   * for its address, then while it listens or binds. A stop or a dispose that comes as it binds ends
+   * it: it fails once that settled, `the gateway stopped as it started`.
    */
   start: (options?: IHTTPGatewayStartOptions) => Promise<ITransportServerAddress>;
   /**
    * Closes its listener, and ends every exchange under way, those its application routes to it among
    * them: each call cancelled, its connection closed, or its stream reset over HTTP/2. A start that
-   * binds gives its address first, and nothing listens once it settles.
+   * binds ends too, and nothing listens once this settles. Its own listener takes nothing from this
+   * call on. What its application's own server routes to it once this settled is answered, since
+   * that listener is the application's to close.
    */
   stop: () => Promise<void>;
 }
@@ -2107,16 +2119,37 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
   // ── Its own listener ───────────────────────────────────────────────────────
 
   const listening = new Set<IHTTPServerLike>();
-  // whether a start holds its listeners, until a stop lets them go
-  let isListening = false;
-  // the start that binds, which a stop waits for; and whether a dispose ended the gateway for good
-  let starting: Promise<unknown> | undefined;
-  let isDisposed = false;
+  const ownState: IReadyStateMethods = createReadyStateMethods(() => {
+    return ownState;
+  });
+  const life = createTransportServerLife(ownState, {
+    name: 'the gateway',
+    secondStart: 'a gateway listens once',
+  });
 
   const endLive = (): void => {
     for (const end of live) {
       end();
     }
+  };
+
+  // its stop's body, once a start it met ended
+  const stopping = async (): Promise<void> => {
+    // * what its listener took before the stop began
+    endLive();
+
+    await Promise.all(
+      [...listening].map((instance) => {
+        listening.delete(instance);
+
+        return new Promise<void>((resolve) => {
+          instance.close(() => {
+            resolve();
+          });
+          instance.closeAllConnections?.();
+        });
+      })
+    );
   };
 
   return {
@@ -2131,8 +2164,8 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     },
 
     start: async ({ address = LOCALHOST, port = 0 } = {}) => {
-      // * judged in this order: its disposal, its address, then whether it listens
-      if (isDisposed) {
+      // * judged in this order: its disposal, its address, then whether it listens, by its life
+      if (life.isDisposed()) {
         throw new ProgrammerError('the gateway is disposed');
       }
 
@@ -2144,16 +2177,17 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
 
       assertListeningAddress(address);
 
-      if (isListening) {
-        throw new ProgrammerError('a gateway listens once');
-      }
-
-      isListening = true;
-
       // one listener on each address it binds: on localhost, one on each loopback
       const bind = (host: string, given: number): Promise<ITransportServerBound> => {
         const instance = createServer(
           (request, response) => {
+            // * from its stop's call it takes nothing, on a connection open before it either
+            if (ownState.isClosing() || ownState.isClosed()) {
+              cut(response);
+
+              return;
+            }
+
             listener(request, response);
           },
           { address: host }
@@ -2166,6 +2200,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
         const release = (): void => {
           listening.delete(instance);
           instance.close();
+          instance.closeAllConnections?.();
         };
 
         // its head, a kept-alive socket, an HTTP/2 session and a TLS handshake each within
@@ -2197,55 +2232,21 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
         });
       };
 
-      const binding = listenOn(bind, { address, findOpenPort: false, port });
-
-      starting = binding;
-
-      try {
-        return await binding;
-      } catch (reason) {
-        // * a listen that failed listens on none, and may be tried again
-        isListening = false;
-
-        throw reason;
-      } finally {
-        if (starting === binding) {
-          starting = undefined;
-        }
-      }
+      return life.start((signal) => {
+        return listenOn(bind, { address, findOpenPort: false, port, signal });
+      });
     },
 
-    stop: async () => {
+    stop: () => {
       endLive();
 
-      // ! a start that binds gives its address first, whatever its outcome: what it bound is let go
-      // here, and nothing listens once the stop settles
-      if (starting !== undefined) {
-        await starting.then(noop, noop);
-      }
-
-      isListening = false;
-      // * what that start's listener took meanwhile
-      endLive();
-
-      await Promise.all(
-        [...listening].map((instance) => {
-          listening.delete(instance);
-
-          return new Promise<void>((resolve) => {
-            instance.close(() => {
-              resolve();
-            });
-            instance.closeAllConnections?.();
-          });
-        })
-      );
+      return life.stop(stopping);
     },
 
     [Symbol.asyncDispose]() {
-      isDisposed = true;
+      endLive();
 
-      return this.stop();
+      return life.dispose(stopping);
     },
   };
 };

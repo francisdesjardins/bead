@@ -1,9 +1,9 @@
-//! The half of a transport server's life every server shares, whatever its transport, as the other
-//! sides' `TransportServerLife` and `createTransportServer` keep it (decision 0049): its ready
-//! state, and the guards around its start, its stop and its dispose. What starting and stopping do
-//! is the transport's own. Beside it, the half of a transport client's life every client shares:
-//! what its state refuses a connect and a reconnect, the first of a connect's ends to come, and its
-//! dispose, which is final (decisions 0059 and 0063).
+//! The half of a transport server's life every server shares, whatever its transport, and the
+//! gateway with them, as the other sides' `TransportServerLife` and `createTransportServerLife` keep
+//! it (decision 0049): its ready state, and the guards around its start, its stop and its dispose.
+//! What starting and stopping do is its own. Beside it, the half of a transport client's life every
+//! client shares: what its state refuses a connect and a reconnect, the first of a connect's ends
+//! to come, and its dispose, which is final (decisions 0059 and 0063).
 //!
 //! Each takes effect as it is called, and its future only waits: what the transport's start or stop
 //! gives is awaited by its server's cover, so a future dropped leaves the server's life as it goes.
@@ -120,8 +120,18 @@ impl Drop for Going {
     }
 }
 
-/// A transport server's life: Uninitialized until its first start.
+/// The words of a life's refusals.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LifeWords {
+    /// What it is the life of, as `the transport server`.
+    pub(crate) name: &'static str,
+    /// What a start its state refuses says: `{name} is already …` where none.
+    pub(crate) second_start: Option<&'static str>,
+}
+
+/// A transport server's life, or a gateway's: Uninitialized until its first start.
 pub(crate) struct Life {
+    words: LifeWords,
     cover: Cover,
     state: Arc<Mutex<LifeState>>,
 }
@@ -166,9 +176,21 @@ fn first_of(kept: &mut Option<Settled>) -> Result<watch::Sender<Option<Outcome>>
 }
 
 impl Life {
-    /// A life whose `cover` awaits what its transport's start and stop give.
+    /// A transport server's life, whose `cover` awaits what its transport's start and stop give.
     pub(crate) fn new(cover: Cover) -> Self {
+        Self::named(
+            LifeWords {
+                name: "the transport server",
+                second_start: None,
+            },
+            cover,
+        )
+    }
+
+    /// A life that says `words`, whose `cover` awaits what its start and its stop give.
+    pub(crate) fn named(words: LifeWords, cover: Cover) -> Self {
         Self {
+            words,
             cover,
             state: Arc::new(Mutex::new(LifeState {
                 ready: ReadyState::Uninitialized,
@@ -184,6 +206,12 @@ impl Life {
         locked(&self.state).ready
     }
 
+    /// Whether it was disposed: a start after it is refused.
+    #[cfg(feature = "gateway")]
+    pub(crate) fn is_disposed(&self) -> bool {
+        locked(&self.state).disposed.is_some()
+    }
+
     /// Starts, as `starting` does, and gives where it listens. Refused once disposed, its state
     /// kept, before anything else (decision 0003); then unless Uninitialized or Closed, a second
     /// start even while the first is under way; one that fails ends Closed, ready to start again.
@@ -196,6 +224,7 @@ impl Life {
     where
         S: FnOnce() -> BoxFuture<Result<TransportServerAddress, RouterError>>,
     {
+        let LifeWords { name, second_start } = self.words;
         let ending = CancellationToken::new();
         // let go once the start's body ended, which a stop that meets it waits for
         let (body, ended) = oneshot::channel::<()>();
@@ -204,13 +233,13 @@ impl Life {
             let mut state = locked(&self.state);
 
             if state.disposed.is_some() {
-                return refused("the transport server is disposed".to_owned());
+                return refused(format!("{name} is disposed"));
             }
 
             if !matches!(state.ready, ReadyState::Uninitialized | ReadyState::Closed) {
-                return refused(format!(
-                    "the transport server is already {}",
-                    state.ready.said()
+                return refused(second_start.map_or_else(
+                    || format!("{name} is already {}", state.ready.said()),
+                    str::to_owned,
                 ));
             }
 
@@ -243,7 +272,7 @@ impl Life {
                     }
 
                     Err(RouterError::Other(Arc::new(std::io::Error::other(
-                        "the transport server stopped as it started",
+                        format!("{name} stopped as it started"),
                     ))))
                 }
             };
@@ -253,9 +282,9 @@ impl Life {
 
         Box::pin(async move {
             outcome.await.unwrap_or_else(|_dropped| {
-                Err(RouterError::Other(Arc::new(ProgrammerError::new(
-                    "the transport server's runtime let its start go",
-                ))))
+                Err(RouterError::Other(Arc::new(ProgrammerError::new(format!(
+                    "{name}'s runtime let its start go"
+                )))))
             })
         })
     }

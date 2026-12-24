@@ -44,6 +44,7 @@ use crate::judgement::hosts::{
 use crate::judgement::proxies::{
     ClientAddressOptions, TrustedProxies, client_address_of, trusted_proxies_of,
 };
+use crate::life::{Life, LifeWords};
 use crate::lock::locked;
 use crate::memory::{
     MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
@@ -76,7 +77,9 @@ use crate::transcoding::routes::{HttpMethod, HttpPayload, HttpRoute, HttpRouteTe
 use crate::transcoding::templates::{
     RawPath, Template, is_tie, parse_template, raw_path_of, route_index_of, variables_of,
 };
-use crate::transport::{Listened, ListenerId, TransportServerAddress, TransportServerStartOptions};
+use crate::transport::{
+    Listened, ListenerId, ReadyState, TransportServerAddress, TransportServerStartOptions,
+};
 use crate::{MAXIMUM_CONNECTIONS, MAXIMUM_CONNECTIONS_PER_ADDRESS, MAXIMUM_UNSENT_BYTES};
 
 #[cfg(test)]
@@ -452,8 +455,6 @@ struct GatewayState {
     // each socket its own listener serves, until its end
     flows: HashMap<u64, Arc<Flow>>,
     next_flow: u64,
-    is_listening: bool,
-    is_disposed: bool,
 }
 
 // an exchange under way: what ends it, and its response
@@ -471,10 +472,8 @@ struct Inner {
     clock: SharedClock,
     settings: Settings,
     state: Mutex<GatewayState>,
-    // ! held by a start from its judgement to its listeners' entry, and taken first by a stop: a
-    // stop on another thread comes wholly before a start or wholly after it, and the state's lock
-    // is never held across a bind
-    starting: Mutex<()>,
+    // its own listener's life, a transport server's
+    life: Life,
     listeners: Listened<GatewayErrorListener>,
     // the bytes of body the exchanges under way hold
     budget: Arc<AtomicU64>,
@@ -1310,6 +1309,40 @@ impl Inner {
 
     // ── The gates ─────────────────────────────────────────────────────────────────────────────
 
+    // enters an exchange among those a stop ends, until its response is gone: its key there, and
+    // what ends it
+    fn entered(&self, outlet: &Outlet) -> (u64, CancellationToken) {
+        let ended = CancellationToken::new();
+        let id = {
+            let mut state = locked(&self.state);
+
+            state.next = state.next.saturating_add(1);
+
+            let id = state.next;
+
+            state.live.insert(
+                id,
+                Live {
+                    ended: ended.clone(),
+                    outlet: outlet.clone(),
+                },
+            );
+            id
+        };
+        let gone = Weak::clone(&self.me);
+        let ending = ended.clone();
+
+        outlet.on_gone(Box::new(move || {
+            ending.cancel();
+
+            if let Some(inner) = gone.upgrade() {
+                locked(&inner.state).live.remove(&id);
+            }
+        }));
+
+        (id, ended)
+    }
+
     // an exchange of `request` from `peer`, judged in 10.1's order, then served; what its head
     // comes to
     fn exchange<B>(
@@ -1349,33 +1382,16 @@ impl Inner {
 
         let authority = authority.authority.map(str::to_owned);
         let (outlet, committed) = self.outlet_of(flow.as_ref());
-        let ended = CancellationToken::new();
-        let id = {
-            let mut state = locked(&self.state);
+        let (id, ended) = self.entered(&outlet);
 
-            state.next = state.next.saturating_add(1);
+        // ! its own listener's life read again once the exchange is among those a stop ends: a stop
+        // that missed it there is seen here
+        if flow.is_some() && self.is_ending() {
+            outlet.cut(None);
+            locked(&self.state).live.remove(&id);
 
-            let id = state.next;
-
-            state.live.insert(
-                id,
-                Live {
-                    ended: ended.clone(),
-                    outlet: outlet.clone(),
-                },
-            );
-            id
-        };
-        let gone = Weak::clone(&self.me);
-        let ending = ended.clone();
-
-        outlet.on_gone(Box::new(move || {
-            ending.cancel();
-
-            if let Some(inner) = gone.upgrade() {
-                locked(&inner.state).live.remove(&id);
-            }
-        }));
+            return Box::pin(async { Answer::Cut });
+        }
 
         let exchange = Arc::new(Exchange {
             address: self.address_of((&fields, peer)),
@@ -2321,13 +2337,11 @@ impl Inner {
             let key = state.next_flow;
 
             state.flows.insert(key, Arc::clone(&flow));
-
-            let is_listening = state.is_listening;
-
             drop(state);
 
-            // ! a socket accepted as its stop began is let go with the others
-            if !is_listening {
+            // ! its life read once the socket is among those a stop ends: one accepted as its stop
+            // began is let go with the others
+            if self.is_ending() {
                 flow.stop();
             }
 
@@ -2346,8 +2360,10 @@ impl Inner {
             (
                 options,
                 move |request: Request<Incoming>, flow: &Arc<Flow>| match gateway.upgrade() {
-                    Some(inner) => inner.own((request, Arc::clone(flow)), peer),
-                    None => Box::pin(async { Err(Cut) }),
+                    Some(inner) if !inner.is_ending() => {
+                        inner.own((request, Arc::clone(flow)), peer)
+                    }
+                    _ => Box::pin(async { Err(Cut) }),
                 },
             ),
         )
@@ -2398,29 +2414,42 @@ impl Inner {
         Ok(address)
     }
 
-    // its stop's body: no listener from now, every exchange under way ended, each socket ended
-    // once what it answers went
-    fn stopping(&self) -> BoxFuture<Result<(), RouterError>> {
-        let starting = locked(&self.starting);
-        let mut state = locked(&self.state);
+    // whether its own listener takes nothing: its stop began, or it ended
+    fn is_ending(&self) -> bool {
+        matches!(
+            self.life.ready_state(),
+            ReadyState::Closing | ReadyState::Closed
+        )
+    }
 
-        state.is_listening = false;
-
-        let listening: Vec<Listening> = core::mem::take(&mut state.listening);
-        let live: Vec<Live> = state.live.drain().map(|(_, live)| live).collect();
-        let flows: Vec<Arc<Flow>> = state.flows.values().cloned().collect();
-
-        drop(state);
-        drop(starting);
-
-        for listener in &listening {
-            listener.let_go();
-        }
+    // ends every exchange under way, whichever listener brought it, its own or its application's
+    fn end_live(&self) {
+        let live: Vec<Live> = locked(&self.state)
+            .live
+            .drain()
+            .map(|(_, live)| live)
+            .collect();
 
         for each in live {
             each.ended.cancel();
             each.outlet.cut(None);
         }
+    }
+
+    // its stop's body, once the start it met, if any, ended: no listener from now, every exchange
+    // under way ended, each socket ended once what it answers went
+    fn stopping(&self) -> BoxFuture<Result<(), RouterError>> {
+        let mut state = locked(&self.state);
+        let listening: Vec<Listening> = core::mem::take(&mut state.listening);
+        let flows: Vec<Arc<Flow>> = state.flows.values().cloned().collect();
+
+        drop(state);
+
+        for listener in &listening {
+            listener.let_go();
+        }
+
+        self.end_live();
 
         for flow in &flows {
             flow.stop();
@@ -2954,6 +2983,16 @@ impl HttpGateway {
             .clock
             .clone()
             .unwrap_or_else(|| Arc::clone(&platform));
+        let covering = runtime.clone();
+        let life = Life::named(
+            LifeWords {
+                name: "the gateway",
+                second_start: Some("a gateway listens once"),
+            },
+            Box::new(move |future| {
+                drop(platform::spawn(&covering, future));
+            }),
+        );
 
         Ok(Self {
             inner: Arc::new_cyclic(|me| Inner {
@@ -2963,7 +3002,7 @@ impl HttpGateway {
                 clock,
                 settings,
                 state: Mutex::new(GatewayState::default()),
-                starting: Mutex::new(()),
+                life,
                 listeners: Listened::default(),
                 budget: Arc::new(AtomicU64::new(0)),
             }),
@@ -2976,40 +3015,20 @@ impl HttpGateway {
     /// # Errors
     ///
     /// A [`ProgrammerError`] once it is disposed, then for an address that is no bare IP address nor
-    /// `localhost`, then for a second start while it listens, judged in that order; a start its
-    /// signal gave up; what the platform refuses the bind with. Each but the first and the third
-    /// leaves it ready to start again.
+    /// `localhost`, then for a second start while it listens, starts or stops, judged in that order;
+    /// a start its signal gave up; what the platform refuses the bind with; a start its stop or its
+    /// dispose met, `the gateway stopped as it started`, which listens on none. A start refused its
+    /// address, given up, refused its bind or met by a stop leaves it ready to start again.
     pub fn start(
         &self,
         options: &HttpGatewayStartOptions,
     ) -> BoxFuture<Result<TransportServerAddress, RouterError>> {
-        let refused = |words: &str| -> BoxFuture<Result<TransportServerAddress, RouterError>> {
-            let error = RouterError::Other(Arc::new(ProgrammerError::new(words)));
-
-            Box::pin(async move { Err(error) })
-        };
-
-        let starting = locked(&self.inner.starting);
-
-        // * its disposal judged first, then its address, then whether it listens
-        {
-            let mut state = locked(&self.inner.state);
-
-            if state.is_disposed {
-                return refused("the gateway is disposed");
-            }
-
-            if let Err(error) =
+        // once disposed, its life refuses it, whatever its address
+        if !self.inner.life.is_disposed()
+            && let Err(error) =
                 assert_listening_address(options.address.as_deref().unwrap_or(LOCALHOST))
-            {
-                return Box::pin(async move { Err(RouterError::Other(Arc::new(error))) });
-            }
-
-            if state.is_listening {
-                return refused("a gateway listens once");
-            }
-
-            state.is_listening = true;
+        {
+            return Box::pin(async move { Err(RouterError::Other(Arc::new(error))) });
         }
 
         let mut start = TransportServerStartOptions::default();
@@ -3019,37 +3038,42 @@ impl HttpGateway {
         start.find_open_port = options.find_open_port;
         start.signal.clone_from(&options.signal);
 
-        let listened = self.inner.listen(&start);
+        let inner = Arc::clone(&self.inner);
 
-        // * a listen that failed listens on none, and may be tried again
-        if listened.is_err() {
-            locked(&self.inner.state).is_listening = false;
-        }
-
-        drop(starting);
-
-        Box::pin(async move { listened })
+        self.inner
+            .life
+            .start(move || Box::pin(async move { inner.listen(&start) }))
     }
 
-    /// Closes its own listener, and ends every exchange under way, those its application routes to it
-    /// among them: each call cancelled, its connection closed, or its stream reset over HTTP/2.
+    /// Closes its own listener, which takes nothing from now, and ends every exchange under way,
+    /// those its application routes to it among them: each call cancelled, its connection closed, or
+    /// its stream reset over HTTP/2. What the application's own server routes to the gateway once
+    /// this settled is answered. A start it meets fails.
     ///
     /// # Errors
     ///
     /// None it gives today: a stop settles once its listeners let go.
     pub fn stop(&self) -> BoxFuture<Result<(), RouterError>> {
-        self.inner.stopping()
+        self.inner.end_live();
+
+        let inner = Arc::clone(&self.inner);
+
+        self.inner.life.stop(move || inner.stopping())
     }
 
-    /// Stops it, then ends it for good: a start after it is its application's misuse.
+    /// Stops it, then ends it for good: a start after it is its application's misuse, and a later
+    /// dispose settles with the first. What the application's own server routes to the gateway once
+    /// that settled is answered.
     ///
     /// # Errors
     ///
     /// What its stop gives.
     pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
-        locked(&self.inner.state).is_disposed = true;
+        self.inner.end_live();
 
-        self.inner.stopping()
+        let inner = Arc::clone(&self.inner);
+
+        self.inner.life.dispose(move || inner.stopping())
     }
 
     /// Answers `request`, which its application routed to it, from `peer`, the caller's address and

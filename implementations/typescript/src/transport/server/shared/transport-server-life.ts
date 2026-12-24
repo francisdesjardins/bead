@@ -18,7 +18,18 @@ import type { IReadyStateMethods } from '../../shared/types';
 
 // interfaces
 
-/** A transport server's life: it moves its end's ready state, around the bodies it is handed. */
+/** What a life calls its object in what it refuses and fails with. */
+export interface ITransportServerLifeWords {
+  /** Its object: `the transport server` by default. */
+  name?: string;
+  /** What a start its state refuses is told: that its object is already in that state by default. */
+  secondStart?: string;
+}
+
+/**
+ * A transport server's life, or a gateway's: it moves its end's ready state, around the bodies it is
+ * handed.
+ */
 export interface ITransportServerLife {
   /** {@link ITransportServerLife.stop}, then final; a later dispose settles with the first. */
   dispose(stopping: () => Promise<void>): Promise<void>;
@@ -47,8 +58,11 @@ interface IBegun {
 
 // definition
 
-/** The life of the transport server whose ready state is `end`'s. */
-export const createTransportServerLife = (end: IReadyStateMethods): ITransportServerLife => {
+/** The life of the transport server, or the gateway, whose ready state is `end`'s. */
+export const createTransportServerLife = (
+  end: IReadyStateMethods,
+  { name = 'the transport server', secondStart }: ITransportServerLifeWords = {}
+): ITransportServerLife => {
   let begun: IBegun | undefined;
   let stopped: Promise<void> | undefined;
   // ! its dispose, final: a start since is its application's misuse; later disposes share it
@@ -66,11 +80,11 @@ export const createTransportServerLife = (end: IReadyStateMethods): ITransportSe
     start: async (starting, options) => {
       // ! disposed: final, refused before anything moves (decision 0003)
       if (disposed !== undefined) {
-        throw new ProgrammerError('the transport server is disposed');
+        throw new ProgrammerError(`${name} is disposed`);
       }
 
       if (!end.isUninitialized() && !end.isClosed()) {
-        throw new ProgrammerError(`the transport server is already ${getReadyStateName(end)}`);
+        throw new ProgrammerError(secondStart ?? `${name} is already ${getReadyStateName(end)}`);
       }
 
       const ending = new AbortController();
@@ -104,7 +118,7 @@ export const createTransportServerLife = (end: IReadyStateMethods): ITransportSe
       // its failure is its own callers' to hear
       await stopped?.catch(noop);
 
-      throw new GenericError('the transport server stopped as it started');
+      throw new GenericError(`${name} stopped as it started`);
     },
     stop: (stopping) => {
       if (end.isUninitialized() || end.isClosed()) {

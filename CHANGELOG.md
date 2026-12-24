@@ -98,6 +98,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   panicked with as the router let go of it, and each dispose gives it. Handle it where you awaited
   the future alone. The router's `error` no longer hears that panic, so a dispose whose future you
   drop tells it nowhere.
+- **Breaking:** a gateway's start that its stop or its dispose meets fails, "the gateway stopped as
+  it started", where it gave its address. Its own listener takes nothing once its stop began, and a
+  second dispose settles with the first.
 
 ### Fixed
 

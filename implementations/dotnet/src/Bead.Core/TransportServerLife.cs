@@ -3,11 +3,13 @@ using System.Runtime.ExceptionServices;
 namespace Bead;
 
 /// <summary>
-/// The shared half of a transport server's life, whatever the transport, as the TypeScript side's
-/// <c>createTransportServer</c> keeps it for each: its ready state, and the guards around its start
-/// and its stop. What starting and stopping do is the transport's own.
+/// The shared half of a transport server's life, whatever the transport, and of a gateway's, as the
+/// TypeScript side's <c>createTransportServerLife</c> keeps it for each: its ready state, and the
+/// guards around its start and its stop. What starting and stopping do is its own. Its refusals say
+/// <paramref name="name"/>, and <paramref name="secondStart"/>, where one is given, to a start its
+/// state refuses.
 /// </summary>
-internal sealed class TransportServerLife
+internal sealed class TransportServerLife(string name = "the transport server", string? secondStart = null)
 {
     // what a start and a stop decide by: the state, the start and the stop under way. ! The state and
     // the start change together, under the gate: a stop meets a start it ends, or an open server
@@ -71,7 +73,7 @@ internal sealed class TransportServerLife
 
             if (_readyState is not (ReadyState.Uninitialized or ReadyState.Closed))
             {
-                throw new InvalidOperationException($"the transport server is already {NotOpen.NameOf(_readyState)}");
+                throw new InvalidOperationException(secondStart ?? $"{name} is already {NotOpen.NameOf(_readyState)}");
             }
 
             _readyState = ReadyState.Connecting;
@@ -110,7 +112,7 @@ internal sealed class TransportServerLife
             await met.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
             // its cancellation is the stop's doing, and says nothing of what went wrong
-            throw new IOException("the transport server stopped as it started", failure is OperationCanceledException ? null : failure);
+            throw new IOException($"{name} stopped as it started", failure is OperationCanceledException ? null : failure);
         }
 
         if (failure is not null)
@@ -173,10 +175,10 @@ internal sealed class TransportServerLife
         return disposing.Task;
     }
 
-    /// <summary>What a start after its dispose is refused with: its application's misuse.</summary>
-    public static ObjectDisposedException Disposed()
+    // what a start after its dispose is refused with: its application's misuse
+    private ObjectDisposedException Disposed()
     {
-        return new ObjectDisposedException(null, "the transport server is disposed");
+        return new ObjectDisposedException(null, $"{name} is disposed");
     }
 
     // its dispose's body, outside its gate: its stop, its end settled whatever the stop did

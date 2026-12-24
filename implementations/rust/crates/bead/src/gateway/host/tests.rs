@@ -938,18 +938,17 @@ fn listens_on_none(port: u16) -> bool {
     std::net::TcpListener::bind((HOST, port)).is_ok()
 }
 
-// a start binds as it is made: one its stop or its dispose overtakes before it is awaited gives its
-// address, and nothing listens there once that stop or that dispose settles
+// a start binds in a task of its own, not yet run as its stop or its dispose meets it
 #[tokio::test]
-async fn settles_a_start_its_stop_or_its_dispose_overtook_with_its_address_and_listens_on_none_once_that_settles()
- {
+async fn fails_a_start_its_stop_or_its_dispose_met_and_listens_on_none_once_that_settles() {
     for is_disposing in [false, true] {
         let fixture = Fixture::new(|_| {}, false).await;
         // ! its port probed once it let it go: one below the ephemeral range, which no other
         // test's bind of port 0 takes meanwhile
+        let port = drawn_non_ephemeral().unwrap();
         let starting = fixture.gateway.start(&HttpGatewayStartOptions {
             address: Some(HOST.to_owned()),
-            port: Some(drawn_non_ephemeral().unwrap()),
+            port: Some(port),
             ..HttpGatewayStartOptions::default()
         });
         let ending = if is_disposing {
@@ -957,16 +956,101 @@ async fn settles_a_start_its_stop_or_its_dispose_overtook_with_its_address_and_l
         } else {
             fixture.gateway.stop()
         };
-        let port = starting.await.expect("its address").port;
 
         ending.await.expect("ended");
-        assert!(port > 0, "disposing {is_disposing}: its port");
         assert!(
             listens_on_none(port),
             "disposing {is_disposing}: nothing listens"
         );
+        assert_eq!(
+            starting.await.expect_err("met").to_string(),
+            "the gateway stopped as it started",
+            "disposing {is_disposing}"
+        );
+        // * past what a bind begun would take: a listener that came back is seen
+        crate::testing::rest(Duration::from_millis(2_500)).await;
+        assert!(
+            listens_on_none(port),
+            "disposing {is_disposing}: nothing listens later"
+        );
         fixture.stop().await;
     }
+}
+
+// on a runtime of one thread: what the first dispose waits on has not run as the second is polled
+#[tokio::test]
+async fn settles_a_second_dispose_with_the_first() {
+    let fixture = Fixture::new(|_| {}, true).await;
+    let mut first = fixture.gateway.dispose();
+    let mut second = fixture.gateway.dispose();
+
+    assert!(
+        poll_fn(|context| Poll::Ready(second.as_mut().poll(context).is_pending())).await,
+        "the second waits for the first"
+    );
+    second.await.expect("disposed again");
+    assert!(
+        poll_fn(|context| Poll::Ready(first.as_mut().poll(context).is_ready())).await,
+        "the first settled by then"
+    );
+    fixture.server.dispose().await.expect("the server disposed");
+}
+
+#[tokio::test]
+async fn takes_nothing_on_its_own_listener_once_its_stop_began() {
+    let fixture = Fixture::new(|_| {}, false).await;
+    let inner = Arc::clone(&fixture.gateway.inner);
+    let (_held, start_held) = tokio::sync::oneshot::channel::<()>();
+    let (release, stop_held) = tokio::sync::oneshot::channel::<()>();
+    let options = TransportServerStartOptions {
+        address: Some(HOST.to_owned()),
+        port: Some(0),
+        ..TransportServerStartOptions::default()
+    };
+
+    // * its life alone starts and stops, each held; its listener listens beside them until the test
+    // lets it go
+    let starting = inner.life.start(move || {
+        Box::pin(async move {
+            start_held.await.ok();
+            Ok(TransportServerAddress::new(HOST, 0))
+        })
+    });
+    let port = inner.listen(&options).expect("listening").port;
+    let mut before = RawSocket::on(port).await;
+    let stopping = inner.life.stop(move || {
+        Box::pin(async move {
+            stop_held.await.ok();
+            Ok(())
+        })
+    });
+    let mut after = RawSocket::on(port).await;
+    let call = bytes_of(
+        &head_of(
+            ("POST", "/v1/echo"),
+            (port, &["content-type: text/plain", "content-length: 2"]),
+        ),
+        b"hi",
+    );
+
+    for (socket, which) in [(&mut before, "before"), (&mut after, "after")] {
+        // a socket its server closed may refuse the write
+        socket.write(&call).await.ok();
+        assert!(
+            socket.head(PATIENCE).await.is_none(),
+            "{which}: nothing answered"
+        );
+        assert!(socket.ended(PATIENCE).await, "{which}: its socket closed");
+    }
+
+    // a call made late is counted
+    crate::testing::rest(Duration::from_millis(2_500)).await;
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+    release.send(()).ok();
+    stopping.await.expect("stopped");
+    starting.await.expect_err("met by its stop");
+    inner.stopping().await.expect("its listener let go");
+    fixture.stop().await;
 }
 
 #[tokio::test]

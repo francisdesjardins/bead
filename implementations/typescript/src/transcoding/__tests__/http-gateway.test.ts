@@ -31,7 +31,8 @@ import { LINGER_MILLISECONDS } from '../../transport/server/server-bounds';
 import type { IHTTPRequestLike, IHTTPResponseLike } from '../../transport/server/types';
 import { createTestClock } from '../../transport/shared/__tests__/fixtures';
 import type { IClock } from '../../transport/shared/clock';
-import { CancelError, ProgrammerError } from '../../transport/shared/errors';
+import { CancelError, GenericError, ProgrammerError } from '../../transport/shared/errors';
+import { nextTask } from '../../transport/shared/later-task';
 import { createHTTPGateway, type IHTTPGateway } from '../http-gateway';
 import type { IHttpRouteInit } from '../routes';
 import { HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';
@@ -53,6 +54,11 @@ import {
   takenUntilStalled,
   expectingListenerOf,
 } from '../../transport/server/__tests__/http-transport-server-fixtures';
+import {
+  drawnNonEphemeral,
+  holdIPv6Listen,
+  isFreeOn,
+} from '../../transport/server/__tests__/addresses';
 import { createFakeHTTPServer } from '../../transport/server/__tests__/fake-http-server';
 import { NO_HOST_FORMS } from '../../transport/server/__tests__/no-host-forms';
 import {
@@ -5688,14 +5694,17 @@ const heldGatewayOf = () => {
   return { bound: gate.resolve, gateway, memory, servers };
 };
 
-test('settles a start its stop or its dispose overtook with its address, and listens on none once that settles', async () => {
-  for (const overtaking of ['stop', 'dispose'] as const) {
+test('fails a start its stop or its dispose met, and listens on none once that settles', async () => {
+  for (const how of ['stop', 'dispose'] as const) {
     const { bound, gateway, memory, servers } = heldGatewayOf();
+    // ! its port probed once it let it go: one below the ephemeral range, which no other test's bind
+    // of port 0 takes meanwhile
+    const port = await drawnNonEphemeral();
     const settled: string[] = [];
-    const starting = gateway.start({ address: '127.0.0.1' }).then((address) => {
+    const starting = gateway.start({ address: '127.0.0.1', port }).catch((reason: unknown) => {
       settled.push('start');
 
-      return address;
+      return reason;
     });
 
     await expect
@@ -5704,31 +5713,112 @@ test('settles a start its stop or its dispose overtook with its address, and lis
       })
       .toBe(1);
 
-    const ending = (overtaking === 'stop' ? gateway.stop() : gateway[Symbol.asyncDispose]()).then(
-      () => {
-        settled.push(overtaking);
-      }
-    );
+    const ending = (how === 'stop' ? gateway.stop() : gateway[Symbol.asyncDispose]()).then(() => {
+      settled.push(how);
+    });
 
-    await sleep(20);
-    // * the stop waits for the start that binds
-    expect(settled, overtaking).toEqual([]);
+    await nextTask();
+    // * it waits for the bind begun
+    expect(settled, how).toEqual([]);
     bound();
-
-    const { port } = await starting;
-
     await ending;
-    expect(port, overtaking).toBeGreaterThan(0);
-    expect(settled, overtaking).toEqual(['start', overtaking]);
-    expect(
-      servers.map((server) => {
-        return server.listening;
-      }),
-      overtaking
-    ).toEqual([false]);
+    expect(await isFreeOn('127.0.0.1', port), `${how}, at once`).toBe(true);
+
+    const reason = await starting;
+
+    expect(settled, how).toEqual([how, 'start']);
+    expect(reason, how).toBeInstanceOf(GenericError);
+    expect((reason as Error).message, how).toBe('the gateway stopped as it started');
+    // * past Node's one-second check: a listener that came back is seen
+    await sleep(2_500);
+    expect(await isFreeOn('127.0.0.1', port), `${how}, later`).toBe(true);
     await gateway[Symbol.asyncDispose]();
     await memory.stop();
   }
+});
+
+test('settles a second dispose with the first', async () => {
+  const { bound, gateway, memory, servers } = heldGatewayOf();
+  const settled: string[] = [];
+  const starting = gateway.start({ address: '127.0.0.1' }).catch(() => {});
+
+  await expect
+    .poll(() => {
+      return servers.length;
+    })
+    .toBe(1);
+
+  const disposed = ['first', 'second'].map(async (which) => {
+    await gateway[Symbol.asyncDispose]();
+    settled.push(which);
+  });
+
+  await nextTask();
+  // the first held by the start that binds
+  expect(settled).toEqual([]);
+  bound();
+  await Promise.all(disposed);
+  expect(settled).toEqual(['first', 'second']);
+  await starting;
+  await memory.stop();
+});
+
+test('takes nothing on its own listener once its stop began', async () => {
+  const { asked, hold, release } = holdIPv6Listen();
+  const port = await drawnNonEphemeral();
+  const memory = createMemoryTransportServer();
+  let calls = 0;
+
+  // one connection a call
+  memory.on('connection', () => {
+    calls += 1;
+  });
+  await memory.start();
+
+  const gateway = createHTTPGateway({
+    createServer: (listener) => {
+      const server = createNodeServer(listener);
+
+      hold(server);
+
+      return server;
+    },
+    routes: HTTP_ROUTES,
+    transport: memory,
+  });
+  const starting = gateway.start({ port }).catch(() => {});
+
+  await asked;
+
+  const before = await rawSocketOn(port);
+  const ending = gateway.stop();
+
+  try {
+    const after = await rawSocketOn(port);
+    const call = octetsOf(port, {
+      body: '{}',
+      lines: ['POST /api/Transcoding/echo HTTP/1.1', 'content-type: application/json'],
+    });
+
+    for (const { read, socket } of [before, after]) {
+      socket.write(call);
+      await until(() => {
+        return read.isClosed;
+      });
+      expect(read.text).toBe('');
+    }
+
+    // * past Node's one-second check: a call made late is counted
+    await sleep(2_500);
+    expect(calls).toBe(0);
+  } finally {
+    // ! its stop waits for the bind held
+    release();
+    await ending;
+  }
+
+  await starting;
+  await memory.stop();
 });
 
 /** The connections `fixture`'s server drew: one a call its gateways made. */
