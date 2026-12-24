@@ -441,6 +441,29 @@ public sealed partial class ServiceManagerTests
     }
 
     [Fact]
+    public async Task A_Deprecated_listener_that_throws_is_reported_through_the_router_the_listeners_after_it_told_and_the_call_goes_on()
+    {
+        var router = new RecordingRouter(RouterSide.Client);
+        var manager = new ServiceManager(router);
+        var thrown = new InvalidOperationException("a deprecated listener that throws");
+        var seen = new List<Procedure>();
+        var old = Echo with { Deprecation = new ProcedureDeprecation { Message = "use echo2" } };
+
+        manager.Deprecated += (_) =>
+        {
+            throw thrown;
+        };
+        manager.Deprecated += seen.Add;
+
+        var requester = manager.GetRequest(old, Asked);
+
+        Assert.Equal(new Text("a"), await requester(new Text("a"))().WaitAsync(Patience, Cancelled));
+        Assert.Equal(new Text("b"), await requester(new Text("b"))().WaitAsync(Patience, Cancelled));
+        Assert.Equal([old, old], seen);
+        Assert.Equal<(Exception, string?)>([(thrown, null), (thrown, null)], router.Reports);
+    }
+
+    [Fact]
     public async Task A_command_unanswered_in_time_closes_its_connection_as_the_call_or_else_the_manager_says_nothing_else_does()
     {
         var router = new RecordingRouter();

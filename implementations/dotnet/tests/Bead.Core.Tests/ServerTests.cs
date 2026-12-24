@@ -61,6 +61,21 @@ public sealed class ServerTests : IAsyncLifetime
         InteropHandlers.Offer(Server);
     }
 
+    // what the server's router reports from now on, each with its connection and how many closes its
+    // transport was asked before it
+    private List<(Exception Reason, string? ConnectionHandle, int Closes)> Reporting()
+    {
+        var reports = new List<(Exception Reason, string? ConnectionHandle, int Closes)>();
+        var transport = _transport;
+
+        Server.Router.Error += (reason, connectionHandle) =>
+        {
+            reports.Add((reason, connectionHandle, transport.Closed.Count));
+        };
+
+        return reports;
+    }
+
     // disposes the server within its test, so the test's end does not again
     private async Task<Server<string>> DisposeServer()
     {
@@ -1404,6 +1419,244 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Equal(new ResultHeader { CallId = 7 }, _transport.Read(4).Header);
         Assert.Equal(5, _transport.Sent.Count);
         Assert.IsType<InvalidOperationException>(Assert.Single(errors));
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_session_listener_that_throws_as_a_call_changes_a_session_is_reported_on_the_router_with_its_connection_the_listeners_after_it_told_and_the_change_stands()
+    {
+        var thrown = new InvalidOperationException("a session listener that throws");
+        var heard = new List<string>();
+        var second = TimeSpan.FromSeconds(1);
+
+        // two listeners of one event: the first throws, the second notes the session's connection
+        void Listen<T>(Action<Action<T>> add, Func<T, Session<string>> sessionOf)
+        {
+            add((_) =>
+            {
+                throw thrown;
+            });
+            add((told) =>
+            {
+                heard.Add(sessionOf(told).ConnectionHandle);
+            });
+        }
+
+        static Session<string> Itself(Session<string> session)
+        {
+            return session;
+        }
+
+        // each event: its listeners, whether a session is stored first, and the call that tells it,
+        // which gives the session it leaves
+        (string Event, bool IsStored, Action<SessionManager<string>> Listen, Func<SessionManager<string>, Session<string>, Session<string>?> Call)[] rows =
+        [
+            (nameof(SessionManager<string>.Created), false, (sessions) =>
+            {
+                Listen<Session<string>>((listener) => { sessions.Created += listener; }, Itself);
+            }, (sessions, session) =>
+            {
+                return sessions.Set(session);
+            }),
+            (nameof(SessionManager<string>.Updated), true, (sessions) =>
+            {
+                Listen<Session<string>>((listener) => { sessions.Updated += listener; }, Itself);
+            }, (sessions, session) =>
+            {
+                var updated = sessions.Set(session with { Data = "bob" });
+
+                Assert.Equal("bob", updated.Data);
+
+                return updated;
+            }),
+            (nameof(SessionManager<string>.DataChanged), true, (sessions) =>
+            {
+                Listen<SessionChange<string, string?>>((listener) => { sessions.DataChanged += listener; }, (change) => { return change.Session; });
+            }, (sessions, session) =>
+            {
+                var updated = sessions.UpdateData(session with { Data = "bob" });
+
+                Assert.Equal("bob", updated?.Data);
+
+                return updated;
+            }),
+            (nameof(SessionManager<string>.ConnectionInactivityTimeoutChanged), true, (sessions) =>
+            {
+                Listen<SessionChange<string, TimeSpan>>((listener) => { sessions.ConnectionInactivityTimeoutChanged += listener; }, (change) => { return change.Session; });
+            }, (sessions, session) =>
+            {
+                var updated = sessions.UpdateConnectionInactivityTimeout(session with { ConnectionInactivityTimeout = second });
+
+                Assert.Equal(second, updated?.ConnectionInactivityTimeout);
+
+                return updated;
+            }),
+            (nameof(SessionManager<string>.SessionInactivityTimeoutChanged), true, (sessions) =>
+            {
+                Listen<SessionChange<string, TimeSpan>>((listener) => { sessions.SessionInactivityTimeoutChanged += listener; }, (change) => { return change.Session; });
+            }, (sessions, session) =>
+            {
+                var updated = sessions.UpdateSessionInactivityTimeout(session with { SessionInactivityTimeout = second });
+
+                Assert.Equal(second, updated?.SessionInactivityTimeout);
+
+                return updated;
+            }),
+            (nameof(SessionManager<string>.LastActivityChanged), true, (sessions) =>
+            {
+                Listen<SessionChange<string, DateTimeOffset>>((listener) => { sessions.LastActivityChanged += listener; }, (change) => { return change.Session; });
+            }, (sessions, session) =>
+            {
+                _time.Advance(second);
+
+                var updated = sessions.UpdateLastActivity(session);
+
+                Assert.Equal(_time.GetUtcNow(), updated?.LastActivity);
+
+                return updated;
+            }),
+            (nameof(SessionManager<string>.Deleted), true, (sessions) =>
+            {
+                Listen<Session<string>>((listener) => { sessions.Deleted += listener; }, Itself);
+            }, (sessions, _) =>
+            {
+                Assert.True(sessions.Delete(Handle));
+
+                return null;
+            }),
+        ];
+
+        foreach (var row in rows)
+        {
+            heard.Clear();
+            Start(Timeout.InfiniteTimeSpan);
+
+            var sessions = Server.Sessions;
+            var reports = Reporting();
+
+            _transport.Open(Handle);
+
+            var session = sessions.Create(Handle) with { Data = "ada" };
+
+            if (row.IsStored)
+            {
+                session = sessions.Set(session);
+            }
+
+            row.Listen(sessions);
+            Assert.Equal((row.Event, row.Call(sessions, session)), (row.Event, sessions.Get(Handle)));
+            await _scheduler.WhenIdle();
+            Assert.Equal((row.Event, Handle), (row.Event, Assert.Single(heard)));
+            Assert.Equal((row.Event, thrown, Handle, 0), (row.Event, Assert.Single(reports).Reason, reports[0].ConnectionHandle, reports[0].Closes));
+            await DisposeServer();
+        }
+    }
+
+    // spec 9.0 and 13.7
+    [Fact]
+    public async Task A_session_listener_that_throws_as_a_timer_reaches_its_timeout_is_reported_on_the_router_with_its_connection_the_listeners_after_it_told_and_the_timeout_does_what_it_does()
+    {
+        var thrown = new InvalidOperationException("a session listener that throws");
+        var timeout = TimeSpan.FromSeconds(1);
+
+        foreach (var isConnection in new[] { true, false })
+        {
+            var heard = new List<string>();
+            Action<Session<string>> throwing = (_) =>
+            {
+                throw thrown;
+            };
+            Action<Session<string>> hearing = (session) =>
+            {
+                heard.Add(session.ConnectionHandle);
+            };
+
+            Start(Timeout.InfiniteTimeSpan);
+            _transport.Closed.Clear();
+
+            var sessions = Server.Sessions;
+            var reports = Reporting();
+
+            _transport.Open(Handle);
+
+            if (isConnection)
+            {
+                sessions.ConnectionInactivityTimeoutReached += throwing;
+                sessions.ConnectionInactivityTimeoutReached += hearing;
+                sessions.Set(sessions.Create(Handle) with { ConnectionInactivityTimeout = timeout });
+            }
+            else
+            {
+                sessions.SessionInactivityTimeoutReached += throwing;
+                sessions.SessionInactivityTimeoutReached += hearing;
+                sessions.Set(sessions.Create(Handle) with { SessionInactivityTimeout = timeout });
+            }
+
+            await Advance(timeout);
+            Assert.Equal([Handle], heard);
+            Assert.Equal((thrown, Handle), (Assert.Single(reports).Reason, reports[0].ConnectionHandle));
+
+            // the connection's timeout closes it; the session's ends the session alone
+            Assert.Equal(isConnection, sessions.Has(Handle));
+            Assert.Equal(isConnection ? [Handle] : [], _transport.Closed);
+            await DisposeServer();
+        }
+    }
+
+    // spec 9.0 and 15.1; over a transport that guards its listeners, which the scripted one does not
+    [Fact]
+    public async Task What_a_session_listener_throws_as_a_message_or_a_close_comes_is_told_on_the_router_s_error_never_the_transport_s()
+    {
+        await using var link = await ServiceLink.Open();
+        var changing = new InvalidOperationException("a lastActivityChanged listener that throws");
+        var deleting = new InvalidOperationException("a deleted listener that throws");
+        var reports = new List<(Exception Reason, string? ConnectionHandle)>();
+        var elsewhere = new List<Exception>();
+        var heard = new List<string>();
+        var sessions = link.Server.Sessions;
+
+        InteropHandlers.Offer(link.Server);
+        link.Server.Router.Error += (reason, connectionHandle) =>
+        {
+            reports.Add((reason, connectionHandle));
+        };
+        link.Transport.Error += (reason, _) =>
+        {
+            elsewhere.Add(reason);
+        };
+
+        // its last activity long past, so the message moves it whatever the clock reads
+        sessions.Set(sessions.Create(ServiceLink.Handle) with { LastActivity = DateTimeOffset.UnixEpoch });
+        sessions.LastActivityChanged += (_) =>
+        {
+            throw changing;
+        };
+        sessions.LastActivityChanged += (_) =>
+        {
+            heard.Add("changed");
+        };
+        sessions.Deleted += (_) =>
+        {
+            throw deleting;
+        };
+        sessions.Deleted += (_) =>
+        {
+            heard.Add("deleted");
+        };
+
+        var echo = link.Client.Services.GetRequest(
+            InteropProcedures.Echo.Procedure,
+            new RequestDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() });
+
+        await echo(JsonSerializer.SerializeToElement("hi"))().WaitAsync(Patience, Cancelled);
+
+        // settled once the close was told, and the gauges behind every turn that telling posted
+        Assert.True(await link.Transport.CloseConnection(ServiceLink.Handle).WaitAsync(Patience, Cancelled));
+        await link.Server.Gauges().WaitAsync(Patience, Cancelled);
+        Assert.Equal(["changed", "deleted"], heard);
+        Assert.Equal<(Exception, string?)>([(changing, ServiceLink.Handle), (deleting, ServiceLink.Handle)], reports);
+        Assert.Empty(elsewhere);
+        Assert.False(sessions.Has(ServiceLink.Handle));
     }
 
     // how the next send fails, once

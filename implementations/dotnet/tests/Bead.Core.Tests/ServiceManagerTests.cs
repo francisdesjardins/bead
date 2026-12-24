@@ -134,7 +134,7 @@ public sealed partial class ServiceManagerTests
     // the runtime, and why each step moved, in the commit. A call made holds the refusal its rules
     // may judge it with, which its router's request carries (decision 0035); a request answered, the
     // refusal its payload's codec may give, whose reason its answer carries (spec 17.2)
-    private static readonly long[] AllocatedWhileNobodyListens = [1264, 992, 560, 768];
+    private static readonly long[] AllocatedWhileNobodyListens = [1264, 992, 560, 672];
 
     // helpers
 
@@ -770,6 +770,36 @@ public sealed partial class ServiceManagerTests
         router.Drop(failure);
 
         Assert.Equal<(Procedure, Failure?)>([(Echo, null), (Echo, failure)], dropped);
+    }
+
+    [Fact]
+    public async Task A_Dropped_listener_that_throws_is_reported_through_the_router_the_listeners_after_it_told()
+    {
+        var router = new RecordingRouter(RouterSide.Client);
+        var manager = new ServiceManager(router);
+        var thrown = new InvalidOperationException("a dropped listener that throws");
+        var dropped = new List<(Procedure Procedure, Failure? Failure)>();
+
+        manager.Dropped += (_, _) =>
+        {
+            throw thrown;
+        };
+        manager.Dropped += (procedure, failure) =>
+        {
+            dropped.Add((procedure, failure));
+        };
+
+        var notification = manager.GetNotification(Echo, Notified());
+
+        await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
+        router.Drop();
+
+        Assert.Equal<(Procedure, Failure?)>([(Echo, null)], dropped);
+        Assert.Equal<(Exception, string?)>([(thrown, null)], router.Reports);
+
+        // the next registration asks anew, as after any drop
+        await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
+        Assert.Equal(2, router.Requests.Count);
     }
 
     [Fact]

@@ -20,8 +20,8 @@ public interface INotificationLike
 
     /// <summary>
     /// Calls every callback with a notification, still encoded, and settles as every one did, with
-    /// the faults of those that failed. Throws what a callback threw before it returned, and a
-    /// notification that does not decode.
+    /// the faults of those that failed. One that throws before it returns is reported through the
+    /// router then, and the ones after it are called. Throws for a notification that does not decode.
     /// </summary>
     Task<IReadOnlyList<Exception>> Trigger(ReadOnlyMemory<byte> payload);
 
@@ -198,11 +198,21 @@ internal sealed class Notification<TRequest, TResponse, TNotification> : INotifi
             callbacks = [.. _callbacks];
         }
 
-        // each callback in turn: one that throws before it returns stops the ones after it
-        var returned = callbacks.Select((callback) =>
+        var returned = new List<Task>();
+
+        // one that throws before it returns has settled: it is reported now, and no task is kept
+        foreach (var callback in callbacks)
         {
-            return callback(notification);
-        }).ToList();
+            try
+            {
+                returned.Add(callback(notification));
+            }
+            catch (Exception reason)
+            {
+                _router.Report(reason, null);
+            }
+        }
+
         var faults = new List<Exception>();
 
         foreach (var settling in returned)

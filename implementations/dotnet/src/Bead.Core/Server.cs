@@ -227,6 +227,8 @@ public sealed class Server<TData> : IBeadServer<TData>
         Sessions = new SessionManager<TData>(sessions with
         {
             Clock = Clocks.Of((sessions.Clock, _clock), ("a server's session manager", "its server")),
+
+            Report = ReportListener,
         });
         RequireSession = new BeforeRequest(
             (request) =>
@@ -449,6 +451,13 @@ public sealed class Server<TData> : IBeadServer<TData>
         {
             await Transport.Shutdown();
         }
+    }
+
+    // what a listener of the sessions' events threw. ! The router is built after the sessions, so it
+    // is read here, as a listener throws, never as they are built
+    private void ReportListener(Exception reason, string? connectionHandle)
+    {
+        Router.Report(reason, connectionHandle);
     }
 
     private void StopWaiting(string connectionHandle)

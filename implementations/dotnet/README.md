@@ -166,9 +166,10 @@ server.Transport.Error += (reason, connectionHandle) =>
 };
 ```
 
-When a listener of the transport throws, `Error` tells it, and the next listener is still called. What a
-listener of `Error` itself throws is dropped. An `async` lambda given to an event is `async void`, and an
-exception it lets out ends the process, so catch inside it. The analyzer
+When a listener of the transport throws, the transport's `Error` tells it. When a listener of the router, the
+services or the sessions throws, the router's does. The next listener is still called. What a listener of
+`Error` itself throws is dropped. An `async` lambda given to an event is `async void`, and an exception it
+lets out ends the process, so catch inside it. The analyzer
 [VSTHRD101](https://microsoft.github.io/vs-threading/analyzers/VSTHRD101.html), in
 `Microsoft.VisualStudio.Threading.Analyzers`, finds such a listener when you build.
 

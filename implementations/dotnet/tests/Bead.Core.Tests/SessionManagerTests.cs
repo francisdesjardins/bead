@@ -297,6 +297,99 @@ public sealed class SessionManagerTests
     }
 
     [Fact]
+    public void What_a_session_listener_throws_on_a_manager_no_server_holds_is_unseen_the_listeners_after_it_told_and_the_operation_and_its_timers_go_on()
+    {
+        var time = new FakeTimeProvider();
+
+        using var sessions = new SessionManager<string>(new SessionManagerOptions { Clock = time });
+
+        var told = new List<string>();
+        Action<Session<string>> throwing = (_) =>
+        {
+            throw new InvalidOperationException("a session listener that throws");
+        };
+
+        sessions.Created += throwing;
+        sessions.Created += (_) =>
+        {
+            told.Add("created");
+        };
+        sessions.ConnectionInactivityTimeoutReached += throwing;
+        sessions.ConnectionInactivityTimeoutReached += (_) =>
+        {
+            told.Add("connection");
+        };
+        sessions.SessionInactivityTimeoutReached += throwing;
+        sessions.SessionInactivityTimeoutReached += (_) =>
+        {
+            told.Add("session");
+        };
+
+        var stored = sessions.Set(sessions.Create(Handle) with
+        {
+            ConnectionInactivityTimeout = TimeSpan.FromSeconds(1),
+            SessionInactivityTimeout = TimeSpan.FromSeconds(2),
+        });
+
+        Assert.Equal(stored, sessions.Get(Handle));
+        time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(["created", "connection"], told);
+
+        // each timer goes on past the throw of the other's listener, and starts anew
+        Assert.True(sessions.Touch(Handle));
+        time.Advance(TimeSpan.FromSeconds(1));
+        time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(["created", "connection", "connection", "session"], told);
+    }
+
+    // debugging 2.2's cost, held for the sessions' events: a change nobody hears builds nothing
+    [Fact]
+    public void Allocates_nothing_for_a_change_nobody_listens_to()
+    {
+        var time = new FakeTimeProvider();
+
+        using var sessions = new SessionManager<string>(new SessionManagerOptions { Clock = time });
+
+        // the least a touch that moves the millisecond allocates, over 16 rounds: the runtime's own
+        // allocations come and go
+        long Allocated()
+        {
+            var least = long.MaxValue;
+
+            for (var round = 0; round < 16; round += 1)
+            {
+                time.Advance(TimeSpan.FromMilliseconds(1));
+
+                var before = GC.GetAllocatedBytesForCurrentThread();
+
+                sessions.Touch(Handle);
+                least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
+            }
+
+            return least;
+        }
+
+        var told = 0;
+        Action<SessionChange<string, DateTimeOffset>> listener = (_) =>
+        {
+            told += 1;
+        };
+
+        sessions.Set(sessions.Create(Handle));
+
+        var unheard = Allocated();
+
+        sessions.LastActivityChanged += listener;
+
+        var heard = Allocated();
+
+        sessions.LastActivityChanged -= listener;
+        Assert.Equal(unheard, Allocated());
+        Assert.True(unheard < heard, $"{unheard} bytes unheard, {heard} heard");
+        Assert.Equal(16, told);
+    }
+
+    [Fact]
     public void Reaches_its_timeouts_unless_its_connection_speaks_which_starts_both_anew()
     {
         var time = new FakeTimeProvider();
