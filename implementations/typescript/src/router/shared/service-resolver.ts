@@ -7,7 +7,7 @@ import { noop } from '../../transport/shared/noop';
 import { admissionOf, isAdmissionFailure } from './admission';
 import { EnvelopeKind, FailureScope } from './constants';
 import { FailureError } from './errors';
-import type { IServiceTrace } from './service-trace';
+import type { IServiceTrace, IStarted } from './service-trace';
 import type {
   AdmissionFailure,
   CallId,
@@ -114,6 +114,37 @@ export const createServiceResolver = <Handle extends string>(
       return admission?.(request);
     };
 
+    // a request decoded, answered as failed, told with `reason` where anyone listens
+    const fail = (
+      reason: unknown,
+      {
+        props: { connectionHandle, header, signal },
+        requestPayload,
+        started,
+      }: {
+        props: IRequestResolverProps<Handle>;
+        requestPayload: RequestPayload;
+        started: IStarted | undefined;
+      }
+    ): Promise<void> => {
+      if (started !== undefined && !signal.aborted) {
+        trace(procedure, {
+          callId: header.callId,
+          connectionHandle,
+          direction: 'tx',
+          error: reason,
+          isAnswered: true,
+          rx: requestPayload,
+          started,
+          type,
+        });
+      }
+
+      return router
+        .respond({ failure: router.failures.procedureFailed }, { connectionHandle, header })
+        .catch(noop);
+    };
+
     const resolver = nameAfter(async (props: IRequestResolverProps<Handle>): Promise<void> => {
       const { connectionHandle, header, session, signal } = props;
       // * the one check a request makes while nobody listens; traced, the call starts as it
@@ -124,23 +155,6 @@ export const createServiceResolver = <Handle extends string>(
       // out of the flow a type follows here
       let isAnswered = false as boolean;
       let requestPayload: RequestPayload;
-      // the request decoded, answered as failed, told with `reason` where anyone listens
-      const fail = (reason: unknown): Promise<void> => {
-        if (started !== undefined && !signal.aborted) {
-          trace(procedure, {
-            callId: header.callId,
-            connectionHandle,
-            direction: 'tx',
-            error: reason,
-            isAnswered: true,
-            rx: requestPayload,
-            started,
-            type,
-          });
-        }
-
-        return router.respond({ failure: router.failures.procedureFailed }, target).catch(noop);
-      };
 
       // a router that did not ask its admission leaves it here, before the payload is read; one that
       // throws answers the request as failed, and its reason goes on to the router
@@ -202,7 +216,7 @@ export const createServiceResolver = <Handle extends string>(
         } catch (reason) {
           // a rule that fails to judge is its side's own error, answered as a resolver's that
           // throws, and why goes on for the router to report
-          await fail(reason);
+          await fail(reason, { props, requestPayload, started });
 
           throw reason;
         }
@@ -321,7 +335,7 @@ export const createServiceResolver = <Handle extends string>(
         if (!isAnswered) {
           isAnswered = true;
 
-          await fail(reason);
+          await fail(reason, { props, requestPayload, started });
         }
 
         throw reason;
