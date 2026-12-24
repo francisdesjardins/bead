@@ -297,6 +297,11 @@ export const RULES = Object.freeze([
     areas: ['commits', 'examples'],
   },
   {
+    why: "hello's external halves, prepared, built and played",
+    patterns: tool('hello-external'),
+    areas: ['commits', 'examples'],
+  },
+  {
     why: "beadc init's projects, and the rows they are written by",
     patterns: [...tool('check-init', 'init-rows'), 'tools/init-rows.json'],
     areas: ['commits', 'init'],
@@ -448,6 +453,11 @@ export const RULES = Object.freeze([
     areas: ['typescript', 'protovalidate-differential'],
   },
   {
+    why: "hello's external TypeScript half, whose files yarn check lays out",
+    patterns: ['implementations/typescript/tools/hello-external/**'],
+    areas: ['typescript', 'examples'],
+  },
+  {
     why: "the TypeScript side's own configuration, which no other job reads",
     patterns: [
       'implementations/typescript/{tsconfig.json,tsconfig.validations.json,.oxlintrc.json,.c8rc.json,comment-budget.json}',
@@ -473,6 +483,11 @@ export const RULES = Object.freeze([
     why: 'the C# testee of the protovalidate differential',
     patterns: ['implementations/dotnet/tools/Bead.ProtovalidateDifferential/**'],
     areas: ['protovalidate-differential'],
+  },
+  {
+    why: "hello's external C# half, outside the side's solution",
+    patterns: ['implementations/dotnet/tools/Hello.External/**'],
+    areas: ['examples'],
   },
   {
     why: "the C# side's bench and fuzz harness, which the .NET job builds",
@@ -520,6 +535,11 @@ export const RULES = Object.freeze([
     why: 'the Rust testee of the protovalidate differential, whose dependencies the Rust job holds',
     patterns: ['implementations/rust/tools/protovalidate-differential/**'],
     areas: ['rust', 'protovalidate-differential'],
+  },
+  {
+    why: "hello's external Rust half, whose dependencies the Rust job holds",
+    patterns: ['implementations/rust/tools/hello-external/**'],
+    areas: ['rust', 'examples'],
   },
   {
     why: "the Rust side's own: its fuzz targets, its benches, its goldens' crate, its house rules",
@@ -861,6 +881,7 @@ export const LOCAL = Object.freeze({
       'fuzz/Cargo.toml',
       'tools/protobuf-conformance/Cargo.toml',
       'tools/protovalidate-differential/Cargo.toml',
+      'tools/hello-external/Cargo.toml',
       '../../examples/hello/rust/Cargo.toml',
     ].map((manifest) => {
       return step(RUST, `cargo deny --manifest-path ${manifest} --locked check`);
@@ -1002,17 +1023,18 @@ export const LOCAL = Object.freeze({
     step('examples/hello', 'node ../../tools/check-unchanged.mjs .'),
     step('examples/hello/typescript', 'yarn install --immutable'),
     step('examples/hello/typescript', 'yarn check'),
-    step('examples/hello/typescript', 'yarn build && yarn build:external'),
-    step('examples/hello/dotnet', 'dotnet format Hello.csproj --verify-no-changes --exclude gen'),
-    step('examples/hello/dotnet', 'dotnet build && dotnet build -p:HelloMessages=external'),
-    step('examples/hello/rust', 'cargo fmt --check'),
+    step('examples/hello/typescript', 'yarn build'),
     step(
-      'examples/hello/rust',
-      'cargo clippy --all-targets --locked && cargo clippy --all-targets --features external --locked',
-      { note: "BUF names hello's TypeScript buf executable, as the examples job sets it" }
+      'examples/hello/dotnet',
+      'dotnet format Hello.csproj --verify-no-changes --exclude generated'
     ),
-    step('examples/hello/rust', 'cargo build --locked && cargo build --features external --locked'),
-    step('.', 'node examples/hello/pairs.mjs', { suite: true }),
+    step('examples/hello/dotnet', 'dotnet build'),
+    step('examples/hello/rust', 'cargo fmt --check'),
+    step('examples/hello/rust', 'cargo clippy --all-targets --locked'),
+    step('examples/hello/rust', 'cargo build --locked'),
+    step(TYPESCRIPT, 'yarn install --immutable'),
+    step('.', 'node tools/hello-external.mjs build'),
+    step('.', 'node tools/hello-external.mjs pairs', { suite: true }),
   ],
   init: [
     step('.', 'node tools/check-init.mjs --rows'),

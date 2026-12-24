@@ -689,6 +689,7 @@ describe('prepare', () => {
     ['implementations/rust/fuzz/Cargo.lock', 'bead-fuzz'],
     ['implementations/rust/tools/protobuf-conformance/Cargo.lock', 'bead-protobuf-conformance'],
     ['implementations/rust/tools/protovalidate-differential/Cargo.lock', 'bead-differential'],
+    ['implementations/rust/tools/hello-external/Cargo.lock', 'hello-external'],
     ['examples/hello/rust/Cargo.lock', 'hello'],
   ]) {
     test(`moves the Rust workspace members in ${lock} and keeps its own package and registry versions`, () => {

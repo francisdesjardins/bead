@@ -201,7 +201,7 @@ test("adds a service to a contract it wrote, its contract the folder's own", () 
   expect(config).not.toContain('source:\n  proto: [ proto ]\n  contract:');
   expect(config).toContain('        webSocket: { kind: websocket }\n');
   expect(config).toContain('    wiring: {}');
-  expect(existsSync(join(folder, 'gen', 'bead_wiring.ts'))).toBe(true);
+  expect(existsSync(join(folder, 'generated', 'bead_wiring.ts'))).toBe(true);
   expect(existsSync(join(folder, 'src', 'calls.ts'))).toBe(false);
   expect(beadc(['generate', '--check'], folder)).toEqual({ status: 0, stdout: '', stderr: '' });
 });
@@ -479,7 +479,7 @@ test('prints each client report before calls', async () => {
   // * each router, each transport and each client participant reports during start, before any
   // call, without opening a transport
   writeFileSync(
-    join(folder, 'gen', 'bead_wiring.ts'),
+    join(folder, 'generated', 'bead_wiring.ts'),
     [
       'export const createWiring = () => {',
       '  const reports = [];',
@@ -612,6 +612,7 @@ test("writes each resolver failing until it is written, but its own contract's E
       .filter(([path]) => {
         return (
           !path.startsWith('gen/') &&
+          !path.startsWith('generated/') &&
           !path.startsWith('src/generated/') &&
           !path.startsWith('contract/')
         );
@@ -1004,12 +1005,12 @@ test("replaces beadc's own files and puts every one back when a move fails", asy
     flags: { language: ['typescript'], server: ['websocket'] },
   });
 
-  const earlier = `${readFileSync(join(donor, 'gen', 'demo', 'v1', 'demo_bead.ts'), 'utf8')}// an earlier run's\n`;
+  const earlier = `${readFileSync(join(donor, 'generated', 'demo', 'v1', 'demo_bead.ts'), 'utf8')}// an earlier run's\n`;
   const folder = folderOf();
 
   await initProject('demo', { folder, version });
-  mkdirSync(join(folder, 'gen', 'demo', 'v1'), { recursive: true });
-  writeFileSync(join(folder, 'gen', 'demo', 'v1', 'demo_bead.ts'), earlier);
+  mkdirSync(join(folder, 'generated', 'demo', 'v1'), { recursive: true });
+  writeFileSync(join(folder, 'generated', 'demo', 'v1', 'demo_bead.ts'), earlier);
 
   const before = filesOf(folder);
   const flags = { language: ['typescript'], server: ['websocket'] };
@@ -1033,8 +1034,8 @@ test("replaces beadc's own files and puts every one back when a move fails", asy
 
   // * without a failure, beadc's own file is replaced
   await initProject('demo', { folder, version, flags });
-  expect(readFileSync(join(folder, 'gen', 'demo', 'v1', 'demo_bead.ts'), 'utf8')).toBe(
-    readFileSync(join(donor, 'gen', 'demo', 'v1', 'demo_bead.ts'), 'utf8')
+  expect(readFileSync(join(folder, 'generated', 'demo', 'v1', 'demo_bead.ts'), 'utf8')).toBe(
+    readFileSync(join(donor, 'generated', 'demo', 'v1', 'demo_bead.ts'), 'utf8')
   );
   expect(existsSync(join(folder, 'src', 'main.ts'))).toBe(true);
   expect(readdirSync(join(folder, '.beadc'))).toEqual(['include']);
@@ -1206,6 +1207,15 @@ test('appends its .gitattributes and .gitignore lines once', async () => {
   });
   expect(readFileSync(join(service, '.gitignore'), 'utf8')).toBe(
     ['.beadc/', 'bin/', 'obj/', 'bead-release/', '.env', 'BEADC-TODO.md', ''].join('\n')
+  );
+  expect(readFileSync(join(service, '.gitattributes'), 'utf8')).toBe(
+    [
+      'beadc.sh text eol=lf',
+      'beadc.ps1 text eol=lf',
+      'gen/** text eol=lf linguist-generated=true',
+      'generated/** text eol=lf linguist-generated=true',
+      '',
+    ].join('\n')
   );
 });
 
@@ -1622,7 +1632,7 @@ test("a second init adds a choice's files alone, to beadc.yaml and .env, and giv
     'broker/mosquitto-start.sh',
     '.env',
     '.env.example',
-    'gen/bead_http.ts',
+    'generated/bead_http.ts',
   ]) {
     expect(before.has(path), path).toBe(false);
     expect(after.has(path), path).toBe(true);
@@ -1655,6 +1665,50 @@ test("a second init adds a choice's files alone, to beadc.yaml and .env, and giv
       folder
     )
   ).toEqual({ status: 0, stdout: 'nothing to add\n', stderr: '' });
+});
+
+test('a second init leaves the generated code in the folder beadc.yaml names', async () => {
+  const version = beadcVersion();
+  const folder = folderOf();
+
+  await initProject('demo', {
+    folder,
+    version,
+    flags: { language: ['typescript'], server: ['websocket'] },
+  });
+
+  // * a project whose output is in `gen/`, the blueprint's folder
+  for (const each of readdirSync(join(folder, 'generated'))) {
+    renameSync(join(folder, 'generated', each), join(folder, 'gen', each));
+  }
+
+  for (const [file, from, to] of [
+    ['beadc.yaml', '    out: generated\n', '    out: gen\n'],
+    ['.gitattributes', 'generated/** text eol=lf linguist-generated=true\n', ''],
+  ] as const) {
+    const text = readFileSync(join(folder, file), 'utf8');
+
+    expect(text, file).toContain(from);
+    writeFileSync(join(folder, file), text.replace(from, to));
+  }
+
+  await initProject('demo', {
+    folder,
+    version,
+    flags: { language: ['typescript'], client: ['websocket'] },
+  });
+
+  const after = filesOf(folder);
+
+  expect(
+    [...after.keys()].filter((path) => {
+      return path.startsWith('generated/');
+    })
+  ).toEqual([]);
+  expect(after.get('.gitattributes')).not.toContain('generated/**');
+  expect(after.get('src/calls.ts')).toContain("from '../gen/demo/v1/demo_bead.ts';");
+  expect(after.get('BEADC-TODO.md')).toContain("from '../gen/bead_wiring.ts';");
+  expect(beadc(['generate', '--check'], folder)).toEqual({ status: 0, stdout: '', stderr: '' });
 });
 
 test('a second init that names no --procedure keeps the selectors it held, and one that names more adds them', () => {

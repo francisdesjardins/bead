@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- hello's C# half over the messages Grpc.Tools writes in this build (0022): beadc.yaml says
+       messages: external, so beadc writes the service code alone. tools/hello-external.mjs copies
+       hello's .proto and sources into .work/ at run time, never committed, so the project stays
+       outside Bead.slnx; it builds under this side's gates all the same. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Bead.Transport.WebSockets/Bead.Transport.WebSockets.csproj" />
+    <ProjectReference Include="../../src/Bead.Transcoding.Http/Bead.Transcoding.Http.csproj" />
+    <ProjectReference Include="../../src/Bead.Protobuf/Bead.Protobuf.csproj" />
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include=".work/**/*.cs" />
+    <!-- the messages of the .proto, then the options it imports: Bead's and protovalidate's, which
+         beadc generate copies into .beadc/include, compiled for the messages that name them and kept
+         internal -->
+    <Protobuf Include=".work/proto/hello/v1/hello.proto" ProtoRoot=".work/proto" AdditionalImportDirs=".beadc/include" GrpcServices="None" />
+    <Protobuf Include=".beadc/include/bead/options.proto" ProtoRoot=".beadc/include" GrpcServices="None" Access="Internal" />
+    <Protobuf Include=".beadc/include/buf/validate/validate.proto" ProtoRoot=".beadc/include" GrpcServices="None" Access="Internal" />
+  </ItemGroup>
+</Project>

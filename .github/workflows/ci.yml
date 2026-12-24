@@ -542,10 +542,11 @@ jobs:
       - run: cargo deny --locked check
       # the projects outside the workspace, each by its own lock, held to the workspace's deny.toml,
       # cargo-deny's default, the one in the folder it runs from: the fuzz targets, the conformance
-      # player, the protovalidate differential's testee and hello's Rust half
+      # player, the protovalidate differential's testee, hello's external Rust half and hello's own
       - run: cargo deny --manifest-path fuzz/Cargo.toml --locked check
       - run: cargo deny --manifest-path tools/protobuf-conformance/Cargo.toml --locked check
       - run: cargo deny --manifest-path tools/protovalidate-differential/Cargo.toml --locked check
+      - run: cargo deny --manifest-path tools/hello-external/Cargo.toml --locked check
       - run: cargo deny --manifest-path ../../examples/hello/rust/Cargo.toml --locked check
 
   # The Rust side's tests on Windows, as the user's MSVC toolchain builds them.
@@ -1189,10 +1190,11 @@ jobs:
   # Each project of examples/, written as a consumer writes one, its runtimes from their source: a
   # Yarn portal, a ProjectReference and a Cargo path. First what the examples copy or take from
   # beadc, held to their source; then examples/hello: beadc on Node from builder/ holds its
-  # generated files and writes the copy of Bead's options its external builds read; buf's lint and
-  # layout over its .proto; each half's gates and both its builds; then each client against each
-  # server, both modes of each half, each server's gateway asked after its client, every one
-  # writing transcript.txt, every server ending clean.
+  # generated files and writes the copy of Bead's options buf reads; buf's lint and layout over its
+  # .proto; each half's gates and its build; then tools/hello-external.mjs builds the three halves
+  # again from hello's sources, their messages written by their platform's own generator; then each
+  # client against each server, both modes of each half, each server's gateway asked after its
+  # client, every one writing transcript.txt, every server ending clean.
   # On the current line and on the floor the TypeScript half's engines.node declares. The Rust half
   # on the current line's leg alone, on the toolchain its rust-toolchain.toml pins, the Rust side's,
   # its two binaries over one target folder: its pairs played there, Node's floor no part of it.
@@ -1210,6 +1212,9 @@ jobs:
         include:
           - node: '26'
             rust: true
+    env:
+      # the Rust halves are built and played where it says `built`; any other word leaves them out
+      HELLO_RUST: ${{ matrix.rust && 'built' || 'absent' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -1222,6 +1227,7 @@ jobs:
           cache-dependency-path: |
             examples/*/dotnet/packages.lock.json
             implementations/dotnet/src/**/packages.lock.json
+            implementations/dotnet/tools/Hello.External/packages.lock.json
       - name: Locate the Yarn cache
         id: yarn-cache
         working-directory: builder
@@ -1230,7 +1236,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.yarn-cache.outputs.dir }}
-          key: examples-yarn-cache-${{ runner.os }}-node${{ matrix.node }}-${{ hashFiles('builder/yarn.lock', 'examples/*/typescript/yarn.lock') }}
+          key: examples-yarn-cache-${{ runner.os }}-node${{ matrix.node }}-${{ hashFiles('builder/yarn.lock', 'examples/*/typescript/yarn.lock', 'implementations/typescript/yarn.lock') }}
           restore-keys: examples-yarn-cache-${{ runner.os }}-node${{ matrix.node }}-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1254,7 +1260,7 @@ jobs:
       - name: What each example copies, or takes from beadc's wrapper and init
         run: node tools/check-examples.mjs
       # held first, then written: generate writes the same files again, and the copy of Bead's
-      # options, git's to ignore, which buf and Grpc.Tools read
+      # options, git's to ignore, which buf reads
       - name: hello's generated files, what beadc writes
         working-directory: examples/hello
         run: |
@@ -1266,52 +1272,51 @@ jobs:
       - name: hello's .proto, buf's lint and layout
         working-directory: examples/hello
         run: |
-          typescript/node_modules/.bin/buf lint
-          typescript/node_modules/.bin/buf format --diff --exit-code
+          ../../builder/node_modules/.bin/buf lint
+          ../../builder/node_modules/.bin/buf format --diff --exit-code
       - run: $YARN check
         working-directory: examples/hello/typescript
-      - run: $YARN build && $YARN build:external
+      - run: $YARN build
         working-directory: examples/hello/typescript
-      - run: dotnet format Hello.csproj --verify-no-changes --exclude gen
+      - run: dotnet format Hello.csproj --verify-no-changes --exclude generated
         working-directory: examples/hello/dotnet
-      - run: dotnet build && dotnet build -p:HelloMessages=external
+      - run: dotnet build
         working-directory: examples/hello/dotnet
         env:
           CI: true
-      # 1.99.1, as examples/hello/rust/rust-toolchain.toml names it, the Rust side's pin
+      # 1.99.1, hello's pin and the Rust side's, with the components the side's rust-toolchain.toml
+      # names: the external half, under the side's folder, is built by that file
       - if: matrix.rust
         run: rustup toolchain install
-        working-directory: examples/hello/rust
-      # the registry and the Rust half's build, by its own lock and its toolchain
+        working-directory: implementations/rust
+      # the registry and both Rust halves' build, by their locks and their toolchain
       - if: matrix.rust
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             examples/hello/rust/target
-          key: examples-rust-lines-${{ hashFiles('examples/hello/rust/Cargo.lock', 'examples/hello/rust/rust-toolchain.toml', 'implementations/rust/Cargo.lock') }}
+          key: examples-rust-lines-${{ hashFiles('examples/hello/rust/Cargo.lock', 'examples/hello/rust/rust-toolchain.toml', 'implementations/rust/Cargo.lock', 'implementations/rust/tools/hello-external/Cargo.lock') }}
           restore-keys: examples-rust-lines-
       - if: matrix.rust
         run: cargo fmt --check
         working-directory: examples/hello/rust
-      # the feature external's build script builds its set with the TypeScript half's buf, the one
-      # the lint above ran
       - if: matrix.rust
-        run: cargo clippy --all-targets --locked && cargo clippy --all-targets --features external --locked
+        run: cargo clippy --all-targets --locked
         working-directory: examples/hello/rust
-        env:
-          BUF: ${{ github.workspace }}/examples/hello/typescript/node_modules/.bin/buf
-      # both binaries over one target folder: hello, then hello-external with the feature external
       - if: matrix.rust
-        run: cargo build --locked && cargo build --features external --locked
+        run: cargo build --locked
         working-directory: examples/hello/rust
+      # the external TypeScript half takes its generator, its compiler and its bundler from the side;
+      # hello's own gates run before, since a consumer has no such install
+      - run: $YARN install --immutable
+        working-directory: implementations/typescript
+      - name: hello's external halves, from its sources
+        run: node tools/hello-external.mjs build
         env:
-          BUF: ${{ github.workspace }}/examples/hello/typescript/node_modules/.bin/buf
-      - name: Each client against each server
-        run: node examples/hello/pairs.mjs
-        env:
-          # the Rust half's pairs where it is built; any other word leaves them out
-          HELLO_RUST: ${{ matrix.rust && 'built' || 'absent' }}
+          CI: true
+      - name: Each client against each server, both modes of each half
+        run: node tools/hello-external.mjs pairs
 
   # ── beadc init ───────────────────────────────────────────────────────────────
   # The projects beadc init writes, as a consumer gets them (decision 0058): tools/check-init.mjs

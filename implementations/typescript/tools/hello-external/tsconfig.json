@@ -1,0 +1,13 @@
+{
+  // hello's TypeScript half over messages protoc-gen-es writes: tools/hello-external.mjs copies
+  // hello's sources into `.work/`, generates beside them and type-checks them here, since neither the
+  // package's own type-check nor its lint can read this folder without that code. Its imports of
+  // Bead resolve to this package's own sources.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "lib": ["ES2024", "ESNext.Disposable", "ESNext.Iterator", "DOM"],
+    "types": ["node"]
+  },
+  "include": [".work/src/**/*"]
+}

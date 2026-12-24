@@ -186,7 +186,7 @@ export const descriptorDifferences = (example, side) => {
 // Cargo's lint tables, with a string level or an inline level and priority record. Comments and
 // order carry no setting; an omitted priority is 0. A form outside these tables' grammar fails
 // the gate rather than disappearing from the comparison.
-const lintTables = (text, prefix) => {
+export const lintTables = (text, prefix) => {
   const tables = new Map();
   let table;
   for (const raw of (text ?? '').split('\n')) {

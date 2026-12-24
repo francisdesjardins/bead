@@ -14,3 +14,5 @@
 # generates into it, and its build
 /tools/protovalidate-differential/src/generated/
 /tools/protovalidate-differential/target/
+# hello's external half: a cargo run by hand, tools/hello-external.mjs building into hello's target
+/tools/hello-external/target/

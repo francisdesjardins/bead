@@ -1741,8 +1741,8 @@ test("each wrapper writes a project's files as the caller", () => {
 
     const files = filesOf(folder);
 
-    expect(files).toContain('gen/hello/v1/hello_bead.ts');
-    expect(files).toContain('gen/bead_wiring.ts');
+    expect(files).toContain('generated/hello/v1/hello_bead.ts');
+    expect(files).toContain('generated/bead_wiring.ts');
     expect(files).toContain('src/main.ts');
     expect(
       files.filter((file) => {

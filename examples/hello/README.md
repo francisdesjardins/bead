@@ -31,14 +31,14 @@ connect to, and refuses a page that rebinds its name to it (spec 15.12).
 
 | Path                               | What it is                                                                                                                   |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `beadc.yaml`, `proto/`, `buf.yaml` | the contract and its outputs, each language's split in two: its messages beadc's, or the platform's own                      |
+| `beadc.yaml`, `proto/`, `buf.yaml` | the contract and its outputs, one a language                                                                                 |
 | `beadc.sh`, `beadc.ps1`            | the wrappers that run beadc's image, as `beadc wrapper` prints them                                                          |
 | `gen/hello.blueprint.json`         | the blueprint beadc resolves the `.proto` into                                                                               |
 | `gen/openapi.json`                 | the OpenAPI document beadc writes of the blueprint, which each half embeds and its gateway serves byte for byte              |
-| `typescript/`                      | the TypeScript half, a Yarn project: `src/`, and `gen/`, beadc's output                                                      |
-| `dotnet/`                          | the C# half, one project, `Hello.csproj`, under the C# side's rules by import: its sources, and `gen/`, beadc's output       |
+| `typescript/`                      | the TypeScript half, a Yarn project: `src/`, and `generated/`, beadc's output                                                |
+| `dotnet/`                          | the C# half, one project, `Hello.csproj`, under the C# side's rules by import: its sources, and `generated/`, beadc's output |
 | `rust/`                            | the Rust half, a Cargo project of its own, under the Rust side's lints by copy: `src/`, and `src/generated/`, beadc's output |
-| `pairs.mjs`, `transcript.txt`      | each client against each server, both message modes of each half, and what every client writes and its gateway answers       |
+| `pairs.mjs`, `transcript.txt`      | each client against each server, and what every client writes and its gateway answers                                        |
 
 ## What each client writes, and its gateway answers
 
@@ -118,9 +118,7 @@ change:
 `generate` also writes `.beadc/include/bead/options.proto`, Bead's options,
 `.beadc/include/buf/validate/validate.proto`, protovalidate's, and
 `.beadc/include/google/api/http.proto` and `annotations.proto`, googleapis', which git ignores: the
-copies an editor reads, and the ones each half's own generator reads where its messages are
-external.
-Run `generate` once in a fresh clone before an external build.
+copies an editor reads.
 
 ## Building and running
 
@@ -129,54 +127,40 @@ The TypeScript half, on Node 24.9 or later:
 ```sh
 cd typescript
 yarn install --immutable
-yarn check                # types in both modes and as a consumer, lint, format
-yarn build                # dist/generate/hello.mjs: the messages beadc generated
-yarn build:external       # dist/external/hello.mjs: the messages buf generate writes with protoc-gen-es
-node dist/generate/hello.mjs serve        # {"port":n,"gateway":m}, then serves until its input ends
-node dist/generate/hello.mjs call <port>
+yarn check                # types, as the side's and as a consumer's, lint, format
+yarn build                # dist/hello.mjs
+node dist/hello.mjs serve        # {"port":n,"gateway":m}, then serves until its input ends
+node dist/hello.mjs call <port>
 ```
 
 The C# half, on the .NET SDK `global.json` names:
 
 ```sh
 cd dotnet
-dotnet build                                # bin/generate/: the messages beadc generated with protoc
-dotnet build -p:HelloMessages=external      # bin/external/: the messages Grpc.Tools writes from the .proto
-dotnet bin/generate/Debug/net10.0/Hello.dll serve
-dotnet bin/generate/Debug/net10.0/Hello.dll call <port>
+dotnet build              # bin/Debug/net10.0/Hello.dll
+dotnet bin/Debug/net10.0/Hello.dll serve
+dotnet bin/Debug/net10.0/Hello.dll call <port>
 ```
 
-The Rust half, on the toolchain its `rust-toolchain.toml` pins, the Rust side's. Its two modes are
-two binaries over one target folder; the feature `external` builds the second, whose build script
-runs buf over hello's workspace, the one `BUF` names or `buf` on the path, then
-`bead_protobuf_build::config_of` over the set buf writes, which nobody commits:
+The Rust half, on the toolchain its `rust-toolchain.toml` pins, the Rust side's:
 
 ```sh
 cd rust
-cargo build --locked                                    # target/debug/hello: the messages beadc generated with protoc-gen-buffa
-BUF=../typescript/node_modules/.bin/buf cargo build --locked --features external
-                                                        # target/debug/hello-external: the messages its build script writes
-target/debug/hello serve                                # {"port":n,"gateway":m}, then serves until its input ends
+cargo build --locked      # target/debug/hello
+target/debug/hello serve
 target/debug/hello call <port>
 ```
 
-On Windows, give Cargo Yarn's `buf.cmd` shim. Run these commands from `rust/` in PowerShell.
-
-```powershell
-$env:BUF = '../typescript/node_modules/.bin/buf.cmd'
-cargo build --locked --features external
-```
-
 Each half takes `serve`, `serve <port>` or `call <port>`, a port its digits alone, at most 65535,
-and refuses any other arguments with its usage, exit 2. Each half in both modes built,
-`node pairs.mjs` plays each client against each server, thirty-six pairs, then asks that server's
+and refuses any other arguments with its usage, exit 2. Once the three halves are built,
+`node pairs.mjs` plays each client against each server, nine pairs, then asks that server's
 gateway: a pair passes when its client exits 0 and what it writes, then the gateway's answers, are
 `transcript.txt` byte for byte, its server exits 0 once its input ends, the client writes nothing
 to its standard error, and the server only the line of its nameless gateway call. The
-Rust binaries are read from `rust/target/debug/`, or from `CARGO_TARGET_DIR`'s `debug/` where it is
-set; `HELLO_RUST`, set to anything but `built`, leaves their pairs out. CI's `examples` job runs all
-of it on Node 26, and on 24.9, the floor the TypeScript half declares, the TypeScript and C# halves
-alone, sixteen pairs.
+Rust binary is read from `rust/target/debug/`, or from `CARGO_TARGET_DIR`'s `debug/` where it is
+set; `HELLO_RUST`, set to anything but `built`, leaves its pairs out. CI's `examples` job plays them
+on Node 26, and without Rust on 24.9, the floor the TypeScript half declares, among the pairs of
+[`tools/hello-external.mjs`](../../tools/hello-external.mjs).
 
 ## Calling with the generated HTTP client
 
@@ -184,7 +168,7 @@ Use the `gateway` port a server prints. Each output has `gateway: {}`, so its ro
 exports `HelloHttpClient`. In the TypeScript project, a source file calls it with fetch:
 
 ```ts
-import { HelloHttpClient } from '#hello/http';
+import { HelloHttpClient } from '../generated/bead_http.ts';
 
 const hello = new HelloHttpClient('http://127.0.0.1:8080');
 const answer = await hello.sayHello({ name: 'Ada' });
@@ -240,11 +224,13 @@ folder of `.nupkg` files that its `nuget.config` names, and the Git tag. TypeScr
 Rust uses `bead = { package = "francisdesjardins-bead", git = "https://github.com/francisdesjardins/bead", tag = "v<version>", features = ["websocket", "gateway"] }`,
 `bead-protobuf = { package = "francisdesjardins-bead-protobuf", git = "https://github.com/francisdesjardins/bead", tag = "v<version>", features = ["transcoding"] }`, Buffa's
 `buffa` and `buffa-descriptor` at the one version its messages are generated for, which
-[`rust/Cargo.toml`](rust/Cargo.toml) gives, and,
-for messages its build writes, `bead-protobuf-build = { package = "francisdesjardins-bead-protobuf-build", git = "https://github.com/francisdesjardins/bead", tag = "v<version>" }`
-among its build dependencies.
+[`rust/Cargo.toml`](rust/Cargo.toml) gives.
 
-The Rust half mounts each output by its root, `#[path = "generated/generate/mod.rs"] pub mod generated;`,
+A project whose own build writes the messages sets `messages: external`: beadc's README has what
+each language's build needs
+([Messages your own build writes](../../builder/README.md#messages-your-own-build-writes)).
+
+The Rust half mounts its output by its root, `#[path = "generated/mod.rs"] pub mod generated;`,
 public, as its lints, the Rust side's, ask of a binary; a project under Rust's default lints
 writes `mod generated;`. In the crate that mounts them, the generated options are built by a
 literal over their `Default`, `HelloClientOptions { windows: …, ..HelloClientOptions::default() }`,
