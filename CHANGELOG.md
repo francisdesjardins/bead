@@ -96,6 +96,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   connection when its `aud` does not name this side (spec 13.10). A client that renews such a token by
   relayed calls alone loses its subscriptions at the end of the last token it presented to this server.
   One whose `aud` names both goes on as before.
+- **Breaking:** a WebSocket connect takes its credential by one option, `credential`: the credential,
+  or what gives it at each attempt. `credentialProvider`, `CredentialProvider` and
+  `credential_provider` go. In C#, a function is given as `new(Renew)`; in Rust, the value by
+  `Some("…".into())`. An application that still gives `credentialProvider` connects with no credential
+  and is told nothing when it is written in JavaScript, or in TypeScript with options that reach the
+  call by a variable of no declared type or by a spread.
 
 ### Added
 

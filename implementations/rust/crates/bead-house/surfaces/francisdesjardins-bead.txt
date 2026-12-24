@@ -247,6 +247,7 @@ crate
   use net::bounds::MESSAGE_BYTES_BUDGET #[cfg(feature = "websocket")]
   use net::credential::CredentialProvider #[cfg(any(feature = "websocket", feature = "mqtt"))]
   use net::credential::CredentialProviderError #[cfg(any(feature = "websocket", feature = "mqtt"))]
+  use net::credential::CredentialSource #[cfg(any(feature = "websocket", feature = "mqtt"))]
   use payloads::CodecRefusal
   use payloads::JsonCodec
   use payloads::JsonOf
@@ -2078,6 +2079,11 @@ crate::net::bounds
 crate::net::credential
   type CredentialProviderError = Box<dyn Error + Send + Sync> #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))] #[cfg(any(feature = "websocket", feature = "mqtt"))]
   type CredentialProvider = Arc<dyn Fn(CancellationToken) -> BoxFuture<Result<String, CredentialProviderError>> + Send + Sync,> #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))] #[cfg(any(feature = "websocket", feature = "mqtt"))]
+  enum CredentialSource #[non_exhaustive] #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))] #[cfg(any(feature = "websocket", feature = "mqtt"))]
+    Value(String) #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))] #[cfg(any(feature = "websocket", feature = "mqtt"))]
+    Provider(CredentialProvider) #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))] #[cfg(any(feature = "websocket", feature = "mqtt"))]
+    implements Debug, From
+    derives Clone #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))] #[cfg(any(feature = "websocket", feature = "mqtt"))]
 crate::net::tls
   struct TlsOptions #[non_exhaustive] #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))]
     pub authorities: Option<String> #[cfg(any(feature = "websocket", feature = "http", feature = "mqtt"))]
@@ -3003,8 +3009,7 @@ crate::websocket::client
     pub secured: Option<bool> #[cfg(feature = "websocket")]
     pub timeout: Option<Duration> #[cfg(feature = "websocket")]
     pub signal: Option<CancellationToken> #[cfg(feature = "websocket")]
-    pub credential: Option<String> #[cfg(feature = "websocket")]
-    pub credential_provider: Option<CredentialProvider> #[cfg(feature = "websocket")]
+    pub credential: Option<CredentialSource> #[cfg(feature = "websocket")]
     pub protocols: Option<Vec<String>> #[cfg(feature = "websocket")]
     fn new<H: Into<String>>(host: H, port: u16) -> Self
     implements Debug

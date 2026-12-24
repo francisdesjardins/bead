@@ -189,7 +189,7 @@ pub use net::bounds::{HEADERS_TIMEOUT, MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE
 #[cfg(feature = "websocket")]
 pub use net::bounds::{MAXIMUM_MESSAGE_FRAMES, MESSAGE_BYTES_BUDGET};
 #[cfg(any(feature = "websocket", feature = "mqtt"))]
-pub use net::credential::{CredentialProvider, CredentialProviderError};
+pub use net::credential::{CredentialProvider, CredentialProviderError, CredentialSource};
 pub use payloads::{CodecRefusal, JsonCodec, JsonOf, PayloadCodec, RawCodec, TextCodec};
 pub use router::admissions::{
     BeforeRequest, require_credential, require_session, share_leg_b_session,

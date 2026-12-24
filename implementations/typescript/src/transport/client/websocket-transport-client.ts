@@ -63,6 +63,7 @@ import {
   isFieldValue,
 } from './transport-client';
 import type {
+  CredentialSource,
   IRawSocketLike,
   IUpgradeResponseLike,
   IWebSocketConstructor,
@@ -77,6 +78,7 @@ export { HEARTBEAT } from '../shared/heartbeat';
 export type { ITlsOptions } from '../shared/types';
 export { MAXIMUM_MESSAGE_FRAMES } from '../server/server-bounds';
 export type {
+  CredentialSource,
   ICloseEventLike,
   IMessageEventLike,
   IRawSocketLike,
@@ -206,8 +208,8 @@ const refusalOf = ({ headers, statusCode }: IUpgradeResponseLike): string => {
  * that ping has not come within `heartbeat` (spec 15.3): a server gone without a word ends in a
  * `close` rather than never. A browser's socket cannot ping; the server's pings, which it answers,
  * stand for it. Its
- * connect's `credential`, or what its `credentialProvider` hands at each attempt, goes in its
- * upgrade's `Authorization`, over `ws` alone, and is what it carries beside every envelope of that
+ * connect's `credential`, given or handed by its function at each attempt, goes in its upgrade's
+ * `Authorization`, over `ws` alone, and is what it carries beside every envelope of that
  * connection, compared in constant time: one given to `send` is not carried, and its router fails a
  * call presenting an `ELSEWHERE` it does not carry before it goes (spec 15.2). It follows no
  * redirect: a 3xx answered to its upgrade fails its connect, its status named (spec 15.6). It is
@@ -300,11 +302,8 @@ export const createWebSocketTransportClient = (
       let isSecure = false;
       // the credential the upgrade of the current connection carried; none before it opens
       let carried: string | undefined;
-      // one call per provider identity; an earlier attempt's outcome serves none after it
-      const pendingCredentials = new WeakMap<
-        NonNullable<IWebSocketTransportClientConnectOptions['credentialProvider']>,
-        Set<() => void>
-      >();
+      // one call per function that hands one; an earlier attempt's outcome serves none after it
+      const pendingCredentials = new WeakMap<Exclude<CredentialSource, string>, Set<() => void>>();
 
       // * what its socket still brought once its router paused it, one read of `ws`'s at most, its
       // socket paused until it is handed on; a global WebSocket, which has no pause, hands one
@@ -400,7 +399,6 @@ export const createWebSocketTransportClient = (
         assertConnect: (connectOptions) => {
           const {
             credential,
-            credentialProvider,
             host,
             pathname = CONNECT_DEFAULTS.pathname,
             port,
@@ -420,14 +418,11 @@ export const createWebSocketTransportClient = (
             throw new ConnectError(pathnameRefusalOf(pathname));
           }
 
-          if (credential !== undefined || credentialProvider !== undefined) {
-            if (credential !== undefined && credentialProvider !== undefined) {
-              throw new ProgrammerError(
-                'a connect takes a credential or a credential provider, not both'
-              );
-            }
-
-            if (credential !== undefined && !isFieldValue(credential)) {
+          if (credential !== undefined) {
+            if (
+              typeof credential !== 'function' &&
+              (typeof credential !== 'string' || !isFieldValue(credential))
+            ) {
               throw credentialRefusal();
             }
 
@@ -453,7 +448,6 @@ export const createWebSocketTransportClient = (
         connect: async (connectOptions) => {
           const {
             credential,
-            credentialProvider,
             host,
             port,
             protocols,
@@ -762,7 +756,7 @@ export const createWebSocketTransportClient = (
                   return undefined;
                 };
 
-                if (credentialProvider === undefined) {
+                if (typeof credential !== 'function') {
                   if (!isThroughUndici) {
                     return (open(credential), undefined);
                   }
@@ -805,7 +799,7 @@ export const createWebSocketTransportClient = (
                   }
 
                   // attempts are sequential: an earlier ask settles before this source is asked anew
-                  const waiting = pendingCredentials.get(credentialProvider);
+                  const waiting = pendingCredentials.get(credential);
                   if (waiting !== undefined) {
                     waiting.add(provide);
                     stopWaiting = () => {
@@ -817,12 +811,12 @@ export const createWebSocketTransportClient = (
                   providerAttempt.called = true;
                   const settled = new Set<() => void>();
                   const pending = Promise.resolve().then(() => {
-                    return credentialProvider({ signal: attempt.controller.signal });
+                    return credential({ signal: attempt.controller.signal });
                   });
-                  pendingCredentials.set(credentialProvider, settled);
+                  pendingCredentials.set(credential, settled);
                   const finish = (outcome: { value: string } | { reason: unknown }): void => {
-                    if (pendingCredentials.get(credentialProvider) === settled) {
-                      pendingCredentials.delete(credentialProvider);
+                    if (pendingCredentials.get(credential) === settled) {
+                      pendingCredentials.delete(credential);
                     }
                     for (const resume of settled) {
                       resume();

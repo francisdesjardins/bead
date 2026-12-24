@@ -101,23 +101,24 @@ client.Router.CredentialWithdrawn += async (_) =>
     token = await SignIn();
     client.Router.Credential = Credential.Elsewhere($"Bearer {token}");
 
-    // a new connection, whose upgrade the provider gives the new credential
+    // a new connection, whose upgrade carries the new credential
     await client.Reconnect();
 };
 await client.Connect(new WebSocketTransportClientConnectOptions
 {
     Host = "localhost",
     Port = port,
-    CredentialProvider = (_) =>
+    Credential = new((_) =>
     {
         return ValueTask.FromResult($"Bearer {token}");
-    },
+    }),
 });
 ```
 
-`CredentialProvider` is asked at each attempt, reconnections included. Attempts that share a provider wait
-for each other, so stop when its token is cancelled. The router's credential must hold the same bytes as the
-upgrade, or the call fails before it goes. A server reads no credential from an upgrade with an `Origin`.
+A connect's `Credential` is a string, or `new(…)` of a function asked for one at each attempt, reconnections
+included. Attempts that share a function wait for each other, so stop when its token is cancelled. The
+router's credential must hold the same bytes as the upgrade, or the call fails before it goes. A server reads
+no credential from an upgrade with an `Origin`.
 
 ### TLS and localhost
 

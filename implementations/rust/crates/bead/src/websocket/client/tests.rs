@@ -150,11 +150,6 @@ async fn has_ipv6_loopback() -> bool {
     TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await.is_ok()
 }
 
-// a provider that hands `credential` at once
-fn handing(credential: &'static str) -> CredentialProvider {
-    Arc::new(move |_signal| Box::pin(async move { Ok(credential.to_owned()) }))
-}
-
 /// A server that upgrades each request as `ws` does, answering the first subprotocol offered,
 /// until it is told a refusal, then answers each upgrade with it; it holds each upgrade it took.
 struct Hearing {
@@ -575,7 +570,7 @@ async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_an
         let client = client();
         let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
             pathname: Some(pathname.to_owned()),
-            credential_provider: Some(counting(&asked)),
+            credential: Some(counting(&asked).into()),
             ..to(server.port)
         }))
         .await;
@@ -598,7 +593,7 @@ async fn refuses_a_pathname_whose_path_holds_00_at_its_connect_after_its_host_an
     let client = client();
     let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
         pathname: Some("bead%00path".to_owned()),
-        credential_provider: Some(counting(&asked)),
+        credential: Some(counting(&asked).into()),
         ..WebSocketTransportClientConnectOptions::new("foo.123", server.port)
     }))
     .await;
@@ -658,7 +653,7 @@ async fn refuses_each_connect_target_refusal_of_the_vectors_before_anything_move
             .expect("a port a u16 holds: a row excuses every other");
         let client = client();
         let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
-            credential_provider: Some(counting(&asked)),
+            credential: Some(counting(&asked).into()),
             ..WebSocketTransportClientConnectOptions::new(vector.host.as_str(), port)
         }))
         .await;
@@ -747,7 +742,7 @@ async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() 
         (
             WebSocketTransportClientConnectOptions {
                 pathname: Some("bead%00path".to_owned()),
-                credential: Some(BEARER.to_owned()),
+                credential: Some(BEARER.into()),
                 ..to("evil.example", 8_080)
             },
             HOLDING_00,
@@ -755,24 +750,15 @@ async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() 
         // its host before its credential, which a host refused leaves unjudged
         (
             WebSocketTransportClientConnectOptions {
-                credential: Some(BEARER.to_owned()),
+                credential: Some(BEARER.into()),
                 ..to("x y", 8_080)
             },
             NO_HOST,
         ),
-        // a credential and a provider both before a credential in the clear
-        (
-            WebSocketTransportClientConnectOptions {
-                credential: Some(BEARER.to_owned()),
-                credential_provider: Some(counting(&asked)),
-                ..to("evil.example", 8_080)
-            },
-            "a connect takes a credential or a credential provider, not both",
-        ),
         // a credential that is no field value before a credential in the clear
         (
             WebSocketTransportClientConnectOptions {
-                credential: Some(format!(" {BEARER}")),
+                credential: Some(format!(" {BEARER}").into()),
                 ..to("evil.example", 8_080)
             },
             NO_FIELD_VALUE,
@@ -780,7 +766,7 @@ async fn refuses_what_a_connect_is_given_in_15_15s_order_the_first_that_fails() 
         // a credential in the clear, judged on the host it read
         (
             WebSocketTransportClientConnectOptions {
-                credential_provider: Some(counting(&asked)),
+                credential: Some(counting(&asked).into()),
                 ..to("evil.example", 8_080)
             },
             IN_THE_CLEAR,
@@ -811,7 +797,7 @@ async fn refuses_a_path_past_its_uri_bound_at_its_connect_naming_its_length() {
     let client = client();
     let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
         pathname: Some(core::iter::repeat_n('a', 65_600).collect()),
-        credential_provider: Some(counting(&asked)),
+        credential: Some(counting(&asked).into()),
         ..to(server.port)
     }))
     .await;
@@ -1585,11 +1571,14 @@ async fn asks_its_credential_provider_outside_the_call_to_connect_before_the_con
     IS_CALLING.set(true);
 
     let connecting = client.connect(&WebSocketTransportClientConnectOptions {
-        credential_provider: Some(Arc::new(move |_signal| {
-            locked(&asking).push(IS_CALLING.get());
+        credential: Some(
+            (move |_signal| {
+                locked(&asking).push(IS_CALLING.get());
 
-            Box::pin(async { Ok(BEARER.to_owned()) })
-        })),
+                async { Ok(BEARER.to_owned()) }
+            })
+            .into(),
+        ),
         ..to(server.port)
     });
 
@@ -1605,7 +1594,7 @@ async fn asks_its_credential_provider_outside_the_call_to_connect_before_the_con
 #[test]
 fn prints_no_credential_nor_its_provider() {
     let given = WebSocketTransportClientConnectOptions {
-        credential: Some(BEARER.to_owned()),
+        credential: Some(BEARER.into()),
         ..WebSocketTransportClientConnectOptions::new(LOOPBACK, 8080)
     };
     let shown = format!("{given:?}");
@@ -1615,21 +1604,18 @@ fn prints_no_credential_nor_its_provider() {
         "its credential is not printed: {shown}"
     );
     assert!(
-        shown.contains("has_credential: true, has_credential_provider: false"),
-        "the presence of a credential is visible: {shown}"
+        shown.contains("credential: Some(Value)"),
+        "that it was given one is visible: {shown}"
     );
 
     let asked = WebSocketTransportClientConnectOptions {
-        credential: None,
-        credential_provider: Some(Arc::new(|_signal| {
-            Box::pin(async { Ok(BEARER.to_owned()) })
-        })),
+        credential: Some((|_signal| async { Ok(BEARER.to_owned()) }).into()),
         ..given
     };
 
     assert!(
-        format!("{asked:?}").contains("has_credential: false, has_credential_provider: true"),
-        "the presence of a provider is visible"
+        format!("{asked:?}").contains("credential: Some(Provider)"),
+        "that a provider hands it is visible"
     );
 }
 
@@ -1640,14 +1626,19 @@ async fn writes_no_credential_that_settles_in_the_turn_its_client_is_disposed() 
     let client = client();
     let recorder = recorded(&client);
     let disposing = client.clone();
-    let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
-        credential_provider: Some(Arc::new(move |_signal| {
-            disposing.inner.drop_all();
+    let refused = settled(
+        client.connect(&WebSocketTransportClientConnectOptions {
+            credential: Some(
+                (move |_signal| {
+                    disposing.inner.drop_all();
 
-            Box::pin(async { Ok(BEARER.to_owned()) })
-        })),
-        ..to(server.port)
-    }))
+                    async { Ok(BEARER.to_owned()) }
+                })
+                .into(),
+            ),
+            ..to(server.port)
+        }),
+    )
     .await;
 
     assert!(is_disposed(&refused), "{refused:?}");
@@ -1678,18 +1669,21 @@ async fn writes_no_credential_that_settles_in_the_turn_its_attempt_ends() {
         let answered = Arc::new(Mutex::new(Some(answered)));
         let entering = Arc::clone(&entered);
         let connecting = client.connect(&WebSocketTransportClientConnectOptions {
-            credential_provider: Some(Arc::new(move |_signal| {
-                entering.notify_one();
+            credential: Some(
+                (move |_signal| {
+                    entering.notify_one();
 
-                let answered = answered.lock().unwrap().take();
+                    let answered = answered.lock().unwrap().take();
 
-                Box::pin(async move {
-                    match answered {
-                        Some(answered) => answered.await.map_err(CredentialProviderError::from),
-                        None => Err("called twice".into()),
+                    async move {
+                        match answered {
+                            Some(answered) => answered.await.map_err(CredentialProviderError::from),
+                            None => Err("called twice".into()),
+                        }
                     }
                 })
-            })),
+                .into(),
+            ),
             ..ending_target(server.port, &signal)
         });
 
@@ -1800,7 +1794,7 @@ async fn bounds_a_pending_credential_provider_by_cancellation_timeout_and_dispos
             let signal = CancellationToken::new();
             let mut provider = waiting(BEARER);
             let connecting = client.connect(&WebSocketTransportClientConnectOptions {
-                credential_provider: Some(Arc::clone(&provider.provider)),
+                credential: Some(Arc::clone(&provider.provider).into()),
                 ..ending_target(server.port, &signal)
             });
             let provider_signal = provider.entered().await;
@@ -1849,7 +1843,7 @@ async fn asks_another_provider_while_an_earlier_source_stays_pending_and_holds_o
         let other_calls = Arc::new(AtomicUsize::new(0));
         let counting = Arc::clone(&other_calls);
         let first = client.connect(&WebSocketTransportClientConnectOptions {
-            credential_provider: Some(Arc::clone(&provider.provider)),
+            credential: Some(Arc::clone(&provider.provider).into()),
             signal: Some(signal.clone()),
             ..to(server.port)
         });
@@ -1859,14 +1853,19 @@ async fn asks_another_provider_while_an_earlier_source_stays_pending_and_holds_o
 
         assert!(is_cancelled(&settled(first).await), "cancelled");
 
-        settled(client.connect(&WebSocketTransportClientConnectOptions {
-            credential_provider: Some(Arc::new(move |_signal| {
-                counting.fetch_add(1, Ordering::SeqCst);
+        settled(
+            client.connect(&WebSocketTransportClientConnectOptions {
+                credential: Some(
+                    (move |_signal| {
+                        counting.fetch_add(1, Ordering::SeqCst);
 
-                Box::pin(async { Ok(BEARER.to_owned()) })
-            })),
-            ..to(server.port)
-        }))
+                        async { Ok(BEARER.to_owned()) }
+                    })
+                    .into(),
+                ),
+                ..to(server.port)
+            }),
+        )
         .await
         .unwrap();
 
@@ -1880,7 +1879,7 @@ async fn asks_another_provider_while_an_earlier_source_stays_pending_and_holds_o
         client.inner.drop_all();
 
         let held = client.connect(&WebSocketTransportClientConnectOptions {
-            credential_provider: Some(Arc::clone(&provider.provider)),
+            credential: Some(Arc::clone(&provider.provider).into()),
             timeout: Some(Duration::from_millis(100)),
             ..to(server.port)
         });
@@ -1896,7 +1895,7 @@ async fn asks_another_provider_while_an_earlier_source_stays_pending_and_holds_o
 
         provider.answer(late(is_value, "Bearer abandoned"));
         settled(client.connect(&WebSocketTransportClientConnectOptions {
-            credential_provider: Some(Arc::clone(&provider.provider)),
+            credential: Some(Arc::clone(&provider.provider).into()),
             ..to(server.port)
         }))
         .await
@@ -1975,7 +1974,7 @@ async fn waits_for_an_abandoned_provider_call_to_settle_before_invoking_the_prov
                 })
             });
             let first = client.connect(&WebSocketTransportClientConnectOptions {
-                credential_provider: Some(Arc::clone(&provider)),
+                credential: Some(Arc::clone(&provider).into()),
                 signal: Some(signal.clone()),
                 ..to(server.port)
             });
@@ -1986,7 +1985,7 @@ async fn waits_for_an_abandoned_provider_call_to_settle_before_invoking_the_prov
             assert!(is_cancelled(&settled(first).await), "cancelled");
 
             let second = client.connect(&WebSocketTransportClientConnectOptions {
-                credential_provider: Some(Arc::clone(&provider)),
+                credential: Some(Arc::clone(&provider).into()),
                 ..to(server.port)
             });
 
@@ -2048,7 +2047,7 @@ async fn bounds_the_wait_for_an_abandoned_provider_call_by_cancellation_timeout_
             let mut provider = waiting(BEARER);
             let cancelling = CancellationToken::new();
             let first = client.connect(&WebSocketTransportClientConnectOptions {
-                credential_provider: Some(Arc::clone(&provider.provider)),
+                credential: Some(Arc::clone(&provider.provider).into()),
                 signal: Some(cancelling.clone()),
                 ..to(server.port)
             });
@@ -2061,7 +2060,7 @@ async fn bounds_the_wait_for_an_abandoned_provider_call_by_cancellation_timeout_
 
             let signal = CancellationToken::new();
             let second = client.connect(&WebSocketTransportClientConnectOptions {
-                credential_provider: Some(Arc::clone(&provider.provider)),
+                credential: Some(Arc::clone(&provider.provider).into()),
                 ..ending_target(server.port, &signal)
             });
 
@@ -2096,9 +2095,7 @@ async fn bounds_the_wait_for_an_abandoned_provider_call_by_cancellation_timeout_
 async fn treats_a_provider_own_cancellation_as_its_failure_while_the_attempt_stays_live() {
     let client = client();
     let failed = settled(client.connect(&WebSocketTransportClientConnectOptions {
-        credential_provider: Some(Arc::new(|_signal| {
-            Box::pin(async { Err("provider cancelled".into()) })
-        })),
+        credential: Some((|_signal| async { Err("provider cancelled".into()) }).into()),
         ..to(8_080)
     }))
     .await;
@@ -2197,7 +2194,7 @@ async fn writes_the_credential_it_is_given_on_its_upgrade_and_carries_those_byte
     assert!(!client.carries(BEARER), "none before");
 
     settled(client.connect(&WebSocketTransportClientConnectOptions {
-        credential: Some(BEARER.to_owned()),
+        credential: Some(BEARER.into()),
         ..to(server.port)
     }))
     .await
@@ -2211,7 +2208,7 @@ async fn writes_the_credential_it_is_given_on_its_upgrade_and_carries_those_byte
     client
         .send(TransportMessage {
             data: Bytes::from_static(b"hello"),
-            credential: Some(BEARER.to_owned()),
+            credential: Some(BEARER.into()),
             ..TransportMessage::default()
         })
         .unwrap();
@@ -2247,7 +2244,7 @@ async fn writes_the_credential_it_is_given_on_its_upgrade_and_carries_those_byte
         let bare = self::client();
 
         settled(bare.connect(&WebSocketTransportClientConnectOptions {
-            credential: given,
+            credential: given.map(Into::into),
             ..to(server.port)
         }))
         .await
@@ -2277,7 +2274,7 @@ async fn opens_no_connection_when_its_credential_provider_settles_after_cancella
     let mut provider = waiting(BEARER);
     let signal = CancellationToken::new();
     let connecting = client.connect(&WebSocketTransportClientConnectOptions {
-        credential_provider: Some(Arc::clone(&provider.provider)),
+        credential: Some(Arc::clone(&provider.provider).into()),
         signal: Some(signal.clone()),
         ..to(server.port)
     });
@@ -2306,26 +2303,6 @@ async fn opens_no_connection_when_its_credential_provider_settles_after_cancella
     );
 }
 
-#[tokio::test]
-async fn refuses_a_credential_and_a_credential_provider_given_together() {
-    let client = client();
-    let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
-        credential: Some(BEARER.to_owned()),
-        credential_provider: Some(handing(BEARER)),
-        ..to(8_080)
-    }))
-    .await;
-
-    assert!(
-        matches!(&refused, Err(TransportError::Refused(error)) if error.to_string() == "a connect takes a credential or a credential provider, not both"),
-        "{refused:?}"
-    );
-    assert!(
-        is_state(&client, ReadyState::Uninitialized),
-        "nothing moved"
-    );
-}
-
 // spec 15.6
 #[tokio::test]
 async fn fails_its_connect_on_a_redirect_answered_to_its_upgrade_naming_its_status() {
@@ -2341,7 +2318,7 @@ async fn fails_its_connect_on_a_redirect_answered_to_its_upgrade_naming_its_stat
     let redirecting = hearing(Some(redirect)).await;
     let client = client();
     let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
-        credential: Some(BEARER.to_owned()),
+        credential: Some(BEARER.into()),
         ..to(redirecting.port)
     }))
     .await;
@@ -2507,7 +2484,7 @@ async fn judges_dials_names_and_hands_on_the_host_it_read_xn_ls8h_localhost_as_x
     let client = resolving_client(&asked);
 
     settled(client.connect(&WebSocketTransportClientConnectOptions {
-        credential: Some(BEARER.to_owned()),
+        credential: Some(BEARER.into()),
         ..WebSocketTransportClientConnectOptions::new(WRITTEN, server.port)
     }))
     .await
@@ -2949,7 +2926,7 @@ async fn carries_no_credential_the_envelope_alone_goes() {
 
     client
         .send(TransportMessage {
-            credential: Some(BEARER.to_owned()),
+            credential: Some(BEARER.into()),
             ..binary(b"hello")
         })
         .unwrap();
@@ -3755,24 +3732,29 @@ async fn calls_its_credential_provider_at_each_attempt_a_reconnection_s_included
     let handed = Arc::new(AtomicUsize::new(0));
     let (keeping, counting) = (Arc::clone(&signals), Arc::clone(&handed));
 
-    settled(client.connect(&WebSocketTransportClientConnectOptions {
-        credential_provider: Some(Arc::new(move |signal: CancellationToken| {
-            keeping.lock().unwrap().push(signal);
+    settled(
+        client.connect(&WebSocketTransportClientConnectOptions {
+            credential: Some(
+                (move |signal: CancellationToken| {
+                    keeping.lock().unwrap().push(signal);
 
-            let call = counting.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+                    let call = counting.fetch_add(1, Ordering::SeqCst).saturating_add(1);
 
-            // * its second call fails: that attempt fails, its failure the cause, and the next
-            // calls it again
-            Box::pin(async move {
-                if call == 2 {
-                    return Err("the token store is away".into());
-                }
+                    // * its second call fails: that attempt fails, its failure the cause, and the next
+                    // calls it again
+                    async move {
+                        if call == 2 {
+                            return Err("the token store is away".into());
+                        }
 
-                Ok(format!("Bearer token-{call}"))
-            })
-        })),
-        ..to(server.port)
-    }))
+                        Ok(format!("Bearer token-{call}"))
+                    }
+                })
+                .into(),
+            ),
+            ..to(server.port)
+        }),
+    )
     .await
     .unwrap();
 
@@ -3823,9 +3805,7 @@ async fn calls_its_credential_provider_at_each_attempt_a_reconnection_s_included
     // a provider's failure fails the connect, its cause
     let failing = self::client();
     let failed = settled(failing.connect(&WebSocketTransportClientConnectOptions {
-        credential_provider: Some(Arc::new(|_signal| {
-            Box::pin(async { Err("the token store is away".into()) })
-        })),
+        credential: Some((|_signal| async { Err("the token store is away".into()) }).into()),
         ..to(server.port)
     }))
     .await;
@@ -3862,7 +3842,7 @@ async fn refuses_a_credential_that_is_no_field_value_a_space_or_a_tab_first_or_l
         "Bearer \u{0}".to_owned(),
     ] {
         let refused = settled(client.connect(&WebSocketTransportClientConnectOptions {
-            credential: Some(credential.clone()),
+            credential: Some(credential.clone().into()),
             ..to(server.port)
         }))
         .await;
@@ -3884,11 +3864,11 @@ async fn refuses_a_credential_that_is_no_field_value_a_space_or_a_tab_first_or_l
 
     for faraway in [
         WebSocketTransportClientConnectOptions {
-            credential: Some(BEARER.to_owned()),
+            credential: Some(BEARER.into()),
             ..WebSocketTransportClientConnectOptions::new("192.0.2.1", server.port)
         },
         WebSocketTransportClientConnectOptions {
-            credential_provider: Some(Arc::clone(&provider)),
+            credential: Some(Arc::clone(&provider).into()),
             ..WebSocketTransportClientConnectOptions::new("example.com", server.port)
         },
     ] {
@@ -3921,16 +3901,21 @@ async fn refuses_a_credential_that_is_no_field_value_a_space_or_a_tab_first_or_l
     let (handing, calling) = (Arc::clone(&handed), Arc::clone(&called));
     let renewing = self::client();
 
-    settled(renewing.connect(&WebSocketTransportClientConnectOptions {
-        credential_provider: Some(Arc::new(move |_signal| {
-            calling.fetch_add(1, Ordering::SeqCst);
+    settled(
+        renewing.connect(&WebSocketTransportClientConnectOptions {
+            credential: Some(
+                (move |_signal| {
+                    calling.fetch_add(1, Ordering::SeqCst);
 
-            let credential = handing.lock().unwrap().clone();
+                    let credential = handing.lock().unwrap().clone();
 
-            Box::pin(async move { Ok(credential) })
-        })),
-        ..to(server.port)
-    }))
+                    async move { Ok(credential) }
+                })
+                .into(),
+            ),
+            ..to(server.port)
+        }),
+    )
     .await
     .unwrap();
     *handed.lock().unwrap() = format!("{BEARER} ");
@@ -5932,7 +5917,7 @@ async fn refuses_a_connect_or_a_reconnect_once_disposed_its_state_kept_no_reconn
     assert!(
         is_refused_as_disposed(
             &settled(client.connect(&WebSocketTransportClientConnectOptions {
-                credential: Some("Bearer t".to_owned()),
+                credential: Some("Bearer t".into()),
                 ..WebSocketTransportClientConnectOptions::new("bead.example", server.port)
             }))
             .await

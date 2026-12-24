@@ -137,7 +137,8 @@ const optionsOf = async (wired: IWired): Promise<IWiringOptions> => {
 // presents ELSEWHERE where the client's upgrade carries a credential
 const reportOf = async (payload: unknown, options: IWiringOptions): Promise<unknown> => {
   const wiring = createWiring(options);
-  const carried = options.transports.client.webSocket.connect.credential;
+  const { credential } = options.transports.client.webSocket.connect;
+  const carried = typeof credential === 'string' ? credential : undefined;
 
   try {
     await wiring.start();

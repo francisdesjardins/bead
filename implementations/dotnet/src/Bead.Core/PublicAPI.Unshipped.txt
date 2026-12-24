@@ -8,6 +8,13 @@ Bead.Command<TRequest, TResponse>
 *REMOVED*Bead.CommandOptions.ConnectionHandle.init -> void
 Bead.CommandRequester<TRequest, TResponse>
 Bead.CommandRequester<TRequest, TResponse>.To(string! connectionHandle) -> Bead.Command<TRequest, TResponse>!
+Bead.CredentialSource
+Bead.CredentialSource.<Clone>$() -> Bead.CredentialSource!
+Bead.CredentialSource.CredentialSource(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string!>>! provider) -> void
+Bead.CredentialSource.CredentialSource(string! value) -> void
+Bead.CredentialSource.Equals(Bead.CredentialSource? other) -> bool
+Bead.CredentialSource.Provider.get -> System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string!>>?
+Bead.CredentialSource.Value.get -> string?
 Bead.IBeadServer
 Bead.IBeadServer.Gauges() -> System.Threading.Tasks.Task<Bead.ServerGauges!>!
 Bead.IBeadServer.Health() -> System.Threading.Tasks.Task<Bead.Health!>!
@@ -136,6 +143,12 @@ const Bead.GeneratedCode.SupportsVersion11 = true -> bool
 *REMOVED*const Bead.GeneratedCode.SupportsVersion6 = true -> bool
 *REMOVED*const Bead.GeneratedCode.SupportsVersion7 = true -> bool
 *REMOVED*const Bead.GeneratedCode.SupportsVersion9 = true -> bool
+override Bead.CredentialSource.Equals(object? obj) -> bool
+override Bead.CredentialSource.GetHashCode() -> int
+override Bead.CredentialSource.ToString() -> string!
+static Bead.CredentialSource.implicit operator Bead.CredentialSource?(string? value) -> Bead.CredentialSource?
+static Bead.CredentialSource.operator !=(Bead.CredentialSource? left, Bead.CredentialSource? right) -> bool
+static Bead.CredentialSource.operator ==(Bead.CredentialSource? left, Bead.CredentialSource? right) -> bool
 static Bead.Recipients.Every.get -> Bead.Recipients!
 static Bead.Recipients.To(string! connectionHandle) -> Bead.Recipients!
 static Bead.Recipients.ToEach(System.Collections.Generic.IEnumerable<string!>! connectionHandles) -> Bead.Recipients!

@@ -120,8 +120,14 @@ links are secure. Anywhere else the call fails before it goes, with `DESTINATION
 
 `RequestCredential::Elsewhere(value)` stands for a credential the transport carries beside the envelope. Over
 HTTP it is the `Authorization` of each `POST`. Over WebSocket it is the `Authorization` of the upgrade, given
-to the connect as `credential` or `credential_provider`, so changing it means connecting again. The router's
-credential must hold the same bytes as the upgrade.
+to the connect as `credential`, so changing it means connecting again. The connect takes a string, or a
+closure asked for one at each attempt, reconnections included. Attempts that share a closure wait for each
+other, so stop when its token is cancelled. The router's credential must hold the same bytes as the upgrade.
+
+```rust
+options.credential = Some("Bearer x".into());
+options.credential = Some((|_signal| renew()).into());
+```
 
 ### TLS and localhost
 

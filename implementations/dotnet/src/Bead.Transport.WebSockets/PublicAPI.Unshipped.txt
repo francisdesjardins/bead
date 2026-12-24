@@ -1,3 +1,7 @@
 #nullable enable
+Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.Credential.get -> Bead.CredentialSource?
+*REMOVED*Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.Credential.get -> string?
+*REMOVED*Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.CredentialProvider.get -> System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string!>>?
+*REMOVED*Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions.CredentialProvider.init -> void
 *REMOVED*Bead.Transport.WebSockets.WebSocketTransportServer.Error -> System.Action<System.Exception!, string!>?
 Bead.Transport.WebSockets.WebSocketTransportServer.Error -> System.Action<System.Exception!, string?>?

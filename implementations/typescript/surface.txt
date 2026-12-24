@@ -1191,6 +1191,7 @@
 ./websocket-transport-client
   CLOSE_TIMEOUT	src/transport/shared/constants.ts
   CONNECT_DEFAULTS	src/transport/client/websocket-transport-client.ts
+  CredentialSource	src/transport/client/types.ts
   HEARTBEAT	src/transport/shared/heartbeat.ts
   ICloseEventLike	src/transport/client/types.ts
   IMessageEventLike	src/transport/client/types.ts
@@ -3085,6 +3086,8 @@ src/transport/client/types.ts BrokerTransportClient
   type BrokerTransportClient = ITransportClient<IBrokerPeer, IBrokerTransportClientConnectOptions>
 src/transport/client/types.ts ConnectParameters
   type ConnectParameters<ConnectOptions extends ITransportClientConnectOptions> = Record<never, never> extends ConnectOptions ? [options?: ConnectOptions] : [options: ConnectOptions]
+src/transport/client/types.ts CredentialSource
+  type CredentialSource = | string | ((options: {signal: AbortSignal}) => string | Promise<string>)
 src/transport/client/types.ts FetchLike
   type FetchLike = (url: string, init: IFetchInit) => Promise<IFetchResponseLike>
 src/transport/client/types.ts HTTPTransportClient
@@ -3284,8 +3287,7 @@ src/transport/client/types.ts IWebSocketLike
     terminate?(): void
 src/transport/client/types.ts IWebSocketTransportClientConnectOptions
   interface IWebSocketTransportClientConnectOptions extends ITransportClientAddressOptions
-    credential?: string | undefined
-    credentialProvider?: ((options: {signal: AbortSignal}) => string | Promise<string>) | undefined
+    credential?: CredentialSource | undefined
     pathname?: string | undefined
     protocols?: string[] | undefined
     secured?: boolean | undefined

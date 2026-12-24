@@ -115,12 +115,12 @@ client.router.on('credentialWithdrawn', () => {
   void signIn().then(async (renewed) => {
     token = renewed;
     client.router.credential = elsewhere();
-    // a new connection, whose upgrade the provider gives the new credential
+    // a new connection, whose upgrade carries the new credential
     await client.reconnect();
   });
 });
 await client.connect({
-  credentialProvider: () => {
+  credential: () => {
     return elsewhere().carried;
   },
   host: 'localhost',
@@ -128,10 +128,10 @@ await client.connect({
 });
 ```
 
-`credentialProvider` is asked at each attempt, reconnections included. Attempts that share a provider wait
-for each other, so stop asking when its `signal` aborts. The router's `ELSEWHERE` must hold the same bytes
-as the upgrade, or the call fails before it goes. The server reads no credential from an upgrade that
-carries an `Origin`.
+A connect's `credential` is a string, or a function asked for one at each attempt, reconnections included.
+Attempts that share a function wait for each other, so stop asking when its `signal` aborts. The router's
+`ELSEWHERE` must hold the same bytes as the upgrade, or the call fails before it goes. The server reads no
+credential from an upgrade that carries an `Origin`.
 
 ### TLS and localhost in Node
 

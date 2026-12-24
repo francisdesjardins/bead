@@ -1738,10 +1738,12 @@ session type, connections named by `to`, `toEach` and `toOthers`, one word on ev
 names ([0003](0003-one-word-one-meaning.md)), a transport's `error` with no connection that gives
 none ([0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)),
 a setter beside each option of a Rust call
-([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)), and a filter
-that reads its subscriber's session ([0010](0010-a-request-presents-a-credential-of-a-scheme.md)).
-The rest is ahead, and the answers say how it is to behave: one option for a connect's credential,
-resolvers over the application's dependencies, a TypeScript server that finds `node:http` and `ws` itself, and the names each side
+([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)), a filter
+that reads its subscriber's session ([0010](0010-a-request-presents-a-credential-of-a-scheme.md)),
+and one option for a connect's credential
+([0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md)). The
+rest is ahead, and the answers say how it is to behave: resolvers over the application's
+dependencies, a TypeScript server that finds `node:http` and `ws` itself, and the names each side
 stops exporting. What a disposed Rust router lets go of is judged again by a round of its own, and
 the objections on it alone are left to that round. The first round's objections, each with its
 answer:

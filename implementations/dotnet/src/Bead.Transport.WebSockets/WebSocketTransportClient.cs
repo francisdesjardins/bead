@@ -126,27 +126,23 @@ public sealed record WebSocketTransportClientConnectOptions
     /// which its server hands beside every envelope of the connection, a call presenting
     /// <see cref="CredentialScheme.Elsewhere"/> standing for it; none when not given, and an empty one
     /// is none. Visible ASCII, spaces and tabs, none first or last (RFC 9110 §5.5), over <c>wss</c>
-    /// or to a host on the loopback (spec 13.4): any other, or one given beside
-    /// <see cref="CredentialProvider"/>, is an <see cref="ArgumentException"/> as the connect is
-    /// asked, nothing changed. A reconnection writes it again: a credential that renews is given by
-    /// <see cref="CredentialProvider"/>.
+    /// or to a host on the loopback (spec 13.4): any other is an <see cref="ArgumentException"/> as the
+    /// connect is asked, nothing changed. A string is written again by a reconnection; a provider,
+    /// given by <c>new(Renew)</c>, is called at each attempt, the connect's and each of a
+    /// reconnection's, before its upgrade goes, with the attempt's token, as SignalR's
+    /// <c>AccessTokenProvider</c> is: a renewed credential reaches the next connection.
     /// </summary>
-    public string? Credential { get; init; }
-
-    /// <summary>
-    /// What hands the credential its upgrade carries, as <see cref="Credential"/> is written, called
-    /// at each attempt — the connect's, and each of a reconnection's — before its upgrade goes, with
-    /// the call's token, as SignalR's <c>AccessTokenProvider</c> is: a renewed credential reaches
-    /// the next connection. What it throws fails that attempt, its cause; a value that is no field
-    /// value fails it with an <see cref="ArgumentException"/>, which a reconnection does not try
-    /// again. Held to the rules of <see cref="Credential"/> as the connect is asked.
-    /// One call is pending per provider identity. Attempts are sequential: another attempt using the
-    /// same provider waits for its earlier call to settle, then calls anew; another provider asks at once.
+    /// <remarks>
+    /// What a provider throws fails that attempt, its cause; a value that is no field value fails it
+    /// with an <see cref="ArgumentException"/>, which a reconnection does not try again. One call is
+    /// pending per provider, by the delegate's identity. Attempts are sequential: another attempt using
+    /// the same provider waits for its earlier call to settle, then calls anew; another provider asks at
+    /// once.
     /// Its token is cancelled once the attempt ends, opened or not.
     /// Cancellation, timeout and disposal bound each wait; provider callbacks run outside its ending.
     /// The provider's own cancellation is its failure while the attempt's token stays live.
-    /// </summary>
-    public Func<CancellationToken, ValueTask<string>>? CredentialProvider { get; init; }
+    /// </remarks>
+    public CredentialSource? Credential { get; init; }
 
     /// <summary>
     /// What gives the connect up: one cancelled already refuses it before anything moves, one
@@ -155,11 +151,11 @@ public sealed record WebSocketTransportClientConnectOptions
     /// </summary>
     public CancellationToken CancellationToken { get; init; }
 
-    // every member as the compiler writes it, but its credential and its provider, of which whether one is set
+    // every member as the compiler writes it, but its credential, of which whether one is set
     private bool PrintMembers(StringBuilder builder)
     {
         // ! a credential reaches no log, no exception's message and no debugger
-        builder.Append(CultureInfo.InvariantCulture, $"Host = {Host}, Port = {Port}, Secured = {Secured}, Pathname = {Pathname}, Protocols = {Protocols}, Timeout = {Timeout}, Credential = {(Credential is null ? "none" : "set")}, CredentialProvider = {(CredentialProvider is null ? "none" : "set")}, CancellationToken = {CancellationToken}");
+        builder.Append(CultureInfo.InvariantCulture, $"Host = {Host}, Port = {Port}, Secured = {Secured}, Pathname = {Pathname}, Protocols = {Protocols}, Timeout = {Timeout}, Credential = {(Credential is null ? "none" : "set")}, CancellationToken = {CancellationToken}");
 
         return true;
     }
@@ -214,7 +210,7 @@ public sealed class WebSocketTransportClient : IClientTransport
     private ClientWebSocket? _connecting;
     // the end of the connect under way
     private ConnectEnd? _connectEnd;
-    // one call per provider identity; an earlier attempt's outcome serves none after it
+    // one call per provider identity, the delegate's, never its source's; an earlier attempt's outcome serves none after it
     private readonly Dictionary<Func<CancellationToken, ValueTask<string>>, Task<string>> _credentialPending = new(ReferenceEqualityComparer.Instance);
     // the open connection; a connection this side dropped is none, and its end tells nothing
     private volatile WebSocketConnection? _connection;
@@ -869,22 +865,17 @@ public sealed class WebSocketTransportClient : IClientTransport
         return lines.Count == 1 && offered.Contains(lines[0], StringComparer.Ordinal);
     }
 
-    // the credential a connect is given, refused before anything moves: one beside a provider, one a
-    // field cannot carry as it is, and one its upgrade would carry off the machine in the clear, judged
+    // the credential a connect is given, refused before anything moves: one a field cannot carry as
+    // it is, and one its upgrade would carry off the machine in the clear, a provider's alike, judged
     // on the target it read (spec 13.4), the upgrade being where it would cross
     private static void AssertCredential(WebSocketTransportClientConnectOptions options, ConnectTarget target)
     {
-        if (options.Credential is not null && options.CredentialProvider is not null)
-        {
-            throw new ArgumentException("a connect takes a credential or a credential provider, not both", nameof(options));
-        }
-
-        if (options.Credential is { } credential)
+        if (options.Credential?.Value is { } credential)
         {
             AssertFieldValue(credential);
         }
 
-        if ((options.Credential is not null || options.CredentialProvider is not null) && !(options.Secured || target.IsLoopback))
+        if (options.Credential is not null && !(options.Secured || target.IsLoopback))
         {
             throw new ArgumentException(
                 "a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback",
@@ -906,9 +897,9 @@ public sealed class WebSocketTransportClient : IClientTransport
     // outcome within this attempt's bound; its failure as cause, none for an empty credential
     private async ValueTask<string?> CredentialOf(WebSocketTransportClientConnectOptions options, (CancellationToken Wait, CancellationToken Provider) tokens)
     {
-        var credential = options.Credential;
+        var credential = options.Credential?.Value;
 
-        if (options.CredentialProvider is { } provider)
+        if (options.Credential?.Provider is { } provider)
         {
             while (true)
             {
