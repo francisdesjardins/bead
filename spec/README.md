@@ -44,8 +44,16 @@ and says whether a case checks it, or why none does.
 ## Changing a file
 
 You never edit a conformance file by hand, except the `.proto` files and the two interop files. Change its
-generator in [`generators/`](generators), then run them all from the root. If you changed no case, nothing
-moves:
+generator in [`generators/`](generators), then run every generator as below.
+
+The generators and `check.py` need Python 3.14 and the packages `requirements.txt` locks. From the root:
+
+```sh
+python -m venv .venv    # then activate it: .venv/bin/activate, or .venv\Scripts\Activate.ps1
+python -m pip install --require-hashes --only-binary=:all: -r spec/requirements.txt
+```
+
+If you changed no case, the generators move nothing:
 
 ```sh
 python spec/generators/make_vectors.py
@@ -63,11 +71,9 @@ python spec/generators/make_transcoding.py
 git diff --exit-code -- spec
 ```
 
-`check.py` then holds everything together. It needs Python 3.14 and the packages `requirements.txt` locks:
+`check.py` then holds everything together:
 
 ```sh
-python -m venv .venv    # then activate it: .venv/bin/activate, or .venv\Scripts\Activate.ps1
-python -m pip install --require-hashes --only-binary=:all: -r spec/requirements.txt
 python spec/check.py
 ```
 

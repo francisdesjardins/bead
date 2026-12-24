@@ -14,11 +14,15 @@ In `implementations/typescript`, with Node 24.9 or later. Yarn 4 is vendored und
 you have no `yarn` installed, `node .yarn/releases/yarn-4.18.1.cjs` stands for it.
 
 ```sh
+(cd builder && yarn install --immutable)
 cd implementations/typescript
 yarn install --immutable
 yarn check        # types, lint and its plugin's cases, format, comment budget, the doc examples, the generated Probe, the public surface
 yarn test         # the unit tests, and the interop against the C# server and the Rust one (below)
 ```
+
+`yarn check` needs `builder/`'s packages too, since the demo it type-checks imports the builder's sources.
+`yarn test` alone does without them.
 
 `surface.txt` lists everything the package exports, and `yarn check` fails when the list and the code
 differ. If you meant to change the public surface, `yarn surface:write` writes the list again, and its

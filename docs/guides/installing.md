@@ -53,13 +53,13 @@ The package is `@francisdesjardins/bead`, and you import from its subpaths, such
 
 Some features need a package of their own, which you install when you use them:
 
-| For                                     | Install              |
-| --------------------------------------- | -------------------- |
-| protobuf payloads, and the HTTP gateway | `@bufbuild/protobuf` |
-| the WebSocket transport in Node         | `ws`                 |
-| the HTTP client in Node                 | `undici`             |
-| MQTT 5                                  | `mqtt`               |
-| AMQP 1.0                                | `rhea`               |
+| For                                                                                         | Install              |
+| ------------------------------------------------------------------------------------------- | -------------------- |
+| protobuf payloads, and the HTTP gateway                                                     | `@bufbuild/protobuf` |
+| a WebSocket server in Node, or a client there that takes `tls`, a credential or a heartbeat | `ws`                 |
+| the HTTP client in Node                                                                     | `undici`             |
+| MQTT 5                                                                                      | `mqtt`               |
+| AMQP 1.0                                                                                    | `rhea`               |
 
 If your application is in TypeScript, also install `@types/node`, and `@types/ws` when you use `ws`. Add
 `"node"` to `compilerOptions.types` in your `tsconfig.json`.
