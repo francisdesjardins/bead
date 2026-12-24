@@ -7,6 +7,7 @@ import { createPromise } from '../shared/create-promise';
 import {
   ConnectError,
   credentialRefusal,
+  firstEndOf,
   notOpenOf,
   ProgrammerError,
   ReadyStateError,
@@ -17,7 +18,6 @@ import {
   getReadyState,
   ReadyState,
   setReadyStateClosed,
-  setReadyStateClosing,
   setReadyStateConnecting,
   setReadyStateOpen,
 } from '../shared/ready-state';
@@ -146,6 +146,7 @@ export const createMemoryTransportClient = ({
           // held in an object, which its ends' calls change behind the narrowing of a `let`
           const attempt: {
             accepted?: IMemoryEndLike | undefined;
+            endedBy?: Error | undefined;
             isClosedEarly: boolean;
             isGivenUp: boolean;
             isOpened: boolean;
@@ -196,8 +197,9 @@ export const createMemoryTransportClient = ({
 
                 giveUp = (reason) => {
                   attempt.isGivenUp = true;
-                  givenUp.abort(reason);
-                  reject(reason);
+                  attempt.endedBy = firstEndOf(signal, reason);
+                  givenUp.abort(attempt.endedBy);
+                  reject(attempt.endedBy);
                 };
                 server
                   .accept(peer, {
@@ -230,8 +232,8 @@ export const createMemoryTransportClient = ({
 
             // given up on as its connection was drawn, which the catch below closes; or closed by
             // its server
-            if (attempt.isGivenUp) {
-              throw new ConnectError('the transport client was disposed as it connected');
+            if (attempt.endedBy !== undefined) {
+              throw attempt.endedBy;
             }
 
             if (attempt.isClosedEarly) {
@@ -283,7 +285,7 @@ export const createMemoryTransportClient = ({
             return Promise.reject(new ReadyStateError(getReadyState(client), ReadyState.OPEN));
           }
 
-          setReadyStateClosing(client);
+          setReadyStateClosed(client);
 
           const end = drop();
 
@@ -291,7 +293,6 @@ export const createMemoryTransportClient = ({
           queueMicrotask(() => {
             end?.close(isClean);
           });
-          setReadyStateClosed(client);
           tell(CLOSE_EVENT, [isClean, isQuick]);
 
           return Promise.resolve();
@@ -312,17 +313,17 @@ export const createMemoryTransportClient = ({
             return Promise.reject(notOpenOf(getReadyState(client)));
           }
 
-          // refused before it goes, the connection kept: a field could not carry it as it is
-          if (credential !== undefined && !isFieldValue(credential)) {
-            return Promise.reject(credentialRefusal());
-          }
-
           const bytes = transferableOf(data);
 
           if (bytes === undefined) {
             return Promise.reject(
               new ProgrammerError('an in-memory connection carries envelopes, as bytes')
             );
+          }
+
+          // refused before it goes, the connection kept: a field could not carry it as it is
+          if (credential !== undefined && !isFieldValue(credential)) {
+            return Promise.reject(credentialRefusal());
           }
 
           // an empty credential carries none, as an empty field does

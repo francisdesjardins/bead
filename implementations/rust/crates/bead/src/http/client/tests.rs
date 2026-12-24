@@ -18,6 +18,7 @@ use crate::http::server::HttpTransportServerOptions;
 use crate::testing::closed_port::blocked_port_listener;
 use crate::testing::{SteppingClock, is_excused, patience, rest, spawn, vectors};
 
+mod alike;
 mod busy;
 mod by_a_name;
 mod client;

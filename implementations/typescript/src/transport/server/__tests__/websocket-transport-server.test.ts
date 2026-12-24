@@ -601,7 +601,7 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
                 return connection.connectionHandle === connectionHandle;
               });
 
-            void server.send({ data: 'hi' }, connectionHandle);
+            void server.send({ data: Uint8Array.of(1, 2) }, connectionHandle);
             resolve({ isRegistered, connectionHandle });
           });
         });
@@ -612,7 +612,10 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
 
         expect(isRegistered).toBe(true);
         expect(connectionHandle).toMatch(/^type=WS;ip=127\.0\.0\.1;port=\d+;ordinal=\d+$/u);
-        expect(await greeted).toEqual([{ credential: undefined, data: 'hi' }]);
+
+        const [{ data }] = await greeted;
+
+        expect([...new Uint8Array(data as ArrayBuffer)]).toEqual([1, 2]);
       });
 
       test('keeps a connection whose connection listener throws, its messages heard, the throw reported with it', async () => {
@@ -638,7 +641,8 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
 
         const heard = nextServerEvent(server, 'message');
 
-        await client.send({ data: 'still here' });
+        // text, as another client of the wire may send it
+        client.socket?.send('still here');
 
         expect(await heard).toEqual([
           { ...FROM, credential: undefined, data: 'still here' },
@@ -682,7 +686,8 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
 
           const text = nextServerEvent(dated, 'message');
 
-          await client.send({ data: 'hello' });
+          // text, as another client of the wire may send it
+          client.socket?.send('hello');
 
           expect(await text).toEqual([
             { ...FROM, credential: undefined, data: 'hello' },
@@ -727,7 +732,8 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
         for (const data of ['first', Uint8Array.of(1), 'second', Uint8Array.of(2)]) {
           const heard = nextServerEvent(server, 'message');
 
-          await client.send({ data });
+          // text, as another client of the wire may send it
+          client.socket?.send(data);
 
           const message = await heard;
 
@@ -761,16 +767,17 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
         await connectClient(client);
         const reading = (async () => {
           for await (const [{ data }] of server.events('message', { signal: controller.signal })) {
-            received.push(typeof data === 'string' ? data : 'binary');
+            received.push(new TextDecoder().decode(data as ArrayBuffer));
             if (received.length === 3) {
               controller.abort();
             }
           }
         })();
 
-        await client.send({ data: 'a' });
-        await client.send({ data: 'b' });
-        await client.send({ data: 'c' });
+        for (const text of ['a', 'b', 'c']) {
+          await client.send({ data: new TextEncoder().encode(text) });
+        }
+
         await reading;
 
         expect(received).toEqual(['a', 'b', 'c']);
@@ -808,7 +815,7 @@ for (const [label, Tracked] of IMPLEMENTATIONS) {
       test('resolves a send for a handle nobody holds', async () => {
         await connectClient(client);
         await expect(
-          server.send({ data: 'hello' }, 'type=WS;ip=0.0.0.0;port=1;ordinal=1')
+          server.send({ data: Uint8Array.of(1) }, 'type=WS;ip=0.0.0.0;port=1;ordinal=1')
         ).resolves.toBeUndefined();
       });
     });
@@ -1443,7 +1450,12 @@ test.describe('WebSocketTransportServer, the credential its upgrade carries', ()
     const messages: unknown[] = [];
 
     server.on('message', (message) => {
-      messages.push(message);
+      const { data } = message;
+
+      messages.push({
+        ...message,
+        data: typeof data === 'string' ? data : new TextDecoder().decode(data as ArrayBuffer),
+      });
     });
 
     // a client of Bead's, given the credential at its connect, and one whose upgrade pads it
@@ -1451,10 +1463,11 @@ test.describe('WebSocketTransportServer, the credential its upgrade carries', ()
 
     await client.connect({ credential: BEARER, host, port });
 
-    const received = nextClientEvent(client, 'message');
-
-    await client.send({ data: 'one' });
-    await client.send({ credential: 'Bearer another', data: 'two' });
+    await client.send({ data: new TextEncoder().encode('one') });
+    await client.send({
+      credential: 'Bearer another',
+      data: new TextEncoder().encode('two'),
+    });
     await expect
       .poll(() => {
         return messages.length;
@@ -1462,8 +1475,6 @@ test.describe('WebSocketTransportServer, the credential its upgrade carries', ()
       .toBe(2);
 
     // nothing toward its client, whatever a send is given
-    await server.send({ credential: BEARER, data: 'down' }, server.clients[0]!.connectionHandle);
-    expect(await received).toEqual([{ credential: undefined, data: 'down' }]);
     const binary = nextClientEvent(client, 'message');
     await server.send(
       { credential: BEARER, data: new TextEncoder().encode('down') },
@@ -5819,4 +5830,38 @@ test.describe('WebSocketTransportServer, a message partway', () => {
       exchange.destroy();
     }
   });
+});
+
+test('refuses a text message before it goes, its connection kept (spec 15.2)', async () => {
+  const server = createWebSocketTransportServer({ WebSocketServer });
+  const { port } = await server.start({ address: host, findOpenPort: true });
+  const socket = new WsClient(`ws://${host}:${String(port)}`);
+  const heard = Promise.withResolvers<[number[], boolean]>();
+  const refusal = new ProgrammerError('a WebSocket connection carries envelopes, as bytes');
+
+  try {
+    socket.on('message', (data: Buffer, isBinary) => {
+      heard.resolve([[...data], isBinary]);
+    });
+    await once(socket, 'open');
+    await expect
+      .poll(() => {
+        return server.clients.length;
+      })
+      .toBe(1);
+
+    const connectionHandle = server.clients[0]!.connectionHandle;
+
+    await expect(server.send({ data: 'text' }, connectionHandle)).rejects.toThrow(refusal);
+    // judged before its handle is looked for
+    await expect(
+      server.send({ data: 'text' }, 'type=WS;ip=0.0.0.0;port=1;ordinal=999')
+    ).rejects.toThrow(refusal);
+    await server.send({ data: Uint8Array.of(1, 2) }, connectionHandle);
+    expect(await heard.promise).toEqual([[1, 2], true]);
+    expect([socket.readyState, server.clients.length]).toEqual([WsClient.OPEN, 1]);
+  } finally {
+    socket.close();
+    await server.stop();
+  }
 });

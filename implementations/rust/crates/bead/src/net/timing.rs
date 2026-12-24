@@ -7,29 +7,36 @@ use tokio::sync::oneshot;
 
 use crate::clock::{Schedule, SharedClock, Timer};
 use crate::duration::NEVER;
+use crate::errors::ProgrammerError;
 
 /// A timer armed, and its wait.
 pub(crate) type Armed = (Arc<dyn Timer>, oneshot::Receiver<()>);
 
-/// A timer of `timeout` on `clock`, its wait to poll: none for [`NEVER`], nor where the clock arms
-/// none.
-pub(crate) fn timer_of(clock: &SharedClock, timeout: Duration) -> Option<Armed> {
+/// A timer of `timeout` on `clock`, its wait to poll, `fired` called before it wakes: none for
+/// [`NEVER`].
+///
+/// # Errors
+///
+/// What its clock refused.
+pub(crate) fn timer_of<F: FnOnce() + Send + 'static>(
+    (clock, timeout): (&SharedClock, Duration),
+    fired: F,
+) -> Result<Option<Armed>, ProgrammerError> {
     if timeout == NEVER {
-        return None;
+        return Ok(None);
     }
 
     let (woken, wait) = oneshot::channel::<()>();
-    let mut woken = Some(woken);
+    let mut woken = Some((woken, fired));
+    let timer = clock.arm(
+        Schedule::Once(timeout),
+        Box::new(move || {
+            if let Some((woken, fired)) = woken.take() {
+                fired();
+                woken.send(()).ok();
+            }
+        }),
+    )?;
 
-    clock
-        .arm(
-            Schedule::Once(timeout),
-            Box::new(move || {
-                if let Some(woken) = woken.take() {
-                    woken.send(()).ok();
-                }
-            }),
-        )
-        .ok()
-        .map(|timer| (timer, wait))
+    Ok(Some((timer, wait)))
 }

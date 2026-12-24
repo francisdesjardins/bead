@@ -1408,6 +1408,10 @@ transport stops when its application stops it: from then on it takes nothing new
 carries none (section 15.4); its form is its implementation's, written for a reader of a trace, and
 an application compares a handle whole. A transport reads nothing of an envelope but what this
 section says; what it refuses of its own is no envelope, and the router never sees it.
+A transport sends an envelope as bytes: a text message given to it to send is refused before it
+goes, as a misuse, its connection kept. A server's transport refuses it whichever connection it is
+given for. A join (section 15.14) gives it to the transport that drew the connection, and lets go of
+what is given for one none of them drew.
 A side's transport calls each listener of its events (a connection opened, an envelope, a listen, a
 close, a refusal, a reconnection) as section 9.0 says, and reports what one throws with the
 connection it was told of.
@@ -1430,10 +1434,13 @@ OPEN to a server's name that does not read, which it drops and which end no conn
 parcel of no connection its broker refused, naming the refusal (sections 15.17, 15.19, 15.20, 15.21) — and what
 a listener throws, as it throws: a connection's own once, as it ends, its close or its drop begun,
 so that no listener's throw keeps it open, and before its close, which is then unclean. A drop
-always ends its connection. What a connection's socket throws as its transport drops it, or as it
-sends its close, is that connection's own error, reported as it ends unless it had one: the
-connection ends all the same, its close unclean though its socket may never close, and what it held,
-its place among them (section 15.2), is given back before its close is told. What a socket throws
+always ends its connection.
+What a connection's socket throws as its transport drops it, or as it sends its close, or over HTTP
+what the sender a client's application gives it fails with as it sends its `DELETE`, is that
+connection's own error, reported as it ends unless it had one: the connection ends all the same, its
+close unclean though its socket may never close, and what it held, its place among them (section
+15.2), is given back before its close is told; the disconnect that asked for the close settles all
+the same. What a socket throws
 before a connection holds it is reported nowhere, but a client's upgrade's, which fails its connect,
 its cause. A transport reports no peer that drops without its closing handshake, its TCP connection
 ended or reset, nor, over a broker, a RESET, a GONE or its participant's link lost (section 15.21),
@@ -1458,7 +1465,8 @@ transport those its client gave as it connected (section 15.13); over a broker i
 participant's id, proven as it opened, and no port (section 15.18); none over a Web Worker — which
 an access refused names (section 13.12). A transport may carry a credential beside an envelope, both
 ways: it hands the router what it carried with an envelope it took, and carries what the router
-gives it with one it sends. That credential is what a request presenting `ELSEWHERE` stands for
+gives it with one it sends. An empty credential is none, and no field is written for it. That
+credential is what a request presenting `ELSEWHERE` stands for
 (section 9.2, step 6), and nothing else: a request that presents none, `OPAQUE` or a `JWT` resolves
 as its header says, whatever its transport carried. Over HTTP, it is the `Authorization` field of a
 request's `POST` (section 15.5), each request's own; over a WebSocket, the `Authorization` field of
@@ -1865,7 +1873,7 @@ reads by `maximumUntakenEnvelopes` and `maximumUntakenBytes`:
 | `sendGracePeriod`              | 5 s                                                                                                                                           | the least time an envelope is given to be taken                                                                                                       | HTTP, WebSocket                    |
 | `maximumUnsentBytes`           | 2 × `maximumAnsweringCalls` × `chunkBytes` + `maximumTransfers` × `windowBytes` + twice `maximumEnvelopeBytes`, at most 2⁵³ − 1 (section 1.2) | what waits for a WebSocket's socket, or for a broker at both ends                                                                                     | WebSocket, broker                  |
 | `headersTimeout`               | 30 s                                                                                                                                          | how long a TLS handshake or a request's head may take to come whole, and an HTTP socket or HTTP/2 session may go with no head and no answer under way | HTTP, WebSocket                    |
-| `minimumBodyBytesPerSecond`    | 240                                                                                                                                           | the slowest a body may come, an envelope's parts over a broker, or a WebSocket's message, once its grace passed                                       | HTTP, WebSocket, broker            |
+| `minimumBodyBytesPerSecond`    | 240                                                                                                                                           | the slowest a body may come, an envelope's parts over a broker, or a WebSocket's message, once its grace passed; above 0                              | HTTP, WebSocket, broker            |
 | `bodyGracePeriod`              | 5 s                                                                                                                                           | how long a body comes, an envelope's parts over a broker, or a WebSocket's message, before its rate is held                                           | HTTP, WebSocket, broker            |
 | `maximumUntakenEnvelopes`      | 64                                                                                                                                            | the envelopes one connection's transport handed its router that no turn of it took yet                                                                | HTTP, WebSocket, broker, in memory |
 | `maximumUntakenBytes`          | 1,048,576                                                                                                                                     | their bytes                                                                                                                                           | HTTP, WebSocket, broker, in memory |
@@ -1873,6 +1881,8 @@ reads by `maximumUntakenEnvelopes` and `maximumUntakenBytes`:
 
 `exchangeTimeout`, `inactivityTimeout` and `connectionInactivityTimeout` may be without end;
 `maximumWait`, `sendGracePeriod`, `headersTimeout` and `bodyGracePeriod` are never without end.
+A server refuses each bound out of its range as it is built. Which of two it names first is not
+stated.
 
 Past the first four it answers 429 or 503, as section 15.6's table says.
 
@@ -2400,7 +2410,10 @@ _Vectors: `connectTargets`, `connectTargetRefusals`._
 `transportClient.connectTimeout`, runs out; or its application disposes of its client, ending the
 attempt under way. Each of the last three ends what it awaits at once: its credential, its server's
 answer, what sends its requests or its upgrade, its own or one its application supplies. The connect
-fails, told apart as cancelled, timed out or disposed, and its client is closed. A reconnection's
+fails, told apart as cancelled, timed out or disposed, and its client is closed.
+The first of these ends to come is the one it fails by. A dispose or a timeout that finds the signal
+already ended comes second to it. A refusal the connect already read is what it fails with, and an
+end that comes after it replaces nothing. A reconnection's
 attempt so ended leaves the reconnection to go on, unless the reconnection's own signal ends it, or
 its client's dispose, which ends it as that signal does. The attempt's end is told to what it
 awaits: its credential's ask hears it by the signal it is asked with, whether the attempt opened or
@@ -2432,6 +2445,22 @@ participant's dispose (section 15.21); over a Web Worker, nothing. A connect so 
 nothing of its client: its state, its security and the target a reconnection connects to stay as
 they were. A refusal of its host names nothing of it, nor carries a reading of it as its
 cause, as no refusal of a broker's URL does (section 15.26).
+
+A connect whose timeout its clock cannot arm fails before anything goes to its server, its client
+closed: none goes on without the bound it was given. A clock that arms no timer is its application's
+misuse. A reconnection ends at the attempt or the wait that met it. Over HTTP, a client whose clock
+refuses it the wait before a listen, the wait before it sends again or its `inactivityTimeout` loses
+its connection: its `error` tells what the clock refused, then its close comes, unclean.
+
+A client is reconnecting before its application is told of the reconnection, and nothing goes on the
+connection it replaces from then on. A send, a disconnect, a connect and a second reconnection asked
+by a listener it tells are refused. A dispose made there ends the reconnection. The replaced
+connection's server is told of its end, and the application is told no close.
+
+A reconnection ended as its last attempt opened closes what that attempt opened, as a disconnect
+does, and settles once that close is told. Where that connection is already closing or gone, by a
+dispose, a disconnect or its server, it settles at once, and that close is told on its own. It
+closes no connection its client opened since, and writes nothing over its state.
 
 ### Broker
 

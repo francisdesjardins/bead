@@ -33,6 +33,11 @@ export const toCancelError = (signal: AbortSignal): CancelError => {
   return new CancelError(undefined, { cause: reason });
 };
 
+/** What a connect fails by as another end comes: its `signal`'s cancel when that came first. */
+export const firstEndOf = (signal: AbortSignal | undefined, end: Error): Error => {
+  return signal?.aborted === true ? toCancelError(signal) : end;
+};
+
 /**
  * What a transport client refuses a send with while it is not open (debugging 9.7): before its
  * open, uninitialized or connecting, its ready state's {@link ReadyStateError}; once its state is a

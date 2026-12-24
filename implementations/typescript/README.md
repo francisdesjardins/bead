@@ -534,7 +534,10 @@ import { WebSocketServer } from 'ws';
 
 const server = createWebSocketTransportServer({ WebSocketServer });
 server.on('message', ({ data }, connectionHandle) => {
-  void server.send({ data }, connectionHandle);
+  // a peer may send text, which a send refuses
+  if (typeof data !== 'string') {
+    void server.send({ data }, connectionHandle);
+  }
 });
 const { port } = await server.start({ findOpenPort: true });
 
@@ -547,8 +550,10 @@ client.on('close', (clean) => {
   }
 });
 await client.connect({ host: 'localhost', port });
-await client.send({ data: 'hello' });
+await client.send({ data: new TextEncoder().encode('hello') });
 ```
+
+The bytes you give to a `send` belong to the transport from the call on: do not change them afterwards.
 
 ### Over a broker
 

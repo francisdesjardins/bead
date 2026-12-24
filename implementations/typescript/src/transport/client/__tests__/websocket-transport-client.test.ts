@@ -11,7 +11,7 @@ import { expect, test } from '@playwright/test';
 import { WebSocket as WsClient, type WebSocket as WsWebSocket, WebSocketServer } from 'ws';
 import { createRouterClient } from '../../../router/client/router-client';
 import { bytesOf } from '../../../router/shared/envelope';
-import { PLATFORM } from '../../shared/clock';
+import { type IClock, PLATFORM } from '../../shared/clock';
 import {
   CancelError,
   ConnectError,
@@ -68,6 +68,19 @@ import type { TransportServerConnectionHandle } from '../../server/types';
 import { createWebSocketTransportServer } from '../../server/websocket-transport-server';
 import { hasIPv6Loopback } from '../../server/__tests__/addresses';
 import { TLS_FIXTURE } from '../../server/__tests__/tls-fixture';
+import {
+  countsOf,
+  type IPlayed,
+  playCrossing,
+  playFirstEnd,
+  playReconnectDisposed,
+  playReconnectionEnded,
+  playReconnectTold,
+  playUnarmedConnect,
+  type StartPlayed,
+  toldOf,
+  twoSeconds,
+} from './client-plays';
 import { createFakeWebSocket } from './fake-websocket';
 import { codesOf, createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
 import { VECTORS } from '../../../router/shared/__tests__/vectors';
@@ -267,6 +280,35 @@ const judgedOf = async (target: { host: string; secured?: boolean; port?: number
   await client.connect({ port: 8_080, ...target }).catch(() => {});
 
   return [client.carries(BEARER), client.isSecure];
+};
+
+/**
+ * `play` over the client of each implementation, a server and a client of it on the clock it gives,
+ * for what every transport's client does; both at once, for their waits to run together.
+ */
+const playEach = async (play: (start: StartPlayed) => Promise<void>): Promise<void> => {
+  await Promise.all(
+    IMPLEMENTATIONS.map(([, WebSocket]) => {
+      return play(async (clock?: IClock): Promise<IPlayed> => {
+        const server = createWebSocketTransportServer({ WebSocketServer });
+        const { port } = await server.start({ address: host, findOpenPort: true });
+        const client = createWebSocketTransportClient({ clock, WebSocket });
+
+        return {
+          client,
+          connect: (options) => {
+            return client.connect({ ...options, host, port });
+          },
+          counts: countsOf(server),
+          pass: twoSeconds,
+          [Symbol.asyncDispose]: async () => {
+            await client[Symbol.asyncDispose]();
+            await server.stop();
+          },
+        };
+      });
+    })
+  );
 };
 
 /** What a reconnection its signal ended rejects with, as both sides word it. */
@@ -1090,12 +1132,6 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
     test.describe('WebSocketTransportClient #send', () => {
       const payloads: [string, () => Data][] = [
         [
-          'string',
-          () => {
-            return 'hello';
-          },
-        ],
-        [
           'ArrayBuffer',
           () => {
             return new TextEncoder().encode('hello').buffer;
@@ -1124,7 +1160,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
 
           const { data, isBinary } = await received;
           expect(data.toString()).toBe('hello');
-          expect(isBinary).toBe(kind !== 'string');
+          expect(isBinary).toBe(true);
         });
       }
 
@@ -1145,7 +1181,9 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
       test('rejects with a DisconnectError after disconnecting', async () => {
         await client.connect({ host, port });
         await client.disconnect();
-        await expect(client.send({ data: 'HelloWorld' })).rejects.toBeInstanceOf(DisconnectError);
+        await expect(client.send({ data: Uint8Array.of(1) })).rejects.toBeInstanceOf(
+          DisconnectError
+        );
       });
 
       test('delivers a fragmented message whole then the next message separately', async () => {
@@ -1239,9 +1277,11 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
 
         await client.connect({ host, port });
         const echoed = nextEvent(client, 'message');
-        await client.send({ data: 'ping' });
+        await client.send({ data: Uint8Array.of(1, 2) });
 
-        expect(await echoed).toEqual([{ credential: undefined, data: 'ping' }]);
+        const [{ data }] = await echoed;
+
+        expect([...new Uint8Array(data as ArrayBuffer)]).toEqual([1, 2]);
       });
 
       test('hears the next message after a message listener throws, the throw reported', async () => {
@@ -1440,7 +1480,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
         await client[Symbol.asyncDispose]();
 
         expect(client.isClosed()).toBe(true);
-        await expect(client.send({ data: 'x' })).rejects.toThrow(
+        await expect(client.send({ data: Uint8Array.of(1) })).rejects.toThrow(
           new DisconnectError('the transport client is closed, not open')
         );
         await expect(client.connect({ host, port })).rejects.toThrow(
@@ -1453,7 +1493,9 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
         drop(client);
 
         expect(client.isClosed()).toBe(true);
-        await expect(client.send({ data: 'x' })).rejects.toBeInstanceOf(DisconnectError);
+        await expect(client.send({ data: Uint8Array.of(1) })).rejects.toBeInstanceOf(
+          DisconnectError
+        );
 
         await client.connect({ host, port });
         expect(client.isOpen()).toBe(true);
@@ -1465,7 +1507,9 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
         await client[Symbol.asyncDispose]();
 
         expect(client.isClosed()).toBe(true);
-        await expect(client.send({ data: 'x' })).rejects.toBeInstanceOf(DisconnectError);
+        await expect(client.send({ data: Uint8Array.of(1) })).rejects.toBeInstanceOf(
+          DisconnectError
+        );
         await expect(client.connect({ host, port })).rejects.toThrow(
           new ProgrammerError('the transport client is disposed')
         );
@@ -1832,36 +1876,43 @@ test.describe('WebSocketTransportClient, with a scripted WebSocket', () => {
     }
   });
 
-  test('a close that throws on disconnect drops the socket, ends CLOSED, and rejects with a ProgrammerError', async () => {
-    const { FakeWebSocket, sockets } = createFakeWebSocket();
-    const client = createWebSocketTransportClient({ WebSocket: FakeWebSocket });
-    const closes: unknown[] = [];
+  test('a close that throws on disconnect drops the socket, ends CLOSED, and tells what it threw, then its close unclean', async () => {
+    for (const isQuick of [false, true]) {
+      const { FakeWebSocket, sockets } = createFakeWebSocket();
+      const client = createWebSocketTransportClient({ WebSocket: FakeWebSocket });
+      const told: unknown[][] = [];
+      let again: Promise<void> | undefined;
 
-    client.on('close', (...params) => {
-      closes.push(params);
-    });
+      client.on('error', (error) => {
+        told.push(['error', error.message, client.isClosed()]);
+      });
+      // it can connect again, from its close even
+      client.once('close', (...params) => {
+        told.push(['close', ...params, client.socket]);
+        again = client.connect({ host: 'h', port: 1 });
+      });
 
-    const connecting = client.connect({ host: 'h', port: 1 });
+      const connecting = client.connect({ host: 'h', port: 1 });
 
-    sockets[0]?.fireOpen();
-    await connecting;
+      sockets[0]?.fireOpen();
+      await connecting;
 
-    if (sockets[0] !== undefined) {
-      sockets[0].closeBehaviour = 'throw';
+      if (sockets[0] !== undefined) {
+        sockets[0].closeBehaviour = 'throw';
+      }
+
+      await expect(client.disconnect({ isQuick })).resolves.toBeUndefined();
+      expect(told).toEqual([
+        ['error', 'close refused', true],
+        ['close', false, isQuick, null],
+      ]);
+      expect(client.isConnecting()).toBe(true);
+
+      sockets[1]?.fireOpen();
+      await again;
+
+      expect(client.isOpen()).toBe(true);
     }
-
-    await expect(client.disconnect()).rejects.toBeInstanceOf(ProgrammerError);
-    expect(client.isClosed()).toBe(true);
-    expect(client.socket).toBeNull();
-    expect(closes).toEqual([]);
-
-    // and it can connect again
-    const again = client.connect({ host: 'h', port: 1 });
-
-    sockets[1]?.fireOpen();
-    await again;
-
-    expect(client.isOpen()).toBe(true);
   });
 
   test('a second disconnect, rejected, leaves the first for a drop to settle, with no close', async () => {
@@ -5690,5 +5741,199 @@ test('refuses application TLS options in a browser before it constructs a WebSoc
     if (descriptor !== undefined) {
       Object.defineProperty(globalThis, 'process', descriptor);
     }
+  }
+});
+
+// spec 15.15
+test('tells reconnect once its client is reconnecting: a send, a disconnect, a connect and a second reconnect its listener asks are refused, and no close is told', async () => {
+  await playEach(playReconnectTold);
+});
+
+test('a dispose made by a listener of reconnect leaves its client closed, the reconnection cancelled', async () => {
+  await playEach(playReconnectDisposed);
+});
+
+test('closes what the last attempt of a reconnection opened as it was ended, and nothing its client opened since', async () => {
+  await playEach(playReconnectionEnded);
+
+  // ended by a disconnect then its signal, by a server that withholds its Close until let go
+  await Promise.all(
+    IMPLEMENTATIONS.map(async ([, WebSocket]) => {
+      const server = await startServer();
+      const target = { host, port: portOf(server) };
+      await using client = createWebSocketTransportClient({ WebSocket });
+      const closes: unknown[] = [];
+      const cancelling = new AbortController();
+      const { connect } = client;
+      let disconnecting: Promise<void> | undefined;
+      let withholding: WsWebSocket | undefined;
+
+      try {
+        await client.connect(target);
+        client.on('close', (...flags) => {
+          closes.push(flags);
+        });
+        // it reads nothing of its connection, the client's Close among it
+        server.once('connection', (socket) => {
+          withholding = socket;
+          socket.pause();
+        });
+        client.connect = async (options) => {
+          await connect(options);
+          disconnecting = client.disconnect();
+          cancelling.abort();
+        };
+
+        await expect(client.reconnect({ signal: cancelling.signal })).rejects.toMatchObject(
+          RECONNECTION_CANCELLED
+        );
+        client.connect = connect;
+        expect([client.isClosing(), closes]).toEqual([true, []]);
+        await expect(client.connect(target)).rejects.toThrow(
+          new ProgrammerError('the transport client is already closing')
+        );
+        withholding?.resume();
+        await disconnecting;
+        expect(closes).toEqual([[true, false]]);
+        await client.connect(target);
+        await twoSeconds();
+        expect([client.isOpen(), closes]).toEqual([true, [[true, false]]]);
+      } finally {
+        withholding?.resume();
+        await client[Symbol.asyncDispose]();
+        await stopServer(server);
+      }
+    })
+  );
+});
+
+test('fails a connect whose timeout its clock cannot arm, its client closed, its server never reached', async () => {
+  await Promise.all(
+    IMPLEMENTATIONS.map(([, WebSocket]) => {
+      return playUnarmedConnect(async (clock) => {
+        const { counted, port, ...listener } = await startCounting();
+        const client = createWebSocketTransportClient({ clock, WebSocket });
+
+        return {
+          client,
+          connect: (options) => {
+            return client.connect({ ...options, host, port });
+          },
+          counts: {
+            get drawn() {
+              return counted.sockets;
+            },
+            ended: 0,
+          },
+          pass: twoSeconds,
+          ...listener,
+        };
+      });
+    })
+  );
+});
+
+test('fails a connect by the first of its ends to come, cancelled, disposed or timed out', async () => {
+  await playEach(playFirstEnd);
+});
+
+test('a dispose as its connect opens leaves no connection open behind it', async () => {
+  await playCrossing(() => {
+    const { FakeWebSocket, sockets } = createFakeWebSocket();
+    const client = createWebSocketTransportClient({ WebSocket: FakeWebSocket });
+
+    return Promise.resolve({
+      answer: () => {
+        sockets[0]?.fireOpen();
+      },
+      clean: [1000],
+      client,
+      connect: () => {
+        return client.connect({ host: 'h', port: 1 });
+      },
+      heard: () => {
+        return sockets[0]?.closeCodes;
+      },
+    });
+  });
+});
+
+test('refuses a text message before it goes, its connection kept (spec 15.2)', async () => {
+  for (const [named, WebSocket] of IMPLEMENTATIONS) {
+    const server = await startServer();
+    await using client = createWebSocketTransportClient({ WebSocket });
+    const heard = Promise.withResolvers<[number[], boolean]>();
+
+    try {
+      server.on('connection', (socket) => {
+        socket.on('message', (data, isBinary) => {
+          heard.resolve([[...(data as Buffer)], isBinary]);
+        });
+      });
+
+      // its state is judged first
+      expect(await toldOf(client.send({ data: 'text' }))).toEqual([
+        'ReadyStateError',
+        'the transport client is uninitialized, not open',
+      ]);
+      await client.connect({ host, port: portOf(server) });
+      expect(await toldOf(client.send({ data: 'text' }))).toEqual([
+        'ProgrammerError',
+        'a WebSocket connection carries envelopes, as bytes',
+      ]);
+      await client.send({ data: Uint8Array.of(1, 2) });
+      expect([named, await heard.promise, client.isOpen()]).toEqual([named, [[1, 2], true], true]);
+    } finally {
+      await client[Symbol.asyncDispose]();
+      await stopServer(server);
+    }
+  }
+});
+
+// spec 15.1
+test('sends what a buffer held as its send was called, refilled while its socket is full', async () => {
+  const server = await startServer();
+  // over `ws`, whose socket alone tells what it holds, and so has a queue in front of it
+  await using client = createWebSocketTransportClient({ WebSocket: WsClient });
+  const connected = once(server, 'connection');
+  const heard: number[] = [];
+  const all = Promise.withResolvers<void>();
+
+  try {
+    await client.connect({ host, port: portOf(server) });
+
+    const [socket] = (await connected) as [WsWebSocket];
+
+    socket.pause();
+    socket.on('message', (data: Buffer) => {
+      heard.push(
+        data.length === 65_536 &&
+          data.every((byte) => {
+            return byte === data[0];
+          })
+          ? (data[0] ?? -1)
+          : -1
+      );
+
+      if (heard.length === 100) {
+        all.resolve();
+      }
+    });
+
+    // a Node `Buffer`, whose `slice` is a view
+    const buffer = Buffer.alloc(65_536);
+
+    for (let count = 0; count < 100; count += 1) {
+      buffer.fill(count);
+      await client.send({ data: buffer });
+    }
+
+    buffer.fill(255);
+    socket.resume();
+    await all.promise;
+    expect(heard).toEqual([...Array(100).keys()]);
+  } finally {
+    await client[Symbol.asyncDispose]();
+    await stopServer(server);
   }
 });

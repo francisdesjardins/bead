@@ -66,14 +66,16 @@ export const HTTP_POLICY_MEMBERS = Object.freeze([
   'unnamedProxies',
 ] as const satisfies readonly (keyof IHTTPPolicyOptions)[]);
 
-// the counts above 0, the rates from 0, and the durations of section 1.4, finite
+// the counts above 0, a body's rate among them, the send's rate from 0, and the durations of
+// section 1.4, finite
 const COUNTS = Object.freeze([
   'bodyBytesBudget',
   'maximumBodyBytes',
   'maximumConnections',
   'maximumConnectionsPerAddress',
+  'minimumBodyBytesPerSecond',
 ] as const);
-const RATES = Object.freeze(['minimumBodyBytesPerSecond', 'minimumSendBytesPerSecond'] as const);
+const RATES = Object.freeze(['minimumSendBytesPerSecond'] as const);
 const DURATIONS = Object.freeze(['bodyGracePeriod', 'headersTimeout', 'sendGracePeriod'] as const);
 
 // definition

@@ -20,6 +20,7 @@ import {
   closedWithOf,
   ConnectError,
   credentialRefusal,
+  firstEndOf,
   notOpenOf,
   ProgrammerError,
   ReadyStateError,
@@ -86,6 +87,12 @@ export type {
   IWebSocketTransportClientOptions,
   WebSocketTransportClient,
 } from './types';
+
+// types
+
+// how a disconnect ended: its close handshake, a drop that let its socket go meanwhile, or a close
+// its socket threw, its end told already
+type DisconnectEnd = 'closed' | 'dropped' | 'told';
 
 // constants
 
@@ -234,7 +241,7 @@ const refusalOf = ({ headers, statusCode }: IUpgradeResponseLike): string => {
  * const client = createWebSocketTransportClient();
  * client.on('message', ({ data }) => {});
  * await client.connect({ host, port });
- * await client.send({ data: 'hello' });
+ * await client.send({ data: new TextEncoder().encode('hello') });
  * await client.disconnect();
  */
 export const createWebSocketTransportClient = (
@@ -281,10 +288,9 @@ export const createWebSocketTransportClient = (
       // settle the connect or the disconnect in flight, so a socket dropped under either cannot leave
       // it pending, and the client with it
       let rejectConnect: ((reason: Error) => void) | undefined;
-      // the disconnect waiting on its peer's Close, and what it asked: told whether a drop let the
-      // socket go, rather than its close handshake ending
+      // the disconnect waiting on its peer's Close, and what it asked
       let resolveDisconnect:
-        | { isClean: boolean; resolve: (isDropped: boolean) => void }
+        | { isClean: boolean; resolve: (end: DisconnectEnd) => void }
         | undefined;
       // the open socket's, when it can ping, and what it holds that its socket was not handed yet,
       // so its ping goes ahead of it (spec 15.3)
@@ -374,6 +380,14 @@ export const createWebSocketTransportClient = (
         queue?.clear();
         queue = undefined;
       };
+      // a disconnect whose socket's close threw `reason`, which nothing can close: the socket
+      // dropped, `reason` told, then its close, unclean (spec 15.1)
+      const endUnclosed = (reason: unknown, isQuick: boolean): void => {
+        client[dispose]();
+        setReadyStateClosed(client);
+        report(toError(reason));
+        tell(CLOSE_EVENT, [false, isQuick]);
+      };
 
       return {
         clock,
@@ -462,13 +476,13 @@ export const createWebSocketTransportClient = (
           // connect still tells then, a reconnection's attempt telling none as it closes
           const attempt: {
             controller: AbortController;
+            endedBy: Error | undefined;
             isClosedEarly: boolean;
-            isDisposed: boolean;
             untoldEnd: (() => void) | undefined;
           } = {
             controller: new AbortController(),
+            endedBy: undefined,
             isClosedEarly: false,
-            isDisposed: false,
             untoldEnd: undefined,
           };
           let ended = false;
@@ -489,9 +503,9 @@ export const createWebSocketTransportClient = (
                 }
 
                 rejectConnect = ownReject = (reason) => {
-                  attempt.isDisposed = true;
+                  attempt.endedBy = firstEndOf(signal, reason);
                   ended = true;
-                  reject(reason);
+                  reject(attempt.endedBy);
                 };
 
                 // ! no `followRedirects`: a 3xx answered to the upgrade fails it, its status named,
@@ -731,7 +745,10 @@ export const createWebSocketTransportClient = (
                       socket.onmessage = noop;
                       closed();
                     });
-                    queue = beating === undefined ? undefined : createSendQueue(socket);
+                    queue =
+                      beating === undefined
+                        ? undefined
+                        : createSendQueue(socket, { isCopying: true });
                     carried = written;
 
                     // * read no further until its connect ends, so nothing is heard before it, and
@@ -854,10 +871,10 @@ export const createWebSocketTransportClient = (
 
             // * a dispose between the open and here fails the connect in its own words (spec 15.15),
             // its socket reading on to its server's Close
-            if (attempt.isDisposed) {
+            if (attempt.endedBy !== undefined) {
               opened?.resume?.();
 
-              throw new ConnectError('the transport client was disposed as it connected');
+              throw attempt.endedBy;
             }
           } catch (reason) {
             if (!client.isReconnecting()) {
@@ -923,6 +940,17 @@ export const createWebSocketTransportClient = (
             stopBeating();
             hold.drop();
             socket.resume?.();
+            socket.onclose = noop;
+
+            try {
+              flushQueue();
+              socket.close();
+            } catch (reason) {
+              endUnclosed(reason, true);
+
+              return;
+            }
+
             client[dispose]();
             setReadyStateClosed(client);
             tell(CLOSE_EVENT, [isClean, true]);
@@ -933,7 +961,7 @@ export const createWebSocketTransportClient = (
           // this call's own resolver, so that only this call clears the shared one
           let ownResolve: typeof resolveDisconnect;
 
-          const closing = createPromise<boolean>((resolve, reject) => {
+          const closing = createPromise<DisconnectEnd>((resolve, reject) => {
             const { socket } = client;
 
             if (!client.isOpen() || socket === null) {
@@ -956,14 +984,17 @@ export const createWebSocketTransportClient = (
               if (resolveDisconnect === ownResolve) {
                 resolveDisconnect = undefined;
               }
-              resolve(false);
+              resolve('closed');
             };
 
             try {
               flushQueue();
               socket.close(NORMAL_CLOSURE); // @see https://developer.mozilla.org/en-US/docs/Web/API/CloseEvent
             } catch (reason) {
-              return (reject(wrapReason(ProgrammerError, reason)), undefined);
+              // ! its end told within this call, as a quick one's: nothing after it writes the state
+              resolveDisconnect = undefined;
+              endUnclosed(reason, false);
+              resolve('told');
             }
 
             return undefined;
@@ -974,26 +1005,17 @@ export const createWebSocketTransportClient = (
             }
           });
 
-          let isDropped: boolean;
+          const end = await closing;
 
-          try {
-            isDropped = await closing;
-          } catch (reason) {
-            // a close that throws leaves a socket nothing can close: it is dropped as `[dispose]`
-            // drops one, without a `close`, and the client ends CLOSED rather than stuck CLOSING
-            if (reason instanceof ProgrammerError) {
-              client[dispose]();
-              setReadyStateClosed(client);
-            }
-
-            throw reason;
+          if (end === 'told') {
+            return;
           }
 
           setReadyStateClosed(client);
 
           // a drop let the socket go meanwhile, without a handshake: it tells no `close`, and a
           // dispose tells it
-          if (!isDropped) {
+          if (end === 'closed') {
             tell(CLOSE_EVENT, [isClean, isQuick]);
           }
         },
@@ -1020,6 +1042,13 @@ export const createWebSocketTransportClient = (
 
             if (!client.isOpen() || socket === null) {
               return (reject(notOpenOf(getReadyState(client))), undefined);
+            }
+
+            if (typeof data === 'string') {
+              return (
+                reject(new ProgrammerError('a WebSocket connection carries envelopes, as bytes')),
+                undefined
+              );
             }
 
             // behind what its queue holds, over `ws`, its ping going ahead of it (spec 15.3)
@@ -1076,7 +1105,7 @@ export const createWebSocketTransportClient = (
           // is let go, then the disconnect settled as dropped
           if (waiting !== undefined) {
             dropped(waiting.isClean, false);
-            waiting.resolve(true);
+            waiting.resolve('dropped');
           }
         },
       };

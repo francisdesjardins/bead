@@ -744,9 +744,18 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
         }
     }
 
-    /// <inheritdoc/>
+    /// <summary>
+    /// Hands the bytes of <paramref name="message"/> to its connection, as binary; what goes to a
+    /// connection not open goes nowhere, and says nothing. A text message, which is no envelope, is
+    /// an <see cref="ArgumentException"/>, whichever connection it is given for (spec 15.1).
+    /// </summary>
     public Task Send(TransportMessage message, string connectionHandle)
     {
+        if (message.IsText)
+        {
+            return Task.FromException(new ArgumentException(WebSocketConnection.TextRefused, nameof(message)));
+        }
+
         // as the TypeScript side's: what goes to a connection not open goes nowhere, and says nothing,
         // for the router refuses what is for a connection it does not hold itself
         return _connections.TryGetValue(connectionHandle, out var held) && held.Connection.Socket.State == WebSocketState.Open

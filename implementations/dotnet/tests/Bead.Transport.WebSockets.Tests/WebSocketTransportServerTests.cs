@@ -4642,4 +4642,30 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     {
         Assert.Equal(TimeSpan.FromSeconds(30), new WebSocketTransportServerOptions().Heartbeat);
     }
+
+    [Fact]
+    public async Task Refuses_a_text_message_before_it_goes_its_connection_kept_spec_15_2()
+    {
+        var (client, connectionHandle) = await Connect();
+
+        using (client)
+        {
+            // judged ahead of its handle, so for one nobody holds as for one it does
+            foreach (var handle in new[] { connectionHandle, "nobody" })
+            {
+                Assert.Equal("a WebSocket connection carries envelopes, as bytes (Parameter 'message')", (await Assert.ThrowsAsync<ArgumentException>(() =>
+                {
+                    return _server.Send(new TransportMessage("text"u8.ToArray(), true), handle).WaitAsync(Patience, Cancelled);
+                })).Message);
+            }
+
+            // the bytes sent next come first and alone
+            await _server.Send(new TransportMessage("bytes"u8.ToArray(), false), connectionHandle).WaitAsync(Patience, Cancelled);
+
+            var (result, bytes) = await ReceiveOf(client);
+
+            Assert.Equal((WebSocketMessageType.Binary, true, "bytes"), (result.MessageType, result.EndOfMessage, Encoding.ASCII.GetString(bytes)));
+            Assert.Equal([connectionHandle], _server.ConnectionHandles);
+        }
+    }
 }

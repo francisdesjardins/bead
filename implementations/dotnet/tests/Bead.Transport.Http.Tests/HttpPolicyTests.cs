@@ -34,7 +34,7 @@ public sealed class HttpPolicyTests
             new HttpPolicyOptions { TrustedProxies = ["not an address"] },
             new HttpPolicyOptions { UnnamedProxies = 9 },
             new HttpPolicyOptions { MaximumBodyBytes = 0 },
-            new HttpPolicyOptions { MinimumBodyBytesPerSecond = -1 },
+            new HttpPolicyOptions { MinimumBodyBytesPerSecond = 0 },
             new HttpPolicyOptions { HeadersTimeout = Timeout.InfiniteTimeSpan },
         })
         {

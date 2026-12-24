@@ -6,6 +6,7 @@ import { CLOSE_EVENT, MESSAGE_EVENT, WORKER_MESSAGES } from '../shared/constants
 import { createPromise } from '../shared/create-promise';
 import {
   ConnectError,
+  firstEndOf,
   GenericError,
   notOpenOf,
   ProgrammerError,
@@ -17,7 +18,6 @@ import {
   getReadyState,
   ReadyState,
   setReadyStateClosed,
-  setReadyStateClosing,
   setReadyStateConnecting,
   setReadyStateOpen,
 } from '../shared/ready-state';
@@ -44,10 +44,11 @@ export type {
 
 // interfaces
 
-// one connect in flight: what settles it, and whether a dispose came under it
+// one connect in flight: what settles it, and what a dispose that came under it ended it by
 interface IAttempt {
-  isDisposed: boolean;
+  endedBy?: Error | undefined;
   reject: (reason: Error) => void;
+  readonly signal: AbortSignal | undefined;
 }
 
 // constants
@@ -154,7 +155,7 @@ export const createWorkerTransportClient = ({
         connect: async ({ signal, timeout = CONNECT_DEFAULTS.timeout }) => {
           const channel = new Channel();
           const opened = channel.port1;
-          const attempt: IAttempt = { isDisposed: false, reject: noop };
+          const attempt: IAttempt = { reject: noop, signal };
 
           opened.addEventListener('message', ({ data }) => {
             if (data instanceof ArrayBuffer) {
@@ -191,8 +192,8 @@ export const createWorkerTransportClient = ({
 
             // ! disposed after its bead-open and before this continuation ran: it fails all the
             // same, and never opens past its dispose (spec 15.15)
-            if (attempt.isDisposed) {
-              throw new ConnectError('the transport client was disposed as it connected');
+            if (attempt.endedBy !== undefined) {
+              throw attempt.endedBy;
             }
           } catch (reason) {
             // given up on — timed out, cancelled, disposed, its worker erred: a server that takes the
@@ -224,7 +225,7 @@ export const createWorkerTransportClient = ({
             return Promise.reject(new ReadyStateError(getReadyState(client), ReadyState.OPEN));
           }
 
-          setReadyStateClosing(client);
+          setReadyStateClosed(client);
           port = undefined;
           client.socket = null;
           hold.drop();
@@ -232,7 +233,6 @@ export const createWorkerTransportClient = ({
           closing.postMessage(isClean ? WORKER_MESSAGES.CLOSE : WORKER_MESSAGES.LOST);
           closing.close();
           worker.removeEventListener?.('error', onError);
-          setReadyStateClosed(client);
           tell(CLOSE_EVENT, [isClean, isQuick]);
 
           return Promise.resolve();
@@ -273,10 +273,11 @@ export const createWorkerTransportClient = ({
           const dropped = port;
 
           if (connecting !== undefined) {
-            connecting.isDisposed = true;
-            connecting.reject(
+            connecting.endedBy = firstEndOf(
+              connecting.signal,
               new ConnectError('the transport client was disposed as it connected')
             );
+            connecting.reject(connecting.endedBy);
           }
 
           port = undefined;

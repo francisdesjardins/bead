@@ -324,7 +324,7 @@ public sealed class MemoryTransportServer : IServerTransport, IAsyncDisposable
 
         if (_connections.TryGetValue(connectionHandle, out var connection) && !connection.IsClosedAtServer)
         {
-            // * copied as it is sent: the sender's buffer stays its own, as a socket's does
+            // * copied as it is sent: the sender's buffer stays its own
             connection.Peer.Deliver(connection, new TransportMessage(message.Bytes.ToArray(), message.IsText));
         }
 

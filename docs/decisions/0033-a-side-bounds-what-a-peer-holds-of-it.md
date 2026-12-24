@@ -37,6 +37,9 @@
   [0056](0056-a-websocket-server-holds-a-message-partway-to-a-budget-and-a-rate-and-every-side-reads-its-frames-at-their-heads.md)'s:
   its frames judged at their heads, the 1009 at a head, `maximumMessageFrames`,
   `messageBytesBudget` and its cast-off, the rate over WebSocket, and the close after a verdict.
+  The floor of `minimumBodyBytesPerSecond` for a gateway and a policy, and what a transport client
+  does when its clock refuses it a timer, are
+  [0063](0063-a-transport-client-behaves-alike-whatever-its-transport.md)'s.
 
 ## Context
 
@@ -251,6 +254,13 @@ reset, so its client reads the answer and its Bead connection stands. Kestrel's 
 half-close, so on the C# side the write side ends with the close itself, once its client closed or 2
 seconds passed (`docs/support.md`, "A request's head held to `headersTimeout`, and an answer's close
 in stages, as each platform does them").
+
+`minimumBodyBytesPerSecond` is above 0 for a gateway and for an `HttpPolicy`, as for every server
+([0063](0063-a-transport-client-behaves-alike-whatever-its-transport.md)). At 0, nothing else would
+end a body begun and left, since Node's `requestTimeout` and Kestrel's `MinRequestBodyDataRate` are
+off for Bead's rate. That body would hold its exchange and its share of `bodyBytesBudget` as long as
+its socket stays. A `minimumSendBytesPerSecond` of 0 stays, since `maximumUnsentBytes` still bounds
+what waits for a WebSocket's socket.
 
 **An idle socket closes past `headersTimeout`**, the head's own bound, on every socket an HTTP
 server reads heads on: the HTTP transport's, a gateway's own listener, and a WebSocket server's

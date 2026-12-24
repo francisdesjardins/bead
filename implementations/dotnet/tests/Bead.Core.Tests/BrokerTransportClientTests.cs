@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.Threading.Channels;
 
 namespace Bead.Tests;
 
@@ -10,80 +9,6 @@ namespace Bead.Tests;
 /// </summary>
 public sealed class BrokerTransportClientTests
 {
-    private sealed class HeldContinuations : SynchronizationContext
-    {
-        private readonly Channel<(SendOrPostCallback Callback, object? State)> _posted = Channel.CreateUnbounded<(SendOrPostCallback, object?)>();
-
-        public override void Post(SendOrPostCallback callback, object? state)
-        {
-            _posted.Writer.TryWrite((callback, state));
-        }
-
-        public async Task RunOne()
-        {
-            var (callback, state) = await _posted.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(BrokerPair.Patience, Cancelled);
-
-            callback(state);
-        }
-
-        // begins `work` within it: each continuation it awaits is posted here
-        public Task Begin(Func<Task> work)
-        {
-            var caller = Current;
-
-            SetSynchronizationContext(this);
-
-            try
-            {
-                return work();
-            }
-            finally
-            {
-                SetSynchronizationContext(caller);
-            }
-        }
-
-        // runs what was posted, each within it, until `task` completes: what one awaits next is
-        // posted here as well
-        public async Task Pump(Task task)
-        {
-            while (!task.IsCompleted)
-            {
-                await Task.WhenAny(task, _posted.Reader.WaitToReadAsync(Cancelled).AsTask()).WaitAsync(BrokerPair.Patience, Cancelled);
-
-                if (_posted.Reader.TryRead(out var posted))
-                {
-                    await Begin(() =>
-                    {
-                        posted.Callback(posted.State);
-
-                        return Task.CompletedTask;
-                    });
-                }
-            }
-        }
-
-        public int Count
-        {
-            get
-            {
-                return _posted.Reader.Count;
-            }
-        }
-
-        public async Task Until(Task task)
-        {
-            while (!task.IsCompleted)
-            {
-                await Task.WhenAny(task, _posted.Reader.WaitToReadAsync(Cancelled).AsTask()).WaitAsync(BrokerPair.Patience, Cancelled);
-                if (_posted.Reader.TryRead(out var posted))
-                {
-                    posted.Callback(posted.State);
-                }
-            }
-        }
-    }
-
     [Fact]
     public async Task A_dispose_between_the_open_and_the_end_of_connect_is_not_undone()
     {
@@ -92,7 +17,7 @@ public sealed class BrokerTransportClientTests
         await using var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }), new BrokerParticipantOptions { Scheduler = scheduler });
         var (peer, heard) = await PeerOf(broker);
         await using var client = participant.Client();
-        var continuations = new HeldContinuations();
+        var continuations = new HeldContinuations((BrokerPair.Patience, Cancelled));
         var caller = SynchronizationContext.Current;
         Task connecting;
 
@@ -166,11 +91,16 @@ public sealed class BrokerTransportClientTests
         await using var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }), new BrokerParticipantOptions { Scheduler = scheduler });
         var (peer, heard) = await PeerOf(broker);
         await using var client = participant.Client();
-        var continuations = new HeldContinuations();
+        var closes = new ConcurrentQueue<(bool IsClean, bool IsQuick)>();
+        var continuations = new HeldContinuations((BrokerPair.Patience, Cancelled));
         var caller = SynchronizationContext.Current;
         var gate = (Lock)typeof(BrokerTransportClient).GetField("_gate", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(client)!;
         Task connecting;
 
+        client.Close += (isClean, isQuick) =>
+        {
+            closes.Enqueue((isClean, isQuick));
+        };
         await participant.Start();
         SynchronizationContext.SetSynchronizationContext(continuations);
         try
@@ -223,7 +153,7 @@ public sealed class BrokerTransportClientTests
 
         if (connecting.IsFaulted)
         {
-            Assert.IsType<ConnectException>(connecting.Exception.InnerException);
+            Assert.Equal("the transport client was disposed as it connected", Assert.IsType<ConnectException>(connecting.Exception.InnerException).Message);
         }
 
         await BrokerPair.Until(() =>
@@ -233,7 +163,13 @@ public sealed class BrokerTransportClientTests
                 return parcel.Kind is BrokerParcelKinds.Close or BrokerParcelKinds.Reset;
             });
         }, "the peer hears the connection's end");
+        await BrokerPair.Drained(scheduler);
+        await BrokerPair.Drained(scheduler);
         Assert.Equal(ReadyState.Closed, client.ReadyState);
+
+        // opened, it is closed cleanly and tells it; failed, it is reset and tells nothing
+        Assert.Equal(connecting.IsFaulted ? [] : [(true, false)], closes);
+        Assert.Equal(connecting.IsFaulted ? BrokerParcelKinds.Reset : BrokerParcelKinds.Close, heard.Last().Kind);
     }
 
     private static CancellationToken Cancelled
@@ -681,9 +617,10 @@ public sealed class BrokerTransportClientTests
         {
             return client.Send(new TransportMessage((byte[])[0xA1], false) { Credential = " padded" });
         })).Message);
+        // the text judged ahead of its credential
         Assert.Equal("a broker connection carries envelopes, as bytes (Parameter 'message')", (await Assert.ThrowsAsync<ArgumentException>(() =>
         {
-            return client.Send(new TransportMessage("text"u8.ToArray(), true));
+            return client.Send(new TransportMessage("text"u8.ToArray(), true) { Credential = " padded" });
         })).Message);
         Assert.Equal(ReadyState.Open, client.ReadyState);
 
@@ -1091,7 +1028,7 @@ public sealed class BrokerTransportClientTests
         var broker = new MemoryBroker(new MemoryBrokerOptions { Clock = clock });
         await using var ada = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }), new BrokerParticipantOptions { Clock = clock });
         await using var client = ada.Client();
-        var continuations = new HeldContinuations();
+        var continuations = new HeldContinuations((BrokerPair.Patience, Cancelled));
         var waits = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // its first attempt refused: nothing serves the name yet
@@ -1430,6 +1367,141 @@ public sealed class BrokerTransportClientTests
             "its adapter's stop held");
         Assert.True(holding.ReleaseStop());
         await disposing.WaitAsync(BrokerPair.Patience, Cancelled);
+    }
+
+    // its benches for what every client does alike: two participants of one broker on one scheduler,
+    // the client's on the clock given; silent, a participant that takes the OPEN and answers nothing
+    private sealed class Benches : IClientBenches
+    {
+        public async Task<ClientBench> Live(TimeProvider clock)
+        {
+            var scheduler = new SerialScheduler();
+            var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+            var serving = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }), new BrokerParticipantOptions { Scheduler = scheduler });
+            var server = serving.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+
+            await server.Start();
+
+            return await Of((broker, scheduler), new BenchEnds
+            {
+                Clock = clock,
+                Server = server,
+                Release = async () =>
+                {
+                    await server.DisposeAsync();
+                    await serving.DisposeAsync();
+                },
+            });
+        }
+
+        public async Task<ClientBench> Silent(TimeProvider clock)
+        {
+            var scheduler = new SerialScheduler();
+            var broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = scheduler });
+            var silent = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "silent" });
+            var opens = 0;
+
+            silent.Message += (message) =>
+            {
+                message.Settle();
+                Interlocked.Increment(ref opens);
+            };
+            await silent.Start();
+            await silent.Subscribe(["bead", "s", "interop"]);
+
+            return await Of((broker, scheduler), new BenchEnds
+            {
+                Clock = clock,
+                Reached = () =>
+                {
+                    return Volatile.Read(ref opens);
+                },
+                Release = () =>
+                {
+                    return Task.CompletedTask;
+                },
+            });
+        }
+
+        private static async Task<ClientBench> Of((MemoryBroker Broker, SerialScheduler Scheduler) over, BenchEnds ends)
+        {
+            var (broker, scheduler) = over;
+            var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }), new BrokerParticipantOptions { Clock = ends.Clock, Scheduler = scheduler });
+            var client = participant.Client();
+
+            await participant.Start();
+
+            return new ClientBench(client, new ClientBenchOptions
+            {
+                State = () =>
+                {
+                    return client.ReadyState;
+                },
+                Connect = (call) =>
+                {
+                    return client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", Timeout = call.Timeout, CancellationToken = call.Token });
+                },
+                DisposedAs = typeof(ConnectException),
+                Server = ends.Server,
+                Reached = ends.Reached,
+                Quiet = async () =>
+                {
+                    await BrokerPair.Drained(scheduler);
+                    await BrokerPair.Drained(scheduler);
+                },
+                Release = async () =>
+                {
+                    await participant.DisposeAsync();
+                    await ends.Release();
+                },
+            });
+        }
+
+        private sealed record BenchEnds
+        {
+            public required TimeProvider Clock { get; init; }
+
+            public IServerTransport? Server { get; init; }
+
+            public Func<int>? Reached { get; init; }
+
+            public required Func<Task> Release { get; init; }
+        }
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task Tells_reconnect_once_its_client_is_reconnecting_a_send_a_disconnect_a_connect_and_a_second_reconnect_its_listener_asks_are_refused_and_no_close_is_told()
+    {
+        return ClientContract.TellsReconnectOnceReconnecting(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task A_dispose_made_by_a_listener_of_reconnect_leaves_its_client_closed_the_reconnection_cancelled()
+    {
+        return ClientContract.DisposedByAListenerOfReconnect(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task Closes_what_the_last_attempt_of_a_reconnection_opened_as_it_was_ended_and_nothing_its_client_opened_since()
+    {
+        return ClientContract.ClosesWhatTheLastAttemptOpened(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task Fails_a_connect_whose_timeout_its_clock_cannot_arm_its_client_closed_its_server_never_reached()
+    {
+        return ClientContract.FailsAConnectItsClockCannotArm(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task Fails_a_connect_by_the_first_of_its_ends_to_come_cancelled_disposed_or_timed_out()
+    {
+        return ClientContract.FailsByTheFirstOfItsEnds(new Benches());
     }
 
     // spec 15.15

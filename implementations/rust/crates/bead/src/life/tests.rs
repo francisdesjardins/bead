@@ -11,7 +11,7 @@ use super::{ClientLife, Life};
 use crate::errors::{ProgrammerError, TransportError};
 use crate::router::types::{BoxFuture, RouterError};
 use crate::testing::spawn;
-use crate::transport::{ReadyState, TransportServerAddress};
+use crate::transport::{ReadyState, TransportClientReconnectOptions, TransportServerAddress};
 
 type Calls = Arc<Mutex<Vec<&'static str>>>;
 
@@ -544,5 +544,43 @@ async fn refuses_a_reconnect_once_disposed_then_under_way_then_never_connected_t
         reconnect(ReadyState::Reconnecting, None).as_deref(),
         Some("the transport client is disposed"),
         "its dispose first"
+    );
+}
+
+#[tokio::test]
+async fn cancels_the_own_signal_of_a_reconnection_as_it_ends_never_the_one_it_was_given() {
+    let life = client_life();
+    let given = CancellationToken::new();
+    let heard = Arc::new(Mutex::new(None));
+    let hearing = Arc::clone(&heard);
+    let options = TransportClientReconnectOptions {
+        signal: Some(given.clone()),
+        ..TransportClientReconnectOptions::default()
+    };
+
+    let failed = life
+        .reconnect(
+            move |joined| {
+                super::locked(&hearing).clone_from(&joined.signal);
+
+                async { Err(TransportError::cancelled("its attempts failed")) }
+            },
+            &options,
+        )
+        .await;
+
+    assert_eq!(words_of(failed).as_deref(), Some("its attempts failed"));
+
+    let own = super::locked(&heard)
+        .take()
+        .expect("a signal of its own is given its course");
+
+    // cancelled behind what its caller hears, by the task that runs it
+    crate::testing::patience(core::time::Duration::from_secs(10), own.cancelled())
+        .await
+        .expect("cancelled as it ended");
+    assert!(
+        !given.is_cancelled(),
+        "the signal given is its application's"
     );
 }

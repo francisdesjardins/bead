@@ -5,6 +5,8 @@ use core::time::Duration;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use bytes::Bytes;
+
 use super::super::{
     HttpTransportServer, HttpTransportServerOptions, MAXIMUM_BODY_BYTES, MAXIMUM_OUTBOX_BYTES,
     MAXIMUM_WAIT,
@@ -14,6 +16,7 @@ use crate::http::fields::{
     BEAD_BATCH_MEDIA_TYPE, CONNECTION_TOKEN_HEADER, HTTP_REFUSALS, LISTEN_HEADER, SEQUENCE_HEADER,
 };
 use crate::http::peer::*;
+use crate::router::types::{RouterError, TransportMessage};
 use crate::testing::SteppingClock;
 use crate::transport::ServerTransport;
 use crate::{BODY_BYTES_BUDGET, MAXIMUM_CONNECTIONS, MAXIMUM_CONNECTIONS_PER_ADDRESS, NEVER};
@@ -111,6 +114,47 @@ async fn brings_back_what_the_server_sent_of_its_own_in_order_and_numbered_again
         (204, None, Vec::new()),
         "acknowledged"
     );
+    started.stop().await;
+}
+
+#[tokio::test]
+async fn refuses_a_text_message_before_it_goes_its_connection_kept() {
+    let started = started(&HttpTransportServerOptions::default()).await;
+    let (handle, token) = connect_listening(&started).await;
+
+    // one nobody holds beside it: judged before its handle is looked for
+    for told in [
+        Arc::clone(&handle),
+        Arc::from("type=HTTP;ip=127.0.0.1;ordinal=999"),
+    ] {
+        let refused = started.server.send(
+            TransportMessage {
+                data: Bytes::from_static(b"text"),
+                is_text: true,
+                ..TransportMessage::default()
+            },
+            &told,
+        );
+
+        assert!(
+            matches!(&refused, Err(RouterError::Other(error))
+                if error.to_string() == "an HTTP exchange carries one envelope, as bytes"),
+            "{told}"
+        );
+    }
+
+    let envelope = notification((1, 0));
+
+    started.send(&envelope, &handle).await.unwrap();
+
+    let brought = listen_of(started.port, (&token, (Some("0"), Some("0")))).await;
+
+    assert_eq!(
+        answered(&brought).await,
+        (200, Some("1".to_owned()), batch_of(&[&envelope])),
+        "the bytes sent next, first and alone"
+    );
+    assert_eq!(started.server.clients().len(), 1, "its connection kept");
     started.stop().await;
 }
 
@@ -1072,7 +1116,7 @@ async fn drops_behind_maximum_outbox_bytes_a_connection_whose_error_listener_thr
     impl crate::transport::ServerListener for Throwing {
         fn on_error(
             &self,
-            _error: &crate::router::types::RouterError,
+            _error: &RouterError,
             _connection_handle: Option<&crate::router::types::ConnectionHandle>,
         ) {
             panic!("an error listener that throws");

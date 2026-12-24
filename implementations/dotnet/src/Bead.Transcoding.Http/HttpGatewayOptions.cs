@@ -237,7 +237,7 @@ public sealed record HttpGatewayOptions
 
     private readonly int _minimumBodyBytesPerSecond = 240;
 
-    /// <summary>The slowest a body may come once its grace passed, in bytes a second (spec 15.12); 0 holds none.</summary>
+    /// <summary>The slowest a body may come once its grace passed, in bytes a second (spec 15.12).</summary>
     public int MinimumBodyBytesPerSecond
     {
         get

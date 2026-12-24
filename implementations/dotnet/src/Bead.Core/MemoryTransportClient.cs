@@ -65,7 +65,7 @@ public sealed record MemoryTransportClientConnectOptions
 /// <c>POST /bead</c> carries one; what comes back carries none. It never leaves the process, so it
 /// is secure (spec 13.4), and holds no bound, heartbeat or timeout of its own but its connect's.
 /// Paused by its router, it holds what its server sends, in order, without bound, and hands it on
-/// once resumed (spec 15.12). It goes from <see cref="ReadyState.Uninitialized"/> through Connecting and Open to Closing and
+/// once resumed (spec 15.12). It goes from <see cref="ReadyState.Uninitialized"/> through Connecting and Open to
 /// Closed, and connects again once Closed — or reconnects, with the options of its last connect.
 /// </summary>
 public sealed class MemoryTransportClient : IClientTransport
@@ -78,8 +78,8 @@ public sealed class MemoryTransportClient : IClientTransport
     private volatile ReadyState _readyState = ReadyState.Uninitialized;
     // the options of the last connect its guard let through, which a reconnection connects with
     private MemoryTransportClientConnectOptions? _lastConnectOptions;
-    // what a dispose cancels the connect under way by
-    private CancellationTokenSource? _connecting;
+    // the connect under way, by its end
+    private ConnectEnd? _connecting;
     // the open connection; one this side let go of is none, and its end tells nothing
     private volatile MemoryConnection? _connection;
     private Action? _reconnect;
@@ -262,8 +262,8 @@ public sealed class MemoryTransportClient : IClientTransport
             return Task.FromException(new ArgumentException("a credential holds visible ASCII, spaces and tabs alone, none first or last", nameof(message)));
         }
 
-        // * copied as it is sent: the sender's buffer stays its own, as a socket's does; an empty
-        // credential carries none, as an empty field does
+        // * copied as it is sent: the sender's buffer stays its own; an empty credential
+        // carries none, as an empty field does
         connection.Server.Receive(connection, new TransportMessage(message.Bytes.ToArray(), message.IsText) { Credential = message.Credential is "" ? null : message.Credential });
 
         return Task.CompletedTask;
@@ -278,30 +278,31 @@ public sealed class MemoryTransportClient : IClientTransport
     /// </summary>
     public Task CloseConnection(TransportClientDisconnectOptions? options = null)
     {
+        return Closing(options, null);
+    }
+
+    // its close; of what the reconnection of the token `attempted` opened alone, when one is given
+    private Task Closing(TransportClientDisconnectOptions? options, CancellationToken? attempted)
+    {
         var isClean = options?.IsClean ?? true;
         var isQuick = options?.IsQuick ?? false;
         MemoryConnection connection;
 
         lock (_gate)
         {
-            if (_readyState != ReadyState.Open || _connection is null)
+            if (_readyState != ReadyState.Open || _connection is null || (attempted is { } reconnection && !_life.IsAttemptOf(reconnection)))
             {
                 return Task.FromException(new ReadyStateException(_readyState, ReadyState.Open));
             }
 
             connection = _connection;
             _connection = null;
-            _readyState = ReadyState.Closing;
+            _readyState = ReadyState.Closed;
         }
 
         if (connection.CloseAtClient())
         {
             connection.Server.Released(connection, isClean);
-        }
-
-        lock (_gate)
-        {
-            _readyState = ReadyState.Closed;
         }
 
         _listeners.Tell(Close, (isClean, isQuick));
@@ -315,8 +316,9 @@ public sealed class MemoryTransportClient : IClientTransport
     /// starts. The first attempt goes at once, each next one after its
     /// <see cref="TransportClientReconnectOptions.Delay"/>. Attempts that run out end Closed without a
     /// close, with a <see cref="ReconnectException"/>; a cancel stops them with an
-    /// <see cref="OperationCanceledException"/>, ending Closed, and one after a success disconnects,
-    /// which raises a close. A reconnection under way, never connected, connecting or closing is an
+    /// <see cref="OperationCanceledException"/>, ending Closed, and one once an attempt opened
+    /// closes the connection that attempt opened, if the client still holds it open, which raises a
+    /// close. A reconnection under way, never connected, connecting or closing is an
     /// <see cref="InvalidOperationException"/>, and so is a delay that throws, ending Closed; a fixed
     /// delay out of bounds is an <see cref="ArgumentOutOfRangeException"/> as it is called, after
     /// those and before the token; a misuse, such a delay or a token cancelled already leaves the
@@ -386,21 +388,6 @@ public sealed class MemoryTransportClient : IClientTransport
                     return Connecting(target, (token, true));
                 },
                 (reconnect, _clock));
-
-            // the last attempt opened as the token was cancelled: what it opened goes with it
-            if (token.IsCancellationRequested)
-            {
-                try
-                {
-                    await CloseConnection();
-                }
-                catch (ReadyStateException)
-                {
-                    // closed meanwhile: there is nothing left to close
-                }
-
-                throw new OperationCanceledException(TransportReconnection.Cancelled, token);
-            }
         }
         catch
         {
@@ -411,6 +398,21 @@ public sealed class MemoryTransportClient : IClientTransport
 
             throw;
         }
+
+        // ! an attempt opened: the state is its connection's from here on, never this reconnection's
+        if (token.IsCancellationRequested)
+        {
+            try
+            {
+                await Closing(null, token);
+            }
+            catch (ReadyStateException)
+            {
+                // its client let go of it already
+            }
+
+            throw new OperationCanceledException(TransportReconnection.Cancelled, token);
+        }
     }
 
     // its dispose's own part, its reconnection cancelled: an open connection closed cleanly, or
@@ -419,6 +421,18 @@ public sealed class MemoryTransportClient : IClientTransport
     {
         try
         {
+            ConnectEnd? connecting;
+
+            // ! its connect taken first: nothing opens from here on, so the state read next is the
+            // last word
+            lock (_gate)
+            {
+                connecting = _connecting;
+                _connecting = null;
+            }
+
+            connecting?.Disposed();
+
             if (_readyState == ReadyState.Open)
             {
                 try
@@ -503,7 +517,7 @@ public sealed class MemoryTransportClient : IClientTransport
         AssertClient(given);
 
         var (token, isAttempt) = call;
-        var connecting = new CancellationTokenSource();
+        var connecting = new ConnectEnd(token);
 
         lock (_gate)
         {
@@ -530,8 +544,8 @@ public sealed class MemoryTransportClient : IClientTransport
 
         try
         {
-            using var timeout = options.Timeout > TimeSpan.Zero ? new CancellationTokenSource(options.Timeout, _clock) : null;
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, connecting.Token, timeout?.Token ?? CancellationToken.None);
+            connecting.Arm(options.Timeout, _clock);
+
             // what its server sent before this end opened, and its end, heard once it has, in its
             // order; each touched on its scheduler alone
             var early = new List<TransportMessage>();
@@ -580,23 +594,20 @@ public sealed class MemoryTransportClient : IClientTransport
 
             try
             {
-                connection = await options.Server.Accept(peer, linked.Token);
+                connection = await options.Server.Accept(peer, connecting.Token);
+            }
+            catch (OperationCanceledException) when (connecting.HasCome)
+            {
+                throw connecting.Failure(static (words) => { return new ConnectException(words); });
+            }
 
-                // * a cancel or a timeout holds until the connect settles: one met as its server drew
-                // the connection gives the connect up, what was drawn let go of unclean
-                if (!connecting.IsCancellationRequested && linked.IsCancellationRequested)
-                {
-                    Release(connection);
-                    linked.Token.ThrowIfCancellationRequested();
-                }
-            }
-            catch (OperationCanceledException reason) when (connecting.IsCancellationRequested)
+            // * an end holds until the connect settles: one met as its server drew the connection
+            // gives the connect up, what was drawn let go of unclean
+            if (connecting.HasCome)
             {
-                throw new ConnectException($"the transport client was disposed as it connected: {reason.Message}");
-            }
-            catch (OperationCanceledException reason) when (timeout is { IsCancellationRequested: true } && !token.IsCancellationRequested)
-            {
-                throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"timed out after {options.Timeout.TotalMilliseconds}ms"), reason);
+                Release(connection);
+
+                throw connecting.Failure(static (words) => { return new ConnectException(words); });
             }
 
             var isClosedEarly = false;
@@ -607,7 +618,7 @@ public sealed class MemoryTransportClient : IClientTransport
             {
                 // a dispose as it opened let go of it: there is nothing to keep; nor when its server
                 // closed it before it opened, whose end then tells nothing here
-                if (_connecting == connecting)
+                if (_connecting == connecting && !connecting.HasCome)
                 {
                     _connecting = null;
                     isClosedEarly = connection.IsClosedAtServer;
@@ -664,7 +675,9 @@ public sealed class MemoryTransportClient : IClientTransport
 
             Release(connection);
 
-            throw new ConnectException(isClosedEarly ? "the in-memory transport server closed the connection as it opened" : "the transport client was disposed as it connected");
+            throw isClosedEarly
+                ? new ConnectException("the in-memory transport server closed the connection as it opened")
+                : connecting.Failure(static (words) => { return new ConnectException(words); });
         }
         catch
         {
@@ -746,7 +759,7 @@ public sealed class MemoryTransportClient : IClientTransport
     // lets go of what it holds, telling nothing: a connect under way fails, an open client ends Closed
     internal void Drop()
     {
-        CancellationTokenSource? connecting;
+        ConnectEnd? connecting;
         MemoryConnection? connection;
 
         lock (_gate)
@@ -762,14 +775,7 @@ public sealed class MemoryTransportClient : IClientTransport
             }
         }
 
-        try
-        {
-            connecting?.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-            // the connect ended meanwhile: there is nothing left to cancel
-        }
+        connecting?.Disposed();
 
         _hold.Drop();
 

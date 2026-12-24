@@ -20,6 +20,9 @@ internal sealed class WebSocketConnection
     /// <summary>The least message bound of a transport built alone: spec 12.2's smallest envelope, 64 bytes.</summary>
     public const int MessageBytesFloor = 64;
 
+    /// <summary>What a send refuses a text message by, either side's.</summary>
+    public const string TextRefused = "a WebSocket connection carries envelopes, as bytes";
+
     // the largest message bound: spec 12.2's largest envelope
     private const int MessageBytesCeiling = 1_073_741_823;
 

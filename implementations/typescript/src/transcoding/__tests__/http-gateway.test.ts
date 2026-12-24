@@ -2167,6 +2167,7 @@ test('refuses an authorization but elsewhere or bearer-jwt, and a bound that is 
     'maximumExchanges',
     'maximumExchangesPerAddress',
     'maximumUnsentBytes',
+    'minimumBodyBytesPerSecond',
     'window',
   ] as const) {
     // a C# count is an int or a long, which holds no 1.5
@@ -2177,22 +2178,24 @@ test('refuses an authorization but elsewhere or bearer-jwt, and a bound that is 
     }
   }
 
-  // a rate of 0 holds none
-  for (const name of ['minimumBodyBytesPerSecond', 'minimumSendBytesPerSecond'] as const) {
-    for (const [value, written] of [
-      [-1, '-1'],
-      [1.5, '1.5'],
-      [Number.NaN, 'NaN'],
-      ['240', '"240"'],
+  // a send's rate of 0 holds none, a body's is refused
+  for (const [value, written] of [
+    [-1, '-1'],
+    [1.5, '1.5'],
+    [Number.NaN, 'NaN'],
+    ['240', '"240"'],
+  ] as const) {
+    for (const [name, floor] of [
+      ['minimumBodyBytesPerSecond', ' above 0'],
+      ['minimumSendBytesPerSecond', ''],
     ] as const) {
       expect(() => {
         return createHTTPGateway({ [name]: value, routes: HTTP_ROUTES, transport });
-      }).toThrow(new ProgrammerError(`${name} is a whole number, not ${written}`));
+      }).toThrow(new ProgrammerError(`${name} is a whole number${floor}, not ${written}`));
     }
   }
 
   await using _unpaced = createHTTPGateway({
-    minimumBodyBytesPerSecond: 0,
     minimumSendBytesPerSecond: 0,
     routes: HTTP_ROUTES,
     transport,
@@ -4267,13 +4270,13 @@ test('ends a stream whose notification its stock library refuses with 502 as its
 });
 
 // transcoding 10.2
-test('reads a held body past its grace when its minimum rate is zero', async () => {
+test('reads a held body past its grace while its bytes keep its minimum rate', async () => {
   const reading = Promise.withResolvers<void>();
   const clock = createTestClock();
   await using fixture = await startTranscoding({
-    bodyGracePeriod: 1_000,
+    bodyGracePeriod: 50,
     clock,
-    minimumBodyBytesPerSecond: 0,
+    minimumBodyBytesPerSecond: 1,
     createServer: (listener) => {
       return createNodeServer((request, response) => {
         request.on('data', () => {
@@ -4297,7 +4300,8 @@ test('reads a held body past its grace when its minimum rate is zero', async () 
 
   try {
     await reading.promise;
-    await clock.tickAsync(2_000);
+    // past its grace, and before the second its first byte is due in
+    await clock.tickAsync(200);
 
     expect(fixture.memory.clients).toHaveLength(0);
     socket.write('}');
@@ -5869,14 +5873,14 @@ test('refuses a body past its bound, past the budget, behind its rate or failed'
   }
 });
 
-test('reads a held body past its grace when its rate is 0 until its exchange ends', async () => {
+test('reads a held body past its grace while its bytes keep its rate, until its exchange ends', async () => {
   const read = Promise.withResolvers<void>();
   const ended = Promise.withResolvers<void>();
   const clock = createTestClock();
   await using fixture = await startTranscoding({
     maximumBodyBytes: 16,
     bodyBytesBudget: 1024,
-    minimumBodyBytesPerSecond: 0,
+    minimumBodyBytesPerSecond: 1,
     bodyGracePeriod: 50,
     clock,
     createServer: (listener) => {
@@ -5909,6 +5913,7 @@ test('reads a held body past its grace when its rate is 0 until its exchange end
   });
   try {
     await read.promise;
+    // past its grace, and before the second its first byte is due in
     await clock.tickAsync(200);
     expect(chunks).toEqual([]);
     expect(fixture.memory.clients).toEqual([]);

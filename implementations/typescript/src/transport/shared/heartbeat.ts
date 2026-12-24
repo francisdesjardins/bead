@@ -206,20 +206,21 @@ export const createSilenceHeartbeat = (
   // * silent since what was heard last, or since its ping: due at `heartbeat` past it, or rearmed
   // for what is left of it
   const check = (): void => {
-    const silent = now() - (pingedAt ?? lastHeard);
-
     if (isStopped) {
       return;
     }
+
+    const at = now();
+    const silent = at - (pingedAt ?? lastHeard);
 
     if (silent < heartbeat) {
       return (arm(heartbeat - silent), undefined);
     }
 
     if (pingedAt === undefined) {
-      pingedAt = now();
-      ping();
+      pingedAt = at;
       arm(heartbeat);
+      ping();
 
       return undefined;
     }

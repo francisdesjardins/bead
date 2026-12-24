@@ -26,6 +26,7 @@ import {
   RESERVATION_MILLISECONDS,
 } from '../../../router/shared/constants';
 import { healthOf, layerGaugesOf } from '../../../server/health';
+import { createHTTPTransportClient } from '../../client/http-transport-client';
 import { CancelError, ProgrammerError } from '../../shared/errors';
 import {
   createTestClock,
@@ -7185,4 +7186,31 @@ test.describe("createHTTPTransportServer, on a request's Expect", () => {
     expect(heading.heard).toEqual(['200']);
     heading.stream.close();
   });
+});
+
+test('refuses a text message before it goes, its connection kept (spec 15.2)', async () => {
+  await using started = await startTransport();
+  const { server, url } = started;
+  await using client = createHTTPTransportClient();
+  const heard = Promise.withResolvers<number[]>();
+  const refusal = new ProgrammerError('an HTTP exchange carries one envelope, as bytes');
+
+  client.on('message', ({ data }) => {
+    heard.resolve([...new Uint8Array(data as ArrayBuffer)]);
+  });
+  await client.connect({ host: '127.0.0.1', port: Number(new URL(url).port) });
+
+  const connectionHandle = server.clients[0]!.connectionHandle;
+
+  await expect(server.send({ data: 'text' }, connectionHandle)).rejects.toThrow(refusal);
+  // judged before its handle is looked for
+  await expect(server.send({ data: 'text' }, 'type=HTTP;ip=127.0.0.1;ordinal=999')).rejects.toThrow(
+    refusal
+  );
+
+  const envelope = envelopeOf(EnvelopeKind.NOTIFICATION, { callId: 1 });
+
+  await server.send({ data: envelope }, connectionHandle);
+  expect(await heard.promise).toEqual([...envelope]);
+  expect([client.isOpen(), server.clients.length]).toEqual([true, 1]);
 });

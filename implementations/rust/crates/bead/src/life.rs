@@ -2,23 +2,25 @@
 //! sides' `TransportServerLife` and `createTransportServer` keep it (decision 0049): its ready
 //! state, and the guards around its start, its stop and its dispose. What starting and stopping do
 //! is the transport's own. Beside it, the half of a transport client's life every client shares:
-//! its dispose, final (decision 0059).
+//! what its state refuses a connect and a reconnect, the first of a connect's ends to come, and its
+//! dispose, which is final (decisions 0059 and 0063).
 //!
 //! Each takes effect as it is called, and its future only waits: what the transport's start or stop
 //! gives is awaited by its server's cover, so a future dropped leaves the server's life as it goes.
 
 use core::future::Future;
-use std::sync::{Arc, Mutex};
+use core::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
-use crate::errors::{ProgrammerError, TransportError};
+use crate::errors::{ConnectError, ProgrammerError, TransportError};
 use crate::lock::locked;
 use crate::router::types::{BoxFuture, RouterError};
 use crate::transport::{
-    CONNECT_CANCELLED, RECONNECTION_CANCELLED, ReadyState, TransportClientReconnectOptions,
-    TransportServerAddress,
+    CONNECT_CANCELLED, CONNECT_DISPOSED, RECONNECTION_CANCELLED, ReadyState,
+    TransportClientReconnectOptions, TransportServerAddress,
 };
 
 #[cfg(test)]
@@ -223,13 +225,75 @@ impl Life {
     }
 }
 
+/// What ends a connect before it settles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConnectEnd {
+    /// Its signal.
+    Cancelled,
+    /// Its client's dispose.
+    Disposed,
+    /// Its timeout.
+    TimedOut,
+}
+
+/// The first of a connect's ends to come, which it fails by (spec 15.15).
+#[derive(Debug)]
+pub(crate) struct FirstEnd {
+    signal: Option<CancellationToken>,
+    timeout: Duration,
+    first: OnceLock<ConnectEnd>,
+}
+
+impl FirstEnd {
+    /// None come yet, of a connect under `signal` within `timeout`.
+    pub(crate) const fn of(signal: Option<CancellationToken>, timeout: Duration) -> Self {
+        Self {
+            signal,
+            timeout,
+            first: OnceLock::new(),
+        }
+    }
+
+    /// Records `end` unless one came before it, its signal's cancel among them, and gives what the
+    /// first to come fails its connect by.
+    pub(crate) fn come(&self, end: ConnectEnd) -> TransportError {
+        let first = self.first.get_or_init(|| {
+            if self.is_cancelled() {
+                ConnectEnd::Cancelled
+            } else {
+                end
+            }
+        });
+
+        match first {
+            ConnectEnd::Cancelled => TransportError::cancelled(CONNECT_CANCELLED),
+            ConnectEnd::Disposed => TransportError::Connect(ConnectError::new(CONNECT_DISPOSED)),
+            ConnectEnd::TimedOut => TransportError::TimedOut(self.timeout),
+        }
+    }
+
+    /// What the first to come fails its connect by: none while none came.
+    pub(crate) fn first(&self) -> Option<TransportError> {
+        // * a cancel is read on its signal, whatever its watch has done yet
+        (self.first.get().is_some() || self.is_cancelled())
+            .then(|| self.come(ConnectEnd::Cancelled))
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.signal
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+    }
+}
+
 // what a connect or a reconnect after a transport client's dispose is refused with
 const CLIENT_DISPOSED: &str = "the transport client is disposed";
 
 /// The half of a transport client's life every client shares, whatever its transport, as the
-/// other sides' `TransportClientLife` and `createTransportClient` keep it (decision 0059): its
-/// dispose, final, which cancels the reconnection under way and is shared by every later one. What
-/// disposing does is the transport's own. A [`Client`](crate::Client) keeps its own, alike.
+/// other sides' `TransportClientLife` and `createTransportClient` keep it (decision 0059): what its
+/// state refuses a connect and a reconnect, and its dispose, which is final, cancels the
+/// reconnection under way and is shared by every later one. What connecting and disposing do is the
+/// transport's own. A [`Client`](crate::Client) keeps its own dispose, alike.
 pub(crate) struct ClientLife {
     cover: Cover,
     // * cancelled by its dispose, which it marks
@@ -244,6 +308,9 @@ struct ClientLifeState {
     // the signals of its reconnections under way given one of their own, which its dispose cancels
     // with its lifetime
     reconnections: Vec<CancellationToken>,
+    // the signal of the reconnection whose attempt was the last connect let through; none for
+    // another
+    attempted: Option<CancellationToken>,
 }
 
 impl core::fmt::Debug for ClientLife {
@@ -256,7 +323,7 @@ impl core::fmt::Debug for ClientLife {
 }
 
 impl ClientLife {
-    /// A life whose `cover` awaits what its transport's dispose gives.
+    /// A life whose `cover` awaits what its transport's dispose gives, and runs its reconnections.
     pub(crate) fn new(cover: Cover) -> Self {
         Self {
             cover,
@@ -268,6 +335,13 @@ impl ClientLife {
     /// Whether it was disposed: a connect or a reconnect after it is refused.
     pub(crate) fn is_disposed(&self) -> bool {
         self.lifetime.is_cancelled()
+    }
+
+    /// Whether the last connect let through is an attempt of the reconnection of `signal`, or
+    /// whether none is asked for: what its client holds open is what that connect opened. Read
+    /// under its transport's lock, as [`ClientLife::admit_connect`] is called.
+    pub(crate) fn holds_of(&self, signal: Option<&CancellationToken>) -> bool {
+        signal.is_none() || locked(&self.state).attempted.as_ref() == signal
     }
 
     /// What a connect or a reconnect after its dispose is refused with: its application's misuse.
@@ -321,6 +395,8 @@ impl ClientLife {
         if signal.is_some_and(CancellationToken::is_cancelled) {
             return Err(TransportError::cancelled(CONNECT_CANCELLED));
         }
+
+        locked(&self.state).attempted = signal.filter(|_| is_attempting).cloned();
 
         Ok(())
     }
@@ -384,17 +460,15 @@ impl ClientLife {
     }
 
     /// Reconnects, as `course` does, in a task of its cover's, started as it is called: `course`
-    /// is given `options` with the reconnection's own signal, and `closed` runs once it failed,
-    /// before its caller hears. The future only waits.
-    pub(crate) fn reconnect<C, F, E>(
+    /// is given `options` with the reconnection's own signal. The future only waits.
+    pub(crate) fn reconnect<C, F>(
         &self,
-        (options, closed): (&TransportClientReconnectOptions, E),
         course: C,
+        options: &TransportClientReconnectOptions,
     ) -> BoxFuture<Result<(), TransportError>>
     where
         C: FnOnce(TransportClientReconnectOptions) -> F + Send + 'static,
         F: Future<Output = Result<(), TransportError>> + Send,
-        E: Fn() + Send + 'static,
     {
         let (reply, outcome) = oneshot::channel();
         // * its own signal joined with its dispose, which ends it as that signal does
@@ -407,13 +481,8 @@ impl ClientLife {
         (self.cover)(Box::pin(async move {
             // ! cancelled as it ends, which lets its life forget it
             let _ended = signal.drop_guard();
-            let reconnected = course(options).await;
 
-            if reconnected.is_err() {
-                closed();
-            }
-
-            reply.send(reconnected).ok();
+            reply.send(course(options).await).ok();
         }));
 
         Box::pin(async move {

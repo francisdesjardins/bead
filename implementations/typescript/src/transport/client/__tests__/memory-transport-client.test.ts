@@ -16,7 +16,8 @@ import {
   ReadyStateError,
   ReconnectError,
 } from '../../shared/errors';
-import { ReadyState } from '../../shared/ready-state';
+import type { IClock } from '../../shared/clock';
+import { getReadyStateName, ReadyState } from '../../shared/ready-state';
 import type {
   IMemoryAcceptOptions,
   IMemoryEndLike,
@@ -27,6 +28,20 @@ import type {
 import { createMemoryTransportClient } from '../memory-transport-client';
 import { dispose } from '../transport-client';
 import type { ITransportClientInternal } from '../types';
+import {
+  closesOf,
+  countsOf,
+  createRefusingClock,
+  type IPlayed,
+  playCrossing,
+  playFirstEnd,
+  playReconnectDisposed,
+  playReconnectionEnded,
+  playReconnectTold,
+  playUnarmedConnect,
+  toldOf,
+  twoTurns,
+} from './client-plays';
 
 // constants
 
@@ -97,6 +112,28 @@ const connected = async () => {
     client,
     connectionHandle,
     server,
+    [Symbol.asyncDispose]: async () => {
+      await client[Symbol.asyncDispose]();
+      await server.stop();
+    },
+  };
+};
+
+/** A server listening and a client of it, on `clock`, for what every transport's client does. */
+const startPlayed = async (clock?: IClock): Promise<IPlayed> => {
+  const server = createMemoryTransportServer();
+  const client = createMemoryTransportClient({ clock });
+  const counts = countsOf(server);
+
+  await server.start();
+
+  return {
+    client,
+    connect: (options) => {
+      return client.connect({ ...options, server });
+    },
+    counts,
+    pass: twoTurns,
     [Symbol.asyncDispose]: async () => {
       await client[Symbol.asyncDispose]();
       await server.stop();
@@ -518,7 +555,8 @@ test.describe('createMemoryTransportClient', () => {
       await using pair = await connected();
       const { atServer, client } = pair;
 
-      await expect(client.send({ data: 'text' })).rejects.toThrow(
+      // the text judged ahead of its credential
+      await expect(client.send({ credential: ' padded', data: 'text' })).rejects.toThrow(
         new ProgrammerError('an in-memory connection carries envelopes, as bytes')
       );
       await turn();
@@ -1207,30 +1245,164 @@ test('refuses a second reconnection leaving the first alone', async () => {
 });
 
 // spec 15.15
+test('tells reconnect once its client is reconnecting: a send, a disconnect, a connect and a second reconnect its listener asks are refused, and no close is told', async () => {
+  await playReconnectTold(startPlayed);
+});
+
 test('a dispose made by a listener of reconnect leaves its client closed, the reconnection cancelled', async () => {
-  for (const wasOpen of [true, false]) {
-    await using opened = await connected();
-    const { client } = opened;
-    if (!wasOpen) {
-      await client.disconnect();
-    }
+  await playReconnectDisposed(startPlayed);
+});
+
+test('closes what the last attempt of a reconnection opened as it was ended, and nothing its client opened since', async () => {
+  await playReconnectionEnded(startPlayed);
+
+  // * within the attempt's own turn: a listener of its first message closes it, cancels the
+  // reconnection and connects again, then keeps the thread for 5 ms
+  for (let round = 0; round < 50; round += 1) {
+    await using server = createMemoryTransportServer();
+    await using client = createMemoryTransportClient();
+    const cancelling = new AbortController();
+    const heard = Promise.withResolvers<number[]>();
     const closes: unknown[] = [];
+    let connecting: Promise<void> | undefined;
+
+    await server.start();
+    await client.connect({ server });
+    server.once('connection', (...[, connectionHandle]) => {
+      void server.send({ data: Uint8Array.of(8) }, connectionHandle);
+    });
+    server.on('message', (message) => {
+      heard.resolve(bytesOf(message));
+    });
     client.on('close', (...given) => {
       closes.push(given);
     });
-    let disposing: Promise<void> | undefined;
-    client.once('reconnect', () => {
-      disposing = client[Symbol.asyncDispose]();
+    client.once('message', () => {
+      void client.disconnect();
+      cancelling.abort();
+      connecting = client.connect({ server });
+
+      const began = performance.now();
+
+      while (performance.now() - began < 5) {
+        /* it works */
+      }
     });
-    const reconnecting = client.reconnect().catch((reason: unknown) => {
-      return reason;
-    });
-    expect(disposing).toBeDefined();
-    await disposing;
-    expect(client.isClosed()).toBe(true);
-    expect(await reconnecting).toBeInstanceOf(CancelError);
-    await turn();
-    expect(client.isClosed()).toBe(true);
-    expect(closes).toEqual(wasOpen ? [[true, false]] : []);
+
+    expect(await toldOf(client.reconnect({ signal: cancelling.signal }))).toEqual([
+      'CancelError',
+      'the reconnection was cancelled',
+    ]);
+    await connecting;
+    expect([round, client.isOpen(), closes]).toEqual([round, true, [[true, false]]]);
+    await client.send({ data: Uint8Array.of(7) });
+    expect(await heard.promise).toEqual([7]);
   }
+});
+
+test('fails a connect whose timeout its clock cannot arm, its client closed, its server never reached', async () => {
+  await playUnarmedConnect(startPlayed);
+});
+
+test('fails a connect by the first of its ends to come, cancelled, disposed or timed out', async () => {
+  await playFirstEnd(startPlayed);
+});
+
+test('ends a reconnection at the attempt whose timeout its clock cannot arm, whatever its delay', async () => {
+  for (const delay of [0, 1_000]) {
+    const { clock, reason, refusing } = createRefusingClock();
+    const tapped: number[] = [];
+
+    refusing.isRefusing = false;
+    await using played = await startPlayed(clock);
+    const { client, counts } = played;
+
+    await played.connect();
+    await client.disconnect();
+    refusing.isRefusing = true;
+    await expect(
+      client.reconnect({
+        delay,
+        tap: (wait) => {
+          tapped.push(wait);
+        },
+      })
+    ).rejects.toMatchObject({ cause: reason, message: reason.message, name: 'ProgrammerError' });
+    expect([delay, refusing.asked, tapped, client.isClosed(), counts.drawn]).toEqual([
+      delay,
+      1,
+      [],
+      true,
+      1,
+    ]);
+    refusing.isRefusing = false;
+  }
+});
+
+test('keeps the refusal a connect already read when its client is disposed after it', async () => {
+  const held = createHeldServer();
+  const client = createMemoryTransportClient();
+  const closes = closesOf(client);
+  const connecting = client.connect({ server: held.server });
+  const refusal = new ConnectError('the server holds its most connections');
+
+  held.accepts[0]?.reject(refusal);
+  // the refusal read, its connect not settled yet
+  await Promise.resolve();
+  expect(client.isConnecting()).toBe(true);
+  await Promise.all([expect(connecting).rejects.toBe(refusal), client[Symbol.asyncDispose]()]);
+  await twoTurns();
+  expect([client.isClosed(), closes, held.closes]).toEqual([true, [], []]);
+});
+
+test('a dispose as its connect opens leaves no connection open behind it', async () => {
+  await using server = createMemoryTransportServer();
+
+  await server.start();
+  await playCrossing(() => {
+    const client = createMemoryTransportClient();
+    const heard: boolean[] = [];
+    const hear = (wasClean: boolean): void => {
+      heard.push(wasClean);
+    };
+
+    server.removeAllListeners('close');
+    server.on('close', hear);
+
+    return Promise.resolve({
+      // its server draws it by itself, in a microtask
+      answer: () => {},
+      clean: [true],
+      client,
+      connect: () => {
+        return client.connect({ server });
+      },
+      heard: () => {
+        return heard;
+      },
+    });
+  });
+});
+
+// decision 0063
+test('reads closed as its server hears its close, never closing', async () => {
+  await using played = await connected();
+  const { client, server } = played;
+  const states: string[] = [];
+  const heard = Promise.withResolvers<void>();
+
+  server.on('close', () => {
+    states.push(getReadyStateName(client));
+    heard.resolve();
+  });
+  client.on('close', () => {
+    states.push(getReadyStateName(client));
+  });
+
+  const disconnecting = client.disconnect();
+
+  states.push(getReadyStateName(client));
+  await Promise.all([disconnecting, heard.promise]);
+  states.push(getReadyStateName(client));
+  expect(states).toEqual(['closed', 'closed', 'closed', 'closed']);
 });

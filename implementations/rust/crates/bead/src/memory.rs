@@ -21,24 +21,24 @@ use crate::duration::hold;
 use crate::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportError};
 use crate::failure::ProcedureAddress;
 use crate::identity::procedures_taken_of;
-use crate::life::{ClientLife, Life};
+use crate::life::{ClientLife, ConnectEnd, FirstEnd, Life};
 use crate::lock::locked;
 use crate::ordered::Ordered;
 use crate::owner::{Owner, WeakOwner};
 use crate::platform::runtime_of;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 use crate::transport::{
-    CONNECT_CANCELLED, CONNECT_DISPOSED, CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect,
-    Listeners, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport, Sent, ServerListener,
-    ServerTransport, TransportClientDisconnectOptions, TransportClientReconnectOptions,
-    TransportServerAddress, TransportServerClient, admit_attempts, first_of, is_field_value,
-    reconnecting, refused_unless_open, tell_client, tell_server,
+    CONNECT_CANCELLED, CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect, Listeners,
+    ReadyState, ReconnectionCourse, RouterClientTransport, Sent, ServerListener, ServerTransport,
+    TransportClientDisconnectOptions, TransportClientReconnectOptions, TransportServerAddress,
+    TransportServerClient, admit_attempts, first_of, is_field_value, reconnecting,
+    refused_unless_open, tell_client, tell_server,
 };
 
 #[cfg(test)]
 mod tests;
 
-// what refuses a text message at either end, as the other sides word it (spec 15.2)
+// what refuses a text message at either end, as the other sides word it (spec 15.1)
 const TEXT_REFUSED: &str = "an in-memory connection carries envelopes, as bytes";
 
 /// The type an in-memory connection's handle names.
@@ -670,6 +670,8 @@ impl MemoryTransportClientConnectOptions {
 // a connect under way
 struct Attempt {
     serial: u64,
+    // its first end to come, which it fails by
+    end: FirstEnd,
     state: Mutex<AttemptState>,
     given_up: CancellationToken,
 }
@@ -690,7 +692,6 @@ struct ClientState {
     ready: ReadyState,
     current: Option<(ServerEnd, u64)>,
     last_connect: Option<MemoryTransportClientConnectOptions>,
-    is_attempting: bool,
     attempt: Option<Arc<Attempt>>,
     serial: u64,
     // its router's pause, whole, which outlasts a connection; what the current connection brought
@@ -851,19 +852,16 @@ impl ClientInner {
                 timer.cancel();
             }
 
-            let outcome = match outcome {
-                Ok(_) if held.is_given_up => {
-                    Err(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED)))
+            // * an end that came in the turn its server drew it, before it settled, holds: what was
+            // drawn is closed at once, unclean
+            let outcome = match (outcome, attempt.end.first()) {
+                (Ok(_), Some(ended)) => Err(ended),
+                (Ok(_), None) if held.is_closed_early => {
+                    Err(TransportError::Connect(ConnectError::new(
+                        "the in-memory transport server closed the connection as it opened",
+                    )))
                 }
-                Ok(_) if held.is_closed_early => Err(TransportError::Connect(ConnectError::new(
-                    "the in-memory transport server closed the connection as it opened",
-                ))),
-                // its signal cancelled in the turn its server drew it, before it settled: the
-                // cancel holds, and what was drawn is closed at once, unclean
-                Ok(_) if attempt.given_up.is_cancelled() => {
-                    Err(TransportError::cancelled(CONNECT_CANCELLED))
-                }
-                outcome => outcome,
+                (outcome, _) => outcome,
             };
 
             if outcome.is_ok() {
@@ -877,70 +875,65 @@ impl ClientInner {
 
         attempt.given_up.cancel();
 
-        match outcome {
-            Err(reason) => {
-                // ! a connection its server drew as the connect was given up on: closed at once,
-                // unclean
-                let accepted = locked(&attempt.state).accepted.take();
+        let outcome = outcome.and_then(|end| {
+            let mut state = locked(&self.state);
 
-                if let Some(accepted) = accepted {
-                    accepted.close_later(false);
-                }
-
-                {
-                    let mut state = locked(&self.state);
-
-                    if state.ready != ReadyState::Reconnecting {
-                        state.ready = ReadyState::Closed;
-                    }
-
-                    if state
-                        .attempt
-                        .as_ref()
-                        .is_some_and(|held| Arc::ptr_eq(held, attempt))
-                    {
-                        state.attempt = None;
-                    }
-                }
-
-                drop(reply.send(Err(reason)));
+            // ! a dispose since this attempt was marked opened took it: nothing would close what is
+            // kept after it (spec 15.15)
+            if state
+                .attempt
+                .take_if(|held| Arc::ptr_eq(held, attempt))
+                .is_none()
+            {
+                return Err(attempt.end.come(ConnectEnd::Disposed));
             }
-            Ok(end) => {
-                {
-                    let mut state = locked(&self.state);
 
-                    state.current = Some((end, attempt.serial));
-                    state.held.clear();
-                    state.ready = ReadyState::Open;
+            state.current = Some((end, attempt.serial));
+            state.held.clear();
+            state.ready = ReadyState::Open;
+            drop(state);
 
-                    if state
-                        .attempt
-                        .as_ref()
-                        .is_some_and(|held| Arc::ptr_eq(held, attempt))
-                    {
-                        state.attempt = None;
-                    }
-                }
+            Ok(())
+        });
 
-                // * held as any other, while its router paused it: none overtakes another
-                for message in early {
-                    drop(self.hand((attempt.serial, message)));
-                }
-
-                drop(reply.send(Ok(())));
+        if outcome.is_ok() {
+            // * held as any other, while its router paused it: none overtakes another
+            for message in early {
+                drop(self.hand((attempt.serial, message)));
             }
+        } else {
+            // ! a connection its server drew as the connect was given up on: closed at once,
+            // unclean
+            let accepted = locked(&attempt.state).accepted.take();
+
+            if let Some(accepted) = accepted {
+                accepted.close_later(false);
+            }
+
+            let mut state = locked(&self.state);
+
+            if state.ready != ReadyState::Reconnecting {
+                state.ready = ReadyState::Closed;
+            }
+
+            state.attempt.take_if(|held| Arc::ptr_eq(held, attempt));
         }
+
+        drop(reply.send(outcome));
     }
 
     // gives up on the connect in flight, so a dispose under it cannot leave it pending
-    fn give_up(self: &Arc<Self>, reason: TransportError) {
+    fn give_up(self: &Arc<Self>) {
         let attempt = locked(&self.state).attempt.take();
 
         if let Some(attempt) = attempt {
-            locked(&attempt.state).is_given_up = true;
-            attempt.given_up.cancel();
-            self.settle((&attempt, Err(reason)));
+            self.end((&attempt, ConnectEnd::Disposed));
         }
+    }
+
+    // an end of the connect's come: it fails by the first that did
+    fn end(self: &Arc<Self>, (attempt, end): (&Arc<Attempt>, ConnectEnd)) {
+        self.settle((attempt, Err(attempt.end.come(end))));
     }
 
     // drops the open connection, and what it held
@@ -1008,7 +1001,6 @@ impl MemoryTransportClient {
                     ready: ReadyState::Uninitialized,
                     current: None,
                     last_connect: None,
-                    is_attempting: false,
                     attempt: None,
                     serial: 0,
                     is_paused: false,
@@ -1021,7 +1013,7 @@ impl MemoryTransportClient {
 
     /// Connects to its server, started as it is called: open once its server drew the connection.
     pub fn connect(&self, options: &MemoryTransportClientConnectOptions) -> Connect {
-        Connect::started(self.start_connect(options))
+        Connect::started(self.start_connect((options, false)))
     }
 
     #[expect(
@@ -1030,12 +1022,12 @@ impl MemoryTransportClient {
     )]
     fn start_connect(
         &self,
-        options: &MemoryTransportClientConnectOptions,
+        (options, is_attempt): (&MemoryTransportClientConnectOptions, bool),
     ) -> Result<oneshot::Receiver<Result<(), TransportError>>, TransportError> {
         let inner = &self.inner;
 
         // * its dispose refuses first, before anything moves
-        inner.life.admit(locked(&inner.state).is_attempting)?;
+        inner.life.admit(is_attempt)?;
 
         // held here, before anything moves or is kept for a reconnection
         let timeout = match options.timeout {
@@ -1058,7 +1050,7 @@ impl MemoryTransportClient {
 
             inner
                 .life
-                .admit_connect((state.ready, state.is_attempting), options.signal.as_ref())?;
+                .admit_connect((state.ready, is_attempt), options.signal.as_ref())?;
 
             // without its signal: a reconnection brings its own
             state.last_connect = Some(MemoryTransportClientConnectOptions {
@@ -1079,6 +1071,7 @@ impl MemoryTransportClient {
                 .map_or_else(CancellationToken::new, CancellationToken::child_token);
             let attempt = Arc::new(Attempt {
                 serial: state.serial,
+                end: FirstEnd::of(options.signal.clone(), timeout),
                 state: Mutex::new(AttemptState {
                     reply: Some(reply),
                     ..AttemptState::default()
@@ -1103,14 +1096,30 @@ impl MemoryTransportClient {
                     if fired.take().is_some()
                         && let Some(client) = client.upgrade()
                     {
-                        client.settle((&attempt, Err(TransportError::TimedOut(timeout))));
+                        client.end((&attempt, ConnectEnd::TimedOut));
                     }
                 }),
             )
         });
 
         match timer.transpose() {
-            Ok(timer) => locked(&attempt.state).timer = timer,
+            Ok(timer) => {
+                let mut held = locked(&attempt.state);
+
+                // ! its clock disposed the client as it was asked: settled, nothing asked of its
+                // server
+                if held.reply.is_none() {
+                    drop(held);
+
+                    if let Some(timer) = timer {
+                        timer.cancel();
+                    }
+
+                    return Ok(reply);
+                }
+
+                held.timer = timer;
+            }
             Err(error) => {
                 inner.settle((&attempt, Err(TransportError::Refused(error.clone()))));
                 return Err(error.into());
@@ -1127,7 +1136,7 @@ impl MemoryTransportClient {
                     first_of((signal.cancelled(), attempt.given_up.cancelled())).await;
 
                 if is_cancelled && let Some(client) = client.upgrade() {
-                    client.settle((&attempt, Err(TransportError::cancelled(CONNECT_CANCELLED))));
+                    client.end((&attempt, ConnectEnd::Cancelled));
                 }
             });
         }
@@ -1172,19 +1181,24 @@ impl MemoryTransportClient {
                 }
             }
 
-            client.settle((&attempt, accepted));
+            if accepted.is_ok() {
+                // ! it opens in a turn of the pipe, as what its server sends and its close are told:
+                // one met as it opens would be lost, and its client left open
+                later_on(&pipe, move || client.settle((&attempt, accepted)));
+            } else {
+                client.settle((&attempt, accepted));
+            }
         });
 
         Ok(reply)
     }
 
     /// The drop: lets go of its connection at once, its server told as of a connection dropped,
-    /// and of a connect under way, which fails as disposed. Not final: a reconnection drops the
-    /// connection it replaces by it.
+    /// and of a connect under way, which fails as disposed. Not final: its dispose ends with it.
     pub(crate) fn drop_all(&self) {
         let inner = &self.inner;
 
-        inner.give_up(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED)));
+        inner.give_up();
 
         let end = inner.drop_current();
 
@@ -1207,18 +1221,50 @@ impl MemoryTransportClient {
             Option<CancellationToken>,
         ),
     ) -> Connect {
-        let state = &self.inner.state;
+        Connect::started(self.start_connect((
+            &MemoryTransportClientConnectOptions {
+                signal,
+                ..target.clone()
+            },
+            true,
+        )))
+    }
 
-        locked(state).is_attempting = true;
+    // closes its connection; the one an attempt of the reconnection of `attempted` opened alone,
+    // where one is given. Its server told in a later turn: its future waits on nothing
+    fn closing(
+        &self,
+        attempted: Option<&CancellationToken>,
+        options: &TransportClientDisconnectOptions,
+    ) -> Result<BoxFuture<()>, TransportError> {
+        let inner = &self.inner;
+        let is_clean = options.is_clean.unwrap_or(true);
+        let is_quick = options.is_quick.unwrap_or(false);
+        let end = {
+            let mut state = locked(&inner.state);
 
-        let connecting = self.connect(&MemoryTransportClientConnectOptions {
-            signal,
-            ..target.clone()
-        });
+            let current = if state.ready == ReadyState::Open && inner.life.holds_of(attempted) {
+                state.current.take()
+            } else {
+                None
+            };
+            let Some((end, _)) = current else {
+                return Err(TransportError::ReadyState(ReadyStateError::new(
+                    state.ready,
+                    ReadyState::Open,
+                )));
+            };
 
-        locked(state).is_attempting = false;
+            state.held.clear();
+            state.ready = ReadyState::Closed;
 
-        connecting
+            end
+        };
+
+        end.close_later(is_clean);
+        inner.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, is_quick));
+
+        Ok(Box::pin(async {}))
     }
 }
 
@@ -1280,41 +1326,11 @@ impl RouterClientTransport for MemoryTransportClient {
         self.inner.listeners.remove(listener);
     }
 
-    // * its server told in a later turn: its future waits on nothing
     fn disconnect(
         &self,
         options: &TransportClientDisconnectOptions,
     ) -> Result<BoxFuture<()>, TransportError> {
-        let inner = &self.inner;
-        let is_clean = options.is_clean.unwrap_or(true);
-        let is_quick = options.is_quick.unwrap_or(false);
-        let end = {
-            let mut state = locked(&inner.state);
-
-            if state.ready != ReadyState::Open || state.current.is_none() {
-                return Err(TransportError::ReadyState(ReadyStateError::new(
-                    state.ready,
-                    ReadyState::Open,
-                )));
-            }
-
-            state.ready = ReadyState::Closing;
-            state.held.clear();
-
-            let end = state.current.take().map(|(end, _)| end);
-
-            state.ready = ReadyState::Closed;
-
-            end
-        };
-
-        if let Some(end) = end {
-            end.close_later(is_clean);
-        }
-
-        inner.tell(|listener: &dyn ClientListener| listener.on_close(is_clean, is_quick));
-
-        Ok(Box::pin(async {}))
+        self.closing(None, options)
     }
 
     // ! its state's lock alone, which it never holds as it tells a listener: what comes from now on
@@ -1374,48 +1390,49 @@ impl ClientTransport for MemoryTransportClient {
         options: &TransportClientReconnectOptions,
     ) -> Result<BoxFuture<Result<(), TransportError>>, TransportError> {
         let inner = &self.inner;
-        let target = {
-            let state = locked(&inner.state);
+        let (target, replaced) = {
+            let mut state = locked(&inner.state);
 
             let target = inner
                 .life
                 .admit_reconnect((state.ready, state.last_connect.as_ref()))?;
 
             admit_attempts(options)?;
+
+            // taken out as it turns to reconnecting, so its end, however soon, tells nothing
+            let replaced = state.current.take();
+
+            state.held.clear();
+            state.ready = ReadyState::Reconnecting;
             drop(state);
 
-            target
+            (target, replaced)
         };
 
         inner.tell(|listener: &dyn ClientListener| listener.on_reconnect());
 
-        if self.ready_state() == ReadyState::Open {
-            // dropped without a handshake, so no close reaches the listeners for a connection
-            // replaced
-            self.drop_all();
+        if let Some((replaced, _)) = replaced {
+            replaced.close_later(false);
         }
 
-        {
-            let mut state = locked(&inner.state);
-            // ! a listener of its reconnect may have disposed it: the closed its dispose set stands
-            if inner.life.is_disposed() {
-                return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
-            }
-            state.ready = ReadyState::Reconnecting;
-        }
-
-        let (client, closing) = (self.clone(), Arc::clone(inner));
+        let client = self.clone();
 
         Ok(inner.life.reconnect(
-            (options, move || {
-                locked(&closing.state).ready = ReadyState::Closed;
-            }),
             move |options| async move {
-                reconnecting((&client, &options), |signal| {
-                    client.attempt((&target, signal))
-                })
+                reconnecting(
+                    (&client.inner.clock, &options),
+                    ReconnectionCourse {
+                        closed: || locked(&client.inner.state).ready = ReadyState::Closed,
+                        closing: |signal: &CancellationToken| {
+                            client
+                                .closing(Some(signal), &TransportClientDisconnectOptions::default())
+                        },
+                        attempt: |signal| client.attempt((&target, signal)),
+                    },
+                )
                 .await
             },
+            options,
         ))
     }
 
@@ -1425,6 +1442,9 @@ impl ClientTransport for MemoryTransportClient {
         let client = self.clone();
 
         self.inner.life.dispose(move || {
+            // ! the connect under way given up on first: nothing opens from here on, so the state
+            // read next is the last word
+            client.inner.give_up();
             drop(RouterClientTransport::disconnect(
                 &client,
                 &TransportClientDisconnectOptions::default(),

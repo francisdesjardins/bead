@@ -20,7 +20,7 @@ import {
   ReconnectError,
   TimeoutError,
 } from '../../shared/errors';
-import { LONGEST_TIMER, PLATFORM } from '../../shared/clock';
+import { type IClock, LONGEST_TIMER, PLATFORM } from '../../shared/clock';
 import {
   createTestClock,
   delaysOn,
@@ -54,6 +54,19 @@ import {
 import { dispose } from '../transport-client';
 import type { ITransportMessage } from '../../shared/types';
 import type { ITransportClientInternal } from '../types';
+import {
+  countsOf,
+  createRefusingClock,
+  type IPlayed,
+  playCrossing,
+  playFirstEnd,
+  playReconnectDisposed,
+  playReconnectionEnded,
+  playReconnectTold,
+  playUnarmedConnect,
+  toldOf,
+  twoSeconds,
+} from './client-plays';
 import { createFakeFetch, type IFakeCall, responseOf } from './fake-fetch';
 import { codesOf, createTlsFront, PKI, TLS_VERSIONS } from '../../shared/__tests__/tls-front';
 import { VECTORS } from '../../../router/shared/__tests__/vectors';
@@ -147,6 +160,25 @@ const startServer = async () => {
     server,
     [Symbol.asyncDispose]: () => {
       return server.stop();
+    },
+  };
+};
+
+/** A server and a client of it, on `clock`, for what every transport's client does. */
+const startPlayed = async (clock?: IClock): Promise<IPlayed> => {
+  const { port, server } = await startServer();
+  const client = createHTTPTransportClient({ clock });
+
+  return {
+    client,
+    connect: (options) => {
+      return client.connect({ ...options, host, port });
+    },
+    counts: countsOf(server),
+    pass: twoSeconds,
+    [Symbol.asyncDispose]: async () => {
+      await client[Symbol.asyncDispose]();
+      await server.stop();
     },
   };
 };
@@ -773,7 +805,7 @@ test('loses an exchange whose executor fails and reports it once before closing'
         }
         await expect(sending).resolves.toBeUndefined();
       }
-      expect(await closed).toEqual([path === 'close', false]);
+      expect(await closed).toEqual([false, false]);
       expect(client.isClosed()).toBe(true);
       expect(told).toEqual(['error', 'close']);
       expect(errors).toHaveLength(1);
@@ -1136,8 +1168,18 @@ test.describe('createHTTPTransportClient', () => {
     fake.calls[2]?.answer({ status: 204 });
     await bare;
 
+    // an empty one is none
+    const empty = client.send({
+      credential: '',
+      data: envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 2 }),
+    });
+
+    fake.calls[3]?.answer({ status: 204 });
+    await empty;
+
     expect(fake.calls[1]?.init.headers).toMatchObject({ authorization: BEARER });
     expect(fake.calls[2]?.init.headers).not.toHaveProperty('authorization');
+    expect(fake.calls[3]?.init.headers).not.toHaveProperty('authorization');
 
     for (const credential of ['Bearer a\r\nb', 'Bearer é', 'Bearer \u0000']) {
       await expect(
@@ -1150,7 +1192,7 @@ test.describe('createHTTPTransportClient', () => {
       );
     }
 
-    expect([fake.calls.length, client.isOpen()]).toEqual([3, true]);
+    expect([fake.calls.length, client.isOpen()]).toEqual([4, true]);
   });
 
   // spec 15.5
@@ -4785,4 +4827,223 @@ test('refuses application TLS options in a browser before it chooses a fetch', (
       Object.defineProperty(globalThis, 'process', descriptor);
     }
   }
+});
+
+// spec 15.15
+test('tells reconnect once its client is reconnecting: a send, a disconnect, a connect and a second reconnect its listener asks are refused, and no close is told', async () => {
+  await playReconnectTold(startPlayed);
+});
+
+test('a dispose made by a listener of reconnect leaves its client closed, the reconnection cancelled', async () => {
+  await playReconnectDisposed(startPlayed);
+});
+
+test('closes what the last attempt of a reconnection opened as it was ended, and nothing its client opened since', async () => {
+  await playReconnectionEnded(startPlayed);
+});
+
+test('fails a connect whose timeout its clock cannot arm, its client closed, its server never reached', async () => {
+  await playUnarmedConnect(async (clock) => {
+    const { counted, port, ...listener } = await startCounting();
+    const client = createHTTPTransportClient({ clock });
+
+    return {
+      client,
+      connect: (options) => {
+        return client.connect({ ...options, host, port });
+      },
+      counts: {
+        get drawn() {
+          return counted.sockets;
+        },
+        ended: 0,
+      },
+      pass: twoSeconds,
+      ...listener,
+    };
+  });
+});
+
+test('fails a connect by the first of its ends to come, cancelled, disposed or timed out', async () => {
+  await playFirstEnd(startPlayed);
+});
+
+test('loses its connection when its clock arms none of its waits, what the clock refused told before its close', async () => {
+  await Promise.all(
+    (['pause', 'inactivity', 'busy'] as const).map(async (wait) => {
+      const { clock, reason } = createRefusingClock();
+      const fake = createFakeFetch();
+      const isListening = wait !== 'busy';
+      await using client = createHTTPTransportClient({
+        clock,
+        fetch: fake.fetch,
+        isListening,
+        pause: 50,
+      });
+      const told: unknown[][] = [];
+
+      client.on('error', (error) => {
+        told.push(['error', error.name, error.message, error.cause === reason]);
+      });
+      client.on('close', (...flags) => {
+        told.push(['close', ...flags]);
+      });
+
+      // without end, so that its connect arms nothing
+      const connecting = client.connect({ host, port: 8_080, timeout: Infinity });
+
+      fake.calls[0]?.answer({
+        headers: {
+          [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22),
+          ...(isListening ? { [LISTEN_HEADER]: '?1' } : {}),
+        },
+        status: 201,
+      });
+      await connecting;
+
+      const sending = isListening
+        ? undefined
+        : client.send({ data: envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 1 }) });
+
+      await expect
+        .poll(() => {
+          return fake.calls.length;
+        })
+        .toBe(2);
+
+      if (wait === 'inactivity') {
+        fake.calls[1]?.fail();
+      } else {
+        fake.calls[1]?.answer(
+          wait === 'pause'
+            ? { status: 204 }
+            : { headers: { [REFUSAL_HEADER]: 'busy', 'retry-after': '1' }, status: 503 }
+        );
+      }
+
+      // the send that waited settles, as any whose connection drops
+      await sending;
+      await expect
+        .poll(() => {
+          return told.length;
+        })
+        .toBe(2);
+      await twoSeconds();
+      expect([wait, told, client.isClosed()]).toEqual([
+        wait,
+        [
+          ['error', 'ProgrammerError', reason.message, true],
+          ['close', false, false],
+        ],
+        true,
+      ]);
+      expect(
+        fake.calls.map(({ init }) => {
+          return init.method;
+        }),
+        wait
+      ).toEqual(['POST', isListening ? 'GET' : 'POST', 'DELETE']);
+    })
+  );
+});
+
+test('a dispose as its connect opens leaves no connection open behind it', async () => {
+  await playCrossing(() => {
+    const answered = Promise.withResolvers<void>();
+    const asked: string[] = [];
+    const client = createHTTPTransportClient({
+      // its DELETE answered as it is asked, its POST as the test says
+      fetch: async (_url, { method }) => {
+        asked.push(method);
+
+        if (method === 'POST') {
+          await answered.promise;
+        }
+
+        return responseOf({
+          headers: { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) },
+          status: method === 'POST' ? 201 : 204,
+        });
+      },
+      isListening: false,
+    });
+
+    return Promise.resolve({
+      answer: () => {
+        answered.resolve();
+      },
+      clean: ['POST', 'DELETE'],
+      client,
+      connect: () => {
+        return client.connect({ host, port: 8_080 });
+      },
+      heard: () => {
+        return asked;
+      },
+    });
+  });
+});
+
+test('refuses a text message before it goes, its connection kept (spec 15.2)', async () => {
+  await using started = await startServer();
+  const { port, server } = started;
+  await using client = createHTTPTransportClient();
+  const heard: number[][] = [];
+
+  server.on('message', ({ data }) => {
+    heard.push([...new Uint8Array(data as ArrayBuffer)]);
+  });
+
+  // its state is judged first
+  expect(await toldOf(client.send({ data: 'text' }))).toEqual([
+    'ReadyStateError',
+    'the transport client is uninitialized, not open',
+  ]);
+  await client.connect({ host, port });
+  // the text ahead of its credential
+  expect(await toldOf(client.send({ credential: ' padded', data: 'text' }))).toEqual([
+    'ProgrammerError',
+    'an HTTP exchange carries one envelope, as bytes',
+  ]);
+
+  const envelope = envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 1 });
+
+  await client.send({ data: envelope });
+  expect([heard, client.isOpen(), server.clients.length]).toEqual([[[...envelope]], true, 1]);
+});
+
+test("refuses a connect its supplied executor makes within a reconnection's attempt, the attempt going on", async () => {
+  const fake = createFakeFetch(({ method }) => {
+    return responseOf({
+      headers: { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) },
+      status: method === 'POST' ? 201 : 204,
+    });
+  });
+  const nested: Promise<unknown>[] = [];
+  await using client: HTTPTransportClient = createHTTPTransportClient({
+    fetch: (url, init) => {
+      if (init.method === 'POST' && client.isReconnecting()) {
+        nested.push(toldOf(client.connect({ host: '127.0.0.2', port: 8_081 })));
+      }
+
+      return fake.fetch(url, init);
+    },
+    isListening: false,
+  });
+
+  await client.connect({ host, port: 8_080 });
+  await client.reconnect();
+  expect(await Promise.all(nested)).toEqual([
+    ['ProgrammerError', 'the transport client is already reconnecting'],
+  ]);
+  expect(client.isOpen()).toBe(true);
+  expect(
+    fake.calls.map(({ init, url }) => {
+      return [init.method, new URL(url).host];
+    })
+  ).toEqual([
+    ['POST', '127.0.0.1:8080'],
+    ['DELETE', '127.0.0.1:8080'],
+    ['POST', '127.0.0.1:8080'],
+  ]);
 });

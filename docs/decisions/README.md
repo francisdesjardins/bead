@@ -419,6 +419,7 @@ table.
 | [0007](0007-csharp-interfaces-blocks-two-parameters-no-warning.md)                           | The C# side composes interfaces, writes every body as a block, takes two parameters and an options record, and builds without a warning                                                                 | accepted |
 | [0008](0008-three-version-axes-and-names-qualified-by-their-owner.md)                        | Versions run on three axes, and names are qualified by their owner                                                                                                                                      | accepted |
 | [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)         | The Rust side owns each router's state in one task, starts each operation as it is made, composes traits, forbids unsafe code, takes two parameters and an options struct, and builds without a warning | accepted |
+| [0063](0063-a-transport-client-behaves-alike-whatever-its-transport.md)                      | A transport client behaves alike, whatever its transport: its reconnection, the end its connect fails by, a clock that refuses it a timer, and what its send takes                                      | accepted |
 
 ### How the repository decides
 
@@ -431,7 +432,7 @@ table.
 
 ## Writing one
 
-The next decision is 0063. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
+The next decision is 0064. Its file is `NNNN-the-decision-in-a-few-words.md`, and its title states
 the decision, not its subject. The title may grow with the record; the file's name stays, unless it
 would mislead.
 

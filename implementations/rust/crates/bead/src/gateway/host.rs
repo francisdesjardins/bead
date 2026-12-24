@@ -195,7 +195,7 @@ pub struct HttpGatewayOptions {
     /// [`MAXIMUM_CONNECTIONS_PER_ADDRESS`] when none.
     pub maximum_connections_per_address: Option<u64>,
     /// The slowest, in bytes a second, a body may come once its grace passed, past which it is
-    /// refused 408 `too-slow`: [`MINIMUM_BODY_BYTES_PER_SECOND`] when none; 0 holds none.
+    /// refused 408 `too-slow`: [`MINIMUM_BODY_BYTES_PER_SECOND`] when none.
     pub minimum_body_bytes_per_second: Option<u64>,
     /// The slowest, in bytes a second, its reader may take a response once its grace passed, past
     /// which it is dropped and reported: [`MINIMUM_SEND_BYTES_PER_SECOND`] when none; 0 holds none.
@@ -641,9 +641,12 @@ fn settings_of(given: &HttpGatewayOptions) -> Result<Settings, ProgrammerError> 
             "maximumBodyBytes",
             options.maximum_body_bytes.unwrap_or(MAXIMUM_BODY_BYTES),
         )?,
-        minimum_body_bytes_per_second: options
-            .minimum_body_bytes_per_second
-            .unwrap_or(MINIMUM_BODY_BYTES_PER_SECOND),
+        minimum_body_bytes_per_second: hold_count(
+            "minimumBodyBytesPerSecond",
+            options
+                .minimum_body_bytes_per_second
+                .unwrap_or(MINIMUM_BODY_BYTES_PER_SECOND),
+        )?,
         pace: SendPaceOptions {
             minimum_send_bytes_per_second: options
                 .minimum_send_bytes_per_second

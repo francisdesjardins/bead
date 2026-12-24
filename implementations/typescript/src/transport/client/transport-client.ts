@@ -5,7 +5,7 @@
 import { assertHeld, PLATFORM_CLOCK } from '../shared/clock';
 import { CLOSE_EVENT, type ERROR_EVENT, RECONNECT_EVENT } from '../shared/constants';
 import { createEmitter, tellError } from '../shared/emitter';
-import { DisconnectError, ProgrammerError, toCancelError, toError } from '../shared/errors';
+import { CancelError, DisconnectError, ProgrammerError, toError } from '../shared/errors';
 import { createEventMethods, createReadyStateMethods } from '../shared/lifecycle';
 import { noop } from '../shared/noop';
 import {
@@ -129,6 +129,11 @@ export const isFieldValue = (value: string): boolean => {
   return FIELD_VALUE.test(value);
 };
 
+// what a connect its signal ended rejects with, whatever its transport, its reason the cause
+const connectCancelOf = (signal: AbortSignal): CancelError => {
+  return new CancelError('the connect was cancelled', { cause: signal.reason });
+};
+
 // definition
 
 /**
@@ -179,6 +184,8 @@ export const createTransportClient = <
   // true only while `reconnect` calls `client.connect`, which the state guard then lets through
   let isAttempting = false;
   let lastConnectOptions: ConnectOptions | undefined;
+  // the signal of the reconnection whose attempt was the last connect let through; none for another
+  let attemptedBy: AbortSignal | undefined;
   // ! its dispose is final (spec 15.15): aborted by it, which ends a reconnection under way as its
   // signal does; what the dispose gives is kept for a later one
   const disposal = new AbortController();
@@ -240,6 +247,11 @@ export const createTransportClient = <
       return implementation.carries?.(credential) === true;
     },
     connect: (...[maybe]) => {
+      // ! read once and cleared: a connect made within this one is no reconnection's attempt
+      const isAttempt = isAttempting;
+
+      isAttempting = false;
+
       // * refused once disposed, before anything moves, ahead of what its transport refuses
       const refusal = refuseDisposed();
 
@@ -263,7 +275,7 @@ export const createTransportClient = <
         return Promise.reject(toError(reason));
       }
 
-      if (!isAttempting && !client.isUninitialized() && !client.isClosed()) {
+      if (!isAttempt && !client.isUninitialized() && !client.isClosed()) {
         return Promise.reject(
           new ProgrammerError(`the transport client is already ${getReadyStateName(client)}`)
         );
@@ -271,13 +283,27 @@ export const createTransportClient = <
 
       // an aborted signal is honoured here, so by every transport, whatever it does with the signal
       if (options.signal?.aborted) {
-        return Promise.reject(toCancelError(options.signal));
+        return Promise.reject(connectCancelOf(options.signal));
       }
 
       // without its signal: a reconnection brings its own, and this one may be long aborted
       lastConnectOptions = { ...options, signal: undefined };
+      attemptedBy = isAttempt ? options.signal : undefined;
 
-      return implementation.connect(options);
+      const connecting = implementation.connect(options);
+
+      // ! disposed within that call, by its application's clock say: the drop came before the connect
+      // had anything to let go of, so it is let go of now
+      if (disposal.signal.aborted) {
+        implementation[dispose]();
+        setReadyStateClosed(client);
+      }
+
+      return connecting.catch((reason: unknown) => {
+        throw reason instanceof CancelError && options.signal?.aborted === true
+          ? connectCancelOf(options.signal)
+          : reason;
+      });
     },
     disconnect: (options) => {
       return implementation.disconnect(options);
@@ -397,17 +423,19 @@ export const createTransportClient = <
       }
 
       const target = lastConnectOptions;
+      const wasOpen = client.isOpen();
 
-      tell(RECONNECT_EVENT, []);
-
-      if (client.isOpen()) {
-        // dropped without a handshake, so no `close` reaches the listeners for a connection replaced
-        client[dispose]();
-      }
-
+      // ! before it is told, so what a listener asks there is judged by it (spec 15.15)
       setReadyStateReconnecting(client);
 
       try {
+        tell(RECONNECT_EVENT, []);
+
+        if (wasOpen) {
+          // dropped without a handshake, so no `close` reaches the listeners for a connection replaced
+          client[dispose]();
+        }
+
         await attemptReconnection(
           (attempting) => {
             isAttempting = true;
@@ -420,16 +448,20 @@ export const createTransportClient = <
           },
           { clock: client.clock, delay, maximumAttempts, signal: ending, tap }
         );
-
-        if (ending.aborted) {
-          await client.disconnect().catch(noop);
-
-          throw reconnectionCancelOf(ending);
-        }
       } catch (reason) {
         setReadyStateClosed(client);
 
         throw reason;
+      }
+
+      // ! an attempt opened: the state is its connection's from here on, and what is closed is that
+      // connection alone, never one its client opened since (spec 15.15)
+      if (ending.aborted) {
+        if (client.isOpen() && attemptedBy === ending) {
+          await client.disconnect().catch(noop);
+        }
+
+        throw reconnectionCancelOf(ending);
       }
     },
   };

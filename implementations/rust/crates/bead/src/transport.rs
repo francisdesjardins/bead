@@ -1041,29 +1041,49 @@ where
     }
 }
 
-/// The attempts of `client`'s reconnection, as [`attempting`] makes them, each made by `attempt`.
-/// One that opened as its signal was cancelled is disconnected, and the reconnection cancelled.
+/// What a reconnection asks of its client.
+pub(crate) struct ReconnectionCourse<E, C, A> {
+    /// Closes its client's state once its attempts failed, before the reconnection settles.
+    pub(crate) closed: E,
+    /// Closes the connection an attempt opened as the reconnection was cancelled, given the signal
+    /// of its attempts: refused where that connection is closing or gone already.
+    pub(crate) closing: C,
+    /// Makes an attempt, under the signal it is given.
+    pub(crate) attempt: A,
+}
+
+/// The attempts of a client's reconnection, on `clock`, as [`attempting`] makes them. One that
+/// opened as its signal was cancelled is closed, and the reconnection cancelled once that close
+/// ended, at once where it is refused.
 ///
 /// # Errors
 ///
 /// As [`attempting`].
-pub(crate) async fn reconnecting<T, A, F>(
-    (client, options): (&T, &TransportClientReconnectOptions),
-    attempt: A,
+pub(crate) async fn reconnecting<C, A, F, E>(
+    (clock, options): (&SharedClock, &TransportClientReconnectOptions),
+    course: ReconnectionCourse<E, C, A>,
 ) -> Result<(), TransportError>
 where
-    T: RouterClientTransport,
+    E: Fn(),
+    C: FnOnce(&CancellationToken) -> Result<BoxFuture<()>, TransportError>,
     A: FnMut(Option<CancellationToken>) -> F,
     F: Future<Output = Result<(), TransportError>>,
 {
-    attempting((&client.clock(), options), attempt).await?;
+    // ! its state closed for its attempts' failure alone: once one opened, the state is its
+    // connection's, never this reconnection's
+    attempting((clock, options), course.attempt)
+        .await
+        .inspect_err(|_failed| (course.closed)())?;
 
-    if options
+    if let Some(signal) = options
         .signal
         .as_ref()
-        .is_some_and(CancellationToken::is_cancelled)
+        .filter(|signal| signal.is_cancelled())
     {
-        drop(client.disconnect(&TransportClientDisconnectOptions::default()));
+        // ! what its own attempt opened alone, never what its client opened since
+        if let Ok(ended) = (course.closing)(signal) {
+            ended.await;
+        }
 
         return Err(TransportError::cancelled(RECONNECTION_CANCELLED));
     }

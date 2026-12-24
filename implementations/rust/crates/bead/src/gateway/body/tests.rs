@@ -262,16 +262,17 @@ async fn refuses_a_body_past_its_bound_past_the_budget_behind_its_rate_or_failed
 }
 
 #[tokio::test]
-async fn reads_a_held_body_past_its_grace_when_its_rate_is_0_until_its_exchange_ends() {
-    let reading = reading_of(16, (1_024, 0));
-    let mut stalled = Handed::of(&[b"a"]);
+async fn reads_a_held_body_past_its_grace_while_its_bytes_keep_its_rate_until_its_exchange_ends() {
+    // * at a byte a second, eight of them keep it for eight seconds
+    let reading = reading_of(16, (1_024, 1));
+    let mut stalled = Handed::of(&[b"abcdefgh"]);
     let ending = reading.ended.clone();
 
     stalled.is_stalled = true;
 
     let read = read_body(stalled, &reading);
     let ended = async move {
-        crate::testing::rest(Duration::from_millis(200)).await;
+        crate::testing::rest(Duration::from_secs(2)).await;
         ending.cancel();
     };
     let (read, ()) = tokio::join!(read, ended);
@@ -279,7 +280,7 @@ async fn reads_a_held_body_past_its_grace_when_its_rate_is_0_until_its_exchange_
     assert_eq!(
         read,
         Err(Unread::Gone),
-        "no rate held, its exchange's end alone"
+        "its rate kept, its exchange's end alone"
     );
 }
 

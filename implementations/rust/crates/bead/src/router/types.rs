@@ -651,7 +651,7 @@ pub enum RouterAnswer {
 #[derive(Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TransportMessage {
-    /// The envelope's bytes.
+    /// The envelope's bytes, its transport's from the call of a send on.
     pub data: Bytes,
     /// The credential its transport carried beside it, which an `ELSEWHERE` stands for.
     pub credential: Option<String>,
@@ -661,7 +661,8 @@ pub struct TransportMessage {
     pub port: Option<u16>,
     /// Whether it came by a way that keeps no order with its call's answer.
     pub may_overtake: bool,
-    /// Whether it came as a text message, which is no envelope (spec 15.2).
+    /// Whether it came as a text message, which is no envelope (spec 15.2). One given to a send as
+    /// text is refused before it goes, its connection kept (spec 15.1).
     pub is_text: bool,
 }
 

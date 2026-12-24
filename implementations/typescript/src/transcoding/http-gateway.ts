@@ -1041,10 +1041,6 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       const paceBody = (): void => {
         clock.clearTimeout(slow);
 
-        if (minimumBodyBytesPerSecond === 0) {
-          return;
-        }
-
         const due =
           headAt +
           Math.max(bodyGracePeriod, Math.ceil((received * 1_000) / minimumBodyBytesPerSecond));

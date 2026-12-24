@@ -38,6 +38,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The gates refuse a test skipped on every run that `docs/support.md` does not declare, a reason of
   `tools/twins.tsv` that says `Differences,` and names no row of them, a curly apostrophe, and a
   null-forgiving operator in the C# side's `src` (BEAD001).
+- **Breaking:** on the TypeScript side, and in memory on the Rust side, a transport client is
+  reconnecting as its `reconnect` event is told, as on the C# side (spec 15.15). A `send`, a
+  `disconnect`, a `connect` or a second `reconnect` made by a listener is refused, and a dispose made
+  there tells no close. A listener that closed the old connection cleanly there no longer can:
+  disconnect before reconnecting.
+- **Breaking:** the WebSocket and HTTP transports of every side refuse a text message given to `send`,
+  as those in memory and over a broker do (spec 15.1). The TypeScript side sent it as text, the C# and
+  Rust sides as bytes. A server that sends back what it hears has a rejection to catch when a peer
+  sends it text. On the TypeScript side, a server refuses text for a connection it no longer holds
+  too. A joined server still lets go in silence what is sent for a handle none of its transports drew.
+- **Breaking:** an HTTP gateway and an `HttpPolicy` refuse a `minimumBodyBytesPerSecond` of 0, which
+  0.19.0 took as no rate. A body that stalls past its grace now ends in 408 on every gateway, and no
+  setting turns this off; 1 is the slowest pace.
+- On the C# side, a cancelled connect over a broker, WebSocket or HTTP throws an
+  `OperationCanceledException`, where it threw the derived `TaskCanceledException`. A
+  `TimeoutException` of a connect has no inner exception.
+- A reconnection whose clock refuses to arm a timer ends at once on every side, with what the clock
+  refused as its cause. The TypeScript and C# sides went on to their last attempt when the delay was 0.
+- A cancelled connect says "the connect was cancelled" on the TypeScript and C# sides, as on the Rust
+  side. The TypeScript `CancelError` had an empty message, and the C# exception the platform's, which
+  it localizes.
+- The documentation of a transport's `send` says who owns the bytes: the transport, from the call on.
 
 ### Fixed
 
@@ -77,6 +99,48 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the Rust side closed one at a message and said nothing at a listen's end.
 - On the TypeScript side, a client's `activity` tells a notification that does not decode, as the
   other sides do.
+- A connect ended twice before it settles fails by the first end on every side: its cancel, its
+  dispose or its timeout.
+- On the C# side, the exception of a cancelled connect, or of a broker client's cancelled
+  reconnection, carries the token its caller cancelled. A connect ended by a dispose says the same
+  words over every transport, with no inner exception. Over HTTP, and over WebSocket with a `Tls` of
+  its own, it could throw an `ObjectDisposedException`.
+- On the C# side, a WebSocket connect refused by its server keeps the server's status when its client
+  is disposed as it fails. It said it was disposed.
+- On the C# side, a callback that a handler given to an HTTP client registers on a request's token no
+  longer fails or holds what ends the connection, a dispose, a disconnect or a reconnection, when it
+  throws or blocks.
+- A reconnection ended as its last attempt opened closes what that attempt opened and nothing else. On
+  the C# and Rust sides it could close a connection its client had opened since. On every side, when
+  the client was already closing that connection, the client could read closed before the close was
+  told, and one connected again could read closed with its new connection open, or on the C# side
+  leave the first disconnect unsettled.
+- A client disposed on another thread as its connect opens closes what opened, its close told, or
+  fails that connect. In C# in memory, over WebSocket and over HTTP, and in Rust over every transport,
+  the connect could settle as opened and its connection be dropped, no close told. An in-memory Rust
+  client could also stay open, its connection never closed.
+- On the TypeScript side, a client that its own clock disposes of as its connect arms its timeout ends
+  closed, that connect failed. The connect went on, and the disposed client was left open. On the
+  Rust side, over HTTP and WebSocket, that dispose could hang.
+- On the Rust side, an in-memory client whose server closes its connection as it opens closes with
+  it. It could stay open, its connection gone.
+- An HTTP client whose clock refuses it a timer after its connect loses its connection and tells why
+  on its `error`. On the TypeScript side the refusal was an unhandled rejection. On the C# and Rust
+  sides the client stayed open, hearing nothing.
+- On the Rust side, a broker client's reconnection that was cancelled, or whose client was disposed,
+  as its attempt opened settles as cancelled. It settled as a success, the cancel lost.
+- On the Rust side, a connect over HTTP or WebSocket fails when its clock cannot arm its timeout. It
+  went on with none.
+- On the TypeScript and Rust sides, a `connect` made while a reconnection starts an attempt no longer
+  passes for that attempt.
+- On the TypeScript side, a WebSocket client copies the messages it holds while its socket is full. A
+  buffer refilled after its `send` settled could change a message not yet sent.
+- An HTTP client writes no `Authorization` for an empty credential.
+- A close that fails is told unclean. The TypeScript WebSocket client's `disconnect` settles, where it
+  rejected and told no close; the TypeScript and C# HTTP clients said it was clean.
+- On the C# side, a client in memory goes from open to closed as it closes, never through closing.
+- On the TypeScript side, an AMQP link that ends as it starts says that it ended before its OPEN and
+  sessions.
 
 ## [0.19.0] - 2026-12-23
 

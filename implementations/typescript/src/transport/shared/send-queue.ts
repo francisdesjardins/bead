@@ -2,6 +2,7 @@
 
 // dependencies
 
+import { transferableOf } from './transferable';
 import type { Data } from './types';
 
 // interfaces
@@ -62,14 +63,18 @@ export const bytesOf = (data: Data): number => {
  * A send queue in front of `socket`. Each message is handed on as its socket's `bufferedAmount`
  * falls under {@link SOCKET_MARK}, woken by the callback of a send before it: a socket that calls
  * back no send it is handed, and holds a `bufferedAmount` under the mark, is handed every message
- * at once.
+ * at once. `isCopying` holds a copy of a message's bytes, for an owner whose send settles before its
+ * socket is handed them; a view's too, which a Node `Buffer`'s `slice` would share.
  *
  * @example
  * const queue = createSendQueue(socket);
  * queue.send(envelope, envelope.byteLength);
  * socket.ping(data); // ahead of what the queue holds
  */
-export const createSendQueue = (socket: IQueuedSocketLike): ISendQueue => {
+export const createSendQueue = (
+  socket: IQueuedSocketLike,
+  { isCopying = false }: { isCopying?: boolean } = {}
+): ISendQueue => {
   const held: { bytes: number; data: Data }[] = [];
   let heldBytes = 0;
   // the sends handed on whose callback has not come yet: with none, nothing would wake the queue
@@ -128,7 +133,7 @@ export const createSendQueue = (socket: IQueuedSocketLike): ISendQueue => {
         return (handOn(data), undefined);
       }
 
-      held.push({ bytes, data });
+      held.push({ bytes, data: isCopying ? (transferableOf(data) ?? data) : data });
       heldBytes += bytes;
 
       return undefined;

@@ -24,6 +24,7 @@ import {
   type IMemoryBroker,
   type IMemoryBrokerAdapter,
 } from '../../shared/memory-broker';
+import type { IClock } from '../../shared/clock';
 import { noop } from '../../shared/noop';
 import { ReadyState } from '../../shared/ready-state';
 import type { BrokerTopic, IBrokerAdapter } from '../../shared/types';
@@ -34,6 +35,16 @@ import {
   createBrokerTransportClient,
   type IBrokerTransportClientConnectOptions,
 } from '../broker-transport-client';
+import {
+  countsOf,
+  type IPlayed,
+  playFirstEnd,
+  playReconnectDisposed,
+  playReconnectionEnded,
+  playReconnectTold,
+  playUnarmedConnect,
+  twoTurns,
+} from './client-plays';
 
 // constants
 
@@ -103,6 +114,33 @@ const servingOf = async (broker: IMemoryBroker) => {
   await server.start();
 
   return { participant, server };
+};
+
+/**
+ * A server of `interop` and a client of it, its participant linked, on `clock`, for what every
+ * transport's client does.
+ */
+const startPlayed = async (clock?: IClock): Promise<IPlayed> => {
+  const broker = createMemoryBroker();
+  const { participant, server } = await servingOf(broker);
+  const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }), clock });
+  const client = ada.transportClient();
+  const counts = countsOf(server);
+
+  await ada.start();
+
+  return {
+    client,
+    connect: (options) => {
+      return client.connect({ ...options, server: 'interop' });
+    },
+    counts,
+    pass: twoTurns,
+    [Symbol.asyncDispose]: async () => {
+      await client[Symbol.asyncDispose]();
+      await Promise.all([participant.stop(), ada.stop()]);
+    },
+  };
 };
 
 /** The waits a reconnection told, each as it told it, at a delay of 60 seconds. */
@@ -519,7 +557,8 @@ test.describe('createBrokerTransportClient', () => {
         'a credential holds visible ASCII, spaces and tabs alone, none first or last'
       )
     );
-    await expect(client.send({ data: 'text' })).rejects.toThrow(
+    // the text judged ahead of its credential
+    await expect(client.send({ credential: ' padded', data: 'text' })).rejects.toThrow(
       new ProgrammerError('a broker connection carries envelopes, as bytes')
     );
 
@@ -1487,4 +1526,25 @@ test.describe('createBrokerTransportClient', () => {
     await serving.server.stop();
     await serving.participant[Symbol.asyncDispose]();
   });
+});
+
+// spec 15.15
+test('tells reconnect once its client is reconnecting: a send, a disconnect, a connect and a second reconnect its listener asks are refused, and no close is told', async () => {
+  await playReconnectTold(startPlayed);
+});
+
+test('a dispose made by a listener of reconnect leaves its client closed, the reconnection cancelled', async () => {
+  await playReconnectDisposed(startPlayed);
+});
+
+test('closes what the last attempt of a reconnection opened as it was ended, and nothing its client opened since', async () => {
+  await playReconnectionEnded(startPlayed);
+});
+
+test('fails a connect whose timeout its clock cannot arm, its client closed, its server never reached', async () => {
+  await playUnarmedConnect(startPlayed);
+});
+
+test('fails a connect by the first of its ends to come, cancelled, disposed or timed out', async () => {
+  await playFirstEnd(startPlayed);
 });

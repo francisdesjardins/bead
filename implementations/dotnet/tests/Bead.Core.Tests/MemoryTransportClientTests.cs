@@ -347,7 +347,7 @@ public sealed class MemoryTransportClientTests
             Assert.Equal((ReadyState.Uninitialized, ReadyState.Open, "the transport client is uninitialized, not open"), (refused.Got, refused.Expected, refused.Message));
         }
 
-        // open: a text message refused before it goes, the connection kept
+        // open: a text message refused before it goes, ahead of its credential, the connection kept
         server.Message += (message, _) =>
         {
             heard.Add(Convert.ToHexString(message.Bytes.Span));
@@ -357,7 +357,7 @@ public sealed class MemoryTransportClientTests
 
         Assert.StartsWith("an in-memory connection carries envelopes, as bytes", (await Assert.ThrowsAsync<ArgumentException>(() =>
         {
-            return client.Send(new TransportMessage("text"u8.ToArray(), true));
+            return client.Send(new TransportMessage("text"u8.ToArray(), true) { Credential = " padded" });
         })).Message, StringComparison.Ordinal);
         await scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
 
@@ -1027,10 +1027,10 @@ public sealed class MemoryTransportClientTests
                 return cancelling.CancelAsync();
             },
             2);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+        Assert.Equal("the connect was cancelled", (await Assert.ThrowsAsync<OperationCanceledException>(() =>
         {
             return asking;
-        });
+        })).Message);
         Assert.Equal(ReadyState.Closed, asked.ReadyState);
 
         // its dispose
@@ -1043,10 +1043,10 @@ public sealed class MemoryTransportClientTests
                 return disposed.DisposeAsync().AsTask();
             },
             3);
-        Assert.StartsWith("the transport client was disposed as it connected: ", (await Assert.ThrowsAsync<ConnectException>(() =>
+        Assert.Equal("the transport client was disposed as it connected", (await Assert.ThrowsAsync<ConnectException>(() =>
         {
             return disposing;
-        })).Message, StringComparison.Ordinal);
+        })).Message);
         Assert.Equal(ReadyState.Closed, disposed.ReadyState);
         Assert.Empty(server.ConnectionHandles);
 
@@ -2271,12 +2271,13 @@ public sealed class MemoryTransportClientTests
 
     // spec 15.15
     [Fact]
-    public async Task A_dispose_that_fails_rejects_its_client_closed_all_the_same()
+    public async Task A_dispose_settles_though_a_callback_on_its_connect_s_token_throws()
     {
         // * a server that holds a reconnection's attempt, a callback that throws registered on the
-        // attempt's token, which the dispose's cancel runs
+        // attempt's token, which the dispose's cancel runs apart
         var isHolding = false;
         var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thrown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationTokenRegistration throwing = default;
         await using var server = new MemoryTransportServer(new MemoryTransportServerOptions
         {
@@ -2289,15 +2290,15 @@ public sealed class MemoryTransportClientTests
 
                 throwing = token.Register(() =>
                 {
+                    thrown.TrySetResult();
+
                     throw new InvalidOperationException("a callback on the attempt's token throws");
                 });
                 holding.TrySetResult();
                 await Task.Delay(Timeout.Infinite, token);
             },
         });
-
-        // ! disposed by the test alone: a dispose at its scope's end would fail as the first did
-        var client = new MemoryTransportClient();
+        await using var client = new MemoryTransportClient();
 
         await server.Start();
         await client.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
@@ -2307,95 +2308,288 @@ public sealed class MemoryTransportClientTests
         var reconnecting = client.Reconnect();
 
         await holding.Task.WaitAsync(Patience, Cancelled);
-
-        // the cancel's failure is the dispose's, and the client is closed as it settles
-        var failure = await Assert.ThrowsAsync<AggregateException>(() =>
-        {
-            return client.DisposeAsync().AsTask();
-        });
-
+        await client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
         Assert.Equal(ReadyState.Closed, client.ReadyState);
         Assert.Equal("DisconnectException: the transport client is closed, not open", await SendRefusals.Of(client));
 
-        // the reconnection ends cancelled, and a turn past it moves nothing
+        // the reconnection ends cancelled, and the callback ran and threw into nothing of the client's
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
         {
             return reconnecting.WaitAsync(Patience, Cancelled);
         });
+        await thrown.Task.WaitAsync(Patience, Cancelled);
         await Task.Yield();
         Assert.Equal(ReadyState.Closed, client.ReadyState);
 
         // a second dispose settles with the first
-        Assert.Same(failure, await Assert.ThrowsAsync<AggregateException>(() =>
-        {
-            return client.DisposeAsync().AsTask();
-        }));
+        await client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
         await throwing.DisposeAsync();
+    }
+
+    // its benches for what every client does alike: its ends on one scheduler, its server's connects
+    // held while it is silent
+    private sealed class Benches : IClientBenches
+    {
+        public Task<ClientBench> Live(TimeProvider clock)
+        {
+            return Of(clock, isSilent: false);
+        }
+
+        public Task<ClientBench> Silent(TimeProvider clock)
+        {
+            return Of(clock, isSilent: true);
+        }
+
+        private static async Task<ClientBench> Of(TimeProvider clock, bool isSilent)
+        {
+            var scheduler = new SerialScheduler();
+            var reached = 0;
+            var server = new MemoryTransportServer(new MemoryTransportServerOptions
+            {
+                Scheduler = scheduler,
+                Accepting = !isSilent
+                    ? null
+                    : (token) =>
+                    {
+                        Interlocked.Increment(ref reached);
+
+                        return Task.Delay(Timeout.Infinite, token);
+                    },
+            });
+            var client = new MemoryTransportClient(new MemoryTransportClientOptions { Clock = clock, Scheduler = scheduler });
+
+            await server.Start();
+
+            return new ClientBench(client, new ClientBenchOptions
+            {
+                State = () =>
+                {
+                    return client.ReadyState;
+                },
+                Connect = (call) =>
+                {
+                    return client.Connect(new MemoryTransportClientConnectOptions { Server = server, Timeout = call.Timeout, CancellationToken = call.Token });
+                },
+                DisposedAs = typeof(ConnectException),
+                Server = isSilent ? null : server,
+                Reached = isSilent
+                    ? () =>
+                    {
+                        return Volatile.Read(ref reached);
+                    }
+                : null,
+                Quiet = async () =>
+                {
+                    await BrokerPair.Drained(scheduler);
+                    await BrokerPair.Drained(scheduler);
+                },
+                Release = () =>
+                {
+                    return server.DisposeAsync().AsTask();
+                },
+            });
+        }
     }
 
     // spec 15.15
     [Fact]
-    public async Task A_dispose_made_by_a_listener_of_reconnect_leaves_its_client_closed_the_reconnection_cancelled()
+    public Task Tells_reconnect_once_its_client_is_reconnecting_a_send_a_disconnect_a_connect_and_a_second_reconnect_its_listener_asks_are_refused_and_no_close_is_told()
     {
-        foreach (var isOpen in new[] { true, false })
-        {
-            var isDisposed = false;
-            var attempts = 0;
-            // * each connect the server meets once the listener disposed: none, since the dispose
-            // cancels the reconnection's token before it returns
-            await using var server = new MemoryTransportServer(new MemoryTransportServerOptions
-            {
-                Accepting = (_) =>
-                {
-                    if (Volatile.Read(ref isDisposed))
-                    {
-                        Interlocked.Increment(ref attempts);
-                    }
+        return ClientContract.TellsReconnectOnceReconnecting(new Benches());
+    }
 
-                    return Task.CompletedTask;
-                },
-            });
+    // spec 15.15
+    [Fact]
+    public Task A_dispose_made_by_a_listener_of_reconnect_leaves_its_client_closed_the_reconnection_cancelled()
+    {
+        return ClientContract.DisposedByAListenerOfReconnect(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Closes_what_the_last_attempt_of_a_reconnection_opened_as_it_was_ended_and_nothing_its_client_opened_since()
+    {
+        await ClientContract.ClosesWhatTheLastAttemptOpened(new Benches());
+
+        // * a listener of the reconnected connection's first message closes it, cancels the
+        // reconnection and connects again, then works on: the connection it opened is not the
+        // reconnection's to close
+        for (var round = 0; round < 50; round += 1)
+        {
+            await using var server = new MemoryTransportServer();
             await using var client = new MemoryTransportClient();
-            var closes = new ConcurrentQueue<(bool IsClean, bool IsQuick)>();
-            Task? disposing = null;
+            using var source = new CancellationTokenSource();
+            var heard = Channel.CreateUnbounded<byte>();
+            var target = new MemoryTransportClientConnectOptions { Server = server };
+            var isReconnected = false;
+            Task? closing = null;
+            Task? connecting = null;
+
+            server.Message += (message, _) =>
+            {
+                heard.Writer.TryWrite(message.Bytes.Span[0]);
+            };
+            server.Connection += (handle) =>
+            {
+                if (Volatile.Read(ref isReconnected))
+                {
+                    _ = server.Send(new TransportMessage(new byte[] { 1 }, false), handle);
+                }
+            };
+            client.Message += (_) =>
+            {
+                if (connecting is not null)
+                {
+                    return;
+                }
+
+                closing = client.CloseConnection();
+                source.Cancel();
+                connecting = client.Connect(target);
+                Thread.Sleep(TimeSpan.FromMilliseconds(5));
+            };
 
             await server.Start();
-            await client.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
-
-            if (!isOpen)
-            {
-                await client.CloseConnection();
-            }
-
-            client.Close += (isClean, isQuick) =>
-            {
-                closes.Enqueue((isClean, isQuick));
-            };
-            ((IRouterClientTransport)client).Reconnect += () =>
-            {
-                Volatile.Write(ref isDisposed, true);
-                disposing = client.DisposeAsync().AsTask();
-            };
-
-            var reconnecting = client.Reconnect();
-
-            Assert.NotNull(disposing);
-            await disposing.WaitAsync(Patience, Cancelled);
-            Assert.Equal((isOpen, ReadyState.Closed), (isOpen, client.ReadyState));
-
-            // the reconnection ends cancelled, and a turn past it moves nothing
+            await client.Connect(target);
+            Volatile.Write(ref isReconnected, true);
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             {
-                return reconnecting.WaitAsync(Patience, Cancelled);
+                return client.Reconnect(new TransportClientReconnectOptions { CancellationToken = source.Token }).WaitAsync(Patience, Cancelled);
             });
-            await Task.Yield();
-            Assert.Equal((isOpen, ReadyState.Closed), (isOpen, client.ReadyState));
+            Assert.NotNull(closing);
+            Assert.NotNull(connecting);
+            await closing;
+            await connecting.WaitAsync(Patience, Cancelled);
+            Assert.Equal((round, ReadyState.Open), (round, client.ReadyState));
+            await client.Send(new TransportMessage(new byte[] { 7 }, false));
+            Assert.Equal(7, await heard.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled));
+        }
+    }
 
-            // ! no close, even from open: the connection it replaces is taken out as the state turns
-            // to reconnecting, before its listeners are told, and goes without a close. The
-            // TypeScript and Rust memory clients tell first, and their dispose closes it cleanly
-            Assert.Empty(closes);
-            Assert.Equal((isOpen, 0), (isOpen, Volatile.Read(ref attempts)));
+    // spec 15.15
+    [Fact]
+    public Task Fails_a_connect_whose_timeout_its_clock_cannot_arm_its_client_closed_its_server_never_reached()
+    {
+        return ClientContract.FailsAConnectItsClockCannotArm(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Ends_a_reconnection_at_the_attempt_whose_timeout_its_clock_cannot_arm_whatever_its_delay()
+    {
+        foreach (var delay in new[] { TimeSpan.Zero, TimeSpan.FromSeconds(1) })
+        {
+            var refusal = new InvalidOperationException("the clock refuses this timer");
+            var clock = new HookedClock(TimeProvider.System);
+            await using var bench = await new Benches().Live(clock);
+            var attempts = 0;
+            var taps = 0;
+
+            await bench.Connect(Cancelled);
+            await bench.Client.CloseConnection();
+            clock.Asked = (due) =>
+            {
+                if (due == ClientBench.Opening)
+                {
+                    attempts += 1;
+
+                    throw refusal;
+                }
+            };
+
+            var ended = await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
+            {
+                return bench.Client.Reconnect(new TransportClientReconnectOptions
+                {
+                    Delay = new TransportClientReconnectDelay(delay),
+                    Tap = (_, _) =>
+                    {
+                        taps += 1;
+                    },
+                }).WaitAsync(Patience, Cancelled);
+            });
+
+            Assert.Same(refusal, ended.InnerException);
+            Assert.Equal((delay, 1, 0), (delay, attempts, taps));
+            Assert.Equal((ReadyState.Closed, 1), (bench.State, bench.Drawn));
+        }
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task Fails_a_connect_by_the_first_of_its_ends_to_come_cancelled_disposed_or_timed_out()
+    {
+        return ClientContract.FailsByTheFirstOfItsEnds(new Benches());
+    }
+
+    // spec 15.15
+    [Fact]
+    public async Task Keeps_the_refusal_a_connect_already_read_when_its_client_is_disposed_after_it()
+    {
+        // stopped: it refuses the connect as it is asked, which the connect hears of in a turn the
+        // test holds, its dispose made before that turn
+        var refusing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = new MemoryTransportServer(new MemoryTransportServerOptions
+        {
+            Accepting = (_) =>
+            {
+                return refusing.Task;
+            },
+        });
+        await using var client = new MemoryTransportClient();
+        var continuations = new HeldContinuations((Patience, Cancelled));
+
+        await server.Start();
+
+        var connecting = continuations.Begin(() =>
+        {
+            return client.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
+        });
+
+        refusing.SetException(new ConnectException("the server refused the connect"));
+
+        // the server's turn, which refuses, then the connect's
+        await continuations.RunOne();
+
+        var hears = await continuations.Next();
+
+        await client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
+        hears();
+        await continuations.Until(Task.WhenAny(connecting));
+        Assert.Equal("the server refused the connect", (await Assert.ThrowsAsync<ConnectException>(() =>
+        {
+            return connecting;
+        })).Message);
+        Assert.Equal(ReadyState.Closed, client.ReadyState);
+    }
+
+    // spec 15.15
+    [Fact]
+    public Task A_dispose_as_its_connect_opens_leaves_no_connection_open_behind_it()
+    {
+        return ClientContract.DisposedAsItOpens(new Benches(), 1);
+    }
+
+    // spec 15.13
+    [Fact]
+    public async Task Reads_closed_as_its_server_hears_its_close_never_closing()
+    {
+        // * free rounds: its server hears of the close on a thread of its own, as soon as it is told
+        for (var round = 0; round < 200; round += 1)
+        {
+            await using var server = new MemoryTransportServer();
+            await using var client = new MemoryTransportClient();
+            var heard = new TaskCompletionSource<ReadyState>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            server.Close += (_, _) =>
+            {
+                heard.TrySetResult(client.ReadyState);
+            };
+            await server.Start();
+            await client.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
+            await client.CloseConnection();
+            Assert.Equal(ReadyState.Closed, client.ReadyState);
+            Assert.Equal((round, ReadyState.Closed), (round, await heard.Task.WaitAsync(Patience, Cancelled)));
         }
     }
 }

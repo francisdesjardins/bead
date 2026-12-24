@@ -32,6 +32,7 @@ test('builds a policy of its members, checked once and frozen, and refuses one t
     { unnamedProxies: 9 },
     { maximumBodyBytes: 0 },
     { minimumBodyBytesPerSecond: -1 },
+    { minimumBodyBytesPerSecond: 0 },
     { headersTimeout: Number.POSITIVE_INFINITY },
   ]) {
     expect(() => {

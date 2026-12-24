@@ -1238,7 +1238,7 @@ async fn refuses_a_send_or_a_disconnect_unless_open_and_a_send_of_what_is_no_byt
         "nothing moved"
     );
 
-    // * open: a text refused before anything goes, its connection kept
+    // * open: a text refused before anything goes, ahead of its credential, its connection kept
     let connecting = client.connect(&MemoryTransportClientConnectOptions::new(
         ends.server.clone(),
     ));
@@ -1250,6 +1250,7 @@ async fn refuses_a_send_or_a_disconnect_unless_open_and_a_send_of_what_is_no_byt
     let text = client
         .send(TransportMessage {
             data: Bytes::from_static(b"hi"),
+            credential: Some(" padded".to_owned()),
             is_text: true,
             ..TransportMessage::default()
         })

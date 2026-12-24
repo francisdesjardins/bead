@@ -226,7 +226,8 @@ export interface ITransportServer<
   resume(connectionHandle: TransportServerConnectionHandle): void;
   /**
    * Hands a message to one connection. A message for a connection that is gone, or not open, is
-   * dropped and resolves: the loss shows as that connection's `close`. A socket carries any message.
+   * dropped and resolves: the loss shows as that connection's `close`. A text message is refused with
+   * a {@link ProgrammerError}, whichever handle it is given for. A socket carries any bytes.
    * Over HTTP, an answer goes to the exchange of its request, and anything else waits for its client
    * to listen; a connection whose client does not listen rejects all but an answer with a
    * {@link GenericError} — bytes that are no envelope with a {@link ProgrammerError}. No server

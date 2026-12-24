@@ -1647,7 +1647,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
         new GenericError(
           incarnation.isLinked
             ? `the link of ${id} went down${said}`
-            : `the link of ${id} ended as it started${said}${where}`
+            : `the link of ${id} ended before its OPEN and sessions${said}${where}`
         )
       );
     };
@@ -1700,7 +1700,7 @@ export const createAmqpBrokerAdapter = (options: IAmqpBrokerAdapterOptions): IAm
           loopbackSaid === undefined || !isConnectFailure(reason) ? '' : `; ${loopbackSaid}`;
 
         throw new GenericError(
-          `the link of ${id} ended as it started: ${toError(reason).message}${where}`,
+          `the link of ${id} ended before its OPEN and sessions: ${toError(reason).message}${where}`,
           { cause: reason }
         );
       }

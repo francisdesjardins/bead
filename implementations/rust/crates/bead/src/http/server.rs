@@ -2701,9 +2701,10 @@ impl ServerTransport for HttpTransportServer {
         connection_handle: &ConnectionHandle,
     ) -> Result<Sent, RouterError> {
         let bytes: Bytes = message.data;
-        let Some(prefix) = Prefix::of(&bytes) else {
+        // refused before it goes, the connection kept: a text message is no envelope (spec 15.1)
+        let Some(prefix) = Prefix::of(&bytes).filter(|_| !message.is_text) else {
             return Err(RouterError::Other(Arc::new(ProgrammerError::new(
-                "an HTTP exchange carries one envelope, as bytes",
+                crate::http::TEXT_REFUSED,
             ))));
         };
         let inner = &self.inner;
