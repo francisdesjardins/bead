@@ -557,7 +557,8 @@ test.describe('createBrokerTransportClient', () => {
         'a credential holds visible ASCII, spaces and tabs alone, none first or last'
       )
     );
-    await expect(client.send({ data: 'text' })).rejects.toThrow(
+    // the text judged ahead of its credential
+    await expect(client.send({ credential: ' padded', data: 'text' })).rejects.toThrow(
       new ProgrammerError('a broker connection carries envelopes, as bytes')
     );
 

@@ -140,6 +140,10 @@ export interface ITransportMessage {
   readonly address?: string | undefined;
   /** None when nothing was carried: an empty field carries none. */
   readonly credential?: string | undefined;
+  /**
+   * The envelope. Its bytes given to a send are the transport's from that call on, and are not
+   * changed after it.
+   */
   readonly data: Data;
   /**
    * Whether it came by a way that keeps no order with the answers to the requests its side sent,
@@ -336,7 +340,11 @@ export type BrokerDelivery = (typeof BROKER_DELIVERIES)[keyof typeof BROKER_DELI
 /** What a broker said of a publication. */
 export type BrokerPublished = (typeof BROKER_PUBLISHED)[keyof typeof BROKER_PUBLISHED];
 
-/** What a transport receives and sends: what a WebSocket, `ws` or a socket deliver. */
+/**
+ * What a transport receives and sends: what a WebSocket, `ws` or a socket deliver. A string may be
+ * received, and is refused by every transport's send. A `Blob` is bytes over HTTP and a WebSocket;
+ * the other transports copy what they are given within the call, and take none.
+ */
 export type Data = string | ArrayBuffer | ArrayBufferView | Blob;
 
 /** Event name → the arguments its listeners receive. */

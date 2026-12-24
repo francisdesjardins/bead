@@ -1168,8 +1168,18 @@ test.describe('createHTTPTransportClient', () => {
     fake.calls[2]?.answer({ status: 204 });
     await bare;
 
+    // an empty one is none
+    const empty = client.send({
+      credential: '',
+      data: envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 2 }),
+    });
+
+    fake.calls[3]?.answer({ status: 204 });
+    await empty;
+
     expect(fake.calls[1]?.init.headers).toMatchObject({ authorization: BEARER });
     expect(fake.calls[2]?.init.headers).not.toHaveProperty('authorization');
+    expect(fake.calls[3]?.init.headers).not.toHaveProperty('authorization');
 
     for (const credential of ['Bearer a\r\nb', 'Bearer é', 'Bearer \u0000']) {
       await expect(
@@ -1182,7 +1192,7 @@ test.describe('createHTTPTransportClient', () => {
       );
     }
 
-    expect([fake.calls.length, client.isOpen()]).toEqual([3, true]);
+    expect([fake.calls.length, client.isOpen()]).toEqual([4, true]);
   });
 
   // spec 15.5
@@ -4972,6 +4982,34 @@ test('a dispose as its connect opens leaves no connection open behind it', async
       },
     });
   });
+});
+
+test('refuses a text message before it goes, its connection kept (spec 15.2)', async () => {
+  await using started = await startServer();
+  const { port, server } = started;
+  await using client = createHTTPTransportClient();
+  const heard: number[][] = [];
+
+  server.on('message', ({ data }) => {
+    heard.push([...new Uint8Array(data as ArrayBuffer)]);
+  });
+
+  // its state is judged first
+  expect(await toldOf(client.send({ data: 'text' }))).toEqual([
+    'ReadyStateError',
+    'the transport client is uninitialized, not open',
+  ]);
+  await client.connect({ host, port });
+  // the text ahead of its credential
+  expect(await toldOf(client.send({ credential: ' padded', data: 'text' }))).toEqual([
+    'ProgrammerError',
+    'an HTTP exchange carries one envelope, as bytes',
+  ]);
+
+  const envelope = envelopeOf(ENVELOPE_KINDS.CANCEL, { callId: 1 });
+
+  await client.send({ data: envelope });
+  expect([heard, client.isOpen(), server.clients.length]).toEqual([[[...envelope]], true, 1]);
 });
 
 test("refuses a connect its supplied executor makes within a reconnection's attempt, the attempt going on", async () => {

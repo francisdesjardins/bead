@@ -235,7 +235,7 @@ const refusalOf = ({ headers, statusCode }: IUpgradeResponseLike): string => {
  * const client = createWebSocketTransportClient();
  * client.on('message', ({ data }) => {});
  * await client.connect({ host, port });
- * await client.send({ data: 'hello' });
+ * await client.send({ data: new TextEncoder().encode('hello') });
  * await client.disconnect();
  */
 export const createWebSocketTransportClient = (
@@ -732,7 +732,10 @@ export const createWebSocketTransportClient = (
                       socket.onmessage = noop;
                       closed();
                     });
-                    queue = beating === undefined ? undefined : createSendQueue(socket);
+                    queue =
+                      beating === undefined
+                        ? undefined
+                        : createSendQueue(socket, { isCopying: true });
                     carried = written;
 
                     // * read no further until its connect ends, so nothing is heard before it, and
@@ -1021,6 +1024,13 @@ export const createWebSocketTransportClient = (
 
             if (!client.isOpen() || socket === null) {
               return (reject(notOpenOf(getReadyState(client))), undefined);
+            }
+
+            if (typeof data === 'string') {
+              return (
+                reject(new ProgrammerError('a WebSocket connection carries envelopes, as bytes')),
+                undefined
+              );
             }
 
             // behind what its queue holds, over `ws`, its ping going ahead of it (spec 15.3)

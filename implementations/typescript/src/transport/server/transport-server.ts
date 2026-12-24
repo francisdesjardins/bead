@@ -3,6 +3,7 @@
 // dependencies
 
 import { PLATFORM_CLOCK } from '../shared/clock';
+import type { TRANSPORTS } from '../shared/constants';
 import { createEmitter, tellError } from '../shared/emitter';
 import { ProgrammerError, toError } from '../shared/errors';
 import { gaugesOf, mergeGauges } from '../shared/gauges';
@@ -92,6 +93,19 @@ export type {
   TransportServerResolvedStartOptions,
   TransportServerToldEvent,
 } from './types';
+
+// constants
+
+// what a send refuses a text message with, by its transport, in its client's words (spec 15.1)
+const TEXT_REFUSALS: Readonly<Record<TRANSPORTS, string>> = Object.freeze({
+  AMQP: 'a broker connection carries envelopes, as bytes',
+  BROKER: 'a broker connection carries envelopes, as bytes',
+  HTTP: 'an HTTP exchange carries one envelope, as bytes',
+  MEMORY: 'an in-memory connection carries envelopes, as bytes',
+  MQTT: 'a broker connection carries envelopes, as bytes',
+  WORKER: 'a worker connection carries envelopes, as bytes',
+  WS: 'a WebSocket connection carries envelopes, as bytes',
+});
 
 // helpers
 
@@ -347,6 +361,11 @@ export const createTransportServer = <Socket extends object, Request>(
       }
     },
     send: async (message, connectionHandle) => {
+      // ! before the handle is looked for: a misuse is told whether or not its peer is gone
+      if (typeof message.data === 'string') {
+        throw new ProgrammerError(TEXT_REFUSALS[implementation.type]);
+      }
+
       const connection = connections.get(connectionHandle);
 
       if (connection !== undefined) {

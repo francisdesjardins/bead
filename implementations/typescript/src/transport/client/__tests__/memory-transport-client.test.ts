@@ -555,7 +555,8 @@ test.describe('createMemoryTransportClient', () => {
       await using pair = await connected();
       const { atServer, client } = pair;
 
-      await expect(client.send({ data: 'text' })).rejects.toThrow(
+      // the text judged ahead of its credential
+      await expect(client.send({ credential: ' padded', data: 'text' })).rejects.toThrow(
         new ProgrammerError('an in-memory connection carries envelopes, as bytes')
       );
       await turn();

@@ -1133,6 +1133,12 @@ export const createHTTPTransportClient = (
             return Promise.reject(notOpenOf(getReadyState(client)));
           }
 
+          if (typeof data === 'string') {
+            return Promise.reject(
+              new ProgrammerError('an HTTP exchange carries one envelope, as bytes')
+            );
+          }
+
           // refused before it goes, the connection kept: a field could not carry it as it is, and
           // one with a space or a tab first or last the server would read trimmed
           if (credential !== undefined && !isFieldValue(credential)) {
@@ -1150,7 +1156,10 @@ export const createHTTPTransportClient = (
               execute(connection.url, {
                 body: data as BodyInit,
                 headers: {
-                  ...(credential === undefined ? {} : { authorization: credential }),
+                  // an empty credential is none: no field is written for it (spec 15.1)
+                  ...(credential === undefined || credential === ''
+                    ? {}
+                    : { authorization: credential }),
                   'content-type': BEAD_MEDIA_TYPE,
                   [CONNECTION_TOKEN_HEADER]: connection.connectionToken,
                 },

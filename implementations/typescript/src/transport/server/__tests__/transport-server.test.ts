@@ -690,8 +690,8 @@ test.describe('createTransportServer', () => {
     await server.start();
     register(A);
 
-    await server.send({ data: 'x' }, B);
-    await server.send({ data: 'x' }, A);
+    await server.send({ data: Uint8Array.of(1) }, B);
+    await server.send({ data: Uint8Array.of(1) }, A);
     expect(calls).toEqual(['start', `send:${A}`]);
   });
 

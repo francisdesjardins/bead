@@ -315,17 +315,17 @@ export const createMemoryTransportClient = ({
             return Promise.reject(notOpenOf(getReadyState(client)));
           }
 
-          // refused before it goes, the connection kept: a field could not carry it as it is
-          if (credential !== undefined && !isFieldValue(credential)) {
-            return Promise.reject(credentialRefusal());
-          }
-
           const bytes = transferableOf(data);
 
           if (bytes === undefined) {
             return Promise.reject(
               new ProgrammerError('an in-memory connection carries envelopes, as bytes')
             );
+          }
+
+          // refused before it goes, the connection kept: a field could not carry it as it is
+          if (credential !== undefined && !isFieldValue(credential)) {
+            return Promise.reject(credentialRefusal());
           }
 
           // an empty credential carries none, as an empty field does
