@@ -121,7 +121,7 @@ public sealed class HttpGateway : IAsyncDisposable
         ServerBounds.AssertCount((nameof(HttpGatewayOptions.MaximumBodyBytes), applied.MaximumBodyBytes));
         ServerBounds.AssertCount((nameof(HttpGatewayOptions.MaximumConnections), applied.MaximumConnections));
         ServerBounds.AssertCount((nameof(HttpGatewayOptions.MaximumConnectionsPerAddress), applied.MaximumConnectionsPerAddress));
-        ServerBounds.AssertCountOrNone((nameof(HttpGatewayOptions.MinimumBodyBytesPerSecond), applied.MinimumBodyBytesPerSecond));
+        ServerBounds.AssertCount((nameof(HttpGatewayOptions.MinimumBodyBytesPerSecond), applied.MinimumBodyBytesPerSecond));
         ServerBounds.AssertCountOrNone((nameof(HttpGatewayOptions.MinimumSendBytesPerSecond), applied.MinimumSendBytesPerSecond));
         _options = applied with
         {
@@ -945,7 +945,7 @@ public sealed class HttpGateway : IAsyncDisposable
             {
                 var coming = reader.ReadAsync(context.RequestAborted);
 
-                if (!coming.IsCompleted && rate is null && _options.MinimumBodyBytesPerSecond > 0)
+                if (!coming.IsCompleted && rate is null)
                 {
                     rate = _clock.CreateTimer(
                         (_) =>

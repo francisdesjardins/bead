@@ -39,7 +39,7 @@ public sealed record HttpPolicy
     /// </summary>
     public TimeSpan? HeadersTimeout { get; private init; }
 
-    /// <summary>The slowest a request's body may come once its grace passed, in bytes a second; 0 holds none.</summary>
+    /// <summary>The slowest a request's body may come once its grace passed, in bytes a second.</summary>
     public int? MinimumBodyBytesPerSecond { get; private init; }
 
     /// <summary>How long a body comes before its rate is held.</summary>
@@ -60,7 +60,7 @@ public sealed record HttpPolicy
     /// <summary>
     /// A policy of <paramref name="given"/>'s members, of none when none is given, checked once as a
     /// listener checks its own: an entry of its hosts, its origins or its proxies none takes is an
-    /// <see cref="ArgumentException"/> naming it; a count not above 0, a rate under 0, or a duration
+    /// <see cref="ArgumentException"/> naming it; a count or a body's rate not above 0, a send rate under 0, or a duration
     /// off its range, finite, an <see cref="ArgumentOutOfRangeException"/>.
     /// </summary>
     public static HttpPolicy Of(HttpPolicyOptions? given = null)
@@ -77,6 +77,7 @@ public sealed record HttpPolicy
             (nameof(HttpPolicyOptions.MaximumBodyBytes), given.MaximumBodyBytes),
             (nameof(HttpPolicyOptions.MaximumConnections), given.MaximumConnections),
             (nameof(HttpPolicyOptions.MaximumConnectionsPerAddress), given.MaximumConnectionsPerAddress),
+            (nameof(HttpPolicyOptions.MinimumBodyBytesPerSecond), given.MinimumBodyBytesPerSecond),
         })
         {
             if (count is { } value)
@@ -85,16 +86,9 @@ public sealed record HttpPolicy
             }
         }
 
-        foreach (var (name, rate) in new (string Name, int? Rate)[]
+        if (given.MinimumSendBytesPerSecond is { } sendRate)
         {
-            (nameof(HttpPolicyOptions.MinimumBodyBytesPerSecond), given.MinimumBodyBytesPerSecond),
-            (nameof(HttpPolicyOptions.MinimumSendBytesPerSecond), given.MinimumSendBytesPerSecond),
-        })
-        {
-            if (rate is { } value)
-            {
-                ServerBounds.AssertCountOrNone((name, value));
-            }
+            ServerBounds.AssertCountOrNone((nameof(HttpPolicyOptions.MinimumSendBytesPerSecond), sendRate));
         }
 
         return new HttpPolicy

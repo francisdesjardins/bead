@@ -362,11 +362,11 @@ public sealed class HttpGatewayTests
     }
 
     [Fact]
-    public async Task Reads_a_held_body_past_its_grace_when_its_rate_is_0_until_its_exchange_ends()
+    public async Task Reads_a_held_body_past_its_grace_while_its_bytes_keep_its_rate_until_its_exchange_ends()
     {
         await using var service = await TranscodingService.Start();
         var clock = new FakeTimeProvider();
-        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { MaximumBodyBytes = 16, BodyBytesBudget = 1024, MinimumBodyBytesPerSecond = 0, BodyGracePeriod = TimeSpan.FromMilliseconds(50), Clock = clock });
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { MaximumBodyBytes = 16, BodyBytesBudget = 1024, MinimumBodyBytesPerSecond = 1, BodyGracePeriod = TimeSpan.FromMilliseconds(50), Clock = clock });
         using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
         using var body = new HeldAfterOneByte();
         using var response = new MemoryStream();
@@ -388,6 +388,8 @@ public sealed class HttpGatewayTests
             await cancelling.CancelAsync();
             await serving.WaitAsync(Patience, Cancelled);
             Assert.Empty(reported);
+            // its exchange ended, never refused as too slow
+            Assert.Equal((0L, StatusCodes.Status200OK), (response.Length, context.Response.StatusCode));
         }
         finally
         {
@@ -2143,6 +2145,7 @@ public sealed class HttpGatewayTests
             ["MaximumExchanges"] = options with { MaximumExchanges = 0 },
             ["MaximumExchangesPerAddress"] = options with { MaximumExchangesPerAddress = 0 },
             ["MaximumUnsentBytes"] = options with { MaximumUnsentBytes = 0 },
+            ["MinimumBodyBytesPerSecond"] = options with { MinimumBodyBytesPerSecond = 0 },
             ["Window"] = options with { Window = 0 },
         })
         {
@@ -2152,20 +2155,13 @@ public sealed class HttpGatewayTests
             }).Message, StringComparison.Ordinal);
         }
 
-        // a rate of 0 holds none
-        foreach (var (name, refused) in new Dictionary<string, HttpGatewayOptions>
+        Assert.StartsWith("MinimumSendBytesPerSecond is a whole number, not -1", Assert.ThrowsAny<ArgumentException>(() =>
         {
-            ["MinimumBodyBytesPerSecond"] = options with { MinimumBodyBytesPerSecond = -1 },
-            ["MinimumSendBytesPerSecond"] = options with { MinimumSendBytesPerSecond = -1 },
-        })
-        {
-            Assert.StartsWith($"{name} is a whole number, not -1", Assert.ThrowsAny<ArgumentException>(() =>
-            {
-                _ = new HttpGateway(refused);
-            }).Message, StringComparison.Ordinal);
-        }
+            _ = new HttpGateway(options with { MinimumSendBytesPerSecond = -1 });
+        }).Message, StringComparison.Ordinal);
 
-        await using var unpaced = new HttpGateway(options with { MinimumBodyBytesPerSecond = 0, MinimumSendBytesPerSecond = 0 });
+        // a rate of 0 holds none, of what it sends alone
+        await using var unpaced = new HttpGateway(options with { MinimumSendBytesPerSecond = 0 });
     }
 
     [Fact]
@@ -4838,15 +4834,15 @@ public sealed class HttpGatewayTests
 
     // transcoding 10.2
     [Fact]
-    public async Task Reads_a_held_body_past_its_grace_when_its_minimum_rate_is_zero()
+    public async Task Reads_a_held_body_past_its_grace_while_its_bytes_keep_its_minimum_rate()
     {
         await using var service = await TranscodingService.Start();
         var clock = new FakeTimeProvider();
         await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with
         {
-            BodyGracePeriod = TimeSpan.FromSeconds(1),
+            BodyGracePeriod = TimeSpan.FromMilliseconds(50),
             Clock = clock,
-            MinimumBodyBytesPerSecond = 0,
+            MinimumBodyBytesPerSecond = 1,
         });
         using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
         using var body = new HeldRequestBody();
@@ -4867,7 +4863,9 @@ public sealed class HttpGatewayTests
         try
         {
             await body.Reading.Task.WaitAsync(Patience, Cancelled);
-            clock.Advance(TimeSpan.FromSeconds(2));
+
+            // past its grace, and within the second that the byte it brought gives it
+            clock.Advance(TimeSpan.FromMilliseconds(200));
 
             Assert.False(serving.IsCompleted);
             Assert.Empty(service.Memory.ConnectionHandles);
@@ -4890,12 +4888,28 @@ public sealed class HttpGatewayTests
 
     private sealed class HeldRequestBody() : MemoryStream("{}"u8.ToArray())
     {
+        private bool _isBegun;
+
         public TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            // a read of no byte, by which its reader waits, takes none
+            if (buffer.IsEmpty)
+            {
+                return await base.ReadAsync(buffer, cancellationToken);
+            }
+
+            // its first byte before it holds: with none come, a body is due at its grace
+            if (!_isBegun)
+            {
+                _isBegun = true;
+
+                return await base.ReadAsync(buffer[..1], cancellationToken);
+            }
+
             Reading.TrySetResult();
             await Released.Task.WaitAsync(cancellationToken);
 
