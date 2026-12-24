@@ -805,6 +805,12 @@ public sealed class RouterServer : IRouterLike, IDisposable
         });
     }
 
+    /// <summary>Runs <paramref name="action"/> in a turn of the router's own, behind what came before it.</summary>
+    internal void Post(Action action)
+    {
+        _core.Post(action);
+    }
+
     /// <summary>Takes a subscription away, as its requester asks; whether the connection held it.</summary>
     public Task<bool> Unsubscribe(CallAddress call)
     {
