@@ -209,11 +209,11 @@ const INTEROP_PROCEDURES = Object.freeze({
  */
 export const offerInterop = (
   server: IServer<IServerTransportLike, string>
-): IServiceServer<typeof INTEROP_PROCEDURES, string> => {
+): IServiceServer<typeof INTEROP_PROCEDURES> => {
   const { router, sessions } = server;
   const { failures } = router;
   // * the generated server's own body, over its procedures and `checked` with its rules
-  const interop = createServiceServer<typeof INTEROP_PROCEDURES, string>(INTEROP_PROCEDURES, {
+  const interop = createServiceServer<typeof INTEROP_PROCEDURES>(INTEROP_PROCEDURES, {
     admissions: {
       nobody: {
         admits: () => {
@@ -380,12 +380,9 @@ export const offerInterop = (
     const sessionKey = sessionKeyOf(session?.identifier);
     const held = holdsKeyOf(request);
 
-    await interop.notify.ticks(value, {
+    await interop.to(connectionHandle).notify.ticks(value, {
       filter: (subscriber) => {
-        return (
-          subscriber.connectionHandle === connectionHandle &&
-          sessionKeyOf(subscriber.identifier) === sessionKey
-        );
+        return sessionKeyOf(subscriber.identifier) === sessionKey;
       },
       ...(key === undefined ? {} : { key }),
     });
@@ -450,10 +447,9 @@ export const offerInterop = (
 
   // the server asks its client back, by a command, before it answers
   interop.on('ask', async (request, response) => {
-    const time = await interop.command.clock(QUESTION)({
-      connectionHandle: request.connectionHandle,
-      timeout: CLOCK_MILLISECONDS,
-    });
+    const time = await interop
+      .to(request.connectionHandle)
+      .command.clock(QUESTION, { timeout: CLOCK_MILLISECONDS });
 
     return response(time);
   });

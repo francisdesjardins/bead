@@ -119,9 +119,10 @@ async fn a_session_that_ended_takes_its_connections_subscriptions_nothing_more_r
         .router()
         .owner()
         .run(|state| {
-            state
-                .notifications
-                .candidates(super::procedure(5).address())
+            state.notifications.candidates(
+                super::procedure(5).address(),
+                &crate::router::types::Recipients::Every,
+            )
         })
         .await
         .expect("candidates observed");
@@ -337,7 +338,7 @@ async fn a_session_stored_once_its_connection_closed_goes_at_once_and_a_new_conn
                     .await;
                 finishing.cancel();
                 stored.map_err(crate::ResolverError::other)?;
-                response.result(String::new()).await
+                response.answer(String::new()).await
             })
         }))
         .expect("registered");

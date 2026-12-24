@@ -18,7 +18,7 @@ use crate::managers::service::{
 use crate::payloads::TextCodec;
 use crate::router::core::{Dispatch, Handler, Side};
 use crate::router::server::RouterServerOptions;
-use crate::router::types::{ConnectionHandle, RouterActivity};
+use crate::router::types::{ConnectionHandle, Recipients, RouterActivity};
 use crate::testing::scripted::handle_of;
 
 fn served() -> Served {
@@ -77,7 +77,9 @@ async fn a_notification_s_successful_answer_subscribes_the_connection_under_its_
         .owner()
         .run(move |state| {
             state.transmit_probe = Some(Arc::new(move |state, target| {
-                let candidates = state.notifications.candidates(news().address());
+                let candidates = state
+                    .notifications
+                    .candidates(news().address(), &Recipients::Every);
                 locked(&recording).push(
                     candidates
                         .iter()
@@ -102,7 +104,7 @@ async fn a_notification_s_successful_answer_subscribes_the_connection_under_its_
         )
         .expect("echo resolved")
         .on(Arc::new(|_, response| {
-            Box::pin(async move { response.result("plain".to_owned()).await })
+            Box::pin(async move { response.answer("plain".to_owned()).await })
         }))
         .expect("echo registered");
     resolving(
@@ -111,13 +113,13 @@ async fn a_notification_s_successful_answer_subscribes_the_connection_under_its_
             Box::pin(async move {
                 if request.payload == "refuse" {
                     response
-                        .failure(&Failure::application(
+                        .fail(&Failure::application(
                             core::num::NonZeroU16::new(1).expect("a code"),
                             "",
                         ))
                         .await
                 } else {
-                    response.result("ok".to_owned()).await
+                    response.answer("ok".to_owned()).await
                 }
             })
         }),
@@ -188,7 +190,7 @@ async fn a_callback_that_subscribes_an_ordinary_request_fails_is_reported_and_su
                     .register_notification()
                     .await
                     .map_err(ResolverError::other)?;
-                response.result("ok".to_owned()).await
+                response.answer("ok".to_owned()).await
             })
         }),
     );
@@ -223,7 +225,7 @@ async fn a_callback_that_subscribes_before_it_answers_gets_its_requests_call_id_
                     .register_notification()
                     .await
                     .map_err(ResolverError::other)?;
-                response.result(id.to_string()).await
+                response.answer(id.to_string()).await
             })
         }),
     );
@@ -333,7 +335,7 @@ async fn a_subscriptions_result_too_large_for_one_envelope_is_refused_answered_a
                         .await
                         .map_err(ResolverError::other)?;
                 }
-                response.result(large).await
+                response.answer(large).await
             })
         }),
     );
@@ -377,7 +379,7 @@ async fn a_connection_that_closes_before_its_answer_goes_out_is_not_subscribed()
             let (waiting, finished) = (waiting.clone(), finished.clone());
             Box::pin(async move {
                 waiting.cancelled().await;
-                let answer = response.result("ok".to_owned()).await;
+                let answer = response.answer("ok".to_owned()).await;
                 finished.cancel();
                 answer
             })
@@ -419,7 +421,7 @@ async fn late_subscription(ending: End) {
                     locked(&recording).push(error.clone());
                     ResolverError::other(error)
                 })?;
-                response.result(id.to_string()).await
+                response.answer(id.to_string()).await
             })
         }),
     );
@@ -486,7 +488,7 @@ async fn a_cancel_takes_away_what_its_call_subscribed_in_flight_and_nothing_answ
                     .await
                     .map_err(ResolverError::other)?;
                 waiting.cancelled().await;
-                let answer = response.result("ok".to_owned()).await;
+                let answer = response.answer("ok".to_owned()).await;
                 finished.cancel();
                 answer
             })
@@ -539,22 +541,32 @@ async fn notify_reaches_only_those_its_options_keep() {
     }
     served.settle().await;
     served.sent_since();
-    for (exclude, filtered, expected) in [
-        (None, false, vec![first(), second(), Arc::clone(&third)]),
-        (Some(second()), false, vec![first(), Arc::clone(&third)]),
-        (None, true, vec![second(), Arc::clone(&third)]),
-        (Some(Arc::clone(&third)), true, vec![second()]),
+    for (notifier, filtered, expected) in [
+        (
+            news.clone(),
+            false,
+            vec![first(), second(), Arc::clone(&third)],
+        ),
+        (
+            news.to_others(&second()),
+            false,
+            vec![first(), Arc::clone(&third)],
+        ),
+        (
+            news.to_each([&third, &first(), &third]),
+            false,
+            vec![Arc::clone(&third), first()],
+        ),
+        (news.clone(), true, vec![second(), Arc::clone(&third)]),
+        (news.to_others(&third), true, vec![second()]),
     ] {
-        let mut options = NotifyOptions {
-            exclude,
-            ..NotifyOptions::default()
-        };
+        let mut options = NotifyOptions::default();
         if filtered {
             options.filter = Some(Arc::new(|subscriber| {
                 subscriber.connection_handle != first()
             }));
         }
-        news.notify("flash".to_owned(), &options).await;
+        notifier.notify("flash".to_owned(), &options).await;
         served.settle().await;
         let sent = served.transport.take();
         assert_eq!(

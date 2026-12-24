@@ -67,13 +67,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   beadc. `messages: external` is built and played over hello's own sources by
   `tools/hello-external.mjs`, from a project under each side's `tools/`, and beadc's README says what a
   project's own build writes in each language.
+- **Breaking:** on the TypeScript and C# sides, a call takes its payload and its options together:
+  `hello.sayHello(payload, options?)`, `hello.notifications.countDown(payload, callback, options?)`. A
+  second pair of parentheses no longer compiles.
+- **Breaking:** `createServiceServer` and a generated server class take no session type. The C# side
+  has `IBeadServer`, which `IBeadServer<TData>` extends.
+- **Breaking:** `participant.client()`, `participant.server()` and `isInGroup` on the TypeScript side;
+  `response.answer` and `response.fail` on the Rust side; `JoinedTransportServer` on the C# and Rust
+  sides.
+- **Breaking:** the contract of the generated code is 11. Generate again with this beadc.
+- **Breaking:** a command names its connection by `to`:
+  `hello.to(connectionHandle).command.askName(payload, options?)`. Its options have no
+  `connectionHandle`, and a service's server no `command`. A service manager's command does the same:
+  `getCommand(…).to(connectionHandle)(payload, options?)`.
+- **Breaking:** the option `exclude` of `notify` goes:
+  `hello.toOthers(connectionHandle).notify.countDown(payload)` leaves a connection out. A JavaScript
+  application that still gives `exclude` is told nothing, and notifies that connection too.
 - **Breaking:** a transport's `error` with no connection gives `undefined` on the TypeScript side and
   `null` on the C# side, where it gave an empty string. In TypeScript, a test for `''` no longer
   compiles; a JavaScript application, which no compiler warns, tests for `undefined`. In C#,
   `connectionHandle.Length` warns, and throws if the warning is ignored.
+- **Breaking:** beadc refuses a message named `<Service>Outbound`, the name of a type it generates.
 
 ### Added
 
+- `to`, `toEach` and `toOthers`, on a service's server: one connection, those of a list, every one but
+  one. `filter` combines with each.
 - On the Rust side, `RequestOptions`, `CommandOptions`, `RegistrationOptions` and `NotifyOptions` have
   a setter beside each field: `&RequestOptions::default().timeout(two_seconds)`.
 

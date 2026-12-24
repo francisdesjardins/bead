@@ -6,8 +6,8 @@ import type { IPatternTable, IViolationRule, IViolationSink } from "../../../../
 import { codePointLength, matchesPattern, protoCodecOf, validatorOf } from "../../../../../src/proto/proto";
 import type { SignUpRequest } from "./sign_up_pb";
 import { SignUpRequestSchema, SignUpResponseSchema } from "./sign_up_pb";
-import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceResolvers, ServiceServerOptions } from "../../../../../src/service/service";
-import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_7, requestOf } from "../../../../../src/service/service";
+import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceResolvers, ServiceServerOptions } from "../../../../../src/service/service";
+import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf } from "../../../../../src/service/service";
 
 
 // * each request's rules, judged before its resolver, every rule a site of its own (spec 18, decision 0035)
@@ -166,38 +166,53 @@ export type SignUpClientOptions = IServiceClientOptions<typeof SignUpProcedures>
 export type SignUpWindows = NonNullable<SignUpClientOptions['windows']>;
 
 /**
+ * What the server side of `demo.v1.SignUpService` sends: to every subscriber, or to the connections a helper names.
+ */
+export type SignUpOutbound = IServiceOutbound<typeof SignUpProcedures>;
+
+/**
  * The server side of `demo.v1.SignUpService`, offered on one Bead server: only its resolvers are written.
  */
-export class SignUpServer<Data = unknown> {
-  /**
-   * The requester of each command, made as the service is offered.
-   */
-  public readonly command: IServiceServer<typeof SignUpProcedures, Data>['command'];
+export class SignUpServer {
   /**
    * Notifies each procedure's subscribers.
    */
-  public readonly notify: IServiceServer<typeof SignUpProcedures, Data>['notify'];
+  public readonly notify: IServiceServer<typeof SignUpProcedures>['notify'];
+  /**
+   * Its commands and its notifications to the one connection a handle names.
+   */
+  public readonly to: IServiceServer<typeof SignUpProcedures>['to'];
+  /**
+   * Its notifications to each connection of a list of handles, once each.
+   */
+  public readonly toEach: IServiceServer<typeof SignUpProcedures>['toEach'];
+  /**
+   * Its notifications to every connection but the one a handle names.
+   */
+  public readonly toOthers: IServiceServer<typeof SignUpProcedures>['toOthers'];
   /**
    * Offers every resolver, now and later, on one Bead server, once.
    */
-  public readonly offer: IServiceServer<typeof SignUpProcedures, Data>['offer'];
+  public readonly offer: IServiceServer<typeof SignUpProcedures>['offer'];
   /**
    * Registers a procedure's resolver by its name, before or after the offer.
    */
-  public readonly on: IServiceServer<typeof SignUpProcedures, Data>['on'];
+  public readonly on: IServiceServer<typeof SignUpProcedures>['on'];
   /**
    * The procedures a client calls that no resolver answers yet.
    */
-  public readonly proceduresWithoutResolver: IServiceServer<typeof SignUpProcedures, Data>['proceduresWithoutResolver'];
+  public readonly proceduresWithoutResolver: IServiceServer<typeof SignUpProcedures>['proceduresWithoutResolver'];
 
   /**
    * Its options, which name no hook.
    */
   public constructor(options?: SignUpServerOptions) {
-    const service = createServiceServer<typeof SignUpProcedures, Data>(SignUpProcedures, options);
+    const service = createServiceServer<typeof SignUpProcedures>(SignUpProcedures, options);
 
-    this.command = service.command;
     this.notify = service.notify;
+    this.to = service.to;
+    this.toEach = service.toEach;
+    this.toOthers = service.toOthers;
     this.offer = service.offer;
     this.on = service.on;
     this.proceduresWithoutResolver = service.proceduresWithoutResolver;
@@ -235,4 +250,4 @@ export class SignUpClient {
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator
-void GENERATED_CODE_SUPPORTS_VERSION_7;
+void GENERATED_CODE_SUPPORTS_VERSION_11;

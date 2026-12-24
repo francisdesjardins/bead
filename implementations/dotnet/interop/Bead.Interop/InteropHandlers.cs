@@ -267,7 +267,7 @@ public static class InteropHandlers
     /// <c>endSessionsOf</c>, every credential's session of an issuer alike. One service a server:
     /// the counts are its connections'.
     /// </summary>
-    public static ServiceServer<InteropProcedures, string> Offer(IBeadServer<string> server)
+    public static ServiceServer<InteropProcedures> Offer(IBeadServer<string> server)
     {
         ArgumentNullException.ThrowIfNull(server);
 
@@ -275,7 +275,7 @@ public static class InteropHandlers
         var router = server.Router;
 
         // * the generated server's own body, over its procedures and checked with its rules
-        var interop = new ServiceServer<InteropProcedures, string>(Procedures, new ServiceServerOptions<InteropProcedures>
+        var interop = new ServiceServer<InteropProcedures>(Procedures, new ServiceServerOptions<InteropProcedures>
         {
             Admissions = new InteropAdmissions
             {
@@ -290,9 +290,6 @@ public static class InteropHandlers
             },
         });
 
-        // its command and its notifier, made as the generated server makes them
-        var clock = interop.CommandOf(InteropProcedures.Clock);
-        var ticks = interop.NotifierOf(InteropProcedures.Ticks);
         var cancellations = new ConcurrentDictionary<string, int>();
 
         // by connection and session, its call's — none for its connection's — the ticks held
@@ -393,11 +390,9 @@ public static class InteropHandlers
         // the server asks its client back, by a command, before it answers
         interop.On(InteropProcedures.Ask, async (request, response) =>
         {
-            var time = await clock(JsonSerializer.SerializeToElement(Question))(new CommandOptions
-            {
-                ConnectionHandle = request.ConnectionHandle,
-                Timeout = ClockTimeout,
-            });
+            var time = await interop.CommandOf(InteropProcedures.Clock, request.ConnectionHandle)(
+                JsonSerializer.SerializeToElement(Question),
+                new CommandOptions { Timeout = ClockTimeout });
 
             await response.Answer(time);
         });
@@ -462,13 +457,14 @@ public static class InteropHandlers
             var key = request.Payload.TryGetProperty("key", out var given) ? given.GetString() : null;
             var due = new List<Hold>();
 
-            await ticks(
+            // its notifier to one connection, made as the generated server's To makes it
+            await interop.NotifierOf(InteropProcedures.Ticks, Recipients.To(connectionHandle))(
                 request.Payload.GetProperty("value"),
                 new NotifyOptions
                 {
                     Filter = (subscriber) =>
                     {
-                        return subscriber.ConnectionHandle == connectionHandle && subscriber.Identifier == session;
+                        return subscriber.Identifier == session;
                     },
                     Key = key,
                 });

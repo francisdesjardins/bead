@@ -177,14 +177,14 @@ impl ServerListener for Forwarding {
 /// One server transport over several (spec 15.14), so that one server takes its connections from
 /// each of them.
 #[derive(Clone)]
-pub struct JoinedServerTransport {
+pub struct JoinedTransportServer {
     inner: Arc<JoinedInner>,
 }
 
-impl fmt::Debug for JoinedServerTransport {
+impl fmt::Debug for JoinedTransportServer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("JoinedServerTransport")
+            .debug_struct("JoinedTransportServer")
             .field("transports", &self.inner.transports)
             .finish_non_exhaustive()
     }
@@ -219,7 +219,7 @@ fn summed(parts: Vec<Gauges>) -> Gauges {
     sum
 }
 
-impl JoinedServerTransport {
+impl JoinedTransportServer {
     /// A join of `transports`, each told on from now.
     ///
     /// # Errors
@@ -303,7 +303,7 @@ impl JoinedServerTransport {
     }
 }
 
-impl ServerTransport for JoinedServerTransport {
+impl ServerTransport for JoinedTransportServer {
     fn send(
         &self,
         message: TransportMessage,

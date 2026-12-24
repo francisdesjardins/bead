@@ -178,7 +178,7 @@ public sealed class BeadHttpClientTests
 
         await client.Connect(new HttpTransportClientConnectOptions { Host = "localhost", Port = 8_080, CancellationToken = Cancelled });
 
-        Assert.Equal("HI", await client.Services.GetRequest(Echo, Text)("hi")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("HI", await client.Services.GetRequest(Echo, Text)("hi").WaitAsync(Patience, Cancelled));
 
         var limits = client.Router.Limits;
 
@@ -200,7 +200,7 @@ public sealed class BeadHttpClientTests
         Assert.Equal((time, time), (client.Transport.Clock, client.Router.Clock));
         await Connect(client, fetch);
 
-        var unanswered = client.Services.GetRequest(Echo, Text)("hi")(new RequestOptions { Timeout = TimeSpan.FromSeconds(1) });
+        var unanswered = client.Services.GetRequest(Echo, Text)("hi", new RequestOptions { Timeout = TimeSpan.FromSeconds(1) });
         var exchange = await fetch.Next();
 
         time.Advance(TimeSpan.FromMilliseconds(999));
@@ -245,7 +245,7 @@ public sealed class BeadHttpClientTests
 
         var refused = await Assert.ThrowsAsync<ReadyStateException>(() =>
         {
-            return client.Services.GetRequest(Echo, Text)("hi")().WaitAsync(Patience, Cancelled);
+            return client.Services.GetRequest(Echo, Text)("hi").WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal((ReadyState.Uninitialized, ReadyState.Open), (refused.Got, refused.Expected));
@@ -265,7 +265,7 @@ public sealed class BeadHttpClientTests
 
         Assert.Equal("the transport client is closed, not open", (await Assert.ThrowsAsync<DisconnectException>(() =>
         {
-            return client.Services.GetRequest(Echo, Text)("hi")().WaitAsync(Patience, Cancelled);
+            return client.Services.GetRequest(Echo, Text)("hi").WaitAsync(Patience, Cancelled);
         })).Message);
         Assert.Equal(["POST", "DELETE"], fetch.Calls.Select((call) =>
         {
@@ -287,7 +287,7 @@ public sealed class BeadHttpClientTests
         (await fetch.Next()).SetResult(Drawn());
         await connecting.WaitAsync(Patience, Cancelled);
 
-        var calling = client.Services.GetRequest(Echo, Text)("hi")();
+        var calling = client.Services.GetRequest(Echo, Text)("hi");
 
         (await fetch.Next()).SetResult(AnswerOf(new byte[1_025]));
 
@@ -351,7 +351,7 @@ public sealed class BeadHttpClientTests
 
         Assert.Equal(ReadyState.Open, client.Transport.ReadyState);
         Assert.Same(client.Transport, client.Router.Transport);
-        Assert.Equal("HI", await client.Services.GetRequest(Echo, Text)("hi")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("HI", await client.Services.GetRequest(Echo, Text)("hi").WaitAsync(Patience, Cancelled));
     }
 
     [Fact]
@@ -421,7 +421,7 @@ public sealed class BeadHttpClientTests
 
         await Connect(client, fetch);
 
-        var calling = client.Services.GetRequest(Echo, Text)("hi")();
+        var calling = client.Services.GetRequest(Echo, Text)("hi");
 
         // its exchange held, never answered
         await fetch.Next();

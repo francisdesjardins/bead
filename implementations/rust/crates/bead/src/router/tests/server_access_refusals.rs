@@ -70,7 +70,7 @@ fn echoed(server: &Server) {
         )
         .expect("echo resolved")
         .on(Arc::new(|_, response: Response<TextCodec>| {
-            response.result("ran".to_owned())
+            response.answer("ran".to_owned())
         }))
         .expect("echo registered");
 }
@@ -530,7 +530,7 @@ async fn tells_a_jwt_refused_by_the_step_of_section_13_8_that_refused_it_for_eve
             )
             .expect("echo resolved")
             .on(Arc::new(|_, response: Response<TextCodec>| {
-                response.result("ran".to_owned())
+                response.answer("ran".to_owned())
             }))
             .expect("echo registered");
         let told = Arc::new(Mutex::new(Vec::new()));
@@ -703,7 +703,7 @@ async fn refuses_as_it_would_though_an_access_refused_listener_throws_the_throw_
             .get_request_resolver(&guarded, dependencies)
             .expect("guarded resolved")
             .on(Arc::new(|_, response: Response<TextCodec>| {
-                response.result("unreached".to_owned())
+                response.answer("unreached".to_owned())
             }))
             .expect("guarded registered");
         served
@@ -714,7 +714,7 @@ async fn refuses_as_it_would_though_an_access_refused_listener_throws_the_throw_
             )
             .expect("echo resolved")
             .on(Arc::new(|_, response: Response<TextCodec>| {
-                response.result("ok".to_owned())
+                response.answer("ok".to_owned())
             }))
             .expect("echo registered");
         served

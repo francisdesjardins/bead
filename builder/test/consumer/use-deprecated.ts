@@ -26,6 +26,7 @@ import {
 // types
 
 declare const beadClient: ConstructorParameters<typeof GreeterClient>[0];
+declare const connectionHandle: Parameters<GreeterServer['to']>[0];
 
 // definition
 
@@ -83,7 +84,7 @@ export const implementerUses = (): readonly unknown[] => {
 
   return [
     // reported: `name` is deprecated. No replacement is named.
-    server.command.name,
+    server.to(connectionHandle).command.name,
     // reported: `watch` is deprecated. Use sayHello.
     server.notify.watch,
   ];

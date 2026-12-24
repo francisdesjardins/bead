@@ -14,7 +14,7 @@ use crate::constants::RouterSide;
 use crate::failure::ProcedureAddress;
 use crate::identity::Procedure;
 use crate::metrics::{MetricsRegistry, MetricsRegistryOptions, NotificationSeries};
-use crate::router::types::{ConnectionHandle, SessionIdentifier};
+use crate::router::types::{ConnectionHandle, Recipients, SessionIdentifier};
 
 const FIRST: &str = "type=WS;ip=127.0.0.1;port=50001;ordinal=1";
 const SECOND: &str = "type=WS;ip=127.0.0.1;port=50002;ordinal=1";
@@ -320,7 +320,7 @@ fn holds_one_subscription_a_procedure_for_each_session_of_a_connection_its_conne
         "one place a session"
     );
     assert_eq!(
-        notifications.candidates(address((10, 1))),
+        notifications.candidates(address((10, 1)), &Recipients::Every),
         [
             subscription((1, FIRST), (10, 1)),
             Subscription {
@@ -370,7 +370,7 @@ fn keeps_its_subscriptions_and_candidates_in_the_order_they_were_made_one_taken_
         "its subscriptions in order"
     );
     assert_eq!(
-        call_ids(&notifications.candidates(address((10, 1)))),
+        call_ids(&notifications.candidates(address((10, 1)), &Recipients::Every)),
         [(SECOND.to_owned(), 7), (THIRD.to_owned(), 9)],
         "its candidates in order"
     );
@@ -384,7 +384,7 @@ fn takes_the_same_call_id_on_two_connections_as_two_subscriptions() {
     registered(&mut notifications, ((10, 1), call((13, SECOND))));
 
     assert_eq!(
-        notifications.candidates(address((10, 1))),
+        notifications.candidates(address((10, 1)), &Recipients::Every),
         [
             subscription((13, FIRST), (10, 1)),
             subscription((13, SECOND), (10, 1)),
@@ -409,7 +409,7 @@ fn lists_the_candidates_of_one_procedure_as_a_copy() {
     registered(&mut notifications, ((10, 1), call((3, SECOND))));
     registered(&mut notifications, ((10, 2), call((5, SECOND))));
 
-    let mut candidates = notifications.candidates(address((10, 1)));
+    let mut candidates = notifications.candidates(address((10, 1)), &Recipients::Every);
 
     assert_eq!(
         candidates,
@@ -423,18 +423,47 @@ fn lists_the_candidates_of_one_procedure_as_a_copy() {
     candidates.clear();
 
     assert_eq!(
-        notifications.candidates(address((10, 1))).len(),
+        notifications
+            .candidates(address((10, 1)), &Recipients::Every)
+            .len(),
         2,
         "a copy"
     );
     assert!(
-        notifications.candidates(address((10, 3))).is_empty(),
+        notifications
+            .candidates(address((10, 3)), &Recipients::Every)
+            .is_empty(),
         "none for a procedure none subscribed to"
     );
     assert!(
-        notifications.candidates(address((99, 1))).is_empty(),
+        notifications
+            .candidates(address((99, 1)), &Recipients::Every)
+            .is_empty(),
         "none for a service none subscribed to"
     );
+
+    // those a helper names, one of no connection passed over
+    let [first, second, unknown] = [handle(FIRST), handle(SECOND), handle("unknown")];
+
+    for (recipients, expected) in [
+        (Recipients::To(Arc::clone(&first)), vec![1]),
+        (Recipients::To(Arc::clone(&unknown)), vec![]),
+        (Recipients::to_each([&second, &first, &second]), vec![3, 1]),
+        (Recipients::to_each([&unknown, &first]), vec![1]),
+        (Recipients::to_each([]), vec![]),
+        (Recipients::ToOthers(first), vec![3]),
+        (Recipients::ToOthers(unknown), vec![1, 3]),
+    ] {
+        assert_eq!(
+            notifications
+                .candidates(address((10, 1)), &recipients)
+                .iter()
+                .map(|held| held.call_id)
+                .collect::<Vec<_>>(),
+            expected,
+            "{recipients:?}"
+        );
+    }
 }
 
 #[test]
@@ -463,7 +492,9 @@ fn refuses_a_second_subscription_of_a_connection_to_a_procedure_and_a_call_id_it
     );
     // no entry was made for what was refused
     assert!(
-        notifications.candidates(address((20, 2))).is_empty(),
+        notifications
+            .candidates(address((20, 2)), &Recipients::Every)
+            .is_empty(),
         "no candidate kept for the refused"
     );
     assert_eq!(
@@ -492,8 +523,12 @@ fn cleans_a_connection_s_subscriptions_everywhere_and_prunes_what_empties() {
         "the other connection's alone"
     );
     assert!(
-        notifications.candidates(address((10, 2))).is_empty()
-            && notifications.candidates(address((20, 1))).is_empty(),
+        notifications
+            .candidates(address((10, 2)), &Recipients::Every)
+            .is_empty()
+            && notifications
+                .candidates(address((20, 1)), &Recipients::Every)
+                .is_empty(),
         "what emptied pruned"
     );
     assert!(!notifications.has(1, &handle(FIRST)), "none held");
@@ -530,7 +565,9 @@ fn unregisters_one_subscription_of_its_own_connection_pruning_what_empties_any_o
         "none held"
     );
     assert!(
-        notifications.candidates(address((20, 1))).is_empty(),
+        notifications
+            .candidates(address((20, 1)), &Recipients::Every)
+            .is_empty(),
         "pruned"
     );
     assert_eq!(

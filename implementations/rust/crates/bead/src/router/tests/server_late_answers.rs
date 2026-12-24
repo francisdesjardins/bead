@@ -36,7 +36,7 @@ async fn late_connection_answer(open_first: bool) {
                 if request.payload == "late" {
                     waiting.cancelled().await;
                 }
-                response.result(format!("{}!", request.payload)).await
+                response.answer(format!("{}!", request.payload)).await
             })
         }))
         .expect("echo registered");
@@ -108,13 +108,13 @@ async fn what_an_answer_subscribed_goes_with_it_when_it_is_a_failure_or_does_not
                 }
                 if request.payload == "refuse" {
                     response
-                        .failure(&crate::failure::Failure::application(
+                        .fail(&crate::failure::Failure::application(
                             NonZeroU16::new(1).expect("one"),
                             "",
                         ))
                         .await
                 } else {
-                    response.result("ok".to_owned()).await
+                    response.answer("ok".to_owned()).await
                 }
             })
         }))

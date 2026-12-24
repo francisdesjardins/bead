@@ -125,7 +125,7 @@ impl Relayed {
                     request.header,
                     Bytes::copy_from_slice(request.payload.as_bytes()),
                 ));
-                response.result(request.payload.to_uppercase())
+                response.answer(request.payload.to_uppercase())
             }))
             .expect("echo registered");
         services
@@ -135,7 +135,7 @@ impl Relayed {
             )
             .expect("failing resolved")
             .on(Arc::new(|_, response: Response<TextCodec>| {
-                response.failure(&Failure::application(
+                response.fail(&Failure::application(
                     21.try_into().expect("a nonzero code"),
                     "nothing to echo",
                 ))

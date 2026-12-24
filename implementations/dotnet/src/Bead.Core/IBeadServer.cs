@@ -2,11 +2,10 @@ namespace Bead;
 
 /// <summary>
 /// A server of Bead: its layers — its transport, its router, its services and its sessions — the
-/// admissions it gives a procedure, what each layer holds, and its disposal. <see cref="Server{TData}"/>
-/// is one, and each transport's server, which holds one.
+/// admissions it gives a procedure, what each layer holds, and its disposal, whatever its sessions
+/// keep: a service is offered on one. <see cref="IBeadServer{TData}"/> adds its sessions.
 /// </summary>
-/// <typeparam name="TData">What a session keeps.</typeparam>
-public interface IBeadServer<TData> : IAsyncDisposable
+public interface IBeadServer : IAsyncDisposable
 {
     /// <summary>Its transport.</summary>
     IServerTransport Transport { get; }
@@ -16,9 +15,6 @@ public interface IBeadServer<TData> : IAsyncDisposable
 
     /// <summary>Its services.</summary>
     IServiceManagerServer Services { get; }
-
-    /// <summary>Its sessions.</summary>
-    SessionManager<TData> Sessions { get; }
 
     /// <summary>The admission of a procedure that needs a session, as <see cref="Server{TData}.RequireSession"/> says.</summary>
     BeforeRequest RequireSession { get; }
@@ -34,4 +30,15 @@ public interface IBeadServer<TData> : IAsyncDisposable
 
     /// <summary>The verdict on its gauges, as <see cref="Server{TData}.Health"/> gives it.</summary>
     Task<Health> Health();
+}
+
+/// <summary>
+/// A server of Bead and its sessions. <see cref="Server{TData}"/> is one, and each transport's
+/// server, which holds one.
+/// </summary>
+/// <typeparam name="TData">What a session keeps.</typeparam>
+public interface IBeadServer<TData> : IBeadServer
+{
+    /// <summary>Its sessions.</summary>
+    SessionManager<TData> Sessions { get; }
 }

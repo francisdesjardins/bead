@@ -139,7 +139,7 @@ type AnyCallback = (
  * });
  * const greeter = createServiceClient(GreeterProcedures, client);
  *
- * const greeting = greeter.request.sayHello('Bead')({ timeout: 2_000 });
+ * const greeting = greeter.request.sayHello('Bead', { timeout: 2_000 });
  */
 export const createServiceClient = <const S extends ServiceProcedures>(
   procedures: S,

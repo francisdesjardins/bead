@@ -230,7 +230,7 @@ impl Served {
             )
             .expect("news resolved")
             .on(Arc::new(|_request, response: Response<TextCodec>| {
-                response.result("ok".to_owned())
+                response.answer("ok".to_owned())
             }))
             .expect("news registered")
     }
@@ -394,7 +394,7 @@ async fn counts_a_notification_whose_value_does_not_write_as_failed_for_each_sub
                     .register_notification()
                     .await
                     .map_err(crate::errors::ResolverError::other)?;
-                response.result("ok".to_owned()).await
+                response.answer("ok".to_owned()).await
             })
         }))
         .expect("news registered");
@@ -458,7 +458,7 @@ async fn counts_a_call_whose_admission_fails_procedure_failed_and_one_whose_subs
         )
         .expect("echo resolved")
         .on(Arc::new(|_request, response: Response<TextCodec>| {
-            response.result("never".to_owned())
+            response.answer("never".to_owned())
         }))
         .expect("echo registered");
 
@@ -546,7 +546,7 @@ async fn counted_through<Req: PayloadCodec<Value = String>>(
         .on(Arc::new(move |request, response: Response<TextCodec>| {
             locked(&reaching).push(request.payload.clone());
 
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     served
@@ -785,7 +785,7 @@ async fn a_router_refuses_a_resolver_its_registry_refuses_registering_nothing_an
             )
             .and_then(|resolver| {
                 resolver.on(Arc::new(move |_request, response: Response<TextCodec>| {
-                    response.result(answer.to_owned())
+                    response.answer(answer.to_owned())
                 }))
             })
     };
@@ -863,7 +863,7 @@ async fn relayed(limits: &RouterLimitsOptions) -> Relayed {
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(request.payload.to_uppercase())
+            response.answer(request.payload.to_uppercase())
         }))
         .expect("echo registered");
 
@@ -1020,7 +1020,7 @@ async fn drops_what_an_error_listener_throws_the_next_error_listener_told_and_th
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     transport.open(&first(), true);

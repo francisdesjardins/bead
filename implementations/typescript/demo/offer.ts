@@ -238,8 +238,7 @@ export const offer = <Transport extends IServerTransportLike>(
     beforeRequest: server.requireSession,
     serializer: answererOf(CALLS.ask),
   })(async (request, response) => {
-    const time = await clock('What time is it where you are?')({
-      connectionHandle: request.connectionHandle,
+    const time = await clock.to(request.connectionHandle)('What time is it where you are?', {
       timeout: 10_000,
     });
 

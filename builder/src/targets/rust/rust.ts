@@ -91,6 +91,7 @@ export const RUST_CLASS_SUFFIXES: readonly string[] = Object.freeze([
   'ServerOptions',
   'Commands',
   'Notifiers',
+  'Outbound',
   'Resolvers',
   'Server',
   'Windows',
@@ -169,7 +170,7 @@ const WIRING_ALLOW = [
 // the contract a package's file names, and the line that names it
 const CONTRACT = [
   '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
-  'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;',
+  'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;',
 ];
 
 // helpers

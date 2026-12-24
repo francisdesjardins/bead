@@ -3,8 +3,8 @@
 // Messages: protoc-gen-es 2.17.0, for @bufbuild/protobuf 2.13.0 or later.
 /* eslint-disable */
 
-import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceCommandResolvers, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_7, GENERATED_CODE_SUPPORTS_VERSION_9, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
+import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
+import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
 import { protoCodecOf } from "@francisdesjardins/bead/proto";
 import { Farewell_ReplySchema, FarewellSchema, Greeting_ReplySchema, GreetingSchema } from "./messages_pb.ts";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
@@ -99,21 +99,34 @@ export type GreeterWindows = NonNullable<GreeterClientOptions['windows']>;
 export type GreeterCommandResolvers = ServiceCommandResolvers<typeof GreeterProcedures>;
 
 /**
+ * What the server side of `bead.messages.v1.GreeterService` sends: to every subscriber, or to the connections a helper names.
+ */
+export type GreeterOutbound = IServiceOutbound<typeof GreeterProcedures>;
+
+/**
  * The server side of `bead.messages.v1.GreeterService`, offered on one Bead server: only its resolvers are written.
  */
-export class GreeterServer<Data = unknown> {
-  /**
-   * The requester of each command, made as the service is offered.
-   */
-  public readonly command: IServiceServer<typeof GreeterProcedures, Data>['command'];
+export class GreeterServer {
   /**
    * Notifies each procedure's subscribers.
    */
-  public readonly notify: IServiceServer<typeof GreeterProcedures, Data>['notify'];
+  public readonly notify: IServiceServer<typeof GreeterProcedures>['notify'];
+  /**
+   * Its commands and its notifications to the one connection a handle names.
+   */
+  public readonly to: IServiceServer<typeof GreeterProcedures>['to'];
+  /**
+   * Its notifications to each connection of a list of handles, once each.
+   */
+  public readonly toEach: IServiceServer<typeof GreeterProcedures>['toEach'];
+  /**
+   * Its notifications to every connection but the one a handle names.
+   */
+  public readonly toOthers: IServiceServer<typeof GreeterProcedures>['toOthers'];
   /**
    * Offers every resolver, now and later, on one Bead server, once.
    */
-  public readonly offer: IServiceServer<typeof GreeterProcedures, Data>['offer'];
+  public readonly offer: IServiceServer<typeof GreeterProcedures>['offer'];
   /**
    * Registers a procedure's resolver by its name, before or after the offer.
    */
@@ -124,20 +137,22 @@ export class GreeterServer<Data = unknown> {
      * @deprecated Use sayHello.
      */
     <Name extends 'watch'>(name: Name, callback: GreeterResolvers[Name]): void;
-  } & IServiceServer<typeof GreeterProcedures, Data>['on'];
+  } & IServiceServer<typeof GreeterProcedures>['on'];
   /**
    * The procedures a client calls that no resolver answers yet.
    */
-  public readonly proceduresWithoutResolver: IServiceServer<typeof GreeterProcedures, Data>['proceduresWithoutResolver'];
+  public readonly proceduresWithoutResolver: IServiceServer<typeof GreeterProcedures>['proceduresWithoutResolver'];
 
   /**
    * Its options, which name no hook.
    */
   public constructor(options?: GreeterServerOptions) {
-    const service = createServiceServer<typeof GreeterProcedures, Data>(GreeterProcedures, options);
+    const service = createServiceServer<typeof GreeterProcedures>(GreeterProcedures, options);
 
-    this.command = service.command;
     this.notify = service.notify;
+    this.to = service.to;
+    this.toEach = service.toEach;
+    this.toOthers = service.toOthers;
     this.offer = service.offer;
     this.on = service.on;
     this.proceduresWithoutResolver = service.proceduresWithoutResolver;
@@ -194,6 +209,4 @@ export class GreeterClient {
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator
-void GENERATED_CODE_SUPPORTS_VERSION_7;
-// oxlint-disable-next-line typescript/no-meaningless-void-operator
-void GENERATED_CODE_SUPPORTS_VERSION_9;
+void GENERATED_CODE_SUPPORTS_VERSION_11;

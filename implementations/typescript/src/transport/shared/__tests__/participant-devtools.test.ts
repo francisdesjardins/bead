@@ -23,8 +23,8 @@ test('announces the participant once at protocol 1, watches independently, keeps
     const participant = createBrokerParticipant({
       adapter: createMemoryBroker().adapter({ id: 'ada' }),
     });
-    participant.transportClient();
-    participant.transportClient();
+    participant.client();
+    participant.client();
     expect(sources).toHaveLength(1);
     expect(participant.isDebugging).toBe(false);
     const source = sources[0];

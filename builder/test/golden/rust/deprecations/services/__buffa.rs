@@ -608,11 +608,11 @@ impl InteropServerOptions {
     }
 }
 
-/// The requester of each command of `Interop`, its server's, by its name.
+/// The commands of `Interop` to one connection, each by its name.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct InteropCommands {
-    /// The requester of `clock`.
+    /// The command `clock`.
     ///
     /// <p>Answers the time where its client is.</p>
     #[deprecated(note = "No replacement is named.")]
@@ -799,13 +799,60 @@ impl ::core::fmt::Debug for InteropCommandResolvers {
     }
 }
 
+/// What the server side of `Interop` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct InteropOutbound {
+    ask_clock: ::bead::CommandRequester<::bead::JsonCodec, ::bead::JsonCodec>,
+    notify: InteropNotifiers,
+}
+
+impl InteropOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &InteropNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<InteropCommands, InteropNotifiers> {
+        ::bead::ServiceConnection::new(
+            InteropCommands {
+                clock: self.ask_clock.to(connection_handle),
+            },
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<InteropNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<InteropNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, recipients: &::bead::Recipients) -> InteropNotifiers {
+        InteropNotifiers {
+            ticks: self.notify.ticks.addressed(recipients),
+        }
+    }
+}
+
 /// The server side of `Interop`, offered on one Bead server: only its resolvers are written.
 #[derive(Debug, Clone)]
 pub struct InteropServer {
     procedures: &'static InteropProcedures,
     service: ::bead::ServiceServer,
-    command: InteropCommands,
-    notify: InteropNotifiers,
+    outbound: InteropOutbound,
 }
 
 impl InteropServer {
@@ -825,31 +872,51 @@ impl InteropServer {
         layer.validates = options.validates;
 
         let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
-        let command = InteropCommands {
-            clock: service.command_of(&procedures.clock)?,
-        };
-        let notify = InteropNotifiers {
-            ticks: service.notifier_of(&procedures.ticks)?,
+        let outbound = InteropOutbound {
+            ask_clock: service.command_of(&procedures.clock)?,
+            notify: InteropNotifiers {
+                ticks: service.notifier_of(&procedures.ticks)?,
+            },
         };
 
         Ok(Self {
             procedures,
             service,
-            command,
-            notify,
+            outbound,
         })
     }
 
-    /// The requester of each command, made as the service is offered.
+    /// What it sends: to every subscriber, or to the connections a helper names.
     #[must_use]
-    pub const fn command(&self) -> &InteropCommands {
-        &self.command
+    pub fn outbound(&self) -> InteropOutbound {
+        self.outbound.clone()
     }
 
     /// Notifies each procedure's subscribers.
     #[must_use]
     pub const fn notify(&self) -> &InteropNotifiers {
-        &self.notify
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<InteropCommands, InteropNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<InteropNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<InteropNotifiers> {
+        self.outbound.to_others(connection_handle)
     }
 
     /// Registers the resolver of `echo`, before or after the offer.
@@ -1365,4 +1432,4 @@ impl InteropClient {
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;

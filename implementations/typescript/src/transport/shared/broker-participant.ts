@@ -235,9 +235,9 @@ export interface IBrokerParticipant {
    */
   stop(): Promise<void>;
   /** A client's transport over it, one connection at a time through a server's name. */
-  transportClient(options?: IBrokerTransportClientOptions): BrokerTransportClient;
+  client(options?: IBrokerTransportClientOptions): BrokerTransportClient;
   /** A server's transport over it, serving the names it is given. */
-  transportServer(options: IBrokerTransportServerOptions): BrokerTransportServer;
+  server(options: IBrokerTransportServerOptions): BrokerTransportServer;
   /**
    * Stops it, then ends it for good: its adapter's listeners let go, its DevTools announcement
    * withdrawn. A start, and a client's connect or reconnect or a server's start over it, made
@@ -541,7 +541,7 @@ export const portOf = (participant: IBrokerParticipant): IBrokerParticipantPort 
  *
  * @example
  * const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
- * const transport = participant.transportServer({ names: ['interop'] });
+ * const transport = participant.server({ names: ['interop'] });
  * await transport.start();
  */
 export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBrokerParticipant => {
@@ -2738,10 +2738,10 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     stop: () => {
       return disposed ?? stopInPlace();
     },
-    transportClient: (clientOptions) => {
+    client: (clientOptions) => {
       return createBrokerTransportClient(participant, clientOptions);
     },
-    transportServer: (serverOptions) => {
+    server: (serverOptions) => {
       return createBrokerTransportServer(participant, serverOptions);
     },
     [PARTICIPANT_PORT]: port,

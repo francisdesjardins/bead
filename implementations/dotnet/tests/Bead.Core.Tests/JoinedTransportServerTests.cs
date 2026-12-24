@@ -4,12 +4,12 @@ using Bead.Interop;
 namespace Bead.Tests;
 
 /// <summary>
-/// <see cref="JoinedServerTransport"/> (spec 15.14): one server transport over an in-memory one
+/// <see cref="JoinedTransportServer"/> (spec 15.14): one server transport over an in-memory one
 /// and a WebSocket-typed one of the tests' own, each handle its transport's, each flag, send and
 /// close asked of it, their stops and gauges taken together, and one server serving both. The
 /// TypeScript side's <c>joined-transport-server.test.ts</c> holds the same sentences.
 /// </summary>
-public sealed class JoinedServerTransportTests
+public sealed class JoinedTransportServerTests
 {
     // constants
 
@@ -76,13 +76,13 @@ public sealed class JoinedServerTransportTests
 
             if (failure is null)
             {
-                _ = new JoinedServerTransport(transports);
+                _ = new JoinedTransportServer(transports);
             }
             else
             {
                 Assert.Same(reason, Assert.Throws<InvalidOperationException>(() =>
                 {
-                    return new JoinedServerTransport(transports);
+                    return new JoinedTransportServer(transports);
                 }));
             }
 
@@ -96,7 +96,7 @@ public sealed class JoinedServerTransportTests
         var scheduler = new SerialScheduler();
         await using var memory = new MemoryTransportServer(new MemoryTransportServerOptions { Scheduler = scheduler });
         var paired = new PairedTransport(scheduler);
-        await using var joined = new JoinedServerTransport([memory, paired]);
+        await using var joined = new JoinedTransportServer([memory, paired]);
         await using var client = new MemoryTransportClient(new MemoryTransportClientOptions { Scheduler = scheduler });
         var told = new List<string>();
         var refusal = new TransportServerRefusal { Address = "203.0.113.7", Authority = "example.com", Port = 50_002, Reason = "host-refused", Status = 403 };
@@ -199,7 +199,7 @@ public sealed class JoinedServerTransportTests
 
         // a transport that says nothing of a flag: none carried, none secure, two-way
         var silent = new SilentTransport();
-        await using var joined = new JoinedServerTransport([memory, paired, silent]);
+        await using var joined = new JoinedTransportServer([memory, paired, silent]);
         await using var client = new MemoryTransportClient(new MemoryTransportClientOptions { Scheduler = scheduler });
         var heard = new List<string>();
 
@@ -256,7 +256,7 @@ public sealed class JoinedServerTransportTests
         await using var memory = new MemoryTransportServer(new MemoryTransportServerOptions { Scheduler = scheduler });
         var webSocket = new PairedTransport(scheduler);
         var http = new PairedTransport(scheduler) { Kind = TransportTypes.Http, Handle = ToHttp };
-        await using var joined = new JoinedServerTransport([webSocket, http, memory]);
+        await using var joined = new JoinedTransportServer([webSocket, http, memory]);
         await using var client = new MemoryTransportClient(new MemoryTransportClientOptions { Scheduler = scheduler });
         var heard = new List<byte>();
 
@@ -299,28 +299,28 @@ public sealed class JoinedServerTransportTests
 
         var twice = Assert.Throws<ArgumentException>(() =>
         {
-            return new JoinedServerTransport([first, paired, second]);
+            return new JoinedTransportServer([first, paired, second]);
         });
 
         Assert.StartsWith("a join takes one transport of each type: two are MEMORY, whose handles might be one", twice.Message, StringComparison.Ordinal);
 
         // a join names no type of its own, so no join takes it; nor is any taken alone, nor on
         // another clock than the others
-        await using var joined = new JoinedServerTransport([first]);
+        await using var joined = new JoinedTransportServer([first]);
 
         Assert.Null(joined.Type);
         Assert.StartsWith(
             "a join takes transports that name the type of their handles, never a join",
             Assert.Throws<ArgumentException>(() =>
             {
-                return new JoinedServerTransport([joined, paired]);
+                return new JoinedTransportServer([joined, paired]);
             }).Message,
             StringComparison.Ordinal);
         Assert.StartsWith(
             "a join takes one transport at least",
             Assert.Throws<ArgumentException>(() =>
             {
-                return new JoinedServerTransport([]);
+                return new JoinedTransportServer([]);
             }).Message,
             StringComparison.Ordinal);
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
@@ -330,12 +330,12 @@ public sealed class JoinedServerTransportTests
             "a join's transports run on one clock",
             Assert.Throws<ArgumentException>(() =>
             {
-                return new JoinedServerTransport([paired, elsewhere]);
+                return new JoinedTransportServer([paired, elsewhere]);
             }).Message,
             StringComparison.Ordinal);
 
         // * one clock is the join's
-        await using var together = new JoinedServerTransport([elsewhere, new PairedTransport(new SerialScheduler()) { Clock = clock }]);
+        await using var together = new JoinedTransportServer([elsewhere, new PairedTransport(new SerialScheduler()) { Clock = clock }]);
 
         Assert.Same(clock, together.Clock);
     }
@@ -357,13 +357,13 @@ public sealed class JoinedServerTransportTests
         {
             return Assert.Throws<ArgumentException>(() =>
             {
-                return new JoinedServerTransport(transports);
+                return new JoinedTransportServer(transports);
             }).Message;
         }
 
         var memory = TransportTypes.Memory;
         var webSocket = TransportTypes.WebSocket;
-        await using var join = new JoinedServerTransport([Of(memory, one)]);
+        await using var join = new JoinedTransportServer([Of(memory, one)]);
         var twoMemory = "a join takes one transport of each type: two are MEMORY, whose handles might be one";
         var never = "a join takes transports that name the type of their handles, never a join";
 
@@ -401,7 +401,7 @@ public sealed class JoinedServerTransportTests
             },
         };
         var second = new PairedTransport(new SerialScheduler()) { Kind = TransportTypes.Http, Clock = clock };
-        await using var joined = new JoinedServerTransport([first, second]);
+        await using var joined = new JoinedTransportServer([first, second]);
 
         Assert.Equal(1, reads);
         Assert.Same(clock, joined.Clock);
@@ -418,7 +418,7 @@ public sealed class JoinedServerTransportTests
         await using var participant = new BrokerParticipant(
             new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }),
             new BrokerParticipantOptions { Heartbeat = Timeout.InfiniteTimeSpan });
-        await using var joined = new JoinedServerTransport([new MemoryTransportServer(), participant.Server(new BrokerTransportServerOptions { Names = ["interop"] })]);
+        await using var joined = new JoinedTransportServer([new MemoryTransportServer(), participant.Server(new BrokerTransportServerOptions { Names = ["interop"] })]);
 
         Assert.Same(TimeProvider.System, joined.Clock);
 
@@ -445,7 +445,7 @@ public sealed class JoinedServerTransportTests
         };
         // what counts nothing: its connections as its events told them
         var uncounted = new PairedTransport(scheduler) { Kind = TransportTypes.Http, Handle = "type=HTTP;ip=127.0.0.1;port=50002;ordinal=1" };
-        await using var joined = new JoinedServerTransport([memory, paired, uncounted]);
+        await using var joined = new JoinedTransportServer([memory, paired, uncounted]);
         await using var first = new MemoryTransportClient(new MemoryTransportClientOptions { Scheduler = scheduler });
         await using var second = new MemoryTransportClient(new MemoryTransportClientOptions { Scheduler = scheduler });
 
@@ -493,7 +493,7 @@ public sealed class JoinedServerTransportTests
                 return late.Task;
             },
         };
-        var stopping = new JoinedServerTransport([failingOne, lateOne]).Shutdown();
+        var stopping = new JoinedTransportServer([failingOne, lateOne]).Shutdown();
 
         failing.SetException(new InvalidOperationException("a stop that fails"));
         await Task.Delay(TimeSpan.FromMilliseconds(50), Cancelled);
@@ -521,7 +521,7 @@ public sealed class JoinedServerTransportTests
         {
             Held = Gauges.Of(new Dictionary<string, long> { ["connections"] = 1 }, [Socket]),
         };
-        var joined = new JoinedServerTransport([memory, paired]);
+        var joined = new JoinedTransportServer([memory, paired]);
         await using var server = new Server<string>(joined);
         await using var inMemory = new MemoryTransportClient();
         await using var byMemory = new ServiceLink.LinkedClient(new RouterClient(inMemory));
@@ -546,8 +546,8 @@ public sealed class JoinedServerTransportTests
         paired.Open();
 
         var echoed = await Task.WhenAll(
-            new InteropClient(byMemory).Echo(JsonOf("from memory"))(),
-            new InteropClient(bySocket).Echo(JsonOf("from a socket"))()).WaitAsync(Patience, Cancelled);
+            new InteropClient(byMemory).Echo(JsonOf("from memory")),
+            new InteropClient(bySocket).Echo(JsonOf("from a socket"))).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(["from memory", "from a socket"], echoed.Select((value) =>
         {
@@ -576,7 +576,7 @@ public sealed class JoinedServerTransportTests
     {
         await using var memory = new MemoryTransportServer(new MemoryTransportServerOptions { Procedures = [new ProcedureAddress(1, 1)] });
         var paired = new PairedTransport(new SerialScheduler()) { Taking = [new ProcedureAddress(1, 2)] };
-        await using var joined = new JoinedServerTransport([memory, paired]);
+        await using var joined = new JoinedTransportServer([memory, paired]);
         const string local = "type=MEMORY;ip=local;ordinal=1";
 
         // * each asked of the transport that drew it, by its handle's type
@@ -597,11 +597,11 @@ public sealed class JoinedServerTransportTests
     public async Task A_joined_transport_asks_of_procedures_only_when_one_of_its_transports_names_them()
     {
         await using var memory = new MemoryTransportServer();
-        await using var unnamed = new JoinedServerTransport([memory, new PairedTransport(new SerialScheduler())]);
+        await using var unnamed = new JoinedTransportServer([memory, new PairedTransport(new SerialScheduler())]);
 
         Assert.False(unnamed.NamesProcedures());
 
-        await using var named = new JoinedServerTransport([new MemoryTransportServer(), new PairedTransport(new SerialScheduler()) { Taking = [] }]);
+        await using var named = new JoinedTransportServer([new MemoryTransportServer(), new PairedTransport(new SerialScheduler()) { Taking = [] }]);
 
         Assert.True(named.NamesProcedures());
 
@@ -957,7 +957,7 @@ public sealed class JoinedServerTransportTests
         var memory = new MemoryTransportServer();
         await using var participant = new BrokerParticipant(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }));
         var broker = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
-        var joined = new JoinedServerTransport([memory, broker]);
+        var joined = new JoinedTransportServer([memory, broker]);
 
         await memory.Start();
         await broker.Start();

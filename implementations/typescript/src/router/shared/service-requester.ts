@@ -58,9 +58,8 @@ export interface IServiceRequester<Handle extends string> {
       type: Exclude<DebugType, 'notification'>;
     }
   ) => (
-    requestPayload: RequestPayload
-  ) => (
-    options?: IRequestOptions | ICommandOptions<Handle>
+    requestPayload: RequestPayload,
+    options?: IRequestOptions | DirectedCommandOptions<Handle>
   ) => Promise<{ callId: CallId; payload: ResponsePayload }>;
   /** The request `procedure` makes, named after it and carrying it. */
   requestOf: <RequestPayload, ResponsePayload>(
@@ -70,12 +69,16 @@ export interface IServiceRequester<Handle extends string> {
       type: Exclude<DebugType, 'notification'>;
     }
   ) => ((
-    requestPayload: RequestPayload
-  ) => (options?: IRequestOptions | ICommandOptions<Handle>) => Promise<ResponsePayload>) &
+    requestPayload: RequestPayload,
+    options?: IRequestOptions | DirectedCommandOptions<Handle>
+  ) => Promise<ResponsePayload>) &
     IProcedure;
 }
 
 // types
+
+/** A command's options and the connection its `to` named, which tell it from a request's. */
+type DirectedCommandOptions<Handle extends string> = ICommandOptions & { connectionHandle: Handle };
 
 export type REQUEST_DEFAULTS = typeof REQUEST_DEFAULTS;
 
@@ -105,7 +108,7 @@ const NOTHING = new Uint8Array(0);
  */
 export const resolveRequestOptions = (
   defaults: RequestDefaults,
-  options?: IRequestOptions | ICommandOptions
+  options?: IRequestOptions | (ICommandOptions & { connectionHandle: string })
 ): IResolvedRequestOptions => {
   if (options === undefined || !('connectionHandle' in options)) {
     const { timeout = defaults.timeout, ...request } = options ?? {};
@@ -190,131 +193,130 @@ export const createServiceRequester = <Handle extends string>(
       );
     };
 
-    return (requestPayload: RequestPayload) => {
-      return async (
-        options?: IRequestOptions | ICommandOptions<Handle>
-      ): Promise<{ callId: CallId; payload: ResponsePayload }> => {
-        const resolvedOptions = resolveRequestOptions(defaults, options);
-        const { closeOnTimeout, destinationId } = resolvedOptions;
-        // a command's alone: a request names no connection
-        const connectionHandle =
-          options !== undefined && 'connectionHandle' in options
-            ? options.connectionHandle
-            : undefined;
-        const refusal = refusalOf(requestPayload, destinationId);
-        const encoded = refusal === undefined ? serializer.encode(requestPayload) : NOTHING;
-        // * the one check a call makes while nobody listens: no clock is read, no step is built
-        const traced = isDebugging()
-          ? tracedCallOf<Handle>({
-              connectionHandle,
-              options: resolvedOptions,
-              started: startedNow(),
-              tx: requestPayload,
-              type,
-            })
+    return async (
+      requestPayload: RequestPayload,
+      options?: IRequestOptions | DirectedCommandOptions<Handle>
+    ): Promise<{ callId: CallId; payload: ResponsePayload }> => {
+      const resolvedOptions = resolveRequestOptions(defaults, options);
+      const { closeOnTimeout, destinationId } = resolvedOptions;
+      // a command's alone: a request names no connection
+      const connectionHandle =
+        options !== undefined && 'connectionHandle' in options
+          ? options.connectionHandle
           : undefined;
+      const refusal = refusalOf(requestPayload, destinationId);
+      const encoded = refusal === undefined ? serializer.encode(requestPayload) : NOTHING;
+      // * the one check a call makes while nobody listens: no clock is read, no step is built
+      const traced = isDebugging()
+        ? tracedCallOf<Handle>({
+            connectionHandle,
+            options: resolvedOptions,
+            started: startedNow(),
+            tx: requestPayload,
+            type,
+          })
+        : undefined;
 
-        if (deprecation !== undefined) {
-          deprecated(procedureOf(procedure));
+      if (deprecation !== undefined) {
+        deprecated(procedureOf(procedure));
+      }
+
+      const requested = router.request(encoded, {
+        onCallId: traced?.onCallId,
+        options: resolvedOptions,
+        procedure: procedureOf(procedure),
+        refusal,
+        series,
+        subscribes: subscribes?.(),
+      });
+
+      // ! told once its router drew its id, or settled the call with none, before its answer
+      // (debugging 4.4): one made within a telling has its id drawn a turn later (spec 9.0)
+      if (traced !== undefined) {
+        if (traced.callId === undefined) {
+          await traced.whenDrawn(requested);
         }
 
-        const requested = router.request(encoded, {
-          onCallId: traced?.onCallId,
-          options: resolvedOptions,
-          procedure: procedureOf(procedure),
-          refusal,
-          series,
-          subscribes: subscribes?.(),
-        });
+        trace(procedure, { ...traced.step, callId: traced.callId, direction: 'tx' });
+      }
 
-        // ! told once its router drew its id, or settled the call with none, before its answer
-        // (debugging 4.4): one made within a telling has its id drawn a turn later (spec 9.0)
-        if (traced !== undefined) {
-          if (traced.callId === undefined) {
-            await traced.whenDrawn(requested);
-          }
+      let result: IRouterResult;
 
-          trace(procedure, { ...traced.step, callId: traced.callId, direction: 'tx' });
+      try {
+        result = await requested;
+      } catch (reason) {
+        // a connection that let it go unanswered is closed, when the call or the manager says so
+        if (reason instanceof TimeoutError && closeOnTimeout && connectionHandle !== undefined) {
+          closeConnection?.(connectionHandle);
         }
 
-        let result: IRouterResult;
-
-        try {
-          result = await requested;
-        } catch (reason) {
-          // a connection that let it go unanswered is closed, when the call or the manager says so
-          if (reason instanceof TimeoutError && closeOnTimeout && connectionHandle !== undefined) {
-            closeConnection?.(connectionHandle);
-          }
-
-          // what the call fails with once it went out is told as its answer
-          if (traced !== undefined) {
-            const { callId, step } = traced;
-            const rx = tracedFailureOf(reason);
-
-            trace(procedure, {
-              ...step,
-              callId,
-              direction: 'rx',
-              error: reason,
-              isAnswered: true,
-              rx,
-            });
-          }
-
-          throw reason;
-        }
-
-        const { header, payload } = result;
-        let responsePayload: ResponsePayload;
-
-        // an answer that does not decode fails here, with the result's header
-        try {
-          responsePayload = serializer.decode(payload);
-        } catch (reason) {
-          const failure = new FailureError(
-            // ! a detail of the side's own words: its codec's reason, in spec 17.2's words; the
-            // rest in its cause
-            { ...router.failures.payloadUndecodable, detail: toError(reason).message },
-            {
-              cause: reason,
-              destinationId,
-              header,
-              procedureAddress: procedure,
-            }
-          );
-
-          if (traced !== undefined) {
-            const { callId, step } = traced;
-            const rx = tracedFailureOf(failure);
-
-            trace(procedure, {
-              ...step,
-              callId,
-              direction: 'rx',
-              error: failure,
-              isAnswered: true,
-              rx,
-            });
-          }
-
-          throw failure;
-        }
-
+        // what the call fails with once it went out is told as its answer
         if (traced !== undefined) {
           const { callId, step } = traced;
+          const rx = tracedFailureOf(reason);
 
           trace(procedure, {
             ...step,
             callId,
             direction: 'rx',
+            error: reason,
             isAnswered: true,
-            rx: responsePayload,
+            rx,
           });
         }
 
-        return { callId: header.callId, payload: responsePayload };
-      };
+        throw reason;
+      }
+
+      const { header, payload } = result;
+      let responsePayload: ResponsePayload;
+
+      // an answer that does not decode fails here, with the result's header
+      try {
+        responsePayload = serializer.decode(payload);
+      } catch (reason) {
+        const failure = new FailureError(
+          // ! a detail of the side's own words: its codec's reason, in spec 17.2's words; the
+          // rest in its cause
+          { ...router.failures.payloadUndecodable, detail: toError(reason).message },
+          {
+            cause: reason,
+            destinationId,
+            header,
+            procedureAddress: procedure,
+          }
+        );
+
+        if (traced !== undefined) {
+          const { callId, step } = traced;
+          const rx = tracedFailureOf(failure);
+
+          trace(procedure, {
+            ...step,
+            callId,
+            direction: 'rx',
+            error: failure,
+            isAnswered: true,
+            rx,
+          });
+        }
+
+        throw failure;
+      }
+
+      if (traced !== undefined) {
+        const { callId, step } = traced;
+
+        trace(procedure, {
+          ...step,
+          callId,
+          direction: 'rx',
+          isAnswered: true,
+          rx: responsePayload,
+        });
+      }
+
+      return { callId: header.callId, payload: responsePayload };
     };
   };
 
@@ -330,15 +332,17 @@ export const createServiceRequester = <Handle extends string>(
   ) => {
     const requester = callOf(procedure, { dependencies, type });
 
-    return nameAfter((requestPayload: RequestPayload) => {
-      return async (
-        options?: IRequestOptions | ICommandOptions<Handle>
+    return nameAfter(
+      async (
+        requestPayload: RequestPayload,
+        options?: IRequestOptions | DirectedCommandOptions<Handle>
       ): Promise<ResponsePayload> => {
-        const { payload } = await requester(requestPayload)(options);
+        const { payload } = await requester(requestPayload, options);
 
         return payload;
-      };
-    }, procedure);
+      },
+      procedure
+    );
   };
 
   return { callOf, requestOf };

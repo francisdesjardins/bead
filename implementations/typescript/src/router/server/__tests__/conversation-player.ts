@@ -517,7 +517,7 @@ const createBrokerConnections = (
     clock,
     heartbeat: Infinity,
   });
-  const transport = server.transportServer({ names: ['interop'], procedures });
+  const transport = server.server({ names: ['interop'], procedures });
   const participants = new Map<string, IBrokerParticipant>();
   const clients = new Map<string, BrokerTransportClient>();
   const handles = new Map<string, TransportServerConnectionHandle>();
@@ -595,7 +595,7 @@ const createBrokerConnections = (
           clock,
           heartbeat: Infinity,
         });
-      const client = clients.get(name) ?? participant.transportClient();
+      const client = clients.get(name) ?? participant.client();
 
       if (!clients.has(name)) {
         client.on('message', ({ credential, data }) => {
@@ -882,7 +882,7 @@ export const playConversation = async (
       }
 
       told.add(connectionHandle);
-      interop.command.clock(QUESTION)({ connectionHandle, timeout: PATIENCE }).catch(noop);
+      interop.to(connectionHandle).command.clock(QUESTION, { timeout: PATIENCE }).catch(noop);
     };
 
     if (listener.telling === 'report') {

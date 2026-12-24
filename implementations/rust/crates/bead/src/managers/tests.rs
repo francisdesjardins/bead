@@ -183,7 +183,7 @@ async fn a_notification_that_does_not_decode_fails_here_for_the_router_to_report
         )
         .expect("ticks resolved")
         .on(Arc::new(|_request, response: Response<JsonCodec>| {
-            response.result(Value::Null)
+            response.answer(Value::Null)
         }))
         .expect("ticks registered");
     let manager = &pair.client.services().manager;
@@ -273,7 +273,7 @@ async fn a_call_whose_value_does_not_write_fails_before_anything_goes_nothing_re
         .on(Arc::new(move |request, response: Response<JsonCodec>| {
             *locked(&counting) += 1;
 
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     manager.on_deprecated(Arc::new(move |procedure: &Procedure| {
@@ -326,7 +326,7 @@ async fn a_notification_whose_value_does_not_write_goes_to_its_router_in_its_pay
         )
         .expect("ticks resolved")
         .on(Arc::new(|_request, response: Response<JsonCodec>| {
-            response.result(Value::Null)
+            response.answer(Value::Null)
         }))
         .expect("ticks registered");
     let notification = pair
@@ -447,7 +447,7 @@ async fn a_request_whose_codec_panics_as_it_reads_is_answered_procedure_failed_w
         .on(Arc::new(move |request, response: Response<JsonCodec>| {
             *locked(&reaching) += 1;
 
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
 
@@ -506,7 +506,7 @@ async fn an_answer_whose_codec_panics_as_it_reads_fails_the_call_here_undecodabl
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<JsonCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
 

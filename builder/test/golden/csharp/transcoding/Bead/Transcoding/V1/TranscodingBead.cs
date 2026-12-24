@@ -345,11 +345,11 @@ public sealed class TranscodingAdmissions : global::Bead.IServiceAdmissions<Tran
     }
 }
 
-/// <summary>The requester of each command of <c>bead.transcoding.v1.TranscodingService</c>, its server's, by its rpc's name.</summary>
+/// <summary>The commands of <c>bead.transcoding.v1.TranscodingService</c> to one connection, each by its rpc's name.</summary>
 public sealed class TranscodingCommands
 {
     /// <summary>A command its caller answers.</summary>
-    public required global::System.Func<global::Google.Protobuf.WellKnownTypes.Empty, global::Bead.BoundCommand<global::Google.Protobuf.WellKnownTypes.Empty>> Answer { get; init; }
+    public required global::Bead.Command<global::Google.Protobuf.WellKnownTypes.Empty, global::Google.Protobuf.WellKnownTypes.Empty> Answer { get; init; }
 }
 
 /// <summary>What notifies the subscribers of each procedure of <c>bead.transcoding.v1.TranscodingService</c> that notifies.</summary>
@@ -360,6 +360,22 @@ public sealed class TranscodingNotifiers
 
     /// <summary>Notifies the subscribers of <c>watch</c>.</summary>
     public required global::Bead.Notifier<global::Bead.Transcoding.V1.Tick> Watch { get; init; }
+}
+
+/// <summary>What the server side of <c>bead.transcoding.v1.TranscodingService</c> sends: to every subscriber, or to the connections a helper names.</summary>
+public sealed class TranscodingOutbound
+{
+    /// <summary>Notifies each procedure's subscribers.</summary>
+    public required TranscodingNotifiers Notify { get; init; }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnection<TranscodingCommands, TranscodingNotifiers>> To { get; init; }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public required global::System.Func<global::System.Collections.Generic.IEnumerable<string>, global::Bead.ServiceConnections<TranscodingNotifiers>> ToEach { get; init; }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnections<TranscodingNotifiers>> ToOthers { get; init; }
 }
 
 /// <summary>Each procedure's resolver the server side of <c>bead.transcoding.v1.TranscodingService</c> answers, by its rpc's name: every one is required.</summary>
@@ -469,42 +485,85 @@ public sealed class TranscodingCommandResolvers
 }
 
 /// <summary>The server side of <c>bead.transcoding.v1.TranscodingService</c>, offered on one Bead server: only its resolvers are written.</summary>
-/// <typeparam name="TData">What a session of its server keeps.</typeparam>
-public sealed class TranscodingServer<TData>
+public sealed class TranscodingServer
 {
-    private readonly global::Bead.ServiceServer<TranscodingProcedures, TData> _service;
+    private readonly global::Bead.ServiceServer<TranscodingProcedures> _service;
 
     /// <summary>The server side of <c>bead.transcoding.v1.TranscodingService</c>, whose procedures name no hook.</summary>
     public TranscodingServer()
-        : this(new global::Bead.ServiceServer<TranscodingProcedures, TData>(TranscodingProcedures.All))
+        : this(new global::Bead.ServiceServer<TranscodingProcedures>(TranscodingProcedures.All))
     {
     }
 
     /// <summary>The server side of <c>bead.transcoding.v1.TranscodingService</c>, given the layer's options, which name no hook.</summary>
     public TranscodingServer(global::Bead.ServiceServerOptions<TranscodingProcedures> options)
-        : this(new global::Bead.ServiceServer<TranscodingProcedures, TData>(TranscodingProcedures.All, options))
+        : this(new global::Bead.ServiceServer<TranscodingProcedures>(TranscodingProcedures.All, options))
     {
     }
 
-    private TranscodingServer(global::Bead.ServiceServer<TranscodingProcedures, TData> service)
+    private TranscodingServer(global::Bead.ServiceServer<TranscodingProcedures> service)
     {
         _service = service;
-        Command = new TranscodingCommands
+        Outbound = new TranscodingOutbound
         {
-            Answer = _service.CommandOf(TranscodingProcedures.Answer),
-        };
-        Notify = new TranscodingNotifiers
-        {
-            Ticks = _service.NotifierOf(TranscodingProcedures.Ticks),
-            Watch = _service.NotifierOf(TranscodingProcedures.Watch),
+            Notify = NotifiersTo(global::Bead.Recipients.Every),
+            To = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnection<TranscodingCommands, TranscodingNotifiers>
+                {
+                    Command = new TranscodingCommands
+                    {
+                        Answer = _service.CommandOf(TranscodingProcedures.Answer, connectionHandle),
+                    },
+                    Notify = NotifiersTo(global::Bead.Recipients.To(connectionHandle)),
+                };
+            },
+            ToEach = (connectionHandles) =>
+            {
+                return new global::Bead.ServiceConnections<TranscodingNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToEach(connectionHandles)),
+                };
+            },
+            ToOthers = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnections<TranscodingNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToOthers(connectionHandle)),
+                };
+            },
         };
     }
 
-    /// <summary>The requester of each command, made as the service is offered.</summary>
-    public TranscodingCommands Command { get; }
+    /// <summary>What it sends: to every subscriber, or to the connections a helper names.</summary>
+    public TranscodingOutbound Outbound { get; }
 
     /// <summary>Notifies each procedure's subscribers.</summary>
-    public TranscodingNotifiers Notify { get; }
+    public TranscodingNotifiers Notify
+    {
+        get
+        {
+            return Outbound.Notify;
+        }
+    }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public global::Bead.ServiceConnection<TranscodingCommands, TranscodingNotifiers> To(string connectionHandle)
+    {
+        return Outbound.To(connectionHandle);
+    }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public global::Bead.ServiceConnections<TranscodingNotifiers> ToEach(global::System.Collections.Generic.IEnumerable<string> connectionHandles)
+    {
+        return Outbound.ToEach(connectionHandles);
+    }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public global::Bead.ServiceConnections<TranscodingNotifiers> ToOthers(string connectionHandle)
+    {
+        return Outbound.ToOthers(connectionHandle);
+    }
 
     /// <summary>Registers a request's resolver, before or after the offer.</summary>
     public void On<TRequest, TResult, TFailure>(
@@ -525,7 +584,7 @@ public sealed class TranscodingServer<TData>
     }
 
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
-    public void Offer(global::Bead.IBeadServer<TData> server)
+    public void Offer(global::Bead.IBeadServer server)
     {
         _service.Offer(server);
     }
@@ -534,6 +593,15 @@ public sealed class TranscodingServer<TData>
     public global::System.Collections.Generic.IReadOnlyList<global::Bead.Procedure> ProceduresWithoutResolver()
     {
         return _service.ProceduresWithoutResolver();
+    }
+
+    private TranscodingNotifiers NotifiersTo(global::Bead.Recipients recipients)
+    {
+        return new TranscodingNotifiers
+        {
+            Ticks = _service.NotifierOf(TranscodingProcedures.Ticks, recipients),
+            Watch = _service.NotifierOf(TranscodingProcedures.Watch, recipients),
+        };
     }
 }
 
@@ -576,70 +644,70 @@ public sealed class TranscodingClient
     }
 
     /// <summary>Answers its request.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.Everything, global::Bead.BoundCall<global::Bead.Transcoding.V1.Everything>> Echo { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.Everything, global::Bead.Transcoding.V1.Everything> Echo { get; }
 
     /// <summary>Answers its request.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.Edges, global::Bead.BoundCall<global::Bead.Transcoding.V1.Edges>> EchoEdges { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.Edges, global::Bead.Transcoding.V1.Edges> EchoEdges { get; }
 
     /// <summary>Answers the book its name names: its title "A tale", its pages its revision.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.GetBookRequest, global::Bead.BoundCall<global::Bead.Transcoding.V1.Book>> GetBook { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.GetBookRequest, global::Bead.Transcoding.V1.Book> GetBook { get; }
 
     /// <summary>Answers its shelf's two books, a and b, titled A and B, and no page after.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.ListBooksRequest, global::Bead.BoundCall<global::Bead.Transcoding.V1.ListBooksResponse>> ListBooks { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.ListBooksRequest, global::Bead.Transcoding.V1.ListBooksResponse> ListBooks { get; }
 
     /// <summary>Answers its request.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.UpdateBookRequest, global::Bead.BoundCall<global::Bead.Transcoding.V1.UpdateBookRequest>> UpdateBook { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.UpdateBookRequest, global::Bead.Transcoding.V1.UpdateBookRequest> UpdateBook { get; }
 
     /// <summary>Archives a book, and answers nothing.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.GetBookRequest, global::Bead.BoundCall<global::Google.Protobuf.WellKnownTypes.Empty>> ArchiveBook { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.GetBookRequest, global::Google.Protobuf.WellKnownTypes.Empty> ArchiveBook { get; }
 
     /// <summary>Answers one operation, its name its request's and "/a" after it, not done.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.ListOperationsRequest, global::Bead.BoundCall<global::Bead.Transcoding.V1.ListOperationsResponse>> ListOperations { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.ListOperationsRequest, global::Bead.Transcoding.V1.ListOperationsResponse> ListOperations { get; }
 
     /// <summary>Answers the operation its name names, done.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.GetOperationRequest, global::Bead.BoundCall<global::Bead.Transcoding.V1.Operation>> GetOperation { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.GetOperationRequest, global::Bead.Transcoding.V1.Operation> GetOperation { get; }
 
     /// <summary>Answers nothing, once its rules took its request.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.Ruled, global::Bead.BoundCall<global::Google.Protobuf.WellKnownTypes.Empty>> Judge { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.Ruled, global::Google.Protobuf.WellKnownTypes.Empty> Judge { get; }
 
     /// <summary>Answers its from as its ticks, notifies each count down to 0, then ends with COUNTED.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.TicksRequest, global::Bead.BoundCall<global::Bead.Transcoding.V1.TicksResponse>> Ticks { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.TicksRequest, global::Bead.Transcoding.V1.TicksResponse> Ticks { get; }
 
     /// <summary>Answers nothing, then notifies nothing, and ends its subscription never.</summary>
-    public global::System.Func<global::Google.Protobuf.WellKnownTypes.Empty, global::Bead.BoundCall<global::Google.Protobuf.WellKnownTypes.Empty>> Watch { get; }
+    public global::Bead.Request<global::Google.Protobuf.WellKnownTypes.Empty, global::Google.Protobuf.WellKnownTypes.Empty> Watch { get; }
 
     /// <summary>Answers its request.</summary>
-    public global::System.Func<global::System.ReadOnlyMemory<byte>, global::Bead.BoundCall<global::System.ReadOnlyMemory<byte>>> Raw { get; }
+    public global::Bead.Request<global::System.ReadOnlyMemory<byte>, global::System.ReadOnlyMemory<byte>> Raw { get; }
 
     /// <summary>Answers its request.</summary>
-    public global::System.Func<string, global::Bead.BoundCall<string>> Text { get; }
+    public global::Bead.Request<string, string> Text { get; }
 
     /// <summary>Answers its request.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Json { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Json { get; }
 
     /// <summary>Fails with REFUSED, its detail its request's.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.FailRequest, global::Bead.BoundCall<global::Google.Protobuf.WellKnownTypes.Empty>> Fail { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.FailRequest, global::Google.Protobuf.WellKnownTypes.Empty> Fail { get; }
 
     /// <summary>Answers its call's session's identifier.</summary>
-    public global::System.Func<global::Google.Protobuf.WellKnownTypes.Empty, global::Bead.BoundCall<global::Bead.Transcoding.V1.WhoAmIResponse>> WhoAmI { get; }
+    public global::Bead.Request<global::Google.Protobuf.WellKnownTypes.Empty, global::Bead.Transcoding.V1.WhoAmIResponse> WhoAmI { get; }
 
     /// <summary>Commands its caller, by answer, and answers the code the command failed with, or 0.</summary>
-    public global::System.Func<global::Google.Protobuf.WellKnownTypes.Empty, global::Bead.BoundCall<global::Bead.Transcoding.V1.AskResponse>> Ask { get; }
+    public global::Bead.Request<global::Google.Protobuf.WellKnownTypes.Empty, global::Bead.Transcoding.V1.AskResponse> Ask { get; }
 
     /// <summary>Answers never, and counts each of its calls that ends cancelled.</summary>
-    public global::System.Func<global::Google.Protobuf.WellKnownTypes.Empty, global::Bead.BoundCall<global::Google.Protobuf.WellKnownTypes.Empty>> Hang { get; }
+    public global::Bead.Request<global::Google.Protobuf.WellKnownTypes.Empty, global::Google.Protobuf.WellKnownTypes.Empty> Hang { get; }
 
     /// <summary>Answers how many of hang's calls ended cancelled, once they are at least its atLeast, or 1 second passed.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.CancelsRequest, global::Bead.BoundCall<global::Bead.Transcoding.V1.CancelsResponse>> Cancels { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.CancelsRequest, global::Bead.Transcoding.V1.CancelsResponse> Cancels { get; }
 
     /// <summary>Answers its request's needs, or a Needs of no field where none is set.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.Requiring, global::Bead.BoundCall<global::Bead.Transcoding.V1.Needs>> Require { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.Requiring, global::Bead.Transcoding.V1.Needs> Require { get; }
 
     /// <summary>Answers its request.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.Needs, global::Bead.BoundCall<global::Bead.Transcoding.V1.Needs>> GetNeeds { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.Needs, global::Bead.Transcoding.V1.Needs> GetNeeds { get; }
 
     /// <summary>Answers its request's needs.</summary>
-    public global::System.Func<global::Bead.Transcoding.V1.NeedsUpdate, global::Bead.BoundCall<global::Bead.Transcoding.V1.Needs>> UpdateNeeds { get; }
+    public global::Bead.Request<global::Bead.Transcoding.V1.NeedsUpdate, global::Bead.Transcoding.V1.Needs> UpdateNeeds { get; }
 
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public TranscodingNotifications Notifications { get; }
@@ -700,5 +768,5 @@ file static class RuledRules
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion7;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
 }

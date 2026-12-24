@@ -158,7 +158,7 @@ fn served_on(
         )
         .expect("resolved")
         .on(Arc::new(move |_request, response: Response<RawCodec>| {
-            response.result(Bytes::from_static(answer))
+            response.answer(Bytes::from_static(answer))
         }))
         .expect("registered");
     served.transport.open(&first(), true);

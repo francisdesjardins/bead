@@ -88,16 +88,19 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       return [
         'Arc::new(|request, response| {',
         `${indent}    // * init's own contract: it answers its request's text`,
-        `${indent}    Box::pin(async move { response.result(request.payload).await })`,
+        `${indent}    Box::pin(async move { response.answer(request.payload).await })`,
         `${indent}})`,
       ];
     }
 
     return [
       'Arc::new(|_request, _response| {',
-      procedure.procedureKind === 'notifies'
-        ? `${indent}    // TODO: answer ${procedure.procedureName}, then notify its subscribers by ${details.service}.notify().${toSnakeCase(procedure.procedureName)}`
-        : `${indent}    // TODO: answer ${procedure.procedureName}`,
+      ...(procedure.procedureKind === 'notifies'
+        ? [
+            `${indent}    // TODO: answer ${procedure.procedureName}, then notify its subscribers by ${details.service}.notify().${toSnakeCase(procedure.procedureName)},`,
+            `${indent}    // or those of one connection by ${details.service}.to(&connection_handle).notify().${toSnakeCase(procedure.procedureName)}`,
+          ]
+        : [`${indent}    // TODO: answer ${procedure.procedureName}`]),
       `${indent}    Box::pin(async move { Err(ResolverError::other("TODO: answer ${procedure.procedureName}")) })`,
       `${indent}})`,
     ];
@@ -197,7 +200,8 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
         'src/resolvers.rs',
         [
           "//! The resolvers of each service this server answers, each made over the service's server, so it",
-          '//! reaches `command()` and `notify()`. Each fails its call until it is written.',
+          '//! reaches `notify()`, and `to()`, `to_each()` and `to_others()`, which name the connections it',
+          '//! sends to. Each fails its call until it is written.',
           '',
           'use std::sync::Arc;',
           '',

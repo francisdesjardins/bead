@@ -1233,10 +1233,7 @@ test.describe('createServer', () => {
     ask(first, { procedure: openSession });
 
     await expect(
-      server.services.getCommand(ping, { serializer: text })('ping')({
-        connectionHandle: first,
-        timeout: 10,
-      })
+      server.services.getCommand(ping, { serializer: text }).to(first)('ping', { timeout: 10 })
     ).rejects.toBeInstanceOf(TimeoutError);
     expect(
       order.filter((step) => {
@@ -1257,13 +1254,10 @@ test.describe('createServer', () => {
     });
     ask(first, { procedure: openSession });
 
-    const command = server.services.getCommand(ping, { serializer: text })('ping');
+    const command = server.services.getCommand(ping, { serializer: text }).to(first);
 
     await Promise.all(
-      [
-        command({ connectionHandle: first, timeout: 10 }),
-        command({ connectionHandle: first, timeout: 10 }),
-      ].map((answering) => {
+      [command('ping', { timeout: 10 }), command('ping', { timeout: 10 })].map((answering) => {
         return answering.catch(() => {
           return undefined;
         });
@@ -1314,11 +1308,8 @@ test.describe('createServer', () => {
     const ping = { ...echo, procedureId: 3, procedureName: 'ping' };
     const command = (server: ReturnType<typeof createServer>, closeOnTimeout?: boolean) => {
       return server.services
-        .getCommand(ping, { serializer: text })('ping')({
-          closeOnTimeout,
-          connectionHandle: first,
-          timeout: 10,
-        })
+        .getCommand(ping, { serializer: text })
+        .to(first)('ping', { closeOnTimeout, timeout: 10 })
         .catch((reason: unknown) => {
           return reason;
         });
@@ -1566,9 +1557,7 @@ test.describe('createServer', () => {
     ask(first, { procedure: openSession });
     await sleep(0);
 
-    const waiting = server.services.getCommand(echo, { serializer: text })('ping')({
-      connectionHandle: first,
-    });
+    const waiting = server.services.getCommand(echo, { serializer: text }).to(first)('ping');
 
     await server[Symbol.asyncDispose]();
 
@@ -1904,7 +1893,7 @@ test.describe("a session listener's throw, and a timer its clock refuses", () =>
 
     clock.tick(1);
 
-    await expect(greeting('hi')()).resolves.toBe('hi');
+    await expect(greeting('hi')).resolves.toBe('hi');
     expect(heard).toEqual(['lastActivityChanged']);
     expect(reports).toEqual([[failure, handle]]);
 
@@ -1913,7 +1902,7 @@ test.describe("a session listener's throw, and a timer its clock refuses", () =>
     });
     await client.disconnect();
     await closed.promise;
-    await expect(other.services.getRequest(greet, { serializer: text })('later')()).resolves.toBe(
+    await expect(other.services.getRequest(greet, { serializer: text })('later')).resolves.toBe(
       'later'
     );
 
@@ -2099,7 +2088,7 @@ test.describe("a session listener's throw, and a timer its clock refuses", () =>
 
       // its connection closed as it opens or as it speaks: what this end hears of it is not the point
       await (
-        isOpenedFirst ? greetingOf(client)('hi')() : client.connect({ host: '127.0.0.1', port })
+        isOpenedFirst ? greetingOf(client)('hi') : client.connect({ host: '127.0.0.1', port })
       ).catch(noop);
       await expect
         .poll(
@@ -2123,7 +2112,7 @@ test.describe("a session listener's throw, and a timer its clock refuses", () =>
 
       control.isRefusing = false;
       await later.connect({ host: '127.0.0.1', port });
-      await expect(greetingOf(later)('later')()).resolves.toBe('later');
+      await expect(greetingOf(later)('later')).resolves.toBe('later');
       expect([reports.length, closed.length]).toEqual([1, 1]);
     }
   });

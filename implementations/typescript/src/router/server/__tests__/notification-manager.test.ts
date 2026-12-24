@@ -12,6 +12,8 @@ import {
 
 const first: TransportServerConnectionHandle = 'type=WS;ip=127.0.0.1;port=50001;ordinal=1';
 const second: TransportServerConnectionHandle = 'type=WS;ip=127.0.0.1;port=50002;ordinal=1';
+// a connection that holds no subscription
+const NOBODY: TransportServerConnectionHandle = 'type=WS;ip=127.0.0.1;port=50009;ordinal=1';
 
 // definition
 
@@ -251,6 +253,21 @@ test.describe('createNotificationManager', () => {
     expect(notifications.candidates({ procedureId: 1, serviceId: 10 })).toHaveLength(2);
     expect(notifications.candidates({ procedureId: 3, serviceId: 10 })).toHaveLength(0);
     expect(notifications.candidates({ procedureId: 1, serviceId: 99 })).toHaveLength(0);
+
+    // those of the connections named alone, or of every one but one
+    const handlesOf = (recipients: Parameters<typeof notifications.candidates>[1]) => {
+      return notifications
+        .candidates({ procedureId: 1, serviceId: 10 }, recipients)
+        .map(({ connectionHandle }) => {
+          return connectionHandle;
+        });
+    };
+
+    expect(handlesOf({ only: new Set([second]) })).toEqual([second]);
+    expect(handlesOf({ only: new Set([NOBODY, first]) })).toEqual([first]);
+    expect(handlesOf({ only: new Set() })).toEqual([]);
+    expect(handlesOf({ except: first })).toEqual([second]);
+    expect(handlesOf({ except: NOBODY })).toEqual([first, second]);
   });
 
   test('refuses a second subscription of a connection to a procedure, and a call id it holds, registering nothing', () => {

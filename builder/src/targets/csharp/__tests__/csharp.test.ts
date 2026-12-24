@@ -357,10 +357,9 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
     );
   }
 
-  // * the wiring names the runtime's contract 9; the service's file, whose records stand on the
-  // callbacks of contract 7, keeps 7
-  expect(contentOf(written, 'BeadWiring.cs')).toContain('GeneratedCode.SupportsVersion9;');
-  expect(contentOf(written, 'StationBead.cs')).toContain('GeneratedCode.SupportsVersion7;');
+  // * the wiring and the service's file name the runtime's contract 11
+  expect(contentOf(written, 'BeadWiring.cs')).toContain('GeneratedCode.SupportsVersion11;');
+  expect(contentOf(written, 'StationBead.cs')).toContain('GeneratedCode.SupportsVersion11;');
 });
 
 test('the wiring sets its own members over what a shaping function gives', () => {
@@ -479,7 +478,7 @@ test("an accepted case's output differs from the interop's by its patch alone: S
             `        new global::Bead.ProcedureBindings<${json}, ${raw}, ${json}>`,
             '            Result = global::Bead.PayloadCodecs.Raw,',
             `    public required global::Bead.ServiceNotificationResolverCallback<${json}, ${raw}, InteropFailures.Ticks> Ticks { get; init; }`,
-            `    public global::System.Func<${json}, global::Bead.BoundCall<${raw}>> Ticks { get; }`,
+            `    public global::Bead.Request<${json}, ${raw}> Ticks { get; }`,
           ]
     );
   }
@@ -561,9 +560,9 @@ test('writes two services of one .proto in one file, the contract with the runti
     'Bead/Comments/V1/CommentsBead.cs'
   );
 
-  expect(content).toContain('public sealed class CommentsServer<TData>\n');
-  expect(content).toContain('public sealed class OtherServer<TData>\n');
-  expect(content.match(/GeneratedCode\.SupportsVersion7;/gu)).toHaveLength(1);
+  expect(content).toContain('public sealed class CommentsServer\n');
+  expect(content).toContain('public sealed class OtherServer\n');
+  expect(content.match(/GeneratedCode\.SupportsVersion11;/gu)).toHaveLength(1);
   expect(content.match(/^\/\/ @generated/gmu)).toHaveLength(1);
   expect(content.match(/^namespace /gmu)).toHaveLength(1);
 });
@@ -636,7 +635,7 @@ test("writes */, <, & and two paragraphs as XML documentation, a command's among
       '    /// where its client is.</para>',
       '    /// <para>A second paragraph.</para>',
       '    /// </summary>',
-      '    public required global::System.Func<',
+      '    public required global::Bead.Command<',
     ].join('\n')
   );
   expect(
@@ -685,9 +684,9 @@ test("qualifies every type it names from global::, so no type of the namespace t
     return !line.trimStart().startsWith('//') && !line.startsWith('namespace ');
   });
 
-  expect(content).toContain('public sealed class ServiceServer<TData>\n');
+  expect(content).toContain('public sealed class ServiceServer\n');
   expect(content).toContain(
-    '    private readonly global::Bead.ServiceServer<ServiceProcedures, TData> _service;\n'
+    '    private readonly global::Bead.ServiceServer<ServiceProcedures> _service;\n'
   );
   expect(
     code.filter((line) => {
@@ -759,7 +758,7 @@ test('marks a deprecated procedure\'s every declaration, with its message or "No
   expect(content).toContain(
     marked(
       'Use sayHello.',
-      'public global::System.Func<global::Bead.Messages.V1.Greeting, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Watch { get; }'
+      'public global::Bead.Request<global::Bead.Messages.V1.Greeting, global::System.Text.Json.JsonElement> Watch { get; }'
     )
   );
   expect(content).toContain(
@@ -775,7 +774,7 @@ test('marks a deprecated procedure\'s every declaration, with its message or "No
     ` Name { ${obsolete('No replacement is named.')} get; init; }\n}\n\n/// <summary>What notifies`
   );
   expect(content).toContain(
-    ` Watch { ${obsolete('Use sayHello.')} get; init; }\n}\n\n/// <summary>Each procedure's resolver`
+    ` Watch { ${obsolete('Use sayHello.')} get; init; }\n}\n\n/// <summary>What the server side of`
   );
   expect(content).toContain(
     ` Watch { ${obsolete('Use sayHello.')} get; init; }\n\n    /// <summary>The resolver of <c>sayGoodbye</c>`
@@ -802,10 +801,11 @@ test('marks every type of a deprecated service', () => {
     'public sealed class OldCommentsAdmissions',
     'public sealed class OldCommentsCommands',
     'public sealed class OldCommentsNotifiers',
+    'public sealed class OldCommentsOutbound',
     'public sealed class OldCommentsResolvers',
     'public sealed class OldCommentsWindows',
     'public sealed class OldCommentsNotifications',
-    'public sealed class OldCommentsServer<TData>',
+    'public sealed class OldCommentsServer',
     'public sealed class OldCommentsClient',
   ]) {
     expect(content, declaration).toContain(
@@ -815,7 +815,7 @@ test('marks every type of a deprecated service', () => {
   }
 
   // and its procedure, deprecated through it: its descriptor and its requester
-  expect(content.split(obsolete('Use CommentsService.'))).toHaveLength(14);
+  expect(content.split(obsolete('Use CommentsService.'))).toHaveLength(15);
 });
 
 test('marks a deprecated failure where a caller and a resolver name it', () => {

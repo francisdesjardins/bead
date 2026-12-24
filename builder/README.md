@@ -436,14 +436,14 @@ Each target also reserves the names its generated code needs. `NAME_TARGET` refu
 blueprint, whichever targets the project uses. beadc never renames a procedure to make it fit, so its name
 stays the one metrics and filters read.
 
-| Target     | Refuses                                                                                                                                                                                                                                                                                                                                                                                              |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Every one  | A service one of whose types, `<Name>Procedures`, `<Name>Failures`, `<Name>Server`, `<Name>ServerOptions`, `<Name>Admissions`, `<Name>Client`, `<Name>ClientOptions`, `<Name>Windows`, `<Name>Resolvers`, `<Name>CommandResolvers`, `<Name>Commands`, `<Name>Notifiers`, `<Name>Notifications` or `<Name>HttpClient`, is also a message, a public type of the runtime, or a type of its C# namespace |
-| TypeScript | A procedure named `on`, `notifications`, `then`, `constructor`, `hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `toLocaleString`, `toString`, `valueOf` or a notifying procedure's `subscribe<Procedure>`                                                                                                                                                                                 |
-| C#         | A procedure whose rpc name is `All`, `On`, `Notifications`, `Is`, `Code`, a notifying procedure's `Subscribe<Procedure>`, a member of `object` (`Equals`, `GetHashCode`, `GetType`, `ToString`, `MemberwiseClone`, `ReferenceEquals`, `Finalize`) or one of its service's classes                                                                                                                    |
-| C#         | A hook whose C# name is a member of `object` or one of its service's classes                                                                                                                                                                                                                                                                                                                         |
-| C#         | A failure whose C# name is `Code`, a member of `object`, or the rpc name of a procedure that lists it                                                                                                                                                                                                                                                                                                |
-| C#         | A service whose name starts with `BeadWiring`, or a message or an enum of a service's C# namespace that does                                                                                                                                                                                                                                                                                         |
+| Target     | Refuses                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every one  | A service one of whose types, `<Name>Procedures`, `<Name>Failures`, `<Name>Server`, `<Name>ServerOptions`, `<Name>Admissions`, `<Name>Client`, `<Name>ClientOptions`, `<Name>Windows`, `<Name>Resolvers`, `<Name>CommandResolvers`, `<Name>Commands`, `<Name>Notifiers`, `<Name>Outbound`, `<Name>Notifications` or `<Name>HttpClient`, is also a message, a public type of the runtime, or a type of its C# namespace |
+| TypeScript | A procedure named `on`, `notifications`, `then`, `constructor`, `hasOwnProperty`, `isPrototypeOf`, `propertyIsEnumerable`, `toLocaleString`, `toString`, `valueOf` or a notifying procedure's `subscribe<Procedure>`                                                                                                                                                                                                   |
+| C#         | A procedure whose rpc name is `All`, `On`, `Notifications`, `Is`, `Code`, a notifying procedure's `Subscribe<Procedure>`, a member of `object` (`Equals`, `GetHashCode`, `GetType`, `ToString`, `MemberwiseClone`, `ReferenceEquals`, `Finalize`) or one of its service's classes                                                                                                                                      |
+| C#         | A hook whose C# name is a member of `object` or one of its service's classes                                                                                                                                                                                                                                                                                                                                           |
+| C#         | A failure whose C# name is `Code`, a member of `object`, or the rpc name of a procedure that lists it                                                                                                                                                                                                                                                                                                                  |
+| C#         | A service whose name starts with `BeadWiring`, or a message or an enum of a service's C# namespace that does                                                                                                                                                                                                                                                                                                           |
 
 The runtime's public types are listed in [`src/targets/names.ts`](src/targets/names.ts).
 The Rust target adds refusals of its own ([Rust](#rust)).
@@ -458,14 +458,15 @@ Generated code holds the types of your contract, over the service layer of each 
 [`examples/hello`](../examples/hello/README.md) uses it in the three languages. For a service named `Hello`,
 each target writes:
 
-| Type                                      | What it is                                                                                    |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `HelloProcedures`                         | A descriptor of each procedure: its ids, codecs, admission, failures, payload limit and rules |
-| `HelloFailures`                           | The failures a resolver answers and a caller compares                                         |
-| `HelloServer`                             | The server class, which takes your resolvers and has the client's commands and the notifiers  |
-| `HelloClient`                             | The client class, which has a requester a procedure and the notifications                     |
-| `HelloResolvers`, `HelloCommandResolvers` | The resolvers of the server, and those of the commands a client answers                       |
-| `HelloAdmissions`, `HelloWindows`         | The admission hooks, all required, and the window of each subscription                        |
+| Type                                      | What it is                                                                                                                  |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `HelloProcedures`                         | A descriptor of each procedure: its ids, codecs, admission, failures, payload limit and rules                               |
+| `HelloFailures`                           | The failures a resolver answers and a caller compares                                                                       |
+| `HelloServer`                             | The server class, which takes your resolvers and sends what `HelloOutbound` holds                                           |
+| `HelloOutbound`                           | What the server sends: its notifications to every subscriber, or its commands and notifications to the connections you name |
+| `HelloClient`                             | The client class, which has a requester a procedure and the notifications                                                   |
+| `HelloResolvers`, `HelloCommandResolvers` | The resolvers of the server, and those of the commands a client answers                                                     |
+| `HelloAdmissions`, `HelloWindows`         | The admission hooks, all required, and the window of each subscription                                                      |
 
 Descriptions become doc comments, followed by what the procedure admits. A deprecated declaration is marked
 the way its language marks one, with the blueprint's message or `No replacement is named.`
@@ -479,7 +480,7 @@ Beside the services, an output may hold up to three files more:
 | `wiring`            | `bead_wiring.ts` | `BeadWiring.cs` | `bead_wiring.rs` | [The wiring](#the-wiring)                                                               |
 
 Each file opens with beadc's version, the source and a line that says not to edit it. It also names the
-version of the runtime's contract it needs, such as `GENERATED_CODE_SUPPORTS_VERSION_7`, so a library that
+version of the runtime's contract it needs, such as `GENERATED_CODE_SUPPORTS_VERSION_11`, so a library that
 lacks that version fails the build.
 
 With `messages: generate`, beadc also writes the protobuf messages, with the generator each language's

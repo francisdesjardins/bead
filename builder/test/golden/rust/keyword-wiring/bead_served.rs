@@ -8,7 +8,7 @@
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct ServedProcedures {
-    /// The procedures the transport `webSocket` takes: Class/report, Client/report, Options/report, Async/report, Object/report, Server/report.
+    /// The procedures the transport `webSocket` takes: Class/report, Client/report, Options/report, Async/report, Object/report, Server/report, To/to, Mqtt/offer, Mqtt/to, Mqtt/notify, Mqtt/command.
     pub web_socket: &'static [::bead::ProcedureAddress],
 }
 
@@ -21,6 +21,11 @@ pub const SERVED_PROCEDURES: ServedProcedures = ServedProcedures {
         ::bead::ProcedureAddress { service_id: 4, procedure_id: 1 },
         ::bead::ProcedureAddress { service_id: 5, procedure_id: 1 },
         ::bead::ProcedureAddress { service_id: 6, procedure_id: 1 },
+        ::bead::ProcedureAddress { service_id: 7, procedure_id: 1 },
+        ::bead::ProcedureAddress { service_id: 8, procedure_id: 1 },
+        ::bead::ProcedureAddress { service_id: 8, procedure_id: 2 },
+        ::bead::ProcedureAddress { service_id: 8, procedure_id: 3 },
+        ::bead::ProcedureAddress { service_id: 8, procedure_id: 4 },
     ],
 };
 

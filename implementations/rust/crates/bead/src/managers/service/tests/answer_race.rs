@@ -86,7 +86,7 @@ async fn tells_once_the_failure_its_router_answered_in_its_place_as_its_answer_w
             let clock = Arc::clone(&clock);
             Box::pin(async move {
                 clock.advance(Duration::from_millis(10)).await;
-                response.result(request.payload).await
+                response.answer(request.payload).await
             })
         }),
         call_type: DebugType::Request,
@@ -155,7 +155,7 @@ async fn tells_once_the_failure_its_router_answered_in_its_place_as_its_answer_w
     resolver.procedure.procedure_id = 2;
     resolver.procedure.procedure_name = "fail".to_owned();
     resolver.callback = Arc::new(|_, response| {
-        response.failure(&Failure::application(
+        response.fail(&Failure::application(
             core::num::NonZeroU16::new(7).expect("an application code"),
             "",
         ))

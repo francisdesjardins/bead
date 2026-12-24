@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { documentOf } from '../../openapi/document.ts';
-import type { IBlueprint } from '../../model/blueprint.ts';
+import type { IBlueprint, IProcedureEntry } from '../../model/blueprint.ts';
 import { cutOf, type ICut, type ISides, type TransportKind } from '../../model/selection.ts';
 import type { IHttpInput, ITargetInput } from '../target.ts';
 
@@ -32,6 +32,35 @@ export const WIRING_NAMESPACE = 'Bead.Stations.V1';
 
 /** The names that exercise keywords, contextual words and the wiring's own bindings. */
 export const WIRING_NAMES = ['Class', 'Client', 'Options', 'Async', 'Object', 'Server'] as const;
+
+/**
+ * The services whose names and procedures' are those of the helpers that name a connection, and of
+ * the members beside them: each procedure's kind, by its name, in its ids' order.
+ */
+const HELPER_SERVICES: readonly {
+  readonly serviceName: string;
+  readonly kinds: readonly (readonly [string, IProcedureEntry['procedureKind']])[];
+}[] = [
+  {
+    serviceName: 'To',
+    kinds: [
+      ['to', 'notifies'],
+      ['notify', 'command'],
+    ],
+  },
+  {
+    serviceName: 'Mqtt',
+    kinds: [
+      ['offer', 'request'],
+      ['to', 'notifies'],
+      ['notify', 'notifies'],
+      ['command', 'notifies'],
+      ['toEach', 'command'],
+      ['toOthers', 'command'],
+      ['outbound', 'command'],
+    ],
+  },
+];
 
 // helpers
 
@@ -84,7 +113,10 @@ export const wiredOf = (
   };
 };
 
-/** A wired contract whose service names exercise each target's identifier rules. */
+/**
+ * A wired contract whose service names exercise each target's identifier rules, and whose services
+ * `To` and `Mqtt` take the names of the helpers.
+ */
 export const keywordWiredOf = (): ITargetInput => {
   const fixture = JSON.parse(readFileSync(WIRING_BLUEPRINT, 'utf8')) as IBlueprint;
   const service = fixture.services[0];
@@ -95,13 +127,28 @@ export const keywordWiredOf = (): ITargetInput => {
 
   const blueprint: IBlueprint = {
     ...fixture,
-    services: WIRING_NAMES.map((name, index) => {
-      return {
-        ...service,
-        serviceName: name,
-        serviceId: index + 1,
-        procedures: service.procedures.slice(0, 1),
-      };
+    services: [
+      ...WIRING_NAMES.map((serviceName) => {
+        return { serviceName, procedures: service.procedures.slice(0, 1) };
+      }),
+      ...HELPER_SERVICES.map(({ serviceName, kinds }) => {
+        return {
+          serviceName,
+          procedures: kinds.map(([procedureName, kind], index) => {
+            const like = service.procedures.find((procedure) => {
+              return procedure.procedureKind === kind;
+            });
+
+            if (like === undefined) {
+              throw new Error(`the wiring fixture has no procedure of the kind ${kind}`);
+            }
+
+            return { ...like, admission: 'none' as const, procedureName, procedureId: index + 1 };
+          }),
+        };
+      }),
+    ].map((named, index) => {
+      return { ...service, ...named, serviceId: index + 1 };
     }),
   };
 

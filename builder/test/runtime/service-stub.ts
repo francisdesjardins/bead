@@ -6,7 +6,7 @@
 
 // definition
 
-export const GENERATED_CODE_SUPPORTS_VERSION_7 = true;
+export const GENERATED_CODE_SUPPORTS_VERSION_11 = true;
 
 export const PAYLOAD_CODECS = Object.freeze({ raw: {}, text: {}, json: {} });
 

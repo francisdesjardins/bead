@@ -92,7 +92,7 @@ impl Refused {
             .expect("whoami")
             .register(
                 (
-                    Arc::new(|request, response| response.result(request.payload)),
+                    Arc::new(|request, response| response.answer(request.payload)),
                     None,
                 ),
                 false,

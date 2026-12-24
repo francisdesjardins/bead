@@ -328,6 +328,17 @@ public sealed class WiringTests
         };
     }
 
+    // what a service of the keyword output that no test calls answers: the request itself
+    private static Task AnswerNotifying(RequestProps<JsonElement> request, IServiceNotificationResponse<JsonElement, NoFailure> response)
+    {
+        return response.Answer(request.Payload);
+    }
+
+    private static Task AnswerCommand(RequestProps<string> request, IServiceResponse<string, NoFailure> response)
+    {
+        return response.Answer(request.Payload);
+    }
+
     // the keyword output's wiring options: each service's report answering its request's length,
     // its server transport on the loopback at its port, and its client connecting there
     private static Keyword.BeadWiringOptions<object> KeywordOptionsOf(KeywordRun run)
@@ -385,6 +396,36 @@ public sealed class WiringTests
                         return new Keyword.ServerResolvers { Report = ReportOf<Keyword.ServerFailures.Report>() };
                     },
                 },
+                To = new Keyword.BeadWiringToService<object>
+                {
+                    Server = new ServiceServerOptions<Keyword.ToProcedures>(),
+                    Resolvers = (_) =>
+                    {
+                        return new Keyword.ToResolvers { To = AnswerNotifying };
+                    },
+                    Commands = (_) =>
+                    {
+                        return new Keyword.ToCommandResolvers { Notify = AnswerCommand };
+                    },
+                },
+                Mqtt = new Keyword.BeadWiringMqttService<object>
+                {
+                    Server = new ServiceServerOptions<Keyword.MqttProcedures>(),
+                    Resolvers = (_) =>
+                    {
+                        return new Keyword.MqttResolvers
+                        {
+                            Command = AnswerNotifying,
+                            Notify = AnswerNotifying,
+                            Offer = ReportOf<Keyword.MqttFailures.Offer>(),
+                            To = AnswerNotifying,
+                        };
+                    },
+                    Commands = (_) =>
+                    {
+                        return new Keyword.MqttCommandResolvers { Outbound = AnswerCommand, ToEach = AnswerCommand, ToOthers = AnswerCommand };
+                    },
+                },
             },
             Transports = new Keyword.BeadWiringTransports
             {
@@ -423,7 +464,7 @@ public sealed class WiringTests
 
             var refused = await Assert.ThrowsAsync<FailureException>(() =>
             {
-                return bare.Clients.WebSocket.Async.Report(at)(elsewhere);
+                return bare.Clients.WebSocket.Async.Report(at, elsewhere);
             });
 
             Assert.Equal((ushort)ProtocolCode.CredentialUnsupported, refused.Code);
@@ -451,7 +492,7 @@ public sealed class WiringTests
 
         await wiring.Start();
 
-        Assert.Equal(8, (await wiring.Clients.WebSocket.Async.Report(at)(elsewhere)).GetProperty("length").GetInt32());
+        Assert.Equal(8, (await wiring.Clients.WebSocket.Async.Report(at, elsewhere)).GetProperty("length").GetInt32());
         Assert.Equal([Carried], verified);
         Assert.Contains("bead_server_call_started_total{service=\"4\",procedure=\"report\",type=\"request\"} 1", registry.Exposition().Text.Split('\n'));
     }
@@ -483,7 +524,7 @@ public sealed class WiringTests
         await wiring.Start();
 
         // * a few bytes back: the request's length
-        var answered = await wiring.Clients.WebSocket.Async.Report(request)(new RequestOptions { CancellationToken = TestContext.Current.CancellationToken });
+        var answered = await wiring.Clients.WebSocket.Async.Report(request, new RequestOptions { CancellationToken = TestContext.Current.CancellationToken });
 
         Assert.Equal(20_000_000, answered.GetProperty("length").GetInt32());
     }

@@ -289,6 +289,22 @@ describe('the lists', () => {
     });
   });
 
+  test('reads a C# class whose static members give one of it as one type, never as a static class', () => {
+    const names = cSharpNamesOf(
+      publicLinesOf(
+        [
+          '#nullable enable',
+          'Bead.Recipients',
+          'static Bead.Recipients.Every.get -> Bead.Recipients!',
+          'static Bead.Recipients.To(string! connectionHandle) -> Bead.Recipients!',
+          '',
+        ].join('\n')
+      )
+    );
+
+    assert.deepEqual(kindsOf(names), { Recipients: 'record' });
+  });
+
   test('reads a C# static class of constants alone as one name and as each of its members', () => {
     const names = cSharpNamesOf(
       publicLinesOf(

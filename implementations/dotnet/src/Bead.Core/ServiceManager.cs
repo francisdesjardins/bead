@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 namespace Bead;
@@ -130,16 +131,103 @@ public sealed record RequestDependencies<TRequest, TResponse>
     public required IRequestSerializerClient<TRequest, TResponse> Serializer { get; init; }
 }
 
-/// <summary>A call bound to its payload: given its options, when any, it goes, and gives its result.</summary>
+/// <summary>A request a client makes: given its payload, then its options, when any, it goes, and gives its result.</summary>
+/// <typeparam name="TRequest">What a request carries.</typeparam>
 /// <typeparam name="TResponse">What a result carries.</typeparam>
-public delegate Task<TResponse> BoundCall<TResponse>(RequestOptions? options = null);
+public delegate Task<TResponse> Request<in TRequest, TResponse>(TRequest payload, RequestOptions? options = null);
 
 /// <summary>
-/// A command bound to its payload: given its options, which name its connection, it goes, and gives
+/// A command to one connection: given its payload, then its options, when any, it goes, and gives
 /// its result.
 /// </summary>
+/// <typeparam name="TRequest">What a request carries.</typeparam>
 /// <typeparam name="TResponse">What a result carries.</typeparam>
-public delegate Task<TResponse> BoundCommand<TResponse>(CommandOptions options);
+public delegate Task<TResponse> Command<in TRequest, TResponse>(TRequest payload, CommandOptions? options = null);
+
+/// <summary>
+/// A command as a server's manager makes it. It is called by <see cref="To"/> alone, since it waits
+/// for one connection's answer.
+/// </summary>
+/// <typeparam name="TRequest">What a request carries.</typeparam>
+/// <typeparam name="TResponse">What a result carries.</typeparam>
+public sealed class CommandRequester<TRequest, TResponse>
+{
+    private readonly Func<string, Command<TRequest, TResponse>> _to;
+
+    internal CommandRequester(Func<string, Command<TRequest, TResponse>> to)
+    {
+        _to = to;
+    }
+
+    /// <summary>
+    /// The command to the connection <paramref name="connectionHandle"/> names. A call to one that is
+    /// not open is a <see cref="DisconnectException"/>.
+    /// </summary>
+    public Command<TRequest, TResponse> To(string connectionHandle)
+    {
+        ArgumentNullException.ThrowIfNull(connectionHandle);
+
+        return _to(connectionHandle);
+    }
+}
+
+/// <summary>
+/// Which connections a notification goes to: every one, or those named by their handles. A handle no
+/// connection has names nobody.
+/// </summary>
+public sealed class Recipients
+{
+    private Recipients(IReadOnlyList<string>? only, string? except)
+    {
+        Only = only;
+        Except = except;
+    }
+
+    /// <summary>Every connection.</summary>
+    public static Recipients Every { get; } = new(null, null);
+
+    /// <summary>The connections named, each once, in the order they were given; none for every one but <see cref="Except"/>.</summary>
+    internal IReadOnlyList<string>? Only { get; }
+
+    /// <summary>The connection left out, if any.</summary>
+    internal string? Except { get; }
+
+    /// <summary>The connection <paramref name="connectionHandle"/> names.</summary>
+    public static Recipients To(string connectionHandle)
+    {
+        ArgumentNullException.ThrowIfNull(connectionHandle);
+
+        return new([connectionHandle], null);
+    }
+
+    /// <summary>
+    /// The connections of a list, once each. The list is read here: what it gains after is not
+    /// notified. An empty one names nobody, and one that holds a null is an
+    /// <see cref="ArgumentException"/>.
+    /// </summary>
+    public static Recipients ToEach(IEnumerable<string> connectionHandles)
+    {
+        ArgumentNullException.ThrowIfNull(connectionHandles);
+
+        string[] only = [.. connectionHandles.Distinct(StringComparer.Ordinal)];
+
+        // ! a caller whose nullable context is off can give a null in the list
+        if (only.Contains(null))
+        {
+            throw new ArgumentException("a list of connections' handles holds a null", nameof(connectionHandles));
+        }
+
+        return new(only, null);
+    }
+
+    /// <summary>Every connection but the one <paramref name="connectionHandle"/> names.</summary>
+    public static Recipients ToOthers(string connectionHandle)
+    {
+        ArgumentNullException.ThrowIfNull(connectionHandle);
+
+        return new(null, connectionHandle);
+    }
+}
 
 /// <summary>
 /// How the side that answers a request reads it and writes the answer. A failure is the router's to
@@ -316,25 +404,25 @@ public readonly record struct Subscriber
     public SessionIdentifier? Identifier { get; init; }
 }
 
-/// <summary>What a notification goes to: its procedure, which subscriptions, and its key.</summary>
+/// <summary>What a notification goes to: its procedure, which connections and subscriptions, and its key.</summary>
 public sealed record NotifyRequest
 {
     /// <summary>The procedure that notifies.</summary>
     public required ProcedureAddress Procedure { get; init; }
 
-    /// <summary>Whether a subscriber gets it; each does when none.</summary>
+    /// <summary>Which connections it goes to: every one by default.</summary>
+    public Recipients Recipients { get; init; } = Recipients.Every;
+
+    /// <summary>Whether a subscriber on those connections gets it; each does when none.</summary>
     public Func<Subscriber, bool>? Filter { get; init; }
 
     /// <summary>What it replaces, queued for a paced subscription: the one of the same key.</summary>
     public object? Key { get; init; }
 }
 
-/// <summary>Who a notification goes to, as its code says: the connections, and what it is about.</summary>
+/// <summary>What a notification takes: which subscribers it goes to, among the connections it is for, and what it is about.</summary>
 public sealed record NotifyOptions
 {
-    /// <summary>A connection left out: the one whose request made the change, say.</summary>
-    public string? Exclude { get; init; }
-
     /// <summary>
     /// Whether a subscriber gets it, by its connection and the identifier of the session that holds
     /// its subscription: those of one user, say.
@@ -363,6 +451,27 @@ public interface INotificationResolver<TNotification> : INotificationResolver
     /// each was sent or queued. What keeps one from going out is the router's to report.
     /// </summary>
     Task Notify(TNotification notification, NotifyOptions? options = null);
+
+    /// <summary>What notifies the subscriptions of the connection <paramref name="connectionHandle"/> names, in every session it holds.</summary>
+    [SuppressMessage(
+        "Naming",
+        "CA1716:Identifiers should not match keywords",
+        Justification = "To is the helper that names a connection on every side, to in TypeScript and in Rust: one word, one meaning (0003)")]
+    Notifier<TNotification> To(string connectionHandle);
+
+    /// <summary>What notifies those of each connection of a list, as <see cref="Recipients.ToEach"/> reads it.</summary>
+    Notifier<TNotification> ToEach(IEnumerable<string> connectionHandles);
+
+    /// <summary>What notifies those of every connection but the one <paramref name="connectionHandle"/> names.</summary>
+    Notifier<TNotification> ToOthers(string connectionHandle);
+}
+
+/// <summary>What a service's server reads of a manager's resolver that notifies: its notifier, by whom it goes to.</summary>
+/// <typeparam name="TNotification">What a notification carries.</typeparam>
+internal interface IRecipientsNotifier<TNotification>
+{
+    /// <summary>What notifies the subscriptions of <paramref name="recipients"/>.</summary>
+    Notifier<TNotification> NotifierTo(Recipients recipients);
 }
 
 /// <summary>How the side that answers a notification's requests writes its notifications too.</summary>
@@ -755,7 +864,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     /// range, off its form or against its kind (spec 16.10) is an <see cref="ArgumentException"/>, as
     /// it is made.
     /// </summary>
-    public Func<TRequest, BoundCall<TResponse>> GetRequest<TRequest, TResponse>(
+    public Request<TRequest, TResponse> GetRequest<TRequest, TResponse>(
         Procedure procedure,
         RequestDependencies<TRequest, TResponse> dependencies)
     {
@@ -767,15 +876,15 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     }
 
     /// <summary>
-    /// A requester of a command, a server's router's alone: what a server asks its client, the
-    /// connection named in its options, which a command cannot be made without. A requester as
-    /// <see cref="GetRequest{TRequest, TResponse}"/> gives one; one unanswered in time closes its
+    /// A requester of a command, a server's router's alone: what a server asks its client, its
+    /// connection named by <see cref="CommandRequester{TRequest, TResponse}.To"/>, which gives a call
+    /// as <see cref="GetRequest{TRequest, TResponse}"/> does. A command unanswered in time closes its
     /// connection when its options, or the manager's defaults, say so. Made on a client's router,
     /// which makes requests, it is an <see cref="InvalidOperationException"/>; on a server's, one out
     /// of its range, off its form or against its kind (spec 16.10) is an
     /// <see cref="ArgumentException"/>, as it is made.
     /// </summary>
-    public Func<TRequest, BoundCommand<TResponse>> GetCommand<TRequest, TResponse>(
+    public CommandRequester<TRequest, TResponse> GetCommand<TRequest, TResponse>(
         Procedure procedure,
         RequestDependencies<TRequest, TResponse> dependencies)
     {
@@ -914,7 +1023,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     private sealed class NotificationResolver<TRequest, TResponse, TNotification>(
         ServiceManager manager,
         (IRequestResolver Resolver, INotificationSerializerServer<TRequest, TResponse, TNotification> Serializer) made)
-        : INotificationResolver<TNotification>
+        : INotificationResolver<TNotification>, IRecipientsNotifier<TNotification>
     {
         public Procedure Procedure
         {
@@ -942,16 +1051,37 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
             return made.Resolver.Handle(props);
         }
 
-        public async Task Notify(TNotification notification, NotifyOptions? options = null)
+        public Task Notify(TNotification notification, NotifyOptions? options = null)
         {
-            var exclude = options?.Exclude;
-            var filter = options?.Filter;
-            Func<Subscriber, bool>? filtered = exclude is null && filter is null
-                ? null
-                : (subscriber) =>
-                {
-                    return subscriber.ConnectionHandle != exclude && (filter is null || filter(subscriber));
-                };
+            return NotifyTo(notification, (Recipients.Every, options));
+        }
+
+        public Notifier<TNotification> To(string connectionHandle)
+        {
+            return NotifierTo(Recipients.To(connectionHandle));
+        }
+
+        public Notifier<TNotification> ToEach(IEnumerable<string> connectionHandles)
+        {
+            return NotifierTo(Recipients.ToEach(connectionHandles));
+        }
+
+        public Notifier<TNotification> ToOthers(string connectionHandle)
+        {
+            return NotifierTo(Recipients.ToOthers(connectionHandle));
+        }
+
+        public Notifier<TNotification> NotifierTo(Recipients recipients)
+        {
+            return (notification, options) =>
+            {
+                return NotifyTo(notification, (recipients, options));
+            };
+        }
+
+        private async Task NotifyTo(TNotification notification, (Recipients Recipients, NotifyOptions? Options) sending)
+        {
+            var (recipients, options) = sending;
 
             // * one check a notification sent while nobody listens: no clock read, no step
             var step = manager.IsDebugging
@@ -963,7 +1093,7 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
                 manager._trace.Trace(Procedure, step);
             }
 
-            var request = new NotifyRequest { Filter = filtered, Key = options?.Key, Procedure = Procedure.Address };
+            var request = new NotifyRequest { Filter = options?.Filter, Key = options?.Key, Procedure = Procedure.Address, Recipients = recipients };
 
             // * a value that does not write goes to none of its subscriptions: handed to the router in
             // its payload's place, which counts it failed for each and reports it (spec 17.2, item 6)

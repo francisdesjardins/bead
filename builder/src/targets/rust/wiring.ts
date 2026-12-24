@@ -887,7 +887,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
         })
         .join(', ')}];`,
       'let server_defaults = ::bead::ServerOptions::default();',
-      `let server = ::bead::Server::new(${ARC}::new(::bead::JoinedServerTransport::new(joined)?), options.server.as_ref().unwrap_or(&server_defaults))?;`
+      `let server = ::bead::Server::new(${ARC}::new(::bead::JoinedTransportServer::new(joined)?), options.server.as_ref().unwrap_or(&server_defaults))?;`
     );
 
     for (const { field, local, path, server } of wired) {
@@ -1114,7 +1114,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
 
   // * the stop, in its order: each client in reverse key order, each client participant in reverse
   // kind order, the gateway, the server, then each server participant in reverse kind order. A
-  // client's dispose disposes its transport after its router (contract 10); the stop gives the
+  // client's dispose disposes its transport after its router; the stop gives the
   // first error of each client's, the gateway's and the server's, in that order
   const disposed = [...clients].reverse().map((transport) => {
     const key = fieldOf(transport.key);
@@ -1302,7 +1302,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
     '}',
     '',
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_10;',
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;',
     ''
   );
 

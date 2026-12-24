@@ -64,10 +64,10 @@ test('takes its options as optional where no procedure names a hook, and require
     '    public required global::Bead.AdmissionHook Nobody { get; init; }\n'
   );
   expect(content).toContain(
-    '    public InteropServer()\n        : this(new global::Bead.ServiceServer<InteropProcedures, TData>(InteropProcedures.All))\n'
+    '    public InteropServer()\n        : this(new global::Bead.ServiceServer<InteropProcedures>(InteropProcedures.All))\n'
   );
   expect(content).toContain(
-    '    public InteropServer(global::Bead.ServiceServerOptions<InteropProcedures> options)\n        : this(new global::Bead.ServiceServer<InteropProcedures, TData>(InteropProcedures.All, options))\n'
+    '    public InteropServer(global::Bead.ServiceServerOptions<InteropProcedures> options)\n        : this(new global::Bead.ServiceServer<InteropProcedures>(InteropProcedures.All, options))\n'
   );
   expect(content).toContain(
     'public sealed class InteropAdmissions : global::Bead.IServiceAdmissions<InteropProcedures>\n{\n    global::'
@@ -78,9 +78,11 @@ test('a client holds a requester of each procedure its server answers, and no co
   const content = contentOf(patched(() => {}));
 
   expect(content).toContain(
-    '    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Echo { get; }\n'
+    '    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Echo { get; }\n'
   );
   expect(content).toContain('        Echo = _service.RequesterOf(InteropProcedures.Echo);\n');
   expect(content).not.toContain('_service.RequesterOf(InteropProcedures.Clock)');
-  expect(content).toContain('            Clock = _service.CommandOf(InteropProcedures.Clock),\n');
+  expect(content).toContain(
+    '                        Clock = _service.CommandOf(InteropProcedures.Clock, connectionHandle),\n'
+  );
 });

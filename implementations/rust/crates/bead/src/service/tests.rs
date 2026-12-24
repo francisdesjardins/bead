@@ -29,6 +29,7 @@ use crate::violations::{Judged, Violation};
 mod client;
 mod descriptors;
 mod failures;
+mod room;
 mod server;
 
 // what a manager's debug listener heard: why, when a step went wrong, and the step
@@ -128,7 +129,7 @@ async fn counts_a_call_its_rules_refuse_before_it_goes_as_payload_invalid_starte
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<JsonCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
 
@@ -247,7 +248,7 @@ async fn sends_an_unlisted_code_as_written_and_reports_it() {
                     |code| Failure::application(code, "not listed"),
                 );
 
-                response.failure(&unlisted)
+                response.fail(&unlisted)
             }),
         )
         .expect("echo registered");

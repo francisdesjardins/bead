@@ -130,7 +130,7 @@ public sealed partial class RouterServerTests : IDisposable
 
         var bound = await transport.Start(new TransportServerStartOptions { Address = "127.0.0.1", FindOpenPort = true, CancellationToken = Cancelled });
         await client.Connect(new Bead.Transport.WebSockets.WebSocketTransportClientConnectOptions { Host = "127.0.0.1", Port = bound.Port, CancellationToken = Cancelled });
-        Assert.Equal("HI", await client.Services.GetRequest(Echo, new RequestDependencies<string, string> { Serializer = Text })("hi")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("HI", await client.Services.GetRequest(Echo, new RequestDependencies<string, string> { Serializer = Text })("hi").WaitAsync(Patience, Cancelled));
         Assert.Equal(token, client.Router.SessionToken);
 
         var unsubscribe = client.Services.GetRequest(UnsubscribeProcedure, new RequestDependencies<string, string> { Serializer = Text });
@@ -139,21 +139,20 @@ public sealed partial class RouterServerTests : IDisposable
             Serializer = Text,
             Unsubscribe = async (id, response) =>
             {
-                unsubscribed.Enqueue($"{id} {response} {await unsubscribe(id.ToString(CultureInfo.InvariantCulture))()}");
+                unsubscribed.Enqueue($"{id} {response} {await unsubscribe(id.ToString(CultureInfo.InvariantCulture))}");
             },
         });
         var registration = await notification.Register("subscribe", (payload) =>
         {
             Assert.True(heard.Writer.TryWrite(payload));
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         await firstSent.Task.WaitAsync(Patience, Cancelled);
         await news.Notify("flash").WaitAsync(Patience, Cancelled);
         Assert.Equal("first", await heard.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled));
         Assert.Equal("flash", await heard.Reader.ReadAsync(Cancelled).AsTask().WaitAsync(Patience, Cancelled));
-        Assert.Equal("pong", await services.GetCommand(ping, new RequestDependencies<string, string> { Serializer = Text })("ping")(
-            new CommandOptions { ConnectionHandle = await asked.Task.WaitAsync(Patience, Cancelled) }).WaitAsync(Patience, Cancelled));
+        Assert.Equal("pong", await services.GetCommand(ping, new RequestDependencies<string, string> { Serializer = Text }).To(await asked.Task.WaitAsync(Patience, Cancelled))("ping").WaitAsync(Patience, Cancelled));
         await registration.Unregister().WaitAsync(Patience, Cancelled);
         Assert.Equal(["3 3 True"], unsubscribed);
         Assert.Equal(0, (await server.Gauges().WaitAsync(Patience, Cancelled)).Counts["notifiedSubscriptions"]);
@@ -161,7 +160,7 @@ public sealed partial class RouterServerTests : IDisposable
         Assert.Equal([(DebugDirection.Rx, EnvelopeKind.Result, 1u, (CredentialScheme?)CredentialScheme.Opaque)], traces.Where((entry) => { return entry.Scheme is not null; }));
 
         client.Services.Dropped += (procedure, _) => { dropped.TrySetResult(procedure); };
-        await notification.Register("subscribe", (_) => { return Task.CompletedTask; })().WaitAsync(Patience, Cancelled);
+        await notification.Register("subscribe", (_) => { return Task.CompletedTask; }).WaitAsync(Patience, Cancelled);
         Assert.Equal(1, (await server.Gauges().WaitAsync(Patience, Cancelled)).Counts["notifiedSubscriptions"]);
         Assert.Contains((DebugDirection.Tx, EnvelopeKind.Request, 7u, (CredentialScheme?)null), traces);
         await client.Disconnect().WaitAsync(Patience, Cancelled);
@@ -189,7 +188,7 @@ public sealed partial class RouterServerTests : IDisposable
             reported.TrySetResult((reason, connectionHandle));
         };
 
-        Assert.Equal("hi", await link.Client.Services.GetRequest(Echo, new RequestDependencies<string, string> { Serializer = Text })("hi")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("hi", await link.Client.Services.GetRequest(Echo, new RequestDependencies<string, string> { Serializer = Text })("hi").WaitAsync(Patience, Cancelled));
 
         var failure = await reported.Task.WaitAsync(Patience, Cancelled);
 
@@ -1168,7 +1167,7 @@ public sealed partial class RouterServerTests : IDisposable
         _transport.Open(First);
         _transport.Open(Second);
 
-        var running = command("run")(new CommandOptions { ConnectionHandle = Second, Timeout = TimeSpan.FromSeconds(1) });
+        var running = command.To(Second)("run", new CommandOptions { Timeout = TimeSpan.FromSeconds(1) });
 
         Deliver(Second, ResultOf(2, "done"));
 
@@ -1598,10 +1597,10 @@ public sealed partial class RouterServerTests : IDisposable
         Deliver(Third, SubscribingOf(1));
         await Settle();
 
-        async Task<List<string>> Reached(NotifyOptions? options = null)
+        async Task<List<string>> Reached(Notifier<string>? notifier = null, NotifyOptions? options = null)
         {
             _transport.Sent.Clear();
-            await news.Notify("flash", options).WaitAsync(Patience, Cancelled);
+            await (notifier ?? news.Notify)("flash", options).WaitAsync(Patience, Cancelled);
             await Settle();
 
             return [.. _transport.Sent.Select((entry) =>
@@ -1616,9 +1615,10 @@ public sealed partial class RouterServerTests : IDisposable
         }
 
         Assert.Equal(["first", "second", "third"], await Reached());
-        Assert.Equal(["first", "third"], await Reached(new NotifyOptions { Exclude = Second }));
-        Assert.Equal(["second", "third"], await Reached(new NotifyOptions { Filter = IsNotFirst }));
-        Assert.Equal(["second"], await Reached(new NotifyOptions { Exclude = Third, Filter = IsNotFirst }));
+        Assert.Equal(["first", "third"], await Reached(news.ToOthers(Second)));
+        Assert.Equal(["third", "first"], await Reached(news.ToEach([Third, First, Third])));
+        Assert.Equal(["second", "third"], await Reached(options: new NotifyOptions { Filter = IsNotFirst }));
+        Assert.Equal(["second"], await Reached(news.ToOthers(Third), new NotifyOptions { Filter = IsNotFirst }));
     }
 
     [Fact]
@@ -2624,7 +2624,7 @@ public sealed partial class RouterServerTests : IDisposable
         // the client asks, the server answers, announcing the session it gives
         Assert.Equal(
             "HI",
-            await clientServices.GetRequest(Echo, new RequestDependencies<string, string> { Serializer = Text })("hi")().WaitAsync(Patience, Cancelled));
+            await clientServices.GetRequest(Echo, new RequestDependencies<string, string> { Serializer = Text })("hi").WaitAsync(Patience, Cancelled));
         Assert.Equal(Token, client.SessionToken);
 
         // the client subscribes, the server notifies it: right behind the answer, and after
@@ -2636,7 +2636,7 @@ public sealed partial class RouterServerTests : IDisposable
                 Serializer = Text,
                 Unsubscribe = async (callId, response) =>
                 {
-                    unsubscribed.Add($"{callId} {response} {await unsubscribe(callId.ToString(CultureInfo.InvariantCulture))()}");
+                    unsubscribed.Add($"{callId} {response} {await unsubscribe(callId.ToString(CultureInfo.InvariantCulture))}");
                 },
             });
 
@@ -2645,7 +2645,7 @@ public sealed partial class RouterServerTests : IDisposable
             heard.Add(payload);
 
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         await news.Notify("flash").WaitAsync(Patience, Cancelled);
         await Settle();
@@ -2655,8 +2655,7 @@ public sealed partial class RouterServerTests : IDisposable
         // the server asks the client, naming its connection, on an even call id
         Assert.Equal(
             "pong",
-            await Services.GetCommand(ping, new RequestDependencies<string, string> { Serializer = Text })("ping")(
-                new CommandOptions { ConnectionHandle = await asked.Task.WaitAsync(Patience, Cancelled) }).WaitAsync(Patience, Cancelled));
+            await Services.GetCommand(ping, new RequestDependencies<string, string> { Serializer = Text }).To(await asked.Task.WaitAsync(Patience, Cancelled))("ping").WaitAsync(Patience, Cancelled));
 
         // unsubscribed at the server, by the call id that subscribed, by the time it is taken away
         await registration.Unregister().WaitAsync(Patience, Cancelled);
@@ -2681,7 +2680,7 @@ public sealed partial class RouterServerTests : IDisposable
         await notification.Register("subscribe", (_) =>
         {
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
         Assert.Equal(["first 7"], await SubscribedTo(News));
 
         clientEnd.Closed();

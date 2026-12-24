@@ -128,9 +128,7 @@ test.describe('createServiceClient', () => {
 
     const greeter = createServiceServer(procedures);
     greeter.offer(connected.server);
-    await expect(greeter.command.clock('now')({ connectionHandle: CONNECTION })).resolves.toBe(
-      'noon'
-    );
+    await expect(greeter.to(CONNECTION).command.clock('now')).resolves.toBe('noon');
   });
 
   test('reads a typed proto message nested 100 deep over a Bead transport', async () => {
@@ -156,7 +154,7 @@ test.describe('createServiceClient', () => {
       payload = create(ProbeSchema, { child: payload });
     }
 
-    let leaf = await client.request.deep(payload)();
+    let leaf = await client.request.deep(payload);
     for (let depth = 0; depth < 100; depth += 1) {
       expect(leaf.child).toBeDefined();
       leaf = leaf.child!;
@@ -166,13 +164,13 @@ test.describe('createServiceClient', () => {
 
   test('admits a command by its rule', async () => {
     await using connected = await connectWorker();
-    const greeter = createServiceServer<typeof GreeterProcedures, string>(GreeterProcedures, {
+    const greeter = createServiceServer(GreeterProcedures, {
       admissions: { loud },
     });
     const client = createServiceClient(GreeterProcedures, connected.client);
     const refused = await (async () => {
       try {
-        await greeter.command.guarded('who')({ connectionHandle: CONNECTION, timeout: 1_000 });
+        await greeter.to(CONNECTION).command.guarded('who', { timeout: 1_000 });
       } catch (error) {
         return error;
       }
@@ -199,18 +197,19 @@ test.describe('createServiceClient', () => {
 
     greeter.offer(connected.server);
 
-    const call = { connectionHandle: CONNECTION, timeout: 1_000 };
+    const call = { timeout: 1_000 };
+    const { command } = greeter.to(CONNECTION);
 
-    await expect(greeter.command.clock('now')(call)).resolves.toBe('noon');
-    await expect(greeter.command.guarded('who')(call)).rejects.toMatchObject({
+    await expect(command.clock('now', call)).resolves.toBe('noon');
+    await expect(command.guarded('who', call)).rejects.toMatchObject({
       code: ProtocolCode.SESSION_REQUIRED,
       detail: 'the call runs in no session',
     });
 
     // a session learned by the client: the server's command runs in it
-    await client.request.login('ada')();
+    await client.request.login('ada');
 
-    await expect(greeter.command.guarded('who')(call)).resolves.toBe('guarded who');
+    await expect(command.guarded('who', call)).resolves.toBe('guarded who');
   });
 
   test('refuses a command admitted by a hook, which a client side is given none of', async () => {
@@ -271,7 +270,7 @@ test.describe('createServiceClient', () => {
 
   test('a request to a procedure that notifies opens no subscription', async () => {
     await using connected = await connectWorker();
-    const greeter = createServiceServer<typeof GreeterProcedures, string>(GreeterProcedures, {
+    const greeter = createServiceServer(GreeterProcedures, {
       admissions: { loud },
     });
     const client = createServiceClient(GreeterProcedures, connected.client);
@@ -284,7 +283,7 @@ test.describe('createServiceClient', () => {
     });
     greeter.offer(connected.server);
 
-    await expect(client.request.news('today')()).resolves.toBe('headlines');
+    await expect(client.request.news('today')).resolves.toBe('headlines');
     expect(opened).toEqual([false]);
     expect(connected.server.router.notifications.subscriptions()).toEqual([]);
   });
@@ -370,7 +369,7 @@ test.describe('createServiceClient', () => {
       steps.push(info);
     });
 
-    const refused = await failureOf(validating.request.echo('')());
+    const refused = await failureOf(validating.request.echo(''));
 
     expect(refused).toBeInstanceOf(FailureError);
     expect(refused).toMatchObject({
@@ -393,9 +392,9 @@ test.describe('createServiceClient', () => {
       ['rx', undefined],
     ]);
     // the server's layer holds it too: the request went, and its resolver never saw it
-    expect((await failureOf(trusting.request.echo('')())).code).toBe(ProtocolCode.PAYLOAD_INVALID);
+    expect((await failureOf(trusting.request.echo(''))).code).toBe(ProtocolCode.PAYLOAD_INVALID);
     expect(sent).toEqual([]);
-    await expect(validating.request.echo('hi')()).resolves.toBe('hi');
+    await expect(validating.request.echo('hi')).resolves.toBe('hi');
     expect(sent).toEqual(['hi']);
   });
 
@@ -419,7 +418,7 @@ test.describe('createServiceClient', () => {
     const refused = await failureOf(
       validating.notifications.news('', () => {
         return undefined;
-      })()
+      })
     );
 
     expect(refused).toMatchObject({
@@ -453,9 +452,7 @@ test.describe('createServiceClient', () => {
     });
     server.offer(connected.server);
 
-    const refused = await failureOf(
-      server.command.shout('')({ connectionHandle: CONNECTION, timeout: 1_000 })
-    );
+    const refused = await failureOf(server.to(CONNECTION).command.shout('', { timeout: 1_000 }));
 
     expect(refused).toMatchObject({
       code: ProtocolCode.PAYLOAD_INVALID,
@@ -463,9 +460,7 @@ test.describe('createServiceClient', () => {
       origin: 'peer',
     });
     expect(heard).toEqual([]);
-    await expect(
-      server.command.shout('hi')({ connectionHandle: CONNECTION, timeout: 1_000 })
-    ).resolves.toBe('HI');
+    await expect(server.to(CONNECTION).command.shout('hi', { timeout: 1_000 })).resolves.toBe('HI');
     expect(heard).toEqual(['hi']);
   });
 
@@ -489,7 +484,7 @@ test.describe('createServiceClient', () => {
       steps.push([error, info]);
     });
 
-    const refused = failureOf(validating.request.echo('')());
+    const refused = failureOf(validating.request.echo(''));
     // * read in the turn the call started: it started, and it ended there
     const { text } = clientMetricsRegistry.exposition();
 
@@ -567,7 +562,7 @@ test.describe('createServiceClient', () => {
 
   test("sends a command's unlisted code as written, and reports it", async () => {
     await using connected = await connectWorker();
-    const greeter = createServiceServer<typeof GreeterProcedures, string>(GreeterProcedures, {
+    const greeter = createServiceServer(GreeterProcedures, {
       admissions: { loud },
     });
     const client = createServiceClient(GreeterProcedures, connected.client);
@@ -583,7 +578,7 @@ test.describe('createServiceClient', () => {
     greeter.offer(connected.server);
 
     const failure = await failureOf(
-      greeter.command.clock('now')({ connectionHandle: CONNECTION, timeout: 1_000 })
+      greeter.to(CONNECTION).command.clock('now', { timeout: 1_000 })
     );
 
     expect(GreeterFailures.is(failure, 'TOO_LOUD')).toBe(true);
@@ -607,7 +602,7 @@ test.describe('createServiceClient', () => {
     });
     server.offer(connected.server);
 
-    const refused = await Promise.resolve(client.request.part({ namePart: 'a' })()).then(
+    const refused = await Promise.resolve(client.request.part({ namePart: 'a' })).then(
       () => {
         throw new Error('the call was taken');
       },
@@ -621,9 +616,9 @@ test.describe('createServiceClient', () => {
     expect((refused as Error).message).toBe('a required field unset');
     expect(((refused as Error).cause as Error).message).toBe(UNSET);
     expect(seen).toEqual([]);
-    await expect(
-      client.request.part({ isExtension: false, namePart: 'a' })()
-    ).resolves.toMatchObject({ isExtension: false, namePart: 'a' });
+    await expect(client.request.part({ isExtension: false, namePart: 'a' })).resolves.toMatchObject(
+      { isExtension: false, namePart: 'a' }
+    );
     expect(seen).toHaveLength(1);
   });
 
@@ -640,7 +635,7 @@ test.describe('createServiceClient', () => {
     });
     server.offer(connected.server);
 
-    const refused = await failureOf(client.request.part(Uint8Array.of())());
+    const refused = await failureOf(client.request.part(Uint8Array.of()));
 
     expect(refused).toBeInstanceOf(FailureError);
     expect(refused).toMatchObject({

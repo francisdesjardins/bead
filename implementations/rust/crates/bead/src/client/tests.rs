@@ -58,7 +58,7 @@ fn serve_echo(pair: &crate::testing::pair::Pair) {
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
 }

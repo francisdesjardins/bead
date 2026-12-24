@@ -107,11 +107,11 @@ public sealed class HelloAdmissions : global::Bead.IServiceAdmissions<HelloProce
     }
 }
 
-/// <summary>The requester of each command of <c>hello.v1.HelloService</c>, its server's, by its rpc's name.</summary>
+/// <summary>The commands of <c>hello.v1.HelloService</c> to one connection, each by its rpc's name.</summary>
 public sealed class HelloCommands
 {
     /// <summary>Asks the client its name: a command the client answers.</summary>
-    public required global::System.Func<global::Hello.V1.AskNameRequest, global::Bead.BoundCommand<global::Hello.V1.AskNameResponse>> AskName { get; init; }
+    public required global::Bead.Command<global::Hello.V1.AskNameRequest, global::Hello.V1.AskNameResponse> AskName { get; init; }
 }
 
 /// <summary>What notifies the subscribers of each procedure of <c>hello.v1.HelloService</c> that notifies.</summary>
@@ -119,6 +119,22 @@ public sealed class HelloNotifiers
 {
     /// <summary>Notifies the subscribers of <c>countDown</c>.</summary>
     public required global::Bead.Notifier<global::Hello.V1.Tick> CountDown { get; init; }
+}
+
+/// <summary>What the server side of <c>hello.v1.HelloService</c> sends: to every subscriber, or to the connections a helper names.</summary>
+public sealed class HelloOutbound
+{
+    /// <summary>Notifies each procedure's subscribers.</summary>
+    public required HelloNotifiers Notify { get; init; }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnection<HelloCommands, HelloNotifiers>> To { get; init; }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public required global::System.Func<global::System.Collections.Generic.IEnumerable<string>, global::Bead.ServiceConnections<HelloNotifiers>> ToEach { get; init; }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnections<HelloNotifiers>> ToOthers { get; init; }
 }
 
 /// <summary>Each procedure's resolver the server side of <c>hello.v1.HelloService</c> answers, by its rpc's name: every one is required.</summary>
@@ -161,30 +177,74 @@ public sealed class HelloCommandResolvers
 }
 
 /// <summary>The server side of <c>hello.v1.HelloService</c>, offered on one Bead server: only its resolvers are written.</summary>
-/// <typeparam name="TData">What a session of its server keeps.</typeparam>
-public sealed class HelloServer<TData>
+public sealed class HelloServer
 {
-    private readonly global::Bead.ServiceServer<HelloProcedures, TData> _service;
+    private readonly global::Bead.ServiceServer<HelloProcedures> _service;
 
     /// <summary>The server side of <c>hello.v1.HelloService</c>, given the layer's options, its hooks among them, required since a procedure names one: greeted.</summary>
     public HelloServer(global::Bead.ServiceServerOptions<HelloProcedures> options)
     {
         _service = new(HelloProcedures.All, options);
-        Command = new HelloCommands
+        Outbound = new HelloOutbound
         {
-            AskName = _service.CommandOf(HelloProcedures.AskName),
-        };
-        Notify = new HelloNotifiers
-        {
-            CountDown = _service.NotifierOf(HelloProcedures.CountDown),
+            Notify = NotifiersTo(global::Bead.Recipients.Every),
+            To = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnection<HelloCommands, HelloNotifiers>
+                {
+                    Command = new HelloCommands
+                    {
+                        AskName = _service.CommandOf(HelloProcedures.AskName, connectionHandle),
+                    },
+                    Notify = NotifiersTo(global::Bead.Recipients.To(connectionHandle)),
+                };
+            },
+            ToEach = (connectionHandles) =>
+            {
+                return new global::Bead.ServiceConnections<HelloNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToEach(connectionHandles)),
+                };
+            },
+            ToOthers = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnections<HelloNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToOthers(connectionHandle)),
+                };
+            },
         };
     }
 
-    /// <summary>The requester of each command, made as the service is offered.</summary>
-    public HelloCommands Command { get; }
+    /// <summary>What it sends: to every subscriber, or to the connections a helper names.</summary>
+    public HelloOutbound Outbound { get; }
 
     /// <summary>Notifies each procedure's subscribers.</summary>
-    public HelloNotifiers Notify { get; }
+    public HelloNotifiers Notify
+    {
+        get
+        {
+            return Outbound.Notify;
+        }
+    }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public global::Bead.ServiceConnection<HelloCommands, HelloNotifiers> To(string connectionHandle)
+    {
+        return Outbound.To(connectionHandle);
+    }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public global::Bead.ServiceConnections<HelloNotifiers> ToEach(global::System.Collections.Generic.IEnumerable<string> connectionHandles)
+    {
+        return Outbound.ToEach(connectionHandles);
+    }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public global::Bead.ServiceConnections<HelloNotifiers> ToOthers(string connectionHandle)
+    {
+        return Outbound.ToOthers(connectionHandle);
+    }
 
     /// <summary>Registers a request's resolver, before or after the offer.</summary>
     public void On<TRequest, TResult, TFailure>(
@@ -205,7 +265,7 @@ public sealed class HelloServer<TData>
     }
 
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
-    public void Offer(global::Bead.IBeadServer<TData> server)
+    public void Offer(global::Bead.IBeadServer server)
     {
         _service.Offer(server);
     }
@@ -214,6 +274,14 @@ public sealed class HelloServer<TData>
     public global::System.Collections.Generic.IReadOnlyList<global::Bead.Procedure> ProceduresWithoutResolver()
     {
         return _service.ProceduresWithoutResolver();
+    }
+
+    private HelloNotifiers NotifiersTo(global::Bead.Recipients recipients)
+    {
+        return new HelloNotifiers
+        {
+            CountDown = _service.NotifierOf(HelloProcedures.CountDown, recipients),
+        };
     }
 }
 
@@ -235,10 +303,10 @@ public sealed class HelloClient
     }
 
     /// <summary>Greets a name; given none, asks its caller's first, by AskName.</summary>
-    public global::System.Func<global::Hello.V1.SayHelloRequest, global::Bead.BoundCall<global::Hello.V1.SayHelloResponse>> SayHello { get; }
+    public global::Bead.Request<global::Hello.V1.SayHelloRequest, global::Hello.V1.SayHelloResponse> SayHello { get; }
 
     /// <summary>Counts down from a number to 0, a Tick a step, for a caller its connection greeted.</summary>
-    public global::System.Func<global::Hello.V1.CountDownRequest, global::Bead.BoundCall<global::Hello.V1.CountDownResponse>> CountDown { get; }
+    public global::Bead.Request<global::Hello.V1.CountDownRequest, global::Hello.V1.CountDownResponse> CountDown { get; }
 
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public HelloNotifications Notifications { get; }
@@ -282,5 +350,5 @@ file static class CountDownRequestRules
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion7;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
 }

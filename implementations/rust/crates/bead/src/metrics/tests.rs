@@ -574,7 +574,7 @@ async fn counts_exactly_under_calls_made_at_once_from_many_threads() {
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<JsonCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
 

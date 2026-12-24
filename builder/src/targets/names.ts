@@ -13,8 +13,9 @@
 /**
  * The types a service gives, after its name, in every official target: its descriptors, its
  * catalogue, its server and its options, its client and its options, its hooks and its windows;
- * the records of its resolvers and of its client's command resolvers; and the classes C#'s server
- * and client hold, a member a command, a procedure that notifies, or its notification.
+ * the records of its resolvers and of its client's command resolvers; what its server sends; and the
+ * classes C#'s server and client hold, a member a command, a procedure that notifies, or its
+ * notification.
  */
 export const CLASS_SUFFIXES: readonly string[] = Object.freeze([
   'Procedures',
@@ -29,6 +30,7 @@ export const CLASS_SUFFIXES: readonly string[] = Object.freeze([
   'Windows',
   'Commands',
   'Notifiers',
+  'Outbound',
   'Notifications',
   'HttpClient',
 ]);

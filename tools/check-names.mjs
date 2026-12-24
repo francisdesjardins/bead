@@ -338,7 +338,8 @@ export const cSharpNamesOf = (lines) => {
     const isStatic =
       owned.length > 0 &&
       owned.every(({ line }) => {
-        return /^(?:static|const) /.test(line);
+        // ! a class whose own members give one of it has instances, however few members they hold
+        return /^(?:static|const) /.test(line) && !line.endsWith(` -> ${type}!`);
       });
     const isTable =
       isStatic &&

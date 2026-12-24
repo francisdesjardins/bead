@@ -1544,7 +1544,7 @@ const playBrokerCase = async (
     });
 
     if (isClient) {
-      client = participant.transportClient();
+      client = participant.client();
       client.on('message', ({ data }) => {
         received.push(new Uint8Array(data as ArrayBuffer | Uint8Array));
       });
@@ -1556,9 +1556,9 @@ const playBrokerCase = async (
       });
     } else {
       const names = options.names ?? ['interop'];
-      const transportServer = participant.transportServer({
+      const transportServer = participant.server({
         acceptTimeout: options.acceptTimeout,
-        group: options.group,
+        isInGroup: options.group,
         maximumConnections: options.maximumConnections,
         maximumConnectionsPerAddress: options.maximumConnectionsPerAddress,
         maximumUnsentBytes: options.maximumUnsentBytes,

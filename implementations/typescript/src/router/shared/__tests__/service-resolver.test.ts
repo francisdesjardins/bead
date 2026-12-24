@@ -130,7 +130,7 @@ test.describe('createServiceManager', () => {
       manager.getRequestResolver(limited, { serializer: serverSerializer })(() => {
         return Promise.resolve();
       });
-      await manager.getCommand(limited, { serializer })({ text: 'hi' })({ connectionHandle });
+      await manager.getCommand(limited, { serializer }).to(connectionHandle)({ text: 'hi' });
 
       expect([
         calls.registerResolver[0]?.maximumPayloadBytes,

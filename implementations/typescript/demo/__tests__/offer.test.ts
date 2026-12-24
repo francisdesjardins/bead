@@ -89,7 +89,7 @@ test.describe('offer', () => {
       email: 'ada@example.org',
       name: 'ada',
       seats: 2,
-    })();
+    });
 
     expect(welcome).toBe('welcome, ada: 2 seats held, confirmed by email to ada@example.org');
   });
@@ -97,7 +97,7 @@ test.describe('offer', () => {
   test('answers a request its rules refuse PAYLOAD_INVALID, each violation by its path', async () => {
     await using pair = await connected();
 
-    const reason = await thrownBy(pair.sent.signUp(BROKEN)());
+    const reason = await thrownBy(pair.sent.signUp(BROKEN));
 
     expect(reason).toBeInstanceOf(FailureError);
     expect((reason as FailureError).code).toBe(ProtocolCode.PAYLOAD_INVALID);
@@ -115,7 +115,7 @@ test.describe('offer', () => {
     await using pair = await connected();
     const before = pair.heard.length;
 
-    const reason = await thrownBy(pair.judged.signUp(BROKEN)());
+    const reason = await thrownBy(pair.judged.signUp(BROKEN));
 
     expect((reason as FailureError).code).toBe(ProtocolCode.PAYLOAD_INVALID);
     expect((reason as FailureError).origin).toBe('local');
@@ -123,7 +123,7 @@ test.describe('offer', () => {
     expect(pair.heard).toHaveLength(before);
 
     // the same request sent unjudged reaches the server, which refuses it
-    await thrownBy(pair.sent.signUp(BROKEN)());
+    await thrownBy(pair.sent.signUp(BROKEN));
 
     expect(pair.heard.length).toBeGreaterThan(before);
   });
@@ -131,7 +131,7 @@ test.describe('offer', () => {
   test("refuses a request of neither an email nor a phone by the message's own rule", async () => {
     await using pair = await connected();
 
-    const reason = await thrownBy(pair.sent.signUp({ name: 'ada', seats: 1 })());
+    const reason = await thrownBy(pair.sent.signUp({ name: 'ada', seats: 1 }));
 
     expect(violationsOf(reason as FailureError)).toEqual({
       more: 0,

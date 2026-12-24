@@ -23,7 +23,7 @@ public static class Serving
         // its bounds by default, a WebSocket server's under the router's default limits
         await using var webSocket = new WebSocketTransportServer();
         await using var memory = new MemoryTransportServer();
-        await using var server = new Server<string>(new JoinedServerTransport([webSocket, memory]));
+        await using var server = new Server<string>(new JoinedTransportServer([webSocket, memory]));
 
         server.Router.Error += (reason, connectionHandle) =>
         {

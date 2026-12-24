@@ -36,7 +36,7 @@ async fn a_debug_listener_that_throws_on_an_envelope_is_reported_with_its_connec
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     let told = Arc::new(Mutex::new(Vec::new()));
@@ -268,7 +268,7 @@ async fn server_trace() {
         )
         .expect("echo resolved")
         .on(Arc::new(|_, response: Response<TextCodec>| {
-            response.result("ok".to_owned())
+            response.answer("ok".to_owned())
         }))
         .expect("echo registered");
     let seen = Arc::new(Mutex::new(Vec::new()));

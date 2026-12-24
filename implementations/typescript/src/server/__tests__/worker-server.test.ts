@@ -136,15 +136,13 @@ test.describe('a server in a worker, and a client to it', () => {
     const { client, server } = connected;
     const heard: string[] = [];
 
-    await expect(client.services.getRequest(echo, { serializer: text })('hi')()).resolves.toBe(
-      'HI'
-    );
+    await expect(client.services.getRequest(echo, { serializer: text })('hi')).resolves.toBe('HI');
 
     await using subscribed = await client.services.getNotification(news, {
       serializer: { ...text, decodeNotification: text.decode },
     })('subscribe', (notification) => {
       heard.push(notification);
-    })();
+    });
 
     expect(subscribed.unregister).toBeInstanceOf(Function);
     await connected.notify('first');
@@ -159,10 +157,10 @@ test.describe('a server in a worker, and a client to it', () => {
     });
 
     await expect(
-      server.services.getCommand(ping, { serializer: text })('ping')({
-        connectionHandle: 'type=WORKER;ip=local;ordinal=1',
-        timeout: 1_000,
-      })
+      server.services.getCommand(ping, { serializer: text }).to('type=WORKER;ip=local;ordinal=1')(
+        'ping',
+        { timeout: 1_000 }
+      )
     ).resolves.toBe('ping pong');
   });
 
@@ -178,7 +176,7 @@ test.describe('a server in a worker, and a client to it', () => {
     })('subscribe', async (notification) => {
       heard.push(notification);
       await fetched;
-    })();
+    });
 
     for (let change = 1; change <= 45; change += 1) {
       await connected.notify(`article 7, change ${String(change)}`, { key: 'article 7' });
@@ -225,7 +223,7 @@ test.describe('a server in a worker, and a client to it', () => {
     })('subscribe', async (notification) => {
       heard.push(notification);
       await fetched;
-    })();
+    });
 
     // the first goes, one waits, and the one past it ends the subscription
     for (const event of ['a', 'b', 'c']) {
@@ -249,8 +247,8 @@ test.describe('a server in a worker, and a client to it', () => {
     });
     const uploading = connected.client.services.getRequest(upload, { serializer: bytes });
 
-    expect([...(await uploading(payload)())]).toEqual([...payload].reverse());
-    await expect(uploading(new Uint8Array(65_537))()).rejects.toMatchObject({
+    expect([...(await uploading(payload))]).toEqual([...payload].reverse());
+    await expect(uploading(new Uint8Array(65_537))).rejects.toMatchObject({
       code: ProtocolCode.PAYLOAD_TOO_LARGE,
     });
   });
@@ -280,8 +278,8 @@ test.describe('a server in a worker, and a client to it', () => {
     const asking = client.services.getRequest(whoami, { serializer: text });
 
     await expect(
-      asking('')({ credential: { scheme: CredentialScheme.JWT, token: tokenOf('alice') } })
+      asking('', { credential: { scheme: CredentialScheme.JWT, token: tokenOf('alice') } })
     ).resolves.toBe('alice');
-    await expect(asking('')()).rejects.toMatchObject({ code: ProtocolCode.SESSION_REQUIRED });
+    await expect(asking('')).rejects.toMatchObject({ code: ProtocolCode.SESSION_REQUIRED });
   });
 });

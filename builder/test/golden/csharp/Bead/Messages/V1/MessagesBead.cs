@@ -113,11 +113,11 @@ public sealed class GreeterAdmissions : global::Bead.IServiceAdmissions<GreeterP
     }
 }
 
-/// <summary>The requester of each command of <c>bead.messages.v1.GreeterService</c>, its server's, by its rpc's name.</summary>
+/// <summary>The commands of <c>bead.messages.v1.GreeterService</c> to one connection, each by its rpc's name.</summary>
 public sealed class GreeterCommands
 {
     /// <summary>Asks the client its name.</summary>
-    public required global::System.Func<string, global::Bead.BoundCommand<global::Bead.Messages.V1.Greeting>> Name { [global::System.Obsolete("No replacement is named.", DiagnosticId = "BEAD0001")] get; init; }
+    public required global::Bead.Command<string, global::Bead.Messages.V1.Greeting> Name { [global::System.Obsolete("No replacement is named.", DiagnosticId = "BEAD0001")] get; init; }
 }
 
 /// <summary>What notifies the subscribers of each procedure of <c>bead.messages.v1.GreeterService</c> that notifies.</summary>
@@ -125,6 +125,22 @@ public sealed class GreeterNotifiers
 {
     /// <summary>Notifies the subscribers of <c>watch</c>.</summary>
     public required global::Bead.Notifier<global::Google.Protobuf.WellKnownTypes.Timestamp> Watch { [global::System.Obsolete("Use sayHello.", DiagnosticId = "BEAD0001")] get; init; }
+}
+
+/// <summary>What the server side of <c>bead.messages.v1.GreeterService</c> sends: to every subscriber, or to the connections a helper names.</summary>
+public sealed class GreeterOutbound
+{
+    /// <summary>Notifies each procedure's subscribers.</summary>
+    public required GreeterNotifiers Notify { get; init; }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnection<GreeterCommands, GreeterNotifiers>> To { get; init; }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public required global::System.Func<global::System.Collections.Generic.IEnumerable<string>, global::Bead.ServiceConnections<GreeterNotifiers>> ToEach { get; init; }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnections<GreeterNotifiers>> ToOthers { get; init; }
 }
 
 /// <summary>Each procedure's resolver the server side of <c>bead.messages.v1.GreeterService</c> answers, by its rpc's name: every one is required.</summary>
@@ -171,41 +187,85 @@ public sealed class GreeterCommandResolvers
 }
 
 /// <summary>The server side of <c>bead.messages.v1.GreeterService</c>, offered on one Bead server: only its resolvers are written.</summary>
-/// <typeparam name="TData">What a session of its server keeps.</typeparam>
-public sealed class GreeterServer<TData>
+public sealed class GreeterServer
 {
-    private readonly global::Bead.ServiceServer<GreeterProcedures, TData> _service;
+    private readonly global::Bead.ServiceServer<GreeterProcedures> _service;
 
     /// <summary>The server side of <c>bead.messages.v1.GreeterService</c>, whose procedures name no hook.</summary>
     public GreeterServer()
-        : this(new global::Bead.ServiceServer<GreeterProcedures, TData>(GreeterProcedures.All))
+        : this(new global::Bead.ServiceServer<GreeterProcedures>(GreeterProcedures.All))
     {
     }
 
     /// <summary>The server side of <c>bead.messages.v1.GreeterService</c>, given the layer's options, which name no hook.</summary>
     public GreeterServer(global::Bead.ServiceServerOptions<GreeterProcedures> options)
-        : this(new global::Bead.ServiceServer<GreeterProcedures, TData>(GreeterProcedures.All, options))
+        : this(new global::Bead.ServiceServer<GreeterProcedures>(GreeterProcedures.All, options))
     {
     }
 
-    private GreeterServer(global::Bead.ServiceServer<GreeterProcedures, TData> service)
+    private GreeterServer(global::Bead.ServiceServer<GreeterProcedures> service)
     {
         _service = service;
-        Command = new GreeterCommands
+        Outbound = new GreeterOutbound
         {
-            Name = _service.CommandOf(GreeterProcedures.Name),
-        };
-        Notify = new GreeterNotifiers
-        {
-            Watch = _service.NotifierOf(GreeterProcedures.Watch),
+            Notify = NotifiersTo(global::Bead.Recipients.Every),
+            To = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnection<GreeterCommands, GreeterNotifiers>
+                {
+                    Command = new GreeterCommands
+                    {
+                        Name = _service.CommandOf(GreeterProcedures.Name, connectionHandle),
+                    },
+                    Notify = NotifiersTo(global::Bead.Recipients.To(connectionHandle)),
+                };
+            },
+            ToEach = (connectionHandles) =>
+            {
+                return new global::Bead.ServiceConnections<GreeterNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToEach(connectionHandles)),
+                };
+            },
+            ToOthers = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnections<GreeterNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToOthers(connectionHandle)),
+                };
+            },
         };
     }
 
-    /// <summary>The requester of each command, made as the service is offered.</summary>
-    public GreeterCommands Command { get; }
+    /// <summary>What it sends: to every subscriber, or to the connections a helper names.</summary>
+    public GreeterOutbound Outbound { get; }
 
     /// <summary>Notifies each procedure's subscribers.</summary>
-    public GreeterNotifiers Notify { get; }
+    public GreeterNotifiers Notify
+    {
+        get
+        {
+            return Outbound.Notify;
+        }
+    }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public global::Bead.ServiceConnection<GreeterCommands, GreeterNotifiers> To(string connectionHandle)
+    {
+        return Outbound.To(connectionHandle);
+    }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public global::Bead.ServiceConnections<GreeterNotifiers> ToEach(global::System.Collections.Generic.IEnumerable<string> connectionHandles)
+    {
+        return Outbound.ToEach(connectionHandles);
+    }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public global::Bead.ServiceConnections<GreeterNotifiers> ToOthers(string connectionHandle)
+    {
+        return Outbound.ToOthers(connectionHandle);
+    }
 
     /// <summary>Registers a request's resolver, before or after the offer.</summary>
     public void On<TRequest, TResult, TFailure>(
@@ -226,7 +286,7 @@ public sealed class GreeterServer<TData>
     }
 
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
-    public void Offer(global::Bead.IBeadServer<TData> server)
+    public void Offer(global::Bead.IBeadServer server)
     {
         _service.Offer(server);
     }
@@ -235,6 +295,14 @@ public sealed class GreeterServer<TData>
     public global::System.Collections.Generic.IReadOnlyList<global::Bead.Procedure> ProceduresWithoutResolver()
     {
         return _service.ProceduresWithoutResolver();
+    }
+
+    private GreeterNotifiers NotifiersTo(global::Bead.Recipients recipients)
+    {
+        return new GreeterNotifiers
+        {
+            Watch = _service.NotifierOf(GreeterProcedures.Watch, recipients),
+        };
     }
 }
 
@@ -257,14 +325,14 @@ public sealed class GreeterClient
     }
 
     /// <summary>Says hello.</summary>
-    public global::System.Func<global::Bead.Messages.V1.Greeting, global::Bead.BoundCall<global::Bead.Messages.V1.Greeting.Types.Reply>> SayHello { get; }
+    public global::Bead.Request<global::Bead.Messages.V1.Greeting, global::Bead.Messages.V1.Greeting.Types.Reply> SayHello { get; }
 
     /// <summary>Notifies the time, as a well-known type.</summary>
     [global::System.Obsolete("Use sayHello.", DiagnosticId = "BEAD0001")]
-    public global::System.Func<global::Bead.Messages.V1.Greeting, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Watch { get; }
+    public global::Bead.Request<global::Bead.Messages.V1.Greeting, global::System.Text.Json.JsonElement> Watch { get; }
 
     /// <summary>Says goodbye, in a message protobuf deprecates: nothing of Bead's is.</summary>
-    public global::System.Func<global::Bead.Messages.V1.Farewell, global::Bead.BoundCall<global::Bead.Messages.V1.Farewell.Types.Reply>> SayGoodbye { get; }
+    public global::Bead.Request<global::Bead.Messages.V1.Farewell, global::Bead.Messages.V1.Farewell.Types.Reply> SayGoodbye { get; }
 
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public GreeterNotifications Notifications { get; }
@@ -282,5 +350,5 @@ public sealed class GreeterClient
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion7;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
 }

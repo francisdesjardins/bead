@@ -140,7 +140,7 @@ test('builds its router with the limits given', async () => {
   const client = createWebSocketClient({ limits: { maximumPayloadBytes: 8 } });
 
   await expect(
-    client.services.getRequest(echo, { serializer })('much too long')()
+    client.services.getRequest(echo, { serializer })('much too long')
   ).rejects.toMatchObject({ detail: 'a payload is 8 bytes at most, not 13' });
 });
 
@@ -252,10 +252,10 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       await using calling = createWebSocketClient({ transport: { WebSocket: TrackedWebSocket } });
       await calling.connect({ host, port });
 
-      expect(await calling.services.getRequest(echoing, { serializer: json })({ a: 1 })()).toEqual({
+      expect(await calling.services.getRequest(echoing, { serializer: json })({ a: 1 })).toEqual({
         a: 1,
       });
-      const refused = calling.services.getRequest(failing, { serializer: json })(null)();
+      const refused = calling.services.getRequest(failing, { serializer: json })(null);
       await expect(refused).rejects.toMatchObject({
         code: 7,
         detail: 'this procedure fails, on purpose',
@@ -282,10 +282,10 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       serving.services.getRequestResolver(asking, { serializer: json })(
         async (request, response) => {
           expect(request.payload).toBe(null);
-          const answer = await command('What time is it where you are?')({
-            connectionHandle: request.connectionHandle,
-            timeout: 10_000,
-          });
+          const answer = await command.to(request.connectionHandle)(
+            'What time is it where you are?',
+            { timeout: 10_000 }
+          );
           return response(answer);
         }
       );
@@ -297,7 +297,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       });
       await calling.connect({ host, port });
 
-      expect(await calling.services.getRequest(asking, { serializer: json })(null)()).toBe('noon');
+      expect(await calling.services.getRequest(asking, { serializer: json })(null)).toBe('noon');
     });
 
     test("runs its router on its transport's clock, which times a request out", async () => {
@@ -309,7 +309,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       expect([timed.transport.clock, timed.router.clock]).toEqual([clock, clock]);
       await timed.connect({ host, port: portOf(server) });
 
-      const calling = timed.services.getRequest(echo, { serializer })('wait')({ timeout: 1_000 });
+      const calling = timed.services.getRequest(echo, { serializer })('wait', { timeout: 1_000 });
       const refused = expect(calling).rejects.toBeInstanceOf(TimeoutError);
 
       await envelopes.nextEnvelope();
@@ -343,7 +343,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
 
       await callingClient.connect({ host, port });
       const controller = new AbortController();
-      const calling = callingClient.services.getRequest(echo, { serializer })('wait')({
+      const calling = callingClient.services.getRequest(echo, { serializer })('wait', {
         signal: controller.signal,
       });
       const refused = expect(calling).rejects.toBeInstanceOf(CancelError);
@@ -361,7 +361,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
     test('takes its layers apart in reverse, rejecting what waits as disposed, then closing', async () => {
       const errors: Error[] = [];
       const closes: boolean[][] = [];
-      const calling = client.services.getRequest(echo, { serializer })('wait')();
+      const calling = client.services.getRequest(echo, { serializer })('wait');
       const refused = expect(calling).rejects.toThrow('the router was disposed before the answer');
 
       client.router.on('error', (error) => {
@@ -379,7 +379,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
 
     test('rejects what waits once the server stops', async () => {
       const closes: boolean[][] = [];
-      const calling = client.services.getRequest(echo, { serializer })('wait')();
+      const calling = client.services.getRequest(echo, { serializer })('wait');
       const refused = expect(calling).rejects.toBeInstanceOf(DisconnectError);
 
       client.transport.on('close', (...flags) => {
@@ -424,7 +424,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       expect(client.transport.isOpen()).toBe(true);
       expect(client.router.transport).toBe(client.transport);
 
-      const calling = client.services.getRequest(echo, { serializer })('a')();
+      const calling = client.services.getRequest(echo, { serializer })('a');
       const request = await envelopes.nextEnvelope();
 
       envelopes.send(request.socket, answerTo(request, { payload: text.encode('a') }));
@@ -475,7 +475,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
     });
 
     test('rejects what waits as replaced once its transport reconnects', async () => {
-      const calling = client.services.getRequest(echo, { serializer })('wait')();
+      const calling = client.services.getRequest(echo, { serializer })('wait');
       const refused = expect(calling).rejects.toThrow(
         'the connection was replaced before the answer'
       );
@@ -485,7 +485,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       await refused;
       expect(client.transport.isOpen()).toBe(true);
 
-      const following = client.services.getRequest(echo, { serializer })('a')();
+      const following = client.services.getRequest(echo, { serializer })('a');
       const request = await envelopes.nextEnvelope();
 
       envelopes.send(request.socket, answerTo(request, { payload: text.encode('a') }));
@@ -493,7 +493,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
     });
 
     test('sends a request as an envelope, resolves with its result, and learns the session', async () => {
-      const answering = client.services.getRequest(echo, { serializer })('hello')();
+      const answering = client.services.getRequest(echo, { serializer })('hello');
       const request = await envelopes.nextEnvelope();
 
       expect(request.envelope).toEqual({
@@ -515,7 +515,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
     });
 
     test("rejects with the failure the server answers, its procedure's own included", async () => {
-      const answering = client.services.getRequest(echo, { serializer })('hello')();
+      const answering = client.services.getRequest(echo, { serializer })('hello');
       const request = await envelopes.nextEnvelope();
 
       envelopes.send(
@@ -545,7 +545,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       const notification = client.services.getNotification(echo, { serializer });
       const subscribing = notification('subscribe', (payload) => {
         heard.push(payload);
-      })();
+      });
       const request = await envelopes.nextEnvelope();
       const { callId } = request.envelope.header;
 
@@ -605,7 +605,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
 
       // a call id stays reserved as long as its call's timeout: long enough here for the late
       // answer to come back within it, and be known for late
-      const answering = client.services.getRequest(echo, { serializer })('hello')({
+      const answering = client.services.getRequest(echo, { serializer })('hello', {
         timeout: 500,
       });
       // its rejection awaited from the start: on a loaded machine the timeout can pass before the
@@ -622,7 +622,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       envelopes.send(request.socket, answerTo(request, { payload: text.encode('late') }));
 
       // a call after it, answered on the same socket: its result read, the late answer was too
-      const following = client.services.getRequest(echo, { serializer })('after')();
+      const following = client.services.getRequest(echo, { serializer })('after');
       const next = await envelopes.nextEnvelope();
 
       envelopes.send(next.socket, answerTo(next, { payload: text.encode('AFTER') }));
@@ -631,7 +631,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
     });
 
     test('rejects a request still waiting when the server closes the connection', async () => {
-      const answering = client.services.getRequest(echo, { serializer })('hello')();
+      const answering = client.services.getRequest(echo, { serializer })('hello');
       const request = await envelopes.nextEnvelope();
 
       request.socket.close(1001);
@@ -644,7 +644,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
       await using unconnected = createWebSocketClient({
         transport: { WebSocket: TrackedWebSocket },
       });
-      const failing = unconnected.services.getRequest(echo, { serializer })('hello')();
+      const failing = unconnected.services.getRequest(echo, { serializer })('hello');
 
       await expect(failing).rejects.toBeInstanceOf(ReadyStateError);
       await expect(failing).rejects.toMatchObject({
@@ -658,7 +658,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
     test('fails a call once disconnected as a disconnection, sending nothing', async () => {
       await client.disconnect();
 
-      const failing = client.services.getRequest(echo, { serializer })('hello')();
+      const failing = client.services.getRequest(echo, { serializer })('hello');
 
       await expect(failing).rejects.toBeInstanceOf(DisconnectError);
       await expect(failing).rejects.toThrow('the transport client is closed, not open');

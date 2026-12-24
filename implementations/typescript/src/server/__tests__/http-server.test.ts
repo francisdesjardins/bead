@@ -186,13 +186,13 @@ test.describe('an HTTP server and client', () => {
     const { client } = connected;
     const reading = client.services.getRequest(read, { serializer: text });
 
-    await expect(reading('0')()).rejects.toMatchObject({ code: ProtocolCode.SESSION_REQUIRED });
-    await expect(
-      client.services.getRequest(openSession, { serializer: text })('me')()
-    ).resolves.toBe('opened');
+    await expect(reading('0')).rejects.toMatchObject({ code: ProtocolCode.SESSION_REQUIRED });
+    await expect(client.services.getRequest(openSession, { serializer: text })('me')).resolves.toBe(
+      'opened'
+    );
     // the session announced on that answer, and kept by the connection drawn
     expect(client.router.sessionToken).toBeDefined();
-    await expect(reading('0')()).resolves.toBe('0');
+    await expect(reading('0')).resolves.toBe('0');
 
     // each layer counts the one connection, the transport's own counts among them, and holds up
     const gauges = connected.server.gauges();
@@ -209,13 +209,13 @@ test.describe('an HTTP server and client', () => {
     await using connected = await connectHTTP();
     const { client } = connected;
 
-    await client.services.getRequest(openSession, { serializer: text })('me')();
+    await client.services.getRequest(openSession, { serializer: text })('me');
 
     const reading = client.services.getRequest(read, { serializer: text });
 
     const answered = await Promise.all(
       ['60', '30', '0'].map((wait) => {
-        return reading(wait)();
+        return reading(wait);
       })
     );
 
@@ -230,9 +230,9 @@ test.describe('an HTTP server and client', () => {
     });
     const uploading = client.services.getRequest(upload, { serializer: bytes });
 
-    await client.services.getRequest(openSession, { serializer: text })('me')();
+    await client.services.getRequest(openSession, { serializer: text })('me');
 
-    expect(decoder.decode(await uploading(payload)({ timeout: 30_000 }))).toBe(digestOf(payload));
+    expect(decoder.decode(await uploading(payload, { timeout: 30_000 }))).toBe(digestOf(payload));
     expect([
       client.router.limits.maximumTransfers,
       connected.server.router.limits.maximumTransfers,
@@ -243,9 +243,9 @@ test.describe('an HTTP server and client', () => {
 
     try {
       await small.connect({ host, port: connected.port });
-      await small.services.getRequest(openSession, { serializer: text })('me')();
+      await small.services.getRequest(openSession, { serializer: text })('me');
       await expect(
-        small.services.getRequest(upload, { serializer: bytes })(new Uint8Array(2_000))()
+        small.services.getRequest(upload, { serializer: bytes })(new Uint8Array(2_000))
       ).rejects.toMatchObject({
         code: ProtocolCode.PAYLOAD_TOO_LARGE,
         detail: 'a payload of 2000 bytes goes as a transfer, which this side sends none of',
@@ -263,7 +263,7 @@ test.describe('an HTTP server and client', () => {
     await expect(
       // long enough for the call to reach the server before its cancel, which goes on a request
       // of its own
-      client.services.getRequest(slow, { serializer: text })('wait')({ timeout: 500 })
+      client.services.getRequest(slow, { serializer: text })('wait', { timeout: 500 })
     ).rejects.toMatchObject({ name: 'TimeoutError' });
     await expect
       .poll(() => {
@@ -279,7 +279,7 @@ test.describe('an HTTP server and client', () => {
       .getNotification(news, { serializer: { ...text, decodeNotification: text.decode } })(
         'subscribe',
         () => {}
-      )()
+      )
       .catch((reason: unknown) => {
         return reason;
       });
@@ -290,10 +290,9 @@ test.describe('an HTTP server and client', () => {
     const connectionHandle = server.transport.clients[0]?.connectionHandle;
 
     await expect(
-      server.services.getCommand(ping, { serializer: text })('ping')({
-        connectionHandle: connectionHandle ?? 'type=HTTP;ip=127.0.0.1;ordinal=1',
-        timeout: 1_000,
-      })
+      server.services
+        .getCommand(ping, { serializer: text })
+        .to(connectionHandle ?? 'type=HTTP;ip=127.0.0.1;ordinal=1')('ping', { timeout: 1_000 })
     ).rejects.toThrow('this connection does not listen');
   });
 
@@ -317,7 +316,7 @@ test.describe('an HTTP server and client', () => {
       })
       .toEqual([]);
     await client.services
-      .getRequest(read, { serializer: text })('0')()
+      .getRequest(read, { serializer: text })('0')
       .catch(() => {});
 
     expect(await closed).toEqual([false, false]);
@@ -372,10 +371,10 @@ test.describe('an HTTP server and client', () => {
     client.services.on('dropped', (procedure, failure) => {
       dropped.resolve([procedure.procedureName, failure?.code]);
     });
-    await client.services.getRequest(openSession, { serializer: text })('me')();
+    await client.services.getRequest(openSession, { serializer: text })('me');
     await client.services.getNotification(news, {
       serializer: { ...text, decodeNotification: text.decode },
-    })('subscribe', () => {})();
+    })('subscribe', () => {});
 
     // the client holds a listen, which the server's clock, the test's, never ends by itself
     await expect
@@ -400,7 +399,7 @@ test.describe('an HTTP server and client', () => {
       serializer: { ...text, decodeNotification: text.decode },
     })('subscribe', (notification) => {
       heard.push(notification);
-    })();
+    });
 
     expect(subscribed.unregister).toBeInstanceOf(Function);
     await connected.notify('first');
@@ -417,8 +416,7 @@ test.describe('an HTTP server and client', () => {
     });
 
     await expect(
-      server.services.getCommand(ping, { serializer: text })('ping')({
-        connectionHandle,
+      server.services.getCommand(ping, { serializer: text }).to(connectionHandle)('ping', {
         timeout: 5_000,
       })
     ).resolves.toBe('ping pong');
@@ -433,9 +431,9 @@ test.describe('an HTTP server and client', () => {
 
     try {
       await requester.connect({ host, port: connected.port });
-      await requester.services.getRequest(openSession, { serializer: text })('me')();
+      await requester.services.getRequest(openSession, { serializer: text })('me');
       await expect(
-        requester.services.getRequest(echo, { serializer: text })('hi')({ destinationId: 5 })
+        requester.services.getRequest(echo, { serializer: text })('hi', { destinationId: 5 })
       ).resolves.toBe('HI');
     } finally {
       await requester[Symbol.asyncDispose]();
@@ -463,11 +461,11 @@ test.describe('an HTTP server and client', () => {
 
       server.router.registerDestination(toTarget.router, { destinationId: 7 });
 
-      await expect(echoing('hi')({ destinationId: 7 })).rejects.toMatchObject({
+      await expect(echoing('hi', { destinationId: 7 })).rejects.toMatchObject({
         code: ProtocolCode.SESSION_REQUIRED,
       });
-      await client.services.getRequest(openSession, { serializer: text })('me')();
-      await expect(echoing('hi')({ destinationId: 7 })).resolves.toBe('HI');
+      await client.services.getRequest(openSession, { serializer: text })('me');
+      await expect(echoing('hi', { destinationId: 7 })).resolves.toBe('HI');
     } finally {
       await toTarget[Symbol.asyncDispose]();
       await target[Symbol.asyncDispose]();
@@ -484,10 +482,10 @@ test.describe('an HTTP server and client', () => {
       server.router.registerDestination({ connectionHandle }, { destinationId: 9 });
     }
 
-    await client.services.getRequest(openSession, { serializer: text })('me')();
+    await client.services.getRequest(openSession, { serializer: text })('me');
 
     await expect(
-      client.services.getRequest(echo, { serializer: text })('hi')({ destinationId: 9 })
+      client.services.getRequest(echo, { serializer: text })('hi', { destinationId: 9 })
     ).rejects.toMatchObject({
       code: ProtocolCode.DESTINATION_UNREACHABLE,
       detail: 'destination 9 is unreachable: its connection carries no request',
@@ -504,7 +502,7 @@ test.describe('an HTTP server and client', () => {
     fake.calls[0]?.answer({ headers: { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) }, status: 201 });
     await connecting;
     server.router.registerDestination(legB.router, { destinationId: 7 });
-    await client.services.getRequest(openSession, { serializer: text })('me')();
+    await client.services.getRequest(openSession, { serializer: text })('me');
 
     const echoing = client.services.getRequest(echo, { serializer: text });
     const nextCall = async (count: number) => {
@@ -517,7 +515,7 @@ test.describe('an HTTP server and client', () => {
       return fake.calls[count - 1];
     };
 
-    const refused = echoing('hi')({ destinationId: 7 });
+    const refused = echoing('hi', { destinationId: 7 });
 
     (await nextCall(2))?.answer({ headers: { [REFUSAL_HEADER]: 'busy' }, status: 429 });
 
@@ -526,7 +524,7 @@ test.describe('an HTTP server and client', () => {
       relays: 0,
     });
 
-    const lost = echoing('hi')({ destinationId: 7 });
+    const lost = echoing('hi', { destinationId: 7 });
 
     (await nextCall(3))?.fail();
 
@@ -634,7 +632,7 @@ test.describe('an HTTP server and client', () => {
     });
 
     await expect(
-      connected.client.services.getRequest(openSession, { serializer: text })('me')()
+      connected.client.services.getRequest(openSession, { serializer: text })('me')
     ).resolves.toBe('opened');
   });
 

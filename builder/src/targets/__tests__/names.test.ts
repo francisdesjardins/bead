@@ -51,6 +51,7 @@ test("a service's classes, in every official target", () => {
     'InteropWindows',
     'InteropCommands',
     'InteropNotifiers',
+    'InteropOutbound',
     'InteropNotifications',
     'InteropHttpClient',
   ]);
@@ -177,6 +178,7 @@ test("refuses Object.prototype's seven names and the two classes a TypeScript se
     files: [{ path: 'x.proto', package: 'x.v1' }],
     messages: [
       { fullName: 'x.v1.InteropClientOptions', file: 'x.proto' },
+      { fullName: 'x.v1.InteropOutbound', file: 'x.proto' },
       { fullName: 'x.v1.InteropResolvers', file: 'x.proto' },
     ],
   };

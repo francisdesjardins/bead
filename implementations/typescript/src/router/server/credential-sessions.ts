@@ -232,8 +232,8 @@ export const createCredentialSessions = ({
       return notifications.notifications;
     },
 
-    candidates: (procedureAddress) => {
-      return notifications.candidates(procedureAddress);
+    candidates: (procedureAddress, recipients) => {
+      return notifications.candidates(procedureAddress, recipients);
     },
     clean: (connectionHandle) => {
       notifications.clean(connectionHandle);

@@ -1082,9 +1082,10 @@ fn listen(
             return;
         }
 
-        let options = CommandOptions::new(Arc::clone(handle));
-
-        drop(asking.call(Value::String(QUESTION.to_owned()), &options));
+        drop(asking.to(handle).call(
+            Value::String(QUESTION.to_owned()),
+            &CommandOptions::default(),
+        ));
     };
 
     if telling == "report" {

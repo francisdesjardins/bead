@@ -96,7 +96,7 @@ async fn a_session_provider_s_error_or_panic_is_reported_and_refuses_only_its_ca
             .services
             .get_request_resolver(&echo(), dependencies)
             .expect("echo resolved")
-            .on(Arc::new(|_, response| response.result("ok".to_owned())))
+            .on(Arc::new(|_, response| response.answer("ok".to_owned())))
             .expect("echo registered");
         for id in [1, 3] {
             served
@@ -183,7 +183,7 @@ async fn server_session_order(sequential: bool) {
                 request.header.call_id,
                 request.session,
             ));
-            response.result("ok".to_owned())
+            response.answer("ok".to_owned())
         }))
         .expect("echo registered");
     let [without, with, rejected] = if sequential { [1, 3, 5] } else { [31, 33, 35] };
@@ -317,7 +317,7 @@ async fn requests_are_asked_their_admission_once_on_their_header_before_their_pa
         .get_request_resolver(&echo(), dependencies)
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(format!("{}!", request.payload))
+            response.answer(format!("{}!", request.payload))
         }))
         .expect("echo registered");
     served
@@ -364,7 +364,7 @@ async fn are_asked_their_admission_once_on_their_header_before_their_payload_is_
         .get_request_resolver(&echo(), dependencies)
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(format!("{}!", request.payload))
+            response.answer(format!("{}!", request.payload))
         }))
         .expect("echo registered");
 
@@ -407,7 +407,7 @@ async fn admission_refusals() {
                     .register_notification()
                     .await
                     .map_err(|error| crate::errors::ResolverError::Other(Box::new(error)))?;
-                response.result("ok".to_owned()).await
+                response.answer("ok".to_owned()).await
             })
         }))
         .expect("news registered");

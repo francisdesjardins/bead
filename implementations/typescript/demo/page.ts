@@ -309,7 +309,7 @@ const forgedOf = (token: string): string => {
  */
 const tokenOf = async (role: Role): Promise<string> => {
   if (workerClient !== undefined) {
-    return services.getRequest(CALLS.token.procedure, { serializer: askerOf(CALLS.token) })(role)({
+    return services.getRequest(CALLS.token.procedure, { serializer: askerOf(CALLS.token) })(role, {
       credential: { scheme: CredentialScheme.NONE },
     });
   }
@@ -521,7 +521,7 @@ const readChanged = mergedOf(async () => {
   showHeard();
 
   try {
-    shown.counter.textContent = await calls.read('')();
+    shown.counter.textContent = await calls.read('');
   } catch (reason) {
     shown.counterOutcome.textContent = `read refused: ${reasonOf(reason)}`;
   }
@@ -683,7 +683,7 @@ const PUBLIC = Object.freeze({ credential: { scheme: CredentialScheme.NONE }, ti
 // read once at a time, however often the timer asks
 const refreshStats = mergedOf(async () => {
   try {
-    showStats(JSON.parse(await calls.stats('')(PUBLIC)) as IServerStats);
+    showStats(JSON.parse(await calls.stats('', PUBLIC)) as IServerStats);
   } catch (reason) {
     shown.health.dataset['status'] = 'unread';
     shown.health.textContent = `unread: ${reasonOf(reason)}`;
@@ -698,7 +698,7 @@ const refreshMetrics = mergedOf(async () => {
   showExposition(shown.clientExposition, mine);
 
   try {
-    const theirs = await calls.metrics('')(PUBLIC);
+    const theirs = await calls.metrics('', PUBLIC);
     const rows = metricsOf(theirs, READ_NAMES);
 
     showAnswered(answeredOf(rows));
@@ -783,7 +783,7 @@ const markStep = (step: string): void => {
 const logIn = async (token: string): Promise<string> => {
   client.router.credential = { scheme: CredentialScheme.JWT, token };
 
-  const identity = JSON.parse(await calls.whoami('')()) as IIdentity;
+  const identity = JSON.parse(await calls.whoami('')) as IIdentity;
 
   showIdentity(identity);
 
@@ -802,13 +802,13 @@ const forget = (procedureId: number): void => {
 /** What each button does, and what it says once done. */
 const ACTIONS: Readonly<Record<string, () => Promise<string>>> = Object.freeze({
   ask: async () => {
-    return `the server asked the client its time, which answered ${await calls.ask('')()}`;
+    return `the server asked the client its time, which answered ${await calls.ask('')}`;
   },
   burst: async () => {
     Object.assign(heard, { reads: 0, signals: 0, values: 0 });
     showHeard();
 
-    const value = await calls.burst('')();
+    const value = await calls.burst('');
 
     if (registrations.size > 0) {
       markStep('burst');
@@ -824,25 +824,25 @@ const ACTIONS: Readonly<Record<string, () => Promise<string>>> = Object.freeze({
     return Promise.resolve('cancel asked');
   },
   download: async () => {
-    const bytes = await calls.download('')({ timeout: 60_000 });
+    const bytes = await calls.download('', { timeout: 60_000 });
 
     showGlyph(bytes, 'received from the server');
 
     return `a glyph received, ${numbers.format(bytes.length)} bytes, SHA-256 ${(await digestOf(bytes)).slice(0, 16)}…`;
   },
   fail: () => {
-    return calls.fail('')();
+    return calls.fail('');
   },
   forged: async () => {
     return logIn(forgedOf(await tokenOf('reader')));
   },
   increment: async () => {
-    return `counter at ${await calls.increment('')()}`;
+    return `counter at ${await calls.increment('')}`;
   },
   logout: async () => {
     // a token withdrawn holds no session to end: the page forgets it alone, in writing
     if (!client.router.isCredentialWithdrawn) {
-      await calls.logout('')();
+      await calls.logout('');
     }
 
     client.router.credential = undefined;
@@ -851,7 +851,7 @@ const ACTIONS: Readonly<Record<string, () => Promise<string>>> = Object.freeze({
     return 'logged out: the server ended the session and its subscriptions, and the page forgot its token';
   },
   read: async () => {
-    return `counter at ${await calls.read('')()}`;
+    return `counter at ${await calls.read('')}`;
   },
   reader: async () => {
     return logIn(await tokenOf('reader'));
@@ -862,7 +862,7 @@ const ACTIONS: Readonly<Record<string, () => Promise<string>>> = Object.freeze({
     slowCall = controller;
 
     const waited = await calls
-      .slow('')({ signal: controller.signal, timeout: 30_000 })
+      .slow('', { signal: controller.signal, timeout: 30_000 })
       .catch((reason: unknown) => {
         // a slow call cancelled is the third step done, and still a refusal to show
         if (reason instanceof CancelError) {
@@ -894,12 +894,12 @@ const ACTIONS: Readonly<Record<string, () => Promise<string>>> = Object.freeze({
         heard.values += 1;
         shown.counter.textContent = value;
         showHeard();
-      })(),
+      }),
       subscribeChanged('', () => {
         heard.signals += 1;
         showHeard();
         readChanged();
-      })(),
+      }),
     ]);
 
     registrations.set(CALLS.counter.procedure.procedureId, values);
@@ -909,12 +909,12 @@ const ACTIONS: Readonly<Record<string, () => Promise<string>>> = Object.freeze({
     return 'subscribed: to the counter, paced, and to its signal, which the page merges';
   },
   timeout: async () => {
-    return `answered after ${numbers.format(Number(await calls.slow('')({ timeout: 1_000 })))} ms`;
+    return `answered after ${numbers.format(Number(await calls.slow('', { timeout: 1_000 })))} ms`;
   },
   upload: async () => {
     const payload = drawGlyph();
     const [theirs, mine] = await Promise.all([
-      calls.upload(payload)({ timeout: 60_000 }),
+      calls.upload(payload, { timeout: 60_000 }),
       digestOf(payload),
     ]);
 

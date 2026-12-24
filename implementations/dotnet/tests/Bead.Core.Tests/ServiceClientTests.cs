@@ -6,7 +6,7 @@ namespace Bead.Tests;
 
 /// <summary>
 /// <see cref="ServiceClient{TService}"/>: the greeter's client side, over a client linked in memory
-/// to a server whose <see cref="ServiceServer{TService, TData}"/> serves it; the twins of the
+/// to a server whose <see cref="ServiceServer{TService}"/> serves it; the twins of the
 /// TypeScript side's <c>service-client.test.ts</c>, but a command's unlisted code, which no C# failure
 /// class holds.
 /// </summary>
@@ -40,7 +40,7 @@ public sealed class ServiceClientTests
 
         var greeter = GreeterOf();
         greeter.Offer(link.Server);
-        Assert.Equal("noon", await greeter.CommandOf(GreeterProcedures.Clock)("now")(Call).WaitAsync(Patience, Cancelled));
+        Assert.Equal("noon", await greeter.CommandOf(GreeterProcedures.Clock, ServiceLink.Handle)("now").WaitAsync(Patience, Cancelled));
     }
 
     [Fact]
@@ -51,7 +51,7 @@ public sealed class ServiceClientTests
         var procedure = new RequestProcedure<GreeterProcedures, Probe, Probe, NoFailure>(
             new Procedure { ServiceId = 8, ServiceRevision = 1, ProcedureId = 41, ProcedureName = "deep" },
             new ProcedureBindings<Probe, Probe> { Admission = AdmissionRule.None, Request = codec, Result = codec });
-        var server = new ServiceServer<GreeterProcedures, string>([procedure]);
+        var server = new ServiceServer<GreeterProcedures>([procedure]);
         server.On(procedure, (request, response) => { return response.Answer(request.Payload); });
         server.Offer(link.Server);
         var client = new ServiceClient<GreeterProcedures>([procedure], link.Client);
@@ -61,7 +61,7 @@ public sealed class ServiceClientTests
             payload = new Probe { Child = payload };
         }
 
-        var leaf = await client.RequesterOf(procedure)(payload)().WaitAsync(Patience, Cancelled);
+        var leaf = await client.RequesterOf(procedure)(payload).WaitAsync(Patience, Cancelled);
         for (var depth = 0; depth < 100; depth += 1)
         {
             Assert.NotNull(leaf.Child);
@@ -92,20 +92,11 @@ public sealed class ServiceClientTests
         }
     }
 
-    private static ServiceServer<GreeterProcedures, string> GreeterOf()
+    private static ServiceServer<GreeterProcedures> GreeterOf()
     {
-        return new ServiceServer<GreeterProcedures, string>(
+        return new ServiceServer<GreeterProcedures>(
             GreeterProcedures.All,
             new ServiceServerOptions<GreeterProcedures> { Admissions = new GreeterAdmissions { Loud = Loud } });
-    }
-
-    // a command's call to the link's one connection
-    private static CommandOptions Call
-    {
-        get
-        {
-            return new CommandOptions { ConnectionHandle = ServiceLink.Handle };
-        }
     }
 
     // definition
@@ -135,24 +126,24 @@ public sealed class ServiceClientTests
         // * before the offer, no command is made: the refusal is the layer's, not the router's
         Assert.Throws<InvalidOperationException>(() =>
         {
-            return greeter.CommandOf(GreeterProcedures.Guarded)("who");
+            _ = greeter.CommandOf(GreeterProcedures.Guarded, ServiceLink.Handle)("who");
         });
 
         greeter.Offer(link.Server);
 
-        Assert.Equal("noon", await greeter.CommandOf(GreeterProcedures.Clock)("now")(Call).WaitAsync(Patience, Cancelled));
+        Assert.Equal("noon", await greeter.CommandOf(GreeterProcedures.Clock, ServiceLink.Handle)("now").WaitAsync(Patience, Cancelled));
         var refusal = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return greeter.CommandOf(GreeterProcedures.Guarded)("who")(Call).WaitAsync(Patience, Cancelled);
+            return greeter.CommandOf(GreeterProcedures.Guarded, ServiceLink.Handle)("who").WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal((ushort)ProtocolCode.SessionRequired, refusal.Code);
         Assert.Equal("the call runs in no session", refusal.Detail);
 
         // a session learned by the client: the server's command runs in it
-        await client.RequesterOf(GreeterProcedures.Login)("ada")().WaitAsync(Patience, Cancelled);
+        await client.RequesterOf(GreeterProcedures.Login)("ada").WaitAsync(Patience, Cancelled);
 
-        Assert.Equal("guarded who", await greeter.CommandOf(GreeterProcedures.Guarded)("who")(Call).WaitAsync(Patience, Cancelled));
+        Assert.Equal("guarded who", await greeter.CommandOf(GreeterProcedures.Guarded, ServiceLink.Handle)("who").WaitAsync(Patience, Cancelled));
     }
 
     [Fact]
@@ -215,7 +206,7 @@ public sealed class ServiceClientTests
         });
         greeter.Offer(link.Server);
 
-        Assert.Equal("headlines", await client.RequesterOf(GreeterProcedures.News)("today")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("headlines", await client.RequesterOf(GreeterProcedures.News)("today").WaitAsync(Patience, Cancelled));
         Assert.Equal([false], opened);
         Assert.Equal(0, (await link.Server.Router.Gauges().WaitAsync(Patience, Cancelled)).Counts["notifiedSubscriptions"]);
     }
@@ -344,7 +335,7 @@ public sealed class ServiceClientTests
     public async Task Fails_a_call_before_it_goes_with_PAYLOAD_INVALID_when_its_options_say_so_and_sends_nothing()
     {
         await using var link = await ServiceLink.Open();
-        var server = new ServiceServer<CheckedProcedures, string>(CheckedProcedures.All);
+        var server = new ServiceServer<CheckedProcedures>(CheckedProcedures.All);
         var sent = new List<string>();
 
         server.On(CheckedProcedures.Echo, (request, response) =>
@@ -366,7 +357,7 @@ public sealed class ServiceClientTests
 
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return validating.RequesterOf(CheckedProcedures.Echo)("")().WaitAsync(Patience, Cancelled);
+            return validating.RequesterOf(CheckedProcedures.Echo)("").WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(((ushort)ProtocolCode.PayloadInvalid, FailureScope.Protocol), (refused.Code, refused.Scope));
@@ -393,12 +384,12 @@ public sealed class ServiceClientTests
         // the server's layer holds it too: the request went, and its resolver never saw it
         Assert.Equal((ushort)ProtocolCode.PayloadInvalid, (await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return trusting.RequesterOf(CheckedProcedures.Echo)("")().WaitAsync(Patience, Cancelled);
+            return trusting.RequesterOf(CheckedProcedures.Echo)("").WaitAsync(Patience, Cancelled);
         })).Code);
         Assert.Empty(sent);
 
         // a value its rules take goes as ever
-        Assert.Equal("hi", await validating.RequesterOf(CheckedProcedures.Echo)("hi")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("hi", await validating.RequesterOf(CheckedProcedures.Echo)("hi").WaitAsync(Patience, Cancelled));
         Assert.Equal(["hi"], sent);
     }
 
@@ -406,7 +397,7 @@ public sealed class ServiceClientTests
     public async Task Fails_a_call_whose_request_leaves_a_required_field_unset_before_anything_goes_and_sends_nothing()
     {
         await using var link = await ServiceLink.Open();
-        var server = new ServiceServer<RequiredProcedures, string>([RequiredProcedures.RawEcho]);
+        var server = new ServiceServer<RequiredProcedures>([RequiredProcedures.RawEcho]);
         var client = new ServiceClient<RequiredProcedures>([RequiredProcedures.Echo], link.Client);
         var sent = new List<byte[]>();
         var steps = new List<DebugEvent>();
@@ -426,7 +417,7 @@ public sealed class ServiceClientTests
         // * the codec's own refusal, its writer's, thrown as the value is written (spec 17.2, item 4)
         var refused = await Assert.ThrowsAsync<FormatException>(() =>
         {
-            return client.RequesterOf(RequiredProcedures.Echo)(RequiredProcedures.Unset)().WaitAsync(Patience, Cancelled);
+            return client.RequesterOf(RequiredProcedures.Echo)(RequiredProcedures.Unset).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(RequiredProcedures.Reason, refused.Message);
@@ -439,7 +430,7 @@ public sealed class ServiceClientTests
         // a Probe whose needs is whole goes as ever
         var whole = new Probe { Needs = new Needs { Must = 1, Shade = Shade.Light } };
 
-        Assert.Equal(whole, await client.RequesterOf(RequiredProcedures.Echo)(whole)().WaitAsync(Patience, Cancelled));
+        Assert.Equal(whole, await client.RequesterOf(RequiredProcedures.Echo)(whole).WaitAsync(Patience, Cancelled));
         Assert.Equal([whole.ToByteArray()], sent);
     }
 
@@ -447,7 +438,7 @@ public sealed class ServiceClientTests
     public async Task Fails_a_call_whose_result_leaves_a_required_field_unset_with_PAYLOAD_UNDECODABLE()
     {
         await using var link = await ServiceLink.Open();
-        var server = new ServiceServer<RequiredProcedures, string>([RequiredProcedures.RawEcho]);
+        var server = new ServiceServer<RequiredProcedures>([RequiredProcedures.RawEcho]);
         var client = new ServiceClient<RequiredProcedures>([RequiredProcedures.Echo], link.Client);
 
         // * a peer of no such codec answers what the codec refuses to read (spec 17.9.7)
@@ -459,7 +450,7 @@ public sealed class ServiceClientTests
 
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return client.RequesterOf(RequiredProcedures.Echo)(new Probe())().WaitAsync(Patience, Cancelled);
+            return client.RequesterOf(RequiredProcedures.Echo)(new Probe()).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(((ushort)ProtocolCode.PayloadUndecodable, FailureScope.Protocol), (refused.Code, refused.Scope));
@@ -470,7 +461,7 @@ public sealed class ServiceClientTests
     public async Task Validates_a_subscribing_request_as_a_plain_one_when_its_options_say_so()
     {
         await using var link = await ServiceLink.Open();
-        var server = new ServiceServer<CheckedProcedures, string>(CheckedProcedures.All);
+        var server = new ServiceServer<CheckedProcedures>(CheckedProcedures.All);
         var sent = new List<string>();
 
         server.On(CheckedProcedures.News, (request, response) =>
@@ -487,7 +478,7 @@ public sealed class ServiceClientTests
             return validating.NotificationOf(CheckedProcedures.News).Register("", (_) =>
             {
                 return Task.CompletedTask;
-            })().WaitAsync(Patience, Cancelled);
+            }).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal((ushort)ProtocolCode.PayloadInvalid, refused.Code);
@@ -500,7 +491,7 @@ public sealed class ServiceClientTests
     public async Task Answers_PAYLOAD_INVALID_to_a_command_its_rules_refuse_before_its_resolver()
     {
         await using var link = await ServiceLink.Open();
-        var server = new ServiceServer<CheckedProcedures, string>(CheckedProcedures.All);
+        var server = new ServiceServer<CheckedProcedures>(CheckedProcedures.All);
         var client = new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client);
         var heard = new List<string>();
 
@@ -514,7 +505,7 @@ public sealed class ServiceClientTests
 
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return server.CommandOf(CheckedProcedures.Shout)("")(Call).WaitAsync(Patience, Cancelled);
+            return server.CommandOf(CheckedProcedures.Shout, ServiceLink.Handle)("").WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal((ushort)ProtocolCode.PayloadInvalid, refused.Code);
@@ -523,7 +514,7 @@ public sealed class ServiceClientTests
         Assert.Empty(heard);
 
         // * a refusal leaves the next command alone
-        Assert.Equal("HI", await server.CommandOf(CheckedProcedures.Shout)("hi")(Call).WaitAsync(Patience, Cancelled));
+        Assert.Equal("HI", await server.CommandOf(CheckedProcedures.Shout, ServiceLink.Handle)("hi").WaitAsync(Patience, Cancelled));
         Assert.Equal(["hi"], heard);
     }
 
@@ -534,7 +525,7 @@ public sealed class ServiceClientTests
         var registry = new MetricsRegistry();
 
         await using var link = await ServiceLink.Open(registry);
-        var server = new ServiceServer<CheckedProcedures, string>(CheckedProcedures.All);
+        var server = new ServiceServer<CheckedProcedures>(CheckedProcedures.All);
 
         server.On(CheckedProcedures.Echo, (request, response) =>
         {
@@ -562,7 +553,7 @@ public sealed class ServiceClientTests
             {
                 gate.Wait(Patience);
             });
-            refusing = validating.RequesterOf(CheckedProcedures.Echo)("")();
+            refusing = validating.RequesterOf(CheckedProcedures.Echo)("");
             loop.Post(() =>
             {
                 inItsTurn = registry.Exposition().Text;

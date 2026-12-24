@@ -48,7 +48,7 @@ against a pin that may only fall, so a site leaves the count by a record of the 
 it ([0006](0006-a-rule-has-its-gate.md)). The options record is a sealed record of `init`
 properties, its name ending in `Options`; a setting the record cannot be built without is
 `required`, at most two of them and never the call's operand, the record then a required parameter,
-as a connect's `Host` and `Port` make it, and a command's `ConnectionHandle` makes `CommandOptions`;
+as a connect's `Host` and `Port` make it;
 with none, the record is optional,
 `TOptions? options = null`, or an overload without it where a platform rule asks for one (CA1032's
 exception constructors) or where a member is required in some instantiations alone (a service with
@@ -170,7 +170,7 @@ is C#'s `…Exception`, `rendered: error`. A TypeScript constant `HOLDER_NAME` i
 `Holder.Name`, a constant in PascalCase, `rendered: constant`. A static class of constants alone is
 one table where the other sides hold one, a frozen object or a Rust constant, as `LimitDefaults` is
 `LIMIT_DEFAULTS`. Where they hold its members apart, the members are their constants, as
-`GeneratedCode.SupportsVersion7` is `GENERATED_CODE_SUPPORTS_VERSION_7`. A table is one or the
+`GeneratedCode.SupportsVersion11` is `GENERATED_CODE_SUPPORTS_VERSION_11`. A table is one or the
 other, never both. A TypeScript interface that an object meets by its shape, which the other sides
 hold as a type of their own, is named `I…Like`: `IServerTransportLike` is C#'s `IServerTransport`,
 `rendered: like`. Where every side writes the word, as
@@ -270,5 +270,5 @@ after two parameters. Its objections, each with the answer that holds:
 | For events of three values, the gate judges the listener, not the event                                     | Accepted: an event carries at most two values, a listener takes what its event carries, and the plugin judges the event maps. Reshaping the five events of three values breaks both sides, and is a decision of its own.                                                                                                                                                                                              |
 | `IRouterLike` would leave the service layer with two shapes, and a fix on the C# side alone aligns `notify` | Accepted: `notify` keeps its bag beside `request`'s; the C# side takes `NotifyRequest` of `init` properties and two overloads, and the TypeScript side is unchanged ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).                                                                                                                                                |
 | The gates before the service layer cost more than they give it                                              | Accepted, one point refused: the text before the gates, 0006's table edited once with them, by the user's choice. Refused: that the order was taken before the user chose it.                                                                                                                                                                                                                                         |
-| "The rule does not reopen the notification's call" is half true                                             | Accepted: the old count, not the call's design, forced the notification's second call; it keeps its curried shape on its own reason, one shape for the request and the notification.                                                                                                                                                                                                                                  |
+| "The rule does not reopen the notification's call" is half true                                             | Accepted: the old count, not the call's design, forced the notification's second call. The request and the notification have one shape, and a later round makes it one call, the payload, the callback of a notification, then the options ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md), On the public API made simpler).                                         |
 | "One or two parameters" leaves out a function of its options alone                                          | Accepted: at most two parameters, then at most one options object, everywhere.                                                                                                                                                                                                                                                                                                                                        |

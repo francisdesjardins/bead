@@ -81,7 +81,7 @@ async fn a_request_before_request_refuses_is_answered_with_an_access_denied_seen
         .expect("defined")
         .on(Arc::new(|request, response| {
             assert_eq!(request.payload, "allowed");
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("registered");
     fixture.transport.open(&handle_of(1), true);
@@ -120,7 +120,7 @@ async fn refuses_with_an_access_denied_what_is_not_admitted_with_true() {
             .get_request_resolver(&echo(), dependencies)
             .expect("defined")
             .on(Arc::new(|request, response| {
-                response.result(request.payload)
+                response.answer(request.payload)
             }))
             .expect("registered");
         fixture.transport.open(&handle_of(1), true);
@@ -222,7 +222,7 @@ async fn is_not_asked_again_of_a_request_its_router_admitted() {
         .get_request_resolver(&echo(), dependencies)
         .expect("defined")
         .on(Arc::new(|request, response| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("registered");
     let recording = Arc::new(Recording::default());

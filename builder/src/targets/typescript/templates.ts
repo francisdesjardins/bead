@@ -43,12 +43,6 @@ export interface ITemplateOptions {
   readonly validators: ReadonlyMap<string, string>;
 }
 
-/** What a service's printing gave its file, which the file's contract with the runtime follows. */
-export interface IPrinted {
-  /** Whether it printed `<Name>CommandResolvers`, which names the runtime's contract 9. */
-  readonly commandResolvers: boolean;
-}
-
 // constants
 
 // the layer's codec of each encoding that is no message's
@@ -56,8 +50,10 @@ const PAYLOAD_CODEC = Object.freeze({ raw: 'raw', text: 'text', json: 'json' } a
 
 // the server's members, each the layer's, in their order
 const SERVER_MEMBERS: readonly (readonly [string, string])[] = [
-  ['command', 'The requester of each command, made as the service is offered.'],
   ['notify', "Notifies each procedure's subscribers."],
+  ['to', 'Its commands and its notifications to the one connection a handle names.'],
+  ['toEach', 'Its notifications to each connection of a list of handles, once each.'],
+  ['toOthers', 'Its notifications to every connection but the one a handle names.'],
   ['offer', 'Offers every resolver, now and later, on one Bead server, once.'],
   ['on', "Registers a procedure's resolver by its name, before or after the offer."],
   ['proceduresWithoutResolver', 'The procedures a client calls that no resolver answers yet.'],
@@ -140,7 +136,7 @@ export const printService = (
   details: ITemplateOptions & {
     readonly model: IServiceModel;
   }
-): IPrinted => {
+): void => {
   const { model, runtime, protoRuntime, messageOf, validators } = details;
   const { service, server: servedSide, client: calledSide } = model;
   const name = service.serviceName;
@@ -191,7 +187,7 @@ export const printService = (
     // reads, the bound, and a required field unset refused both ways (decisions 0028 and 0042)
     return [f.import('protoCodecOf', protoRuntime), '(', schema, ')'];
   };
-  const server = [fromRuntime('IServiceServer', true), `<typeof ${served}, Data>`];
+  const server = [fromRuntime('IServiceServer', true), `<typeof ${served}>`];
   const client = [fromRuntime('IServiceClient', true), `<typeof ${called}>`];
   // the catalogue's type: the runtime's, behind an overload of `of` and of `is` a deprecated failure
   const failuresTypeOf = (): Printable => {
@@ -410,6 +406,20 @@ export const printService = (
   }
 
   if (servedSide !== undefined) {
+    // * what its server class sends, which a resolver takes apart: the class has the same members
+    f.print();
+    f.print(
+      f.jsDoc(
+        `What the server side of \`${shown}\` sends: to every subscriber, or to the connections a helper names.${serviceDeprecated}`
+      )
+    );
+    f.print(
+      f.export('type', `${name}Outbound`),
+      ' = ',
+      fromRuntime('IServiceOutbound', true),
+      `<typeof ${served}>;`
+    );
+
     // * the server: the layer's members, taken in the constructor, its options one parameter
     f.print();
     f.print(
@@ -417,7 +427,7 @@ export const printService = (
         `The server side of \`${shown}\`, offered on one Bead server: only its resolvers are written.${serviceDeprecated}`
       )
     );
-    f.print(f.export('class', `${name}Server`), '<Data = unknown> {');
+    f.print(f.export('class', `${name}Server`), ' {');
 
     for (const [member, doc] of SERVER_MEMBERS) {
       f.print(f.jsDoc(doc, '  '));
@@ -467,7 +477,7 @@ export const printService = (
     f.print(
       '    const service = ',
       fromRuntime('createServiceServer'),
-      `<typeof ${served}, Data>(${served}, options);`
+      `<typeof ${served}>(${served}, options);`
     );
     f.print();
 
@@ -569,6 +579,4 @@ export const printService = (
     f.print('  }');
     f.print('}');
   }
-
-  return { commandResolvers: answering };
 };

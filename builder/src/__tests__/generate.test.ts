@@ -246,6 +246,43 @@ test('--check reads CRLF as LF', () => {
   expect(findingsOf(folder)).toEqual([]);
 });
 
+test("refuses, for each target, a message that takes the name of a service's resolvers or of what it sends", () => {
+  for (const language of ['typescript', 'csharp', 'rust']) {
+    for (const name of ['ShopResolvers', 'ShopOutbound']) {
+      const folder = projectOf(
+        `version: 1\nsource:\n  proto: [proto]\noutputs:\n  - language: ${language}\n    out: gen\n`
+      );
+
+      mkdirSync(join(folder, 'proto', 'shop', 'v1'), { recursive: true });
+      writeFileSync(
+        join(folder, 'proto', 'shop', 'v1', 'shop.proto'),
+        [
+          'syntax = "proto3";',
+          'package shop.v1;',
+          'import "bead/options.proto";',
+          'option (bead.file) = { admission: { none: {} } };',
+          'service ShopService {',
+          '  option (bead.service) = { id: 1, revision: 1 };',
+          `  rpc Order(${name}) returns (${name}) {`,
+          '    option (bead.procedure) = { id: 1 };',
+          '  }',
+          '}',
+          `message ${name} {}`,
+          '',
+        ].join('\n')
+      );
+
+      const run = spawnSync(process.execPath, [CLI, 'generate'], { cwd: folder, encoding: 'utf8' });
+
+      expect(run.status, `${language}: ${name}`).toBe(1);
+      expect(run.stdout, `${language}: ${name}`).toMatch(
+        new RegExp(`error NAME_TARGET.*${name}`, 'u')
+      );
+      expect(existsSync(join(folder, 'gen')), `${language}: ${name}`).toBe(false);
+    }
+  }
+});
+
 test('writes nothing when check refuses', () => {
   const folder = projectOf(TWO_OUTPUTS, { 'spec/interop-blueprint.json': INTEROP });
 
@@ -1097,9 +1134,8 @@ test('an output that serves and calls one service prints its server class over w
   );
   expect(typescript).toContain('ServiceResolvers<typeof ShopServed>');
   expect(typescript).toContain('IServiceClientOptions<typeof ShopCalled>');
-  expect(typescript).toContain(
-    'createServiceServer<typeof ShopServed, Data>(ShopServed, options);'
-  );
+  expect(typescript).toContain('createServiceServer<typeof ShopServed>(ShopServed, options);');
+  expect(typescript).toContain('export type ShopOutbound = IServiceOutbound<typeof ShopServed>;');
   expect(typescript).toContain('createServiceClient(ShopCalled, client, options);');
   // * the hook of audit, called and not served, is no server's: its options are optional
   expect(typescript).toContain('public constructor(options?: ShopServerOptions) {');
@@ -1109,7 +1145,7 @@ test('an output that serves and calls one service prints its server class over w
     'internal static global::System.Collections.Generic.IReadOnlyList<global::Bead.IServiceProcedure<ShopProcedures>> Served { get; } ='
   );
   expect(csharp).toContain(
-    ': this(new global::Bead.ServiceServer<ShopProcedures, TData>(ShopProcedures.Served))'
+    ': this(new global::Bead.ServiceServer<ShopProcedures>(ShopProcedures.Served))'
   );
   expect(csharp).toContain('_service = new(ShopProcedures.Called, client, options);');
   expect(csharp).toContain(
@@ -1117,7 +1153,7 @@ test('an output that serves and calls one service prints its server class over w
   );
   expect(csharp).not.toContain('Auditor');
   expect(csharp).not.toContain(
-    'public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> PlaceOrder { get; }'
+    'public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> PlaceOrder { get; }'
   );
   // * a service none selects is not written
   expect(existsSync(join(folder, 'gen', 'ts', 'auth_bead.ts'))).toBe(false);
@@ -1149,11 +1185,11 @@ test('an output that names one side writes that side alone, and one that names n
   expect(client).not.toContain('AuthServer');
   expect(client).not.toContain('AuthResolvers');
   expect(existsSync(join(folder, 'gen', 'client', 'shop_bead.ts'))).toBe(false);
-  expect(server).toContain('public sealed class ShopServer<TData>');
+  expect(server).toContain('public sealed class ShopServer\n');
   expect(server).not.toContain('ShopClient');
   expect(server).not.toContain('ShopWindows');
   expect(server).not.toContain('internal static');
-  expect(whole).toContain('export class ShopServer<Data = unknown> {');
+  expect(whole).toContain('export class ShopServer {');
   expect(whole).toContain('export class ShopClient {');
   expect(whole).not.toContain('ShopServed');
 });
@@ -1232,8 +1268,8 @@ test("each transport of a server takes its selection's requests and notification
     'private const bool Supported = global::Bead.GeneratedCode.SupportsVersion8;'
   );
   // * every other file keeps the contract it needs
-  expect(textOf(folder, 'gen/ts/shop_bead.ts')).toContain('GENERATED_CODE_SUPPORTS_VERSION_7');
-  expect(textOf(folder, 'gen/cs/ShopBead.cs')).toContain('SupportsVersion7;');
+  expect(textOf(folder, 'gen/ts/shop_bead.ts')).toContain('GENERATED_CODE_SUPPORTS_VERSION_11');
+  expect(textOf(folder, 'gen/cs/ShopBead.cs')).toContain('SupportsVersion11;');
   expect(findingsOf(folder)).toEqual([]);
 
   // * the transports taken off: their files are a run's no longer, and clean takes them out
@@ -1606,14 +1642,14 @@ test('an output with wiring writes it beside the procedures served, and clean ta
 
   const wiring = textOf(folder, 'gen/ts/bead_wiring.ts');
 
-  // * one line a resolver of the server's pick, a command's of the client's, and the contract 9
+  // * one line a resolver of the server's pick, a command's of the client's, and the contract 11
   expect(wiring).toContain("shopService.on('placeOrder', shopResolvers.placeOrder);");
   expect(wiring).toContain("shopService.on('watchOrders', shopResolvers.watchOrders);");
   expect(wiring).not.toContain("shopService.on('listOrders'");
   expect(wiring).toContain(
     "webSocketShop.on('refreshCatalogue', webSocketShopCommands.refreshCatalogue);"
   );
-  expect(wiring).toContain('void GENERATED_CODE_SUPPORTS_VERSION_9;');
+  expect(wiring).toContain('void GENERATED_CODE_SUPPORTS_VERSION_11;');
   expect(findingsOf(folder)).toEqual([]);
 
   // * wiring taken off: its file is a run's no longer, and clean takes it out

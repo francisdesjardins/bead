@@ -186,15 +186,15 @@ export const codeOfCall = (call: ICall): string | undefined => {
   if (subscriptionOf(call) !== undefined) {
     return [
       ...head,
-      `const registrar = services.getNotification(${procedure}, { serializer })(${value}, (notification) => {`,
+      `const registration = await services.getNotification(${procedure}, { serializer })(${value}, (notification) => {`,
       '  console.log(notification);',
-      '});',
+      `}, { ${options.join(', ')} });`,
     ].join('\n');
   }
 
   return [
     ...head,
-    `await services.getRequest(${procedure}, { serializer })(${value})({ ${options.join(', ')} });`,
+    `await services.getRequest(${procedure}, { serializer })(${value}, { ${options.join(', ')} });`,
   ].join('\n');
 };
 

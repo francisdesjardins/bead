@@ -6,20 +6,27 @@
 
 // dependencies
 
+import { expect } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { createClient } from '../../client/client';
 import { createWorkerClient } from '../../client/worker-client';
 import { judgeRules } from '../../proto/validate';
 import type { IMetricsRegistry } from '../../router/shared/metrics-registry';
 import { PAYLOAD_CODECS } from '../../router/shared/payloads';
 import type { IJudged, IValidateOptions } from '../../router/shared/violations';
 import { expectAtRest } from '../../server/__tests__/fixtures';
+import { createServer } from '../../server/server';
 import { createWorkerServer } from '../../server/worker-server';
+import { createMemoryTransportClient } from '../../transport/client/memory-transport-client';
+import { createMemoryTransportServer } from '../../transport/server/memory-transport-server';
 import type { TransportServerConnectionHandle } from '../../transport/server/types';
 import { commandOf, requestOf } from '../descriptors';
 import { failuresOf } from '../failures';
+import { createServiceClient } from '../service-client';
+import { createServiceServer } from '../service-server';
 
 // constants
 
@@ -173,6 +180,30 @@ export const SHARED_ADDRESSES = Object.freeze([
   },
 ]);
 
+/**
+ * The room: `join`, which notifies what is said there, and `askName`, a command. `encoded` holds each
+ * notification its codec writes.
+ */
+export const roomOf = (encoded: string[] = []) => {
+  return Object.freeze({
+    askName: commandOf(madeAt(9, 3)('askName')),
+    join: requestOf({
+      ...madeAt(9, 1)('join'),
+      notification: {
+        ...text,
+        encode: (value: string) => {
+          encoded.push(value);
+
+          return text.encode(value);
+        },
+      },
+    }),
+  });
+};
+
+/** A connection's handle, of the room's transport, that no connection has. */
+export const NOBODY: TransportServerConnectionHandle = 'type=MEMORY;ip=local;ordinal=99';
+
 // ! the archive's literal stands apart from its freeze: one written inside `Object.freeze` is a use
 // of each of its members to the lint, @deprecated or not
 const archive = {
@@ -324,6 +355,109 @@ export const connectWorker = async (
       await server[Symbol.asyncDispose]();
       scope.port1.close();
       scope.port2.close();
+    },
+  };
+};
+
+/**
+ * The room, served in memory to ada, bob and eve, each of whom joined it and answers `askName` by her
+ * name. `handles` holds their connections, by name, and `reached` who heard what `send` notified, in
+ * the order of their names: what is notified to everyone after it, last on each connection, proves
+ * that nobody else hears it.
+ */
+export const openRoom = async () => {
+  const encoded: string[] = [];
+  const procedures = roomOf(encoded);
+  const transport = createMemoryTransportServer();
+  const server = createServer({ transport });
+  const room = createServiceServer(procedures);
+  const heard: [name: string, said: string][] = [];
+  const handles = new Map<string, TransportServerConnectionHandle>();
+
+  room.on('join', ({ connectionHandle, payload }, response) => {
+    handles.set(payload, connectionHandle);
+
+    return response('joined');
+  });
+  room.offer(server);
+  await transport.start();
+
+  const members = new Map(
+    await Promise.all(
+      ['ada', 'bob', 'eve'].map(async (name) => {
+        const client = createClient({ transport: createMemoryTransportClient() });
+
+        await client.connect({ server: transport });
+
+        const calls = createServiceClient(procedures, client);
+
+        calls.on('askName', (_request, response) => {
+          return response(name);
+        });
+        await calls.notifications.join(name, (said) => {
+          heard.push([name, said]);
+        });
+
+        return [name, client] as const;
+      })
+    )
+  );
+  const handleOf = (name: string): TransportServerConnectionHandle => {
+    const handle = handles.get(name);
+
+    if (handle === undefined) {
+      throw new Error(`nobody named ${name} joined`);
+    }
+
+    return handle;
+  };
+
+  return {
+    ada: handleOf('ada'),
+    bob: handleOf('bob'),
+    encoded,
+    eve: handleOf('eve'),
+    room,
+    server,
+    transport,
+
+    /** Ends `name`'s connection, and settles once the server let go of its subscription. */
+    leave: async (name: string): Promise<void> => {
+      await members.get(name)?.[Symbol.asyncDispose]();
+      members.delete(name);
+      await expect
+        .poll(() => {
+          return server.router.notifications.subscriptions().length;
+        })
+        .toBe(members.size);
+    },
+    reached: async (send: () => Promise<void>): Promise<string[]> => {
+      heard.length = 0;
+      await send();
+      await room.notify.join('last');
+      await expect
+        .poll(() => {
+          return heard.filter(([, said]) => {
+            return said === 'last';
+          }).length;
+        })
+        .toBe(members.size);
+
+      return heard
+        .filter(([, said]) => {
+          return said !== 'last';
+        })
+        .map(([name]) => {
+          return name;
+        })
+        .toSorted();
+    },
+    [Symbol.asyncDispose]: async () => {
+      for (const client of members.values()) {
+        await client[Symbol.asyncDispose]();
+      }
+
+      await server[Symbol.asyncDispose]();
     },
   };
 };

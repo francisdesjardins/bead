@@ -183,9 +183,12 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
     return [
       '(request, response) =>',
       `${indent}{`,
-      procedure.procedureKind === 'notifies'
-        ? `${indent}    // TODO: answer ${procedure.procedureName}, then notify its subscribers by ${details.service}.Notify.${upperFirst(procedure.procedureName)}`
-        : `${indent}    // TODO: answer ${procedure.procedureName}`,
+      ...(procedure.procedureKind === 'notifies'
+        ? [
+            `${indent}    // TODO: answer ${procedure.procedureName}, then notify its subscribers by ${details.service}.Notify.${upperFirst(procedure.procedureName)},`,
+            `${indent}    // or those of one connection by ${details.service}.To(connectionHandle).Notify.${upperFirst(procedure.procedureName)}`,
+          ]
+        : [`${indent}    // TODO: answer ${procedure.procedureName}`]),
       `${indent}    throw new NotImplementedException("TODO: answer ${procedure.procedureName}");`,
       `${indent}}`,
     ];
@@ -259,7 +262,8 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       'Resolvers.cs',
       [
         "// The resolvers of each service this server answers, each made over the service's server class, so",
-        '// it reaches Command and Notify. Each fails its call until it is written.',
+        '// it reaches Notify, and To, ToEach and ToOthers, which name the connections it sends to. Each',
+        '// fails its call until it is written.',
         ...usings,
         `namespace ${root};`,
         ...served.flatMap((service) => {
@@ -271,7 +275,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             ...optionsOf(service),
             '',
             `    /// <summary>The resolvers of ${service.name}, over its server class.</summary>`,
-            `    public static ${typeOf(service, 'Resolvers')} Of<TData>(${typeOf(service, 'Server')}<TData> ${lowerFirst(service.name)})`,
+            `    public static ${typeOf(service, 'Resolvers')} Of(${typeOf(service, 'Server')} ${lowerFirst(service.name)})`,
             '    {',
             `        _ = ${lowerFirst(service.name)};`,
             '',
@@ -317,7 +321,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             `internal static class ${upperFirst(procedure.procedureName)}`,
             '{',
             `    /// <summary>The resolver, over ${service.name}'s server class.</summary>`,
-            `    public static ${callbackOf(service, procedure)} Of<TData>(${typeOf(service, 'Server')}<TData> ${lowerFirst(service.name)})`,
+            `    public static ${callbackOf(service, procedure)} Of(${typeOf(service, 'Server')} ${lowerFirst(service.name)})`,
             '    {',
             `        _ = ${lowerFirst(service.name)};`,
             '',
@@ -343,7 +347,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           ...optionsOf(service),
           '',
           `    /// <summary>The resolvers of ${service.name}, over its server class.</summary>`,
-          `    public static ${typeOf(service, 'Resolvers')} Of<TData>(${typeOf(service, 'Server')}<TData> ${lowerFirst(service.name)})`,
+          `    public static ${typeOf(service, 'Resolvers')} Of(${typeOf(service, 'Server')} ${lowerFirst(service.name)})`,
           '    {',
           `        return new ${typeOf(service, 'Resolvers')}`,
           '        {',
@@ -491,7 +495,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
               return [
                 '        try',
                 '        {',
-                `            var answer = await ${key}.${rpc}(${requestOf(procedure)})();`,
+                `            var answer = await ${key}.${rpc}(${requestOf(procedure)});`,
                 '',
                 `            Say($"${procedure.procedureName}: {Lines.Shown(answer)}");`,
                 '        }',
@@ -517,7 +521,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
                   `                Say($"${procedure.procedureName} notifies: {Lines.Shown(notification)}");`,
                   '',
                   '                return Task.CompletedTask;',
-                  '            })();',
+                  '            });',
                   '        }',
                   '        catch (Exception exception)',
                   '        {',

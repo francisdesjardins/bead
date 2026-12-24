@@ -39,7 +39,7 @@ test.describe('createServiceManager', () => {
       const readingsOf = async (): Promise<[number, number]> => {
         const { wall, monotonic } = clock.readings;
 
-        await ask({ text: 'x' })();
+        await ask({ text: 'x' });
 
         return [clock.readings.wall - wall, clock.readings.monotonic - monotonic];
       };
@@ -87,7 +87,7 @@ test.describe('createServiceManager', () => {
         return Promise.resolve(answerOf(bytes));
       };
 
-      await manager.getRequest(echo, { serializer })(payload)();
+      await manager.getRequest(echo, { serializer })(payload);
 
       // * a copy: the call's value changed after it, its steps tell it as it went
       payload.text = 'changed after';
@@ -135,8 +135,8 @@ test.describe('createServiceManager', () => {
         taken.push(client.calls.request.length);
       });
 
-      await asking.getRequest(echo, { serializer })({ text: 'a' })();
-      await commanding.getCommand(echo, { serializer })({ text: 'b' })({ connectionHandle });
+      await asking.getRequest(echo, { serializer })({ text: 'a' });
+      await commanding.getCommand(echo, { serializer }).to(connectionHandle)({ text: 'b' });
 
       expect(
         [...seen, ...commanded].map(({ info }) => {
@@ -164,7 +164,7 @@ test.describe('createServiceManager', () => {
         return Promise.reject(refusal);
       };
 
-      await expect(manager.getRequest(echo, { serializer })({ text: 'x' })()).rejects.toBe(refusal);
+      await expect(manager.getRequest(echo, { serializer })({ text: 'x' })).rejects.toBe(refusal);
       expect(
         seen.map(({ error, info }) => {
           return [info.direction, info.callId, info.connectionHandle, error];
@@ -183,7 +183,7 @@ test.describe('createServiceManager', () => {
 
       control.callId = undefined;
 
-      await expect(manager.getRequest(echo, { serializer })({ text: 'x' })()).resolves.toEqual({
+      await expect(manager.getRequest(echo, { serializer })({ text: 'x' })).resolves.toEqual({
         text: 'x',
       });
       expect(
@@ -212,7 +212,7 @@ test.describe('createServiceManager', () => {
         { serializer }
       )({
         text: 'a',
-      })();
+      });
 
       expect(heard).toEqual(['deprecated', 'tx', 'rx']);
     });
@@ -232,7 +232,7 @@ test.describe('createServiceManager', () => {
         });
       };
 
-      const answering = manager.getRequest(echo, { serializer })({ text: 'hello' })();
+      const answering = manager.getRequest(echo, { serializer })({ text: 'hello' });
 
       // a wall clock set back by hand moves no duration
       clock.setSystemTime(Date.UTC(2025, 11, 31));
@@ -265,7 +265,7 @@ test.describe('createServiceManager', () => {
         return answerOf(payload);
       };
 
-      await manager.getRequest(echo, { serializer })({ text: 'hello' })();
+      await manager.getRequest(echo, { serializer })({ text: 'hello' });
 
       // the call took 30.6 ms of the monotonic reading, and is told as 30
       expect(given.performance.now() - before).toBeCloseTo(30.6);
@@ -294,7 +294,7 @@ test.describe('createServiceManager', () => {
         return answerOf(payload);
       };
 
-      await manager.getRequest(echo, { serializer })({ text: 'hello' })();
+      await manager.getRequest(echo, { serializer })({ text: 'hello' });
 
       // the call started at 0.3 ms of the monotonic reading and settled at 2.3, whose difference
       // as doubles falls short of 2
@@ -325,7 +325,7 @@ test.describe('createServiceManager', () => {
 
       await notification({ text: 's' }, () => {
         return undefined;
-      })();
+      });
 
       const heard = recordDebug(hearing);
       const sent = recordDebug(notifying);
@@ -385,7 +385,7 @@ test.describe('createServiceManager', () => {
       const readEach = async (): Promise<[number, number][]> => {
         return [
           await readingsOf(() => {
-            return asking({ text: 'x' })();
+            return asking({ text: 'x' });
           }),
           await readingsOf(() => {
             return resolver(propsOf(encode({ text: 'hi' })));
@@ -401,7 +401,7 @@ test.describe('createServiceManager', () => {
 
       await notification({ text: 's' }, () => {
         return undefined;
-      })();
+      });
 
       expect(await readEach()).toEqual([
         [0, 0],
@@ -446,7 +446,7 @@ test.describe('createServiceManager', () => {
         heard.push(info.direction);
       });
 
-      await expect(manager.getRequest(echo, { serializer })({ text: 'x' })()).resolves.toEqual({
+      await expect(manager.getRequest(echo, { serializer })({ text: 'x' })).resolves.toEqual({
         text: 'x',
       });
       expect(seen).toEqual(['tx', 'rx']);
@@ -496,7 +496,7 @@ test.describe('createServiceManager', () => {
         return Promise.resolve(answerOf(encode({ text: 'y' })));
       };
 
-      await expect(manager.getRequest(echo, { serializer })(odd)()).resolves.toEqual({
+      await expect(manager.getRequest(echo, { serializer })(odd)).resolves.toEqual({
         text: 'y',
       });
       expect(seen[0]?.info.tx).toBe(odd);

@@ -423,7 +423,7 @@ const notifications = async (connection, reader, { transport }) => {
     if (!sending && durations.length === sent) {
       drained.resolve();
     }
-  })();
+  });
   try {
     const started = performance.now();
     const end = started + options.seconds * 1_000;
@@ -469,7 +469,7 @@ const notifications = async (connection, reader, { transport }) => {
 const transfer = async (connection, transport) => {
   const body = 'x'.repeat(TRANSFER_SIZE);
   const call = () => {
-    return connection.interop.echo(body)({ timeout: 30_000 });
+    return connection.interop.echo(body, { timeout: 30_000 });
   };
   if ((await call()) !== body) {
     throw new Error('large echo differs from its payload');
@@ -578,7 +578,7 @@ try {
           await calls(
             (body) => {
               return () => {
-                return connection.interop.echo(body)();
+                return connection.interop.echo(body);
               };
             },
             { scenario, transport }
@@ -606,7 +606,7 @@ try {
         const dimensions = { scenario: 'local', transport: 'memory' };
         await calls((body) => {
           return () => {
-            return connection.interop.echo(body)();
+            return connection.interop.echo(body);
           };
         }, dimensions);
         await calls(
@@ -615,7 +615,7 @@ try {
               const client = memoryClientOf(reader);
               try {
                 await client.connect({ server: connection.server.transport });
-                return await new reader.InteropClient(client).echo(body)();
+                return await new reader.InteropClient(client).echo(body);
               } finally {
                 await client[Symbol.asyncDispose]();
               }

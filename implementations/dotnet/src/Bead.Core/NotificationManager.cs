@@ -66,15 +66,39 @@ internal sealed class NotificationManager(PacingLimits limits)
     /// </summary>
     public Func<ProcedureAddress, NotifyingSeries?>? SeriesOf { get; set; }
 
-    /// <summary>The connections subscribed to <paramref name="procedure"/>, each with its call id; a copy.</summary>
-    public List<(string ConnectionHandle, uint CallId)> Candidates(ProcedureAddress procedure)
+    /// <summary>
+    /// The connections of <paramref name="recipients"/> subscribed to <paramref name="procedure"/>,
+    /// each with its call id, those it names in the order it names them; a copy.
+    /// </summary>
+    public List<(string ConnectionHandle, uint CallId)> Candidates(ProcedureAddress procedure, Recipients recipients)
     {
-        return _candidates.TryGetValue(procedure, out var candidates)
-            ? [.. candidates.Select((candidate) =>
+        if (!_candidates.TryGetValue(procedure, out var candidates))
+        {
+            return [];
+        }
+
+        // * each connection named is looked up: every subscriber is walked for no name, or one left out
+        if (recipients.Only is { } only)
+        {
+            return [.. only.SelectMany((connectionHandle) =>
             {
-                return (candidate.Key.ConnectionHandle, candidate.Value);
-            })]
-            : [];
+                return Subscriptions(connectionHandle).Where((subscription) =>
+                {
+                    return subscription.Procedure == procedure;
+                });
+            }).Select((subscription) =>
+            {
+                return (subscription.ConnectionHandle, subscription.CallId);
+            })];
+        }
+
+        return [.. candidates.Where((candidate) =>
+        {
+            return candidate.Key.ConnectionHandle != recipients.Except;
+        }).Select((candidate) =>
+        {
+            return (candidate.Key.ConnectionHandle, candidate.Value);
+        })];
     }
 
     /// <summary>The subscription a connection holds under <paramref name="callId"/>; none for none.</summary>

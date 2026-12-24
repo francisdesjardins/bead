@@ -95,7 +95,7 @@ async fn one_registry_given_to_a_clients_router_and_a_servers_counts_a_call_at_e
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     services
@@ -105,17 +105,15 @@ async fn one_registry_given_to_a_clients_router_and_a_servers_counts_a_call_at_e
             let command = command.clone();
             Box::pin(async move {
                 let noon = command
+                    .to(&request.connection_handle)
                     .call(
                         "now".to_owned(),
-                        &CommandOptions {
-                            timeout: Some(Duration::from_secs(1)),
-                            ..CommandOptions::new(request.connection_handle)
-                        },
+                        &CommandOptions::default().timeout(Duration::from_secs(1)),
                     )
                     .map_err(ResolverError::other)?
                     .await
                     .map_err(ResolverError::other)?;
-                response.result(noon).await
+                response.answer(noon).await
             })
         }))
         .expect("ask registered");
@@ -128,7 +126,7 @@ async fn one_registry_given_to_a_clients_router_and_a_servers_counts_a_call_at_e
         .expect("clock resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
             assert_eq!(request.payload, "now");
-            response.result("noon".to_owned())
+            response.answer("noon".to_owned())
         }))
         .expect("clock registered");
     for (procedure, payload, expected) in [(echo(), "hi", "hi"), (ask, "", "noon")] {

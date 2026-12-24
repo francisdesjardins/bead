@@ -439,12 +439,10 @@ async fn fails_a_command_to_a_connection_not_open() {
         .get_command(&echo(), RequestDependencies::new(TextCodec, TextCodec))
         .expect("command declared");
     let missing = command
+        .to(&Arc::from("type=WS;ip=127.0.0.1;port=1;ordinal=1"))
         .call(
             "now".to_owned(),
-            &CommandOptions {
-                timeout: Some(super::TIMEOUT),
-                ..CommandOptions::new(Arc::from("type=WS;ip=127.0.0.1;port=1;ordinal=1"))
-            },
+            &CommandOptions::default().timeout(super::TIMEOUT),
         )
         .expect("a command names a connection");
     assert!(matches!(

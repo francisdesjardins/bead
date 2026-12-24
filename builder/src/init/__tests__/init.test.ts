@@ -587,7 +587,7 @@ test("writes each resolver failing until it is written, but its own contract's E
 
     // * init's own contract answers its request's text
     expect(echo?.[1], language).toMatch(
-      /response(?:\.Answer|\.result)?\(request\.(?:payload|Payload)\)/u
+      /response(?:\.Answer|\.answer)?\(request\.(?:payload|Payload)\)/u
     );
     expect(echo?.[1], language).not.toContain('TODO: answer echo');
 
@@ -635,6 +635,13 @@ test("writes each resolver failing until it is written, but its own contract's E
         typescript: 'by hello.notify.countDown',
         csharp: 'by @hello.Notify.CountDown',
         rust: 'by hello.notify().count_down',
+      }[language]
+    );
+    expect(text, language).toContain(
+      {
+        typescript: 'by hello.to(connectionHandle).notify.countDown',
+        csharp: 'by @hello.To(connectionHandle).Notify.CountDown',
+        rust: 'by hello.to(&connection_handle).notify().count_down',
       }[language]
     );
     expect(text, language).not.toContain('todo!(');

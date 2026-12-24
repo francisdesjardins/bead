@@ -329,7 +329,7 @@ that check for who made the archives.
 `todo!()`. Spec 9.0 and 9.5 then answer `PROCEDURE_FAILED`, with no detail, and report the error,
 which `main` prints. A command's resolver and a procedure that notifies are written the same way,
 the latter's comment naming the service's notifier (`hello.notify.countDown`, `Notify.CountDown`,
-`notify().count_down`). **A hook** refuses every call with the detail `the hook <name> is not
+`notify().count_down`) and the helpers that name a connection. **A hook** refuses every call with the detail `the hook <name> is not
 written yet`. **Init's own contract** is the one exception: its `Echo` is written whole, answering
 its request's text, so a call crosses a result's encode and decode.
 
@@ -440,12 +440,12 @@ Each start script takes an empty list.
 
 ### The layouts
 
-- **TypeScript: a resolver module exports a factory over its service**, so it reaches `command`
-  and `notify`: `export const sayHello = <Data>(hello: HelloServer<Data>):
+- **TypeScript: a resolver module exports a factory over its service**, so it reaches `notify` and
+  the helpers `to`, `toEach` and `toOthers`: `export const sayHello = (hello: HelloServer):
   HelloResolvers['sayHello'] => …`. The index is `({ sayHello: sayHello(hello), … }) satisfies
   HelloResolvers`.
 - **C#: a record of `required` delegates**, `<Service>Resolvers`. In the `procedure` layout, each
-  procedure is a static class with `Of<TData>(HelloServer<TData>)`.
+  procedure is a static class with `Of(HelloServer)`.
 - **Rust: `src/resolvers.rs` beside `src/resolvers/`**, never `mod.rs`. Each procedure is a free
   function `of(&HelloServer) -> ResolverCallback<…>`.
 
@@ -579,23 +579,22 @@ takes none of them, and the wiring spreads main's options before its own.
 **A transport added to `beadc.yaml` adds a required member**, so `main` stops compiling until it is
 given (TS2741, CS9035, E0063).
 
-**Contract 9.** The wiring names `GENERATED_CODE_SUPPORTS_VERSION_9` or
-`GeneratedCode.SupportsVersion9`. The Rust wiring names `bead::GENERATED_CODE_SUPPORTS_VERSION_10`,
-since its stop gathers each client's failure
-([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)). On the TypeScript
-side, every `_bead.ts` that prints a `<Name>CommandResolvers` names 9 too, since it imports
-`ServiceCommandResolvers`, which a runtime of contract 8 lacks. The C# and Rust records stand on
-callback types every runtime of contract 7 holds, so a C# or Rust service file keeps 7
-([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
+**The contract.** The wiring names `GENERATED_CODE_SUPPORTS_VERSION_11`,
+`GeneratedCode.SupportsVersion11` or `bead::GENERATED_CODE_SUPPORTS_VERSION_11`, as a service's file
+does ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
+It calls the transports' factories and option types, a participant's `client` and `server` and, on
+the C# and Rust sides, `JoinedTransportServer`; the Rust one's stop gathers each client's failure
+([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)).
 
 **Owned kinds and `clean`.** The three wiring files join the files beadc owns: read by their header,
 taken out under `clean`, and refused where there is no header
 ([0022](0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)).
 
 **Names a target reserves**, for every contract, `wiring` or not: on the C# side, a type whose name
-starts with `BeadWiring` in the namespace `BeadWiring.cs` is written in, and `<Name>Resolvers` and
-`<Name>CommandResolvers` in a service's namespace; on the TypeScript and Rust sides, each target's
-rule for a name it prints holds `<Name>CommandResolvers` as it holds `<Name>Resolvers`.
+starts with `BeadWiring` in the namespace `BeadWiring.cs` is written in, and `<Name>Resolvers`,
+`<Name>CommandResolvers` and `<Name>Outbound` in a service's namespace; on the TypeScript and Rust
+sides, each target's rule for a name it prints holds `<Name>CommandResolvers` and `<Name>Outbound` as
+it holds `<Name>Resolvers`.
 
 ### A second init
 
@@ -728,9 +727,8 @@ which is the case of several bases, ahead.
 - **A new name can break a contract's C# build.** A message or an enum named as a service's
   `<Name>Resolvers` or `<Name>CommandResolvers`, or starting with `BeadWiring` in the wiring's
   namespace, is refused by `check` (`NAME_TARGET`), whether a project names `wiring` or not.
-- **Generated TypeScript that prints a command record needs contract 9**: a runtime of contract 8
-  fails on the counter (TS2724). `examples/hello`'s and the interop's generated TypeScript name
-  contract 9.
+- **Generated TypeScript that prints a command record needs contract 9 or a later one**: a runtime
+  that lacks the constant fails on the counter (TS2724). A service's file names 11.
 - **A procedure added to a contract stops `main` compiling** until its resolver is written, in
   either layout: the cost of the compile-time refusal of a forgotten handler.
 - **An init project over a contract not its own crosses no `proto` result**, since each of its
@@ -829,7 +827,7 @@ three in part, none refused. The bridge round's one objection, TM-1, is carried 
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **O1.** The server's limits, passed whole, never reach the transports' bounds, which every facade derives from them: raised to 32 MiB, the wired server closes a 20 MB message with 1009 where the facade takes it, and lowered, the reverse. | **In part.** Verified by a rerun on TypeScript over WebSocket; HTTP, C# and Rust read. The member's doc comment, record 0058 and the README say the limits bound the router alone, and main sets each transport's bounds beside them. C# and Rust gain the run twin `a wired server and its WebSocket transport both raised carry an envelope past the default bound`, over the keyword-wiring golden. Refused: its HTTP leg, since the one golden with HTTP holds brokers, and `a_stop_after_a_failed_start_settles_and_frees_each_port_the_start_bound` (`bead-goldens/tests/wiring.rs:214`) shows its start failing without them; and its TypeScript leg, since that wiring test runs "over stand-ins" (`builder/src/targets/typescript/__tests__/wiring.test.ts:3`), a gap the second round's TM2-2 closes. The shared runtime derivation, and the joined server's one timeout and one set of limits, are ahead, each by a round of its own.                                             |
 | **O2.** No main prints a client transport's error, which reports what it closes its connection for, or a client participant's, which reports its link given up on.                                                                            | **Accepted.** Verified: the client routers never listen to their transport's error (`router-client.ts:869-871`, `RouterClient.cs:248-250`, `transport.rs:345`). Every main subscribes each client key's transport error, `<key>: <message>`, and each client broker kind's participant error, `<kind> client participant: <message>`. A server participant's reports are ahead, as the README and this record say.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| **O3.** The new text "TypeScript and C# also print server transport errors and refusals" settles a gap Rust can close; record 0058 at HEAD promised the transport's reports as `examples/hello` prints them.                                  | **Accepted.** Verified: `ServerListener::on_refusal` and `on_error` (`transport.rs:227-231`), `Server::transport` (`server.rs:1332`), and `JoinedServerTransport::listen` adding to a set (`joined.rs:330-332`). Rust's main listens on `wiring.server().transport()` and prints refusals and errors in the other two's words, as `examples/hello/rust/src/resolvers.rs:42-56` does. The README and record state one behaviour.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| **O3.** The new text "TypeScript and C# also print server transport errors and refusals" settles a gap Rust can close; record 0058 at HEAD promised the transport's reports as `examples/hello` prints them.                                  | **Accepted.** Verified: `ServerListener::on_refusal` and `on_error` (`transport.rs:227-231`), `Server::transport` (`server.rs:1332`), and `JoinedTransportServer::listen` adding to a set (`joined.rs:330-332`). Rust's main listens on `wiring.server().transport()` and prints refusals and errors in the other two's words, as `examples/hello/rust/src/resolvers.rs:42-56` does. The README and record state one behaviour.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **O4.** The forwarded type is not one member on every side: C#'s and Rust's carry the sessions' defaults (OWASP ASVS V3.3.2), TypeScript's has no `sessions`, and Rust's also takes `runtime`.                                                | **Accepted.** Verified: TS2353 on `sessions`, and a sessions member ignored at run time. Record 0058 states the difference below its row. `docs/support.md` holds the open row "The sessions' defaults through the wiring's server options", its TypeScript test a `@ts-expect-error` in `use-wiring.ts`. `IServerOptions` gaining `sessions` is ahead, by a round of its own. Rust's `runtime` is its platform's, stated in the doc comment.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | **O5.** `serverOptions` is the one member of the wiring's options named with a suffix; the C# and Rust facades name the same type `Server` and `server`, and the review asked for `server`.                                                   | **Accepted.** Verified. The three branch names already match each other, so 0047:50 holds either way. Two facts decide: the facades name this member `Server` and `server` (`WebSocketServer.cs:16`, `websocket/facade.rs:64`), and the wiring's other members are named after the part they configure. The member is `server`, `Server`, `server`. The verifier's counter-fact holds: three other `server`s sit in the options. Each is on its own path: `transports.server` the server's transports, `services.<name>.server` a service's server class, `brokers.<kind>.server` a broker link. The new one sits at the top beside `services` and `transports`, as `wiring.server` sits beside `wiring.services`.                                                                                                                                                                                                                                                                           |
 | **O6.** The clock passes through whole, and the server refuses any but its transports'.                                                                                                                                                       | **Accepted.** Verified: the test clock's `ProgrammerError` (`server.ts:153-156`, `Server.cs:222`). TypeScript takes `Omit<IServerOptions, 'clock'>`, as its facades do. C#'s and Rust's doc comments say a clock given must be the transports', and Rust's that a runtime given is the one main gives each transport.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |

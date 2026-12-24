@@ -244,7 +244,7 @@ pub struct CommentsServerOptions {
     pub validates: Option<bool>,
 }
 
-/// The requester of each command of `bead.comments.v1.CommentsService`, its server's, by its name.
+/// The commands of `bead.comments.v1.CommentsService` to one connection, each by its name.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct CommentsCommands;
@@ -327,13 +327,55 @@ pub struct CommentsRequesters {
 #[non_exhaustive]
 pub struct CommentsNotifications;
 
+/// What the server side of `bead.comments.v1.CommentsService` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct CommentsOutbound {
+    notify: CommentsNotifiers,
+}
+
+impl CommentsOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &CommentsNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<CommentsCommands, CommentsNotifiers> {
+        ::bead::ServiceConnection::new(
+            CommentsCommands,
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<CommentsNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<CommentsNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, _recipients: &::bead::Recipients) -> CommentsNotifiers {
+        self.notify.clone()
+    }
+}
+
 /// The server side of `bead.comments.v1.CommentsService`, offered on one Bead server: only its resolvers are written.
 #[derive(Debug, Clone)]
 pub struct CommentsServer {
     procedures: &'static CommentsProcedures,
     service: ::bead::ServiceServer,
-    command: CommentsCommands,
-    notify: CommentsNotifiers,
+    outbound: CommentsOutbound,
 }
 
 impl CommentsServer {
@@ -350,27 +392,48 @@ impl CommentsServer {
         layer.validates = options.validates;
 
         let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
-        let command = CommentsCommands;
-        let notify = CommentsNotifiers;
+        let outbound = CommentsOutbound {
+            notify: CommentsNotifiers,
+        };
 
         Ok(Self {
             procedures,
             service,
-            command,
-            notify,
+            outbound,
         })
     }
 
-    /// The requester of each command, made as the service is offered.
+    /// What it sends: to every subscriber, or to the connections a helper names.
     #[must_use]
-    pub const fn command(&self) -> &CommentsCommands {
-        &self.command
+    pub fn outbound(&self) -> CommentsOutbound {
+        self.outbound.clone()
     }
 
     /// Notifies each procedure's subscribers.
     #[must_use]
     pub const fn notify(&self) -> &CommentsNotifiers {
-        &self.notify
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<CommentsCommands, CommentsNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<CommentsNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<CommentsNotifiers> {
+        self.outbound.to_others(connection_handle)
     }
 
     /// Registers the resolver of `escapes`, before or after the offer.
@@ -680,7 +743,7 @@ pub struct OldCommentsServerOptions {
     pub validates: Option<bool>,
 }
 
-/// The requester of each command of `bead.comments.v1.OldCommentsService`, its server's, by its name.
+/// The commands of `bead.comments.v1.OldCommentsService` to one connection, each by its name.
 #[deprecated(note = "Use CommentsService.")]
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -742,14 +805,57 @@ pub struct OldCommentsRequesters {
 #[non_exhaustive]
 pub struct OldCommentsNotifications;
 
+/// What the server side of `bead.comments.v1.OldCommentsService` sends: to every subscriber, or to the connections a helper names.
+#[deprecated(note = "Use CommentsService.")]
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct OldCommentsOutbound {
+    notify: OldCommentsNotifiers,
+}
+
+impl OldCommentsOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &OldCommentsNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<OldCommentsCommands, OldCommentsNotifiers> {
+        ::bead::ServiceConnection::new(
+            OldCommentsCommands,
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<OldCommentsNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<OldCommentsNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, _recipients: &::bead::Recipients) -> OldCommentsNotifiers {
+        self.notify.clone()
+    }
+}
+
 /// The server side of `bead.comments.v1.OldCommentsService`, offered on one Bead server: only its resolvers are written.
 #[deprecated(note = "Use CommentsService.")]
 #[derive(Debug, Clone)]
 pub struct OldCommentsServer {
     procedures: &'static OldCommentsProcedures,
     service: ::bead::ServiceServer,
-    command: OldCommentsCommands,
-    notify: OldCommentsNotifiers,
+    outbound: OldCommentsOutbound,
 }
 
 impl OldCommentsServer {
@@ -766,27 +872,48 @@ impl OldCommentsServer {
         layer.validates = options.validates;
 
         let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
-        let command = OldCommentsCommands;
-        let notify = OldCommentsNotifiers;
+        let outbound = OldCommentsOutbound {
+            notify: OldCommentsNotifiers,
+        };
 
         Ok(Self {
             procedures,
             service,
-            command,
-            notify,
+            outbound,
         })
     }
 
-    /// The requester of each command, made as the service is offered.
+    /// What it sends: to every subscriber, or to the connections a helper names.
     #[must_use]
-    pub const fn command(&self) -> &OldCommentsCommands {
-        &self.command
+    pub fn outbound(&self) -> OldCommentsOutbound {
+        self.outbound.clone()
     }
 
     /// Notifies each procedure's subscribers.
     #[must_use]
     pub const fn notify(&self) -> &OldCommentsNotifiers {
-        &self.notify
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<OldCommentsCommands, OldCommentsNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<OldCommentsNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<OldCommentsNotifiers> {
+        self.outbound.to_others(connection_handle)
     }
 
     /// Registers the resolver of `escapes`, before or after the offer.
@@ -879,4 +1006,4 @@ impl OldCommentsClient {
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;

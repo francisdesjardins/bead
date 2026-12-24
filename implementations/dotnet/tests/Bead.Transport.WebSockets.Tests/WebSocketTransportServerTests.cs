@@ -77,9 +77,9 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     // helpers
 
     // a call of the interop service's generated client, its payload a JSON string
-    private static Task<JsonElement> Called(Func<JsonElement, BoundCall<JsonElement>> requester)
+    private static Task<JsonElement> Called(Request<JsonElement, JsonElement> requester)
     {
-        return requester(JsonSerializer.SerializeToElement("x"))().WaitAsync(Patience, Cancelled);
+        return requester(JsonSerializer.SerializeToElement("x")).WaitAsync(Patience, Cancelled);
     }
 
     private static CancellationToken Cancelled

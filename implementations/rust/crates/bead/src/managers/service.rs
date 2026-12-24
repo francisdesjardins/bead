@@ -32,7 +32,7 @@ use crate::router::client::{NotificationLike, RouterClient};
 use crate::router::core::{AdmissionRequest, AdmitFn, Answerer, Handler, RequestResolverProps};
 use crate::router::server::{NotifyFilter, RouterServer};
 use crate::router::types::{
-    BoxFuture, CallSession, ConnectionHandle, NotifyRequest, RequestCredential,
+    BoxFuture, CallSession, ConnectionHandle, NotifyRequest, Recipients, RequestCredential,
     ResolvedRequestOptions, RouterAnswer, RouterError, RouterRequest, SessionIdentifier, Signal,
 };
 use crate::transport::{Listened, ListenerId, caught};
@@ -214,12 +214,10 @@ impl RequestOptions {
     }
 }
 
-/// What a command takes: a request's options, the connection it goes to and its close on timeout.
-#[derive(Debug, Clone)]
+/// What a command takes: a request's options and its close on timeout.
+#[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct CommandOptions {
-    /// The connection the command goes to.
-    pub connection_handle: ConnectionHandle,
     /// Whether it closes its connection unanswered past its timeout: its manager's when none.
     pub close_on_timeout: Option<bool>,
     /// Its timeout: its manager's default when none.
@@ -233,19 +231,6 @@ pub struct CommandOptions {
 }
 
 impl CommandOptions {
-    /// A command's options to `connection_handle`, every other option none.
-    #[must_use]
-    pub const fn new(connection_handle: ConnectionHandle) -> Self {
-        Self {
-            connection_handle,
-            close_on_timeout: None,
-            timeout: None,
-            destination_id: None,
-            credential: None,
-            signal: None,
-        }
-    }
-
     /// Sets whether it closes its connection unanswered past its timeout.
     #[must_use]
     pub fn close_on_timeout(mut self, close_on_timeout: bool) -> Self {
@@ -691,7 +676,7 @@ impl ServiceManager {
         &self,
         procedure: &Procedure,
         dependencies: RequestDependencies<Req, Res>,
-    ) -> Result<Command<Req, Res>, ProgrammerError>
+    ) -> Result<CommandRequester<Req, Res>, ProgrammerError>
     where
         Req: PayloadCodec,
         Res: PayloadCodec,
@@ -700,7 +685,7 @@ impl ServiceManager {
     {
         self.checked((procedure, Maker::Command))?;
 
-        Ok(Command {
+        Ok(CommandRequester {
             made: Handle::Made(self.requester_of(procedure, (dependencies, DebugType::Command))?),
         })
     }
@@ -1079,7 +1064,7 @@ impl ServiceManagerServer {
         &self,
         procedure: &Procedure,
         dependencies: RequestDependencies<Req, Res>,
-    ) -> Result<Command<Req, Res>, ProgrammerError>
+    ) -> Result<CommandRequester<Req, Res>, ProgrammerError>
     where
         Req: PayloadCodec,
         Res: PayloadCodec,
@@ -1223,7 +1208,7 @@ pub(crate) trait Lookup<Given>: Send + Sync {
 enum Handle<Made, Given> {
     Made(Arc<Made>),
     Looked {
-        procedure: Procedure,
+        procedure: Arc<Procedure>,
         lookup: Arc<dyn Lookup<Given>>,
     },
 }
@@ -1233,19 +1218,39 @@ impl<Made, Given> Clone for Handle<Made, Given> {
         match self {
             Self::Made(made) => Self::Made(Arc::clone(made)),
             Self::Looked { procedure, lookup } => Self::Looked {
-                procedure: procedure.clone(),
+                procedure: Arc::clone(procedure),
                 lookup: Arc::clone(lookup),
             },
         }
     }
 }
 
-/// A requester of one command, on a server's router: each call names the connection it goes to.
-pub struct Command<Req: PayloadCodec, Res: PayloadCodec> {
+/// A requester of one command, on a server's router: [`CommandRequester::to`] names the connection
+/// it goes to.
+///
+/// A connection's handle is a value, so one that may be missing does not compile, as
+/// [`Notifier::to`]'s does not:
+///
+/// ```compile_fail,E0308
+/// # use bead::{CommandRequester, ConnectionHandle, TextCodec};
+/// # fn asked(clock: &CommandRequester<TextCodec, TextCodec>, found: Option<&ConnectionHandle>) {
+/// let _ = clock.to(found);
+/// # }
+/// ```
+///
+/// The handle found does:
+///
+/// ```
+/// # use bead::{CommandRequester, ConnectionHandle, TextCodec};
+/// # fn asked(clock: &CommandRequester<TextCodec, TextCodec>, found: Option<&ConnectionHandle>) {
+/// let _ = found.map(|handle| clock.to(handle));
+/// # }
+/// ```
+pub struct CommandRequester<Req: PayloadCodec, Res: PayloadCodec> {
     made: Handle<RequestShared<Req, Res>, Self>,
 }
 
-impl<Req: PayloadCodec, Res: PayloadCodec> Clone for Command<Req, Res> {
+impl<Req: PayloadCodec, Res: PayloadCodec> Clone for CommandRequester<Req, Res> {
     fn clone(&self) -> Self {
         Self {
             made: self.made.clone(),
@@ -1253,21 +1258,33 @@ impl<Req: PayloadCodec, Res: PayloadCodec> Clone for Command<Req, Res> {
     }
 }
 
-impl<Req: PayloadCodec, Res: PayloadCodec> fmt::Debug for Command<Req, Res> {
+impl<Req: PayloadCodec, Res: PayloadCodec> fmt::Debug for CommandRequester<Req, Res> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("Command")
+            .debug_struct("CommandRequester")
             .field("procedure", self.procedure_of())
             .finish_non_exhaustive()
     }
 }
 
-impl<Req: PayloadCodec, Res: PayloadCodec> Command<Req, Res> {
+impl<Req: PayloadCodec, Res: PayloadCodec> CommandRequester<Req, Res> {
+    /// The command, to the connection `connection_handle` names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &ConnectionHandle) -> Command<Req, Res> {
+        Command {
+            requester: self.clone(),
+            connection_handle: Arc::clone(connection_handle),
+        }
+    }
+
     // the requester of `procedure` given before it is made: each call looks it up, and one made
     // before it is refused
     pub(crate) fn looked(procedure: Procedure, lookup: Arc<dyn Lookup<Self>>) -> Self {
         Self {
-            made: Handle::Looked { procedure, lookup },
+            made: Handle::Looked {
+                procedure: Arc::new(procedure),
+                lookup,
+            },
         }
     }
 
@@ -1276,6 +1293,34 @@ impl<Req: PayloadCodec, Res: PayloadCodec> Command<Req, Res> {
             Handle::Made(shared) => &shared.procedure,
             Handle::Looked { procedure, .. } => procedure,
         }
+    }
+}
+
+/// A command to one connection, as [`CommandRequester::to`] gives it.
+///
+/// It holds the connection's handle, never the connection: once that connection closed, its call
+/// fails.
+pub struct Command<Req: PayloadCodec, Res: PayloadCodec> {
+    requester: CommandRequester<Req, Res>,
+    connection_handle: ConnectionHandle,
+}
+
+impl<Req: PayloadCodec, Res: PayloadCodec> Clone for Command<Req, Res> {
+    fn clone(&self) -> Self {
+        Self {
+            requester: self.requester.clone(),
+            connection_handle: Arc::clone(&self.connection_handle),
+        }
+    }
+}
+
+impl<Req: PayloadCodec, Res: PayloadCodec> fmt::Debug for Command<Req, Res> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Command")
+            .field("procedure", self.requester.procedure_of())
+            .field("connection_handle", &self.connection_handle)
+            .finish_non_exhaustive()
     }
 }
 
@@ -1378,7 +1423,7 @@ where
     }
 }
 
-impl<Req, Res> Command<Req, Res>
+impl<Req, Res> CommandRequester<Req, Res>
 where
     Req: PayloadCodec,
     Res: PayloadCodec,
@@ -1391,16 +1436,10 @@ where
         self.procedure_of()
     }
 
-    /// Calls its procedure with `payload` on the connection `options` names, sent as it is made.
-    ///
-    /// # Errors
-    ///
-    /// A [`ProgrammerError`] for a call made before its service is offered, a timeout spec 1.4
-    /// does not hold, or a call its router refuses as it is made.
-    pub fn call(
+    fn call_on(
         &self,
         payload: Req::Value,
-        options: &CommandOptions,
+        (connection_handle, options): (&ConnectionHandle, &CommandOptions),
     ) -> Result<ServiceCall<Res::Value>, ProgrammerError> {
         let shared = match &self.made {
             Handle::Made(shared) => shared,
@@ -1412,19 +1451,42 @@ where
                     ))
                 })?;
 
-                return made.call(payload, options);
+                return made.call_on(payload, (connection_handle, options));
             }
         };
         let manager = &shared.manager;
         let mut resolved = shared.resolved_of(options.timeout)?;
 
         resolved.destination_id = options.destination_id;
-        resolved.connection_handle = Some(Arc::clone(&options.connection_handle));
+        resolved.connection_handle = Some(Arc::clone(connection_handle));
         resolved.credential.clone_from(&options.credential);
         resolved.signal.clone_from(&options.signal);
         resolved.close_on_timeout = options.close_on_timeout.or(manager.close_on_timeout);
 
         shared.call_with(payload, (resolved, None))
+    }
+}
+
+impl<Req, Res> Command<Req, Res>
+where
+    Req: PayloadCodec,
+    Res: PayloadCodec,
+    Req::Value: Clone + fmt::Debug + Sync,
+    Res::Value: Clone + fmt::Debug + Sync,
+{
+    /// Calls its procedure with `payload` on its connection, sent as it is made.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`] for a call made before its service is offered, a timeout spec 1.4
+    /// does not hold, or a call its router refuses as it is made.
+    pub fn call(
+        &self,
+        payload: Req::Value,
+        options: &CommandOptions,
+    ) -> Result<ServiceCall<Res::Value>, ProgrammerError> {
+        self.requester
+            .call_on(payload, (&self.connection_handle, options))
     }
 }
 
@@ -1814,13 +1876,13 @@ where
     /// # Errors
     ///
     /// A [`ResolverError`] when its codec refuses the value or the answer cannot go out.
-    pub fn result(&self, value: Res::Value) -> BoxFuture<Result<(), ResolverError>> {
+    pub fn answer(&self, value: Res::Value) -> BoxFuture<Result<(), ResolverError>> {
         let told = traced(value.clone());
         let encoded = encoded(&*self.shared.codec, &value)
             .map(RouterAnswer::Result)
             .map_err(ResolverError::other);
 
-        self.answer((encoded, told))
+        self.respond((encoded, told))
     }
 
     /// Answers its request with `failure`: one of its own, or a refusal of admission.
@@ -1828,7 +1890,7 @@ where
     /// # Errors
     ///
     /// A [`ResolverError`] for a protocol failure outside admission, or an answer that cannot go out.
-    pub fn failure(&self, failure: &Failure) -> BoxFuture<Result<(), ResolverError>> {
+    pub fn fail(&self, failure: &Failure) -> BoxFuture<Result<(), ResolverError>> {
         let shared = &self.shared;
 
         // a failure it does not list is reported, and answered all the same
@@ -1851,11 +1913,11 @@ where
             .map(RouterAnswer::Failure)
             .map_err(ResolverError::other);
 
-        self.answer((answer, told))
+        self.respond((answer, told))
     }
 
     // what fails before the answer goes out leaves the request unanswered, to be answered as failed
-    fn answer(
+    fn respond(
         &self,
         (answer, told): (Result<RouterAnswer, ResolverError>, Traced),
     ) -> BoxFuture<Result<(), ResolverError>> {
@@ -2350,8 +2412,6 @@ pub type SubscriberFilter = Arc<dyn Fn(&Subscriber) -> bool + Send + Sync>;
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct NotifyOptions {
-    /// A connection it does not go to.
-    pub exclude: Option<ConnectionHandle>,
     /// The subscriptions it goes to: each it keeps.
     pub filter: Option<SubscriberFilter>,
     /// What a paced subscription's queue keeps the last of.
@@ -2362,21 +2422,12 @@ impl fmt::Debug for NotifyOptions {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("NotifyOptions")
-            .field("exclude", &self.exclude)
             .field("key", &self.key)
             .finish_non_exhaustive()
     }
 }
 
 impl NotifyOptions {
-    /// Sets a connection it does not go to.
-    #[must_use]
-    pub fn exclude(mut self, exclude: ConnectionHandle) -> Self {
-        self.exclude = Some(exclude);
-
-        self
-    }
-
     /// Sets the subscriptions it goes to: each it keeps.
     #[must_use]
     pub fn filter(mut self, filter: SubscriberFilter) -> Self {
@@ -2395,22 +2446,14 @@ impl NotifyOptions {
 }
 
 fn filter_of(options: &NotifyOptions) -> Option<NotifyFilter> {
-    if options.exclude.is_none() && options.filter.is_none() {
-        return None;
-    }
-
-    let exclude = options.exclude.clone();
-    let filter = options.filter.clone();
+    let filter = options.filter.clone()?;
 
     Some(Arc::new(
         move |handle: &ConnectionHandle, identifier: Option<&SessionIdentifier>| {
-            exclude.as_ref().is_none_or(|excluded| excluded != handle)
-                && filter.as_ref().is_none_or(|filter| {
-                    filter(&Subscriber {
-                        connection_handle: Arc::clone(handle),
-                        identifier: identifier.cloned(),
-                    })
-                })
+            filter(&Subscriber {
+                connection_handle: Arc::clone(handle),
+                identifier: identifier.cloned(),
+            })
         },
     ))
 }
@@ -2470,6 +2513,7 @@ where
                 procedure,
                 codec: self.notification,
             })),
+            recipients: Recipients::Every,
         })
     }
 }
@@ -2483,14 +2527,20 @@ struct NotifierShared<Not: PayloadCodec> {
 }
 
 /// What notifies the subscriptions of one procedure.
+///
+/// Every one, or those of the connections [`Notifier::to`], [`Notifier::to_each`] or
+/// [`Notifier::to_others`] names. Each of the three gives another notifier, whose connections replace
+/// those of the one it is called on.
 pub struct Notifier<Not: PayloadCodec> {
     made: Handle<NotifierShared<Not>, Self>,
+    recipients: Recipients,
 }
 
 impl<Not: PayloadCodec> Clone for Notifier<Not> {
     fn clone(&self) -> Self {
         Self {
             made: self.made.clone(),
+            recipients: self.recipients.clone(),
         }
     }
 }
@@ -2505,6 +2555,7 @@ impl<Not: PayloadCodec> fmt::Debug for Notifier<Not> {
         formatter
             .debug_struct("Notifier")
             .field("procedure", procedure)
+            .field("recipients", &self.recipients)
             .finish_non_exhaustive()
     }
 }
@@ -2514,7 +2565,42 @@ impl<Not: PayloadCodec> Notifier<Not> {
     // sent before it is made goes to nobody
     pub(crate) fn looked(procedure: Procedure, lookup: Arc<dyn Lookup<Self>>) -> Self {
         Self {
-            made: Handle::Looked { procedure, lookup },
+            made: Handle::Looked {
+                procedure: Arc::new(procedure),
+                lookup,
+            },
+            recipients: Recipients::Every,
+        }
+    }
+
+    /// What notifies every subscription of the connection `connection_handle` names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &ConnectionHandle) -> Self {
+        self.addressed(&Recipients::To(Arc::clone(connection_handle)))
+    }
+
+    /// What notifies the subscriptions of each connection of a list, once each, read as it is
+    /// called.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> Self
+    where
+        Handles: IntoIterator<Item = &'handle ConnectionHandle>,
+    {
+        self.addressed(&Recipients::to_each(connection_handles))
+    }
+
+    /// What notifies the subscriptions of every connection but the one `connection_handle` names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &ConnectionHandle) -> Self {
+        self.addressed(&Recipients::ToOthers(Arc::clone(connection_handle)))
+    }
+
+    /// What notifies the subscriptions of the connections `recipients` names.
+    #[must_use]
+    pub fn addressed(&self, recipients: &Recipients) -> Self {
+        Self {
+            made: self.made.clone(),
+            recipients: recipients.clone(),
         }
     }
 }
@@ -2524,15 +2610,17 @@ where
     Not: PayloadCodec,
     Not::Value: Clone + fmt::Debug + Sync,
 {
-    /// Sends `notification` to each subscription `options` keeps, sent as it is called; to none
-    /// while it was given before its service is offered and its resolver registered.
+    /// Sends `notification` to each subscription of its connections that `options` keeps, sent as it
+    /// is called; to none while it was given before its service is offered and its resolver registered.
     pub fn notify(&self, notification: Not::Value, options: &NotifyOptions) -> BoxFuture<()> {
         let shared = match &self.made {
             Handle::Made(shared) => shared,
             // * nothing made holds no subscription to send to
             Handle::Looked { lookup, .. } => {
                 return match lookup.current() {
-                    Some(made) => made.notify(notification, options),
+                    Some(made) => made
+                        .addressed(&self.recipients)
+                        .notify(notification, options),
                     None => Box::pin(async {}),
                 };
             }
@@ -2564,6 +2652,7 @@ where
         let notified = shared.router.notify(payload, {
             let mut request = NotifyRequest::new(shared.procedure.address());
 
+            request.recipients = self.recipients.clone();
             request.filter = filter_of(options);
             request.key.clone_from(&options.key);
             request

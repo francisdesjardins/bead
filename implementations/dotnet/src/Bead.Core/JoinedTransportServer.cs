@@ -15,7 +15,7 @@ namespace Bead;
 /// starts nothing: an application starts each transport it joined, at its own address, and the
 /// join serves no port of its own, one port for two coming from a proxy in front of them.
 /// </summary>
-public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
+public sealed class JoinedTransportServer : IServerTransport, IAsyncDisposable
 {
     // constants
 
@@ -43,7 +43,7 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
     /// on a clock other than the first's. Each transport's type is read once, in order, and only then
     /// each one's clock; what a transport throws as it is read reaches the caller as thrown.
     /// </summary>
-    public JoinedServerTransport(IReadOnlyList<IServerTransport> transports)
+    public JoinedTransportServer(IReadOnlyList<IServerTransport> transports)
     {
         ArgumentNullException.ThrowIfNull(transports);
 

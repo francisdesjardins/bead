@@ -50,7 +50,7 @@ fn reads_a_typed_proto_message_nested_100_deep_over_a_bead_transport() {
                 .expect("echo resolved")
                 .on(Arc::new(
                     |request, response: Response<ProtoCodec<Probe>>| {
-                        response.result(request.payload)
+                        response.answer(request.payload)
                     },
                 ))
                 .expect("echo registered");
@@ -167,7 +167,7 @@ async fn fails_a_call_whose_request_leaves_a_required_field_unset_before_anythin
         .on(Arc::new(move |request, response: Response<RawCodec>| {
             locked(&sending).push(request.payload.clone());
 
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
 
@@ -234,7 +234,7 @@ async fn fails_a_call_whose_result_leaves_a_required_field_unset_with_payload_un
         )
         .expect("echo resolved")
         .on(Arc::new(|_request, response: Response<RawCodec>| {
-            response.result(unset_bytes())
+            response.answer(unset_bytes())
         }))
         .expect("echo registered");
 
@@ -283,7 +283,7 @@ async fn answers_payload_undecodable_to_a_request_that_leaves_a_required_field_u
             move |request, response: Response<ProtoCodec<Probe>>| {
                 locked(&resolving).push(request.payload.clone());
 
-                response.result(request.payload)
+                response.answer(request.payload)
             },
         ))
         .expect("echo registered");
@@ -324,7 +324,7 @@ async fn answers_procedure_failed_to_a_result_that_leaves_a_required_field_unset
         )
         .expect("echo resolved")
         .on(Arc::new(
-            move |_request, response: Response<DynamicCodec>| response.result(left.clone()),
+            move |_request, response: Response<DynamicCodec>| response.answer(left.clone()),
         ))
         .expect("echo registered");
 

@@ -170,7 +170,7 @@ async fn connect_http(given: Given) -> Connected {
             Box::pin(async move {
                 stored.await.map_err(ResolverError::other)?;
 
-                response.result("opened".to_owned()).await
+                response.answer("opened".to_owned()).await
             })
         }))
         .expect("registered");
@@ -189,7 +189,7 @@ async fn connect_http(given: Given) -> Connected {
                 // the later a call comes, the sooner it answers: the answers come out of order
                 rest(Duration::from_millis(request.payload.parse().unwrap_or(0))).await;
 
-                response.result(request.payload).await
+                response.answer(request.payload).await
             })
         }))
         .expect("registered");
@@ -204,7 +204,7 @@ async fn connect_http(given: Given) -> Connected {
         )
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(Bytes::from(digest_of(&request.payload)))
+            response.answer(Bytes::from(digest_of(&request.payload)))
         }))
         .expect("registered");
     server
@@ -234,7 +234,7 @@ async fn connect_http(given: Given) -> Connected {
                     .await
                     .map_err(ResolverError::other)?;
 
-                response.result("subscribed".to_owned()).await
+                response.answer("subscribed".to_owned()).await
             })
         }))
         .expect("registered");
@@ -536,12 +536,10 @@ async fn refuse_a_subscription_to_a_client_that_does_not_listen_which_nothing_br
         .services()
         .get_command(&ping(), asked())
         .expect("a command")
+        .to(&connected.first_handle())
         .call(
             "ping".to_owned(),
-            &CommandOptions {
-                timeout: Some(Duration::from_secs(1)),
-                ..CommandOptions::new(connected.first_handle())
-            },
+            &CommandOptions::default().timeout(Duration::from_secs(1)),
         );
     let outcome = match commanded {
         Ok(call) => outcome_of(call, PATIENCE)
@@ -781,7 +779,7 @@ async fn bring_a_client_that_listens_what_the_server_sends_of_its_own_a_subscrip
         .get_command_resolver(&ping(), text())
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(format!("{} pong", request.payload))
+            response.answer(format!("{} pong", request.payload))
         }))
         .expect("registered");
 
@@ -790,12 +788,10 @@ async fn bring_a_client_that_listens_what_the_server_sends_of_its_own_a_subscrip
         .services()
         .get_command(&ping(), asked())
         .expect("a command")
+        .to(&handle)
         .call(
             "ping".to_owned(),
-            &CommandOptions {
-                timeout: Some(Duration::from_secs(5)),
-                ..CommandOptions::new(Arc::clone(&handle))
-            },
+            &CommandOptions::default().timeout(Duration::from_secs(5)),
         )
         .expect("a call");
 
@@ -812,7 +808,7 @@ async fn bring_a_client_that_listens_what_the_server_sends_of_its_own_a_subscrip
         .get_command_resolver(&echo(), text())
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload.to_uppercase())
+            response.answer(request.payload.to_uppercase())
         }))
         .expect("registered");
     connected
@@ -878,7 +874,7 @@ async fn relay_a_call_from_an_http_requester_to_a_target_behind_a_websocket_once
         .get_request_resolver(&echo(), text())
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload.to_uppercase())
+            response.answer(request.payload.to_uppercase())
         }))
         .expect("registered");
     patience(
@@ -1298,7 +1294,7 @@ async fn tells_over_http_the_address_and_port_of_the_exchange_refused_not_its_co
         )
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("registered");
     server

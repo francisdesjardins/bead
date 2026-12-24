@@ -5,16 +5,19 @@
 
 // dependencies
 
-import type { IServer, IServerTransportLike } from '../server/types';
+import type { IServer } from '../server/types';
 import { FailureScope, ProcedureKind } from '../router/shared/constants';
+import { recipientsTo, recipientsToEach, recipientsToOthers } from '../router/shared/recipients';
 import type {
   AdmissionFailure,
   CallId,
   IBeforeRequest,
   ICommand,
+  ICommandOptions,
+  ICommandRequester,
   INotificationResolver,
   INotificationResponse,
-  INotifyOptions,
+  INotifier,
   IProcedure,
   IRequestProps,
   IResponse,
@@ -46,38 +49,40 @@ export interface IJudgingOptions {
   readonly validates?: boolean | undefined;
 }
 
-/** The server side of a service, offered on one Bead server. */
-export interface IServiceServer<S extends ServiceProcedures, Data = unknown> {
-  /**
-   * A requester of each command, made as the service is offered; one called before is a
-   * {@link ProgrammerError}.
-   */
-  readonly command: {
-    // ! keyof S, filtered: a computed key drops the link to the descriptor, and its
-    // @deprecated with it
-    readonly [Name in keyof S as Name extends CommandName<S> ? Name : never]: ICommand<
-      GivenOf<S[Name]['request']>,
-      ValueOf<S[Name]['result']>,
-      TransportServerConnectionHandle
-    >;
-  };
+/** What a service's server sends to one connection: its commands and its notifications. */
+export interface IServiceConnection<S extends ServiceProcedures> {
+  /** Each command, by its name; one called before the service is offered is a {@link ProgrammerError}. */
+  readonly command: ServiceCommands<S>;
+  readonly notify: ServiceNotifiers<S>;
+}
+
+/**
+ * What a service sends: to every subscriber, or to the connections a helper names. A handle that is
+ * no string is a {@link ProgrammerError}, and one no connection has reaches nobody.
+ */
+export interface IServiceOutbound<S extends ServiceProcedures> {
   /**
    * Notifies each procedure's subscribers, as a resolver's `notify` does; before the service is
    * offered, or with no resolver registered, it sends nothing and resolves.
    */
-  readonly notify: {
-    // ! keyof S, filtered: a computed key drops the link to the descriptor, and its
-    // @deprecated with it
-    readonly [Name in keyof S as Name extends NotifyingName<S> ? Name : never]: INotifier<
-      GivenOf<NonNullable<S[Name]['notification']>>
-    >;
-  };
+  readonly notify: ServiceNotifiers<S>;
+  /** To one connection, in every session it holds. */
+  readonly to: (connectionHandle: TransportServerConnectionHandle) => IServiceConnection<S>;
+  /** To each connection of a list, once each, the list read as this is called. */
+  readonly toEach: (
+    connectionHandles: Iterable<TransportServerConnectionHandle>
+  ) => IServiceConnections<S>;
+  /** To every connection but one. */
+  readonly toOthers: (connectionHandle: TransportServerConnectionHandle) => IServiceConnections<S>;
+}
 
+/** The server side of a service, offered on one Bead server. */
+export interface IServiceServer<S extends ServiceProcedures> extends IServiceOutbound<S> {
   /**
    * Offers every resolver, now and later, on `server`, its commands made there; a second offer is a
    * {@link ProgrammerError}.
    */
-  offer: (server: IServer<IServerTransportLike, Data>) => void;
+  offer: (server: OfferedServer) => void;
   /**
    * Registers a procedure's resolver, before or after `offer`; twice for one procedure, or a name
    * the service does not answer, is a {@link ProgrammerError}.
@@ -92,14 +97,11 @@ export interface IServiceServer<S extends ServiceProcedures, Data = unknown> {
 
 // types
 
-/**
- * Notifies one procedure's subscribers, as a resolver's `notify` does: a service server's notifier,
- * one for each procedure that notifies, given before the service is offered.
- */
-export type INotifier<Notification, Handle extends string = TransportServerConnectionHandle> = (
-  notification: Notification,
-  options?: INotifyOptions<Handle>
-) => Promise<void>;
+/** What a service's server sends to several connections: its notifications. */
+export type IServiceConnections<S extends ServiceProcedures> = Pick<
+  IServiceConnection<S>,
+  'notify'
+>;
 
 /**
  * How a resolver of the service layer answers: a result, a failure its procedure lists, or a
@@ -119,6 +121,26 @@ export type ServiceResolverCallback<
   request: IRequestProps<ValueOf<Descriptor['request']>, Handle>,
   response: IServiceResponse<Descriptor>
 ) => Promise<void>;
+
+/** Each command of a service, by its name, to one connection. */
+export type ServiceCommands<S extends ServiceProcedures> = {
+  // ! keyof S, filtered: a computed key drops the link to the descriptor, and its
+  // @deprecated with it
+  readonly [Name in keyof S as Name extends CommandName<S> ? Name : never]: ICommand<
+    GivenOf<S[Name]['request']>,
+    ValueOf<S[Name]['result']>
+  >;
+};
+
+/** What notifies the subscribers of each procedure that notifies, by its name. */
+export type ServiceNotifiers<S extends ServiceProcedures> = {
+  // ! keyof S, filtered: a computed key drops the link to the descriptor, and its
+  // @deprecated with it
+  readonly [Name in keyof S as Name extends NotifyingName<S> ? Name : never]: INotifier<
+    GivenOf<NonNullable<S[Name]['notification']>>,
+    TransportServerConnectionHandle
+  >;
+};
 
 /** Each procedure's resolver a server answers, by name, for resolvers written in a module apart. */
 export type ServiceResolvers<S extends ServiceProcedures> = {
@@ -151,6 +173,9 @@ export type ServiceServerOptions<S extends ServiceProcedures> = [HookName<S>] ex
 type ServiceFailureOf<Descriptor extends IServiceDescriptor> =
   | AdmissionFailure
   | IListedFailure<FailureNameOf<Descriptor>>;
+
+/** What a service reads of the server it is offered on, whatever its sessions hold. */
+type OfferedServer = Pick<IServer, 'requireSession' | 'router' | 'services'>;
 
 /** A server side's resolver registered, by its procedure's name. */
 type AnyCallback = (
@@ -299,10 +324,11 @@ export const judgingOf = (
 /**
  * The server side of a service, over its procedures' descriptors: `on` registers a resolver, before
  * or after `offer`; `offer` binds every resolver, now and later, to one Bead server, and makes each
- * command's requester there; `notify` notifies a procedure's subscribers. Each requester and
+ * command's requester there; `notify` notifies a procedure's subscribers, and `to`, `toEach` and
+ * `toOthers` name the connections it goes to, `to` giving the commands too. Each requester and
  * resolver is declared once, as it is made, and the router checks each against its kind (spec
  * 16.10). Two procedures at one address, a hook a procedure names that the options lack, or one they
- * give that no procedure names, is a {@link ProgrammerError}. `Data` is the server's sessions'.
+ * give that no procedure names, is a {@link ProgrammerError}.
  *
  * @example
  * import {
@@ -331,10 +357,10 @@ export const judgingOf = (
  * });
  * greeter.offer(server);
  */
-export const createServiceServer = <const S extends ServiceProcedures, Data = unknown>(
+export const createServiceServer = <const S extends ServiceProcedures>(
   procedures: S,
   ...options: ServiceServerOptions<S>
-): IServiceServer<S, Data> => {
+): IServiceServer<S> => {
   checkAddresses(procedures);
 
   const [given] = options;
@@ -343,12 +369,15 @@ export const createServiceServer = <const S extends ServiceProcedures, Data = un
   const callbacks = new Map<string, AnyCallback>();
   // what the offer made: the requester of each command, and the resolver of each procedure that
   // notifies, once registered
-  const commands = new Map<string, ICommand<unknown, unknown, TransportServerConnectionHandle>>();
+  const commands = new Map<
+    string,
+    ICommandRequester<unknown, unknown, TransportServerConnectionHandle>
+  >();
   const notifiers = new Map<
     string,
     INotificationResolver<unknown, TransportServerConnectionHandle>
   >();
-  let offered: IServer<IServerTransportLike, Data> | undefined;
+  let offered: OfferedServer | undefined;
 
   const descriptorOf = (name: string): IServiceDescriptor | undefined => {
     return Object.hasOwn(procedures, name) ? procedures[name] : undefined;
@@ -357,7 +386,7 @@ export const createServiceServer = <const S extends ServiceProcedures, Data = un
   // a resolver registered on the server offered: its admission built once, its failures held to
   // its list, its request judged by its rules before it (spec 18.2)
   const bind = (name: string, callback: AnyCallback): void => {
-    const server = offered as IServer<IServerTransportLike, Data>;
+    const server = offered as OfferedServer;
     const descriptor = procedures[name] as IServiceDescriptor;
     const { admission, procedure, request, result } = descriptor;
     const hook = typeof admission === 'object' ? hooks.get(admission.hook) : undefined;
@@ -412,60 +441,107 @@ export const createServiceServer = <const S extends ServiceProcedures, Data = un
     );
   };
 
-  // each command's requester stands from the start, and calls the one the offer made
-  const command = Object.fromEntries(
-    Object.entries(procedures)
+  // the names of each kind, read once: a helper builds its records of them at each call
+  const namesOf = (kind: ProcedureKind): readonly string[] => {
+    return Object.entries(procedures)
       .filter(([, { procedure }]) => {
-        return procedure.procedureKind === ProcedureKind.COMMAND;
-      })
-      .map(([name, { procedure }]) => {
-        const requester = (payload: unknown) => {
-          const made = commands.get(name);
-
-          if (made === undefined) {
-            throw new ProgrammerError(
-              `${procedure.procedureName} is a command made as its service is offered, not before`
-            );
-          }
-
-          return made(payload);
-        };
-
-        return [
-          name,
-          Object.freeze(
-            Object.defineProperty(Object.assign(requester, procedure), 'name', {
-              value: procedure.procedureName,
-            })
-          ),
-        ];
-      })
-  );
-
-  const notify = Object.fromEntries(
-    Object.entries(procedures)
-      .filter(([, { procedure }]) => {
-        return procedure.procedureKind === ProcedureKind.NOTIFIES;
+        return procedure.procedureKind === kind;
       })
       .map(([name]) => {
-        return [
-          name,
-          (
-            notification: unknown,
-            notifyOptions?: INotifyOptions<TransportServerConnectionHandle>
-          ): Promise<void> => {
+        return name;
+      });
+  };
+  const commandNames = namesOf(ProcedureKind.COMMAND);
+  const notifyingNames = namesOf(ProcedureKind.NOTIFIES);
+
+  // each command stands from the start, and calls through the requester the offer made
+  const commandsTo = (
+    connectionHandle: TransportServerConnectionHandle
+  ): Readonly<Record<string, ICommand<unknown, unknown>>> => {
+    return Object.freeze(
+      Object.fromEntries(
+        commandNames.map((name) => {
+          return [
+            name,
+            // * not async: one called before the offer throws at the call
+            (payload: unknown, commandOptions?: ICommandOptions) => {
+              const requester = commands.get(name);
+
+              if (requester === undefined) {
+                throw new ProgrammerError(
+                  `${String(descriptorOf(name)?.procedure.procedureName)} is a command made as its service is offered, not before`
+                );
+              }
+
+              return requester.to(connectionHandle)(payload, commandOptions);
+            },
+          ];
+        })
+      )
+    );
+  };
+
+  // what notifies each procedure's subscribers, through what `notifierOf` takes of its resolver
+  const notifiersBy = (
+    notifierOf: (
+      resolver: INotificationResolver<unknown, TransportServerConnectionHandle>
+    ) => INotifier<unknown, TransportServerConnectionHandle>
+  ): Readonly<Record<string, INotifier<unknown, TransportServerConnectionHandle>>> => {
+    return Object.freeze(
+      Object.fromEntries(
+        notifyingNames.map((name) => {
+          const notifier: INotifier<unknown, TransportServerConnectionHandle> = (
+            notification,
+            notifyOptions
+          ) => {
+            const resolver = notifiers.get(name);
+
             // * nothing offered, or nothing registered, holds no subscription to send to
-            return notifiers.get(name)?.notify(notification, notifyOptions) ?? Promise.resolve();
-          },
-        ];
-      })
-  );
+            return resolver === undefined
+              ? Promise.resolve()
+              : notifierOf(resolver)(notification, notifyOptions);
+          };
+
+          return [name, notifier];
+        })
+      )
+    );
+  };
 
   return Object.freeze({
-    command: Object.freeze(command),
-    notify: Object.freeze(notify),
+    notify: notifiersBy((resolver) => {
+      return resolver.notify;
+    }),
+    to: (connectionHandle: TransportServerConnectionHandle) => {
+      recipientsTo(connectionHandle);
 
-    offer: (server: IServer<IServerTransportLike, Data>) => {
+      return Object.freeze({
+        command: commandsTo(connectionHandle),
+        notify: notifiersBy((resolver) => {
+          return resolver.to(connectionHandle);
+        }),
+      });
+    },
+    toEach: (connectionHandles: Iterable<TransportServerConnectionHandle>) => {
+      const { only } = recipientsToEach(connectionHandles);
+
+      return Object.freeze({
+        notify: notifiersBy((resolver) => {
+          return resolver.toEach(only);
+        }),
+      });
+    },
+    toOthers: (connectionHandle: TransportServerConnectionHandle) => {
+      recipientsToOthers(connectionHandle);
+
+      return Object.freeze({
+        notify: notifiersBy((resolver) => {
+          return resolver.toOthers(connectionHandle);
+        }),
+      });
+    },
+
+    offer: (server: OfferedServer) => {
       if (offered !== undefined) {
         throw new ProgrammerError('a service is offered on one server, once');
       }
@@ -521,5 +597,5 @@ export const createServiceServer = <const S extends ServiceProcedures, Data = un
           })
       );
     },
-  }) as unknown as IServiceServer<S, Data>;
+  }) as unknown as IServiceServer<S>;
 };

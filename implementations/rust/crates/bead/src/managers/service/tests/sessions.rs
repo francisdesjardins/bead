@@ -51,7 +51,7 @@ async fn a_routers_own_handle_type_reaches_the_callback_for_the_session_manager_
         .expect("echo defined")
         .on(Arc::new(move |request, response| {
             assert!(Arc::ptr_eq(&request.connection_handle, &expected));
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     let recording = Arc::new(Recording::default());
@@ -98,7 +98,7 @@ async fn admission_session_identity() {
         .expect("echo defined")
         .on(Arc::new(move |request, response| {
             locked(&reading).push(("callback", request.session.clone()));
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     let resolver = handler(&fixture, 1).await;
@@ -181,7 +181,7 @@ async fn permissive_sessions(fixture: &Fixture, (ada, bob): (Arc<CallSession>, A
         .expect("permissive defined")
         .on(Arc::new(move |request, response| {
             locked(&reading).push(request.session.clone());
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("permissive registered");
     let resolver = handler(fixture, 2).await;

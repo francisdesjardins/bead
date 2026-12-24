@@ -76,7 +76,7 @@ public sealed class AsyncAdmissions : global::Bead.IServiceAdmissions<AsyncProce
     }
 }
 
-/// <summary>The requester of each command of <c>Async</c>, its server's, by its rpc's name.</summary>
+/// <summary>The commands of <c>Async</c> to one connection, each by its rpc's name.</summary>
 public sealed class AsyncCommands
 {
 }
@@ -84,6 +84,22 @@ public sealed class AsyncCommands
 /// <summary>What notifies the subscribers of each procedure of <c>Async</c> that notifies.</summary>
 public sealed class AsyncNotifiers
 {
+}
+
+/// <summary>What the server side of <c>Async</c> sends: to every subscriber, or to the connections a helper names.</summary>
+public sealed class AsyncOutbound
+{
+    /// <summary>Notifies each procedure's subscribers.</summary>
+    public required AsyncNotifiers Notify { get; init; }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnection<AsyncCommands, AsyncNotifiers>> To { get; init; }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public required global::System.Func<global::System.Collections.Generic.IEnumerable<string>, global::Bead.ServiceConnections<AsyncNotifiers>> ToEach { get; init; }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnections<AsyncNotifiers>> ToOthers { get; init; }
 }
 
 /// <summary>Each procedure's resolver the server side of <c>Async</c> answers, by its rpc's name: every one is required.</summary>
@@ -108,35 +124,82 @@ public sealed class AsyncNotifications
 }
 
 /// <summary>The server side of <c>Async</c>, offered on one Bead server: only its resolvers are written.</summary>
-/// <typeparam name="TData">What a session of its server keeps.</typeparam>
-public sealed class AsyncServer<TData>
+public sealed class AsyncServer
 {
-    private readonly global::Bead.ServiceServer<AsyncProcedures, TData> _service;
+    private readonly global::Bead.ServiceServer<AsyncProcedures> _service;
 
     /// <summary>The server side of <c>Async</c>, whose procedures name no hook.</summary>
     public AsyncServer()
-        : this(new global::Bead.ServiceServer<AsyncProcedures, TData>(AsyncProcedures.All))
+        : this(new global::Bead.ServiceServer<AsyncProcedures>(AsyncProcedures.All))
     {
     }
 
     /// <summary>The server side of <c>Async</c>, given the layer's options, which name no hook.</summary>
     public AsyncServer(global::Bead.ServiceServerOptions<AsyncProcedures> options)
-        : this(new global::Bead.ServiceServer<AsyncProcedures, TData>(AsyncProcedures.All, options))
+        : this(new global::Bead.ServiceServer<AsyncProcedures>(AsyncProcedures.All, options))
     {
     }
 
-    private AsyncServer(global::Bead.ServiceServer<AsyncProcedures, TData> service)
+    private AsyncServer(global::Bead.ServiceServer<AsyncProcedures> service)
     {
         _service = service;
-        Command = new AsyncCommands();
-        Notify = new AsyncNotifiers();
+        Outbound = new AsyncOutbound
+        {
+            Notify = NotifiersTo(global::Bead.Recipients.Every),
+            To = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnection<AsyncCommands, AsyncNotifiers>
+                {
+                    Command = new AsyncCommands(),
+                    Notify = NotifiersTo(global::Bead.Recipients.To(connectionHandle)),
+                };
+            },
+            ToEach = (connectionHandles) =>
+            {
+                return new global::Bead.ServiceConnections<AsyncNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToEach(connectionHandles)),
+                };
+            },
+            ToOthers = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnections<AsyncNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToOthers(connectionHandle)),
+                };
+            },
+        };
     }
 
-    /// <summary>The requester of each command, made as the service is offered.</summary>
-    public AsyncCommands Command { get; }
+    /// <summary>What it sends: to every subscriber, or to the connections a helper names.</summary>
+    public AsyncOutbound Outbound { get; }
 
     /// <summary>Notifies each procedure's subscribers.</summary>
-    public AsyncNotifiers Notify { get; }
+    public AsyncNotifiers Notify
+    {
+        get
+        {
+            return Outbound.Notify;
+        }
+    }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public global::Bead.ServiceConnection<AsyncCommands, AsyncNotifiers> To(string connectionHandle)
+    {
+        return Outbound.To(connectionHandle);
+    }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public global::Bead.ServiceConnections<AsyncNotifiers> ToEach(global::System.Collections.Generic.IEnumerable<string> connectionHandles)
+    {
+        return Outbound.ToEach(connectionHandles);
+    }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public global::Bead.ServiceConnections<AsyncNotifiers> ToOthers(string connectionHandle)
+    {
+        return Outbound.ToOthers(connectionHandle);
+    }
 
     /// <summary>Registers a request's resolver, before or after the offer.</summary>
     public void On<TRequest, TResult, TFailure>(
@@ -157,7 +220,7 @@ public sealed class AsyncServer<TData>
     }
 
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
-    public void Offer(global::Bead.IBeadServer<TData> server)
+    public void Offer(global::Bead.IBeadServer server)
     {
         _service.Offer(server);
     }
@@ -166,6 +229,11 @@ public sealed class AsyncServer<TData>
     public global::System.Collections.Generic.IReadOnlyList<global::Bead.Procedure> ProceduresWithoutResolver()
     {
         return _service.ProceduresWithoutResolver();
+    }
+
+    private static AsyncNotifiers NotifiersTo(global::Bead.Recipients recipients)
+    {
+        return new AsyncNotifiers();
     }
 }
 
@@ -183,7 +251,7 @@ public sealed class AsyncClient
     }
 
     /// <summary>Reports a reading.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Report { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Report { get; }
 
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public AsyncNotifications Notifications { get; }
@@ -201,5 +269,5 @@ public sealed class AsyncClient
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion7;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
 }

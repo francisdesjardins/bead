@@ -1,10 +1,13 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
 using Bead.Codecs.V1;
+using Bead.Interop;
 using Google.Protobuf;
 
 namespace Bead.Tests;
 
 /// <summary>
-/// <see cref="ServiceServer{TService, TData}"/>: the greeter's server side, offered on a server
+/// <see cref="ServiceServer{TService}"/>: the greeter's server side, offered on a server
 /// linked in memory to a client whose <see cref="ServiceClient{TService}"/> calls it; the twins of
 /// the TypeScript side's <c>service-server.test.ts</c>, but the unlisted code, which no C# failure
 /// class holds.
@@ -14,6 +17,9 @@ public sealed class ServiceServerTests
     // constants
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
+    // a handle no connection has
+    private const string Nobody = "type=MEMORY;ip=local;ordinal=99";
 
     // a hook that admits every call
     private static readonly AdmissionHook Loud = new()
@@ -35,9 +41,9 @@ public sealed class ServiceServerTests
     }
 
     // the greeter's server side, its hook admitting every call unless one is given
-    private static ServiceServer<GreeterProcedures, string> GreeterOf(AdmissionHook? hook = null)
+    private static ServiceServer<GreeterProcedures> GreeterOf(AdmissionHook? hook = null)
     {
-        return new ServiceServer<GreeterProcedures, string>(
+        return new ServiceServer<GreeterProcedures>(
             GreeterProcedures.All,
             new ServiceServerOptions<GreeterProcedures> { Admissions = new GreeterAdmissions { Loud = hook ?? Loud } });
     }
@@ -61,6 +67,17 @@ public sealed class ServiceServerTests
     private static Task Answered(IServiceResponse<string, NoFailure> response)
     {
         return response.Answer("x");
+    }
+
+    private static JsonElement JsonOf(string text)
+    {
+        return JsonSerializer.SerializeToElement(text);
+    }
+
+    // the interop's service, as generated code gives it, offered on no server
+    private static InteropServer UnofferedInterop()
+    {
+        return new InteropServer(new ServiceServerOptions<InteropProcedures> { Admissions = new InteropAdmissions { Nobody = Loud } });
     }
 
     // two addresses of service 9, from an id on
@@ -117,7 +134,7 @@ public sealed class ServiceServerTests
             return client.NotificationOf(GreeterProcedures.News).Register("subscribe", (_) =>
             {
                 return Task.CompletedTask;
-            })().WaitAsync(Patience, Cancelled);
+            }).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal((ushort)ProtocolCode.AccessDenied, refused.Code);
@@ -137,7 +154,7 @@ public sealed class ServiceServerTests
         });
         greeter.Offer(link.Server);
 
-        Assert.Equal("Hello, Bead!", await client.RequesterOf(GreeterProcedures.SayHello)("Bead")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("Hello, Bead!", await client.RequesterOf(GreeterProcedures.SayHello)("Bead").WaitAsync(Patience, Cancelled));
     }
 
     [Fact]
@@ -153,7 +170,7 @@ public sealed class ServiceServerTests
         });
         greeter.Offer(link.Server);
 
-        Assert.Equal((ushort)ProtocolCode.SessionRequired, await CodeOf(client.RequesterOf(GreeterProcedures.Whoami)("who")()));
+        Assert.Equal((ushort)ProtocolCode.SessionRequired, await CodeOf(client.RequesterOf(GreeterProcedures.Whoami)("who")));
     }
 
     [Fact]
@@ -187,11 +204,11 @@ public sealed class ServiceServerTests
         {
             var refusal = await Assert.ThrowsAsync<FailureException>(() =>
             {
-                return client.RequesterOf(GreeterProcedures.Shout)("hi")().WaitAsync(Patience, Cancelled);
+                return client.RequesterOf(GreeterProcedures.Shout)("hi").WaitAsync(Patience, Cancelled);
             });
 
             refusals.Add((refusal.Code, refusal.Detail));
-            await client.RequesterOf(GreeterProcedures.Login)("ada")().WaitAsync(Patience, Cancelled);
+            await client.RequesterOf(GreeterProcedures.Login)("ada").WaitAsync(Patience, Cancelled);
         }
 
         Assert.Equal([((ushort)ProtocolCode.AccessDenied, "too quiet"), ((ushort)ProtocolCode.AccessDenied, "too quiet")], refusals);
@@ -222,7 +239,7 @@ public sealed class ServiceServerTests
         });
         greeter.Offer(link.Server);
 
-        Assert.Equal((ushort)ProtocolCode.ProcedureFailed, await CodeOf(client.RequesterOf(GreeterProcedures.Shout)("hi")()));
+        Assert.Equal((ushort)ProtocolCode.ProcedureFailed, await CodeOf(client.RequesterOf(GreeterProcedures.Shout)("hi")));
 
         // * reported with the connection of the call it failed
         var (reason, connectionHandle) = await reported.Task.WaitAsync(Patience, Cancelled);
@@ -237,23 +254,23 @@ public sealed class ServiceServerTests
     {
         Assert.Throws<ArgumentException>(() =>
         {
-            return new ServiceServer<GreeterProcedures, string>(
+            return new ServiceServer<GreeterProcedures>(
                 GreeterProcedures.All,
                 new ServiceServerOptions<GreeterProcedures> { Admissions = new GreeterAdmissions { Loud = null! } });
         });
         Assert.Throws<ArgumentException>(() =>
         {
-            return new ServiceServer<GreeterProcedures, string>(
+            return new ServiceServer<GreeterProcedures>(
                 GreeterProcedures.All,
                 new ServiceServerOptions<GreeterProcedures> { Admissions = new GreeterAdmissions { Loud = new AdmissionHook { Admits = null! } } });
         });
         Assert.Throws<ArgumentException>(() =>
         {
-            return new ServiceServer<GreeterProcedures, string>(GreeterProcedures.All, new ServiceServerOptions<GreeterProcedures> { Admissions = new AnyNames() });
+            return new ServiceServer<GreeterProcedures>(GreeterProcedures.All, new ServiceServerOptions<GreeterProcedures> { Admissions = new AnyNames() });
         });
         Assert.Throws<ArgumentException>(() =>
         {
-            return new ServiceServer<GreeterProcedures, string>(
+            return new ServiceServer<GreeterProcedures>(
                 GreeterProcedures.All,
                 new ServiceServerOptions<GreeterProcedures> { Admissions = new AnyNames(new Dictionary<string, AdmissionHook> { ["loud"] = Loud, ["quiet"] = Loud }) });
         });
@@ -261,7 +278,7 @@ public sealed class ServiceServerTests
         // each hook given is checked in turn, as the TypeScript side checks it
         var first = Assert.Throws<ArgumentException>(() =>
         {
-            return new ServiceServer<GreeterProcedures, string>(
+            return new ServiceServer<GreeterProcedures>(
                 GreeterProcedures.All,
                 new ServiceServerOptions<GreeterProcedures> { Admissions = new AnyNames(new Dictionary<string, AdmissionHook> { ["loud"] = null!, ["quiet"] = Loud }) });
         });
@@ -277,19 +294,19 @@ public sealed class ServiceServerTests
         const string Refusal = "shout is admitted by the hook loud, which the options do not give";
 
         Assert.All(
-            new Func<ServiceServer<GreeterProcedures, string>>[]
+            new Func<ServiceServer<GreeterProcedures>>[]
             {
                 () =>
                 {
-                    return new ServiceServer<GreeterProcedures, string>(GreeterProcedures.All);
+                    return new ServiceServer<GreeterProcedures>(GreeterProcedures.All);
                 },
                 () =>
                 {
-                    return new ServiceServer<GreeterProcedures, string>(GreeterProcedures.All, new ServiceServerOptions<GreeterProcedures>());
+                    return new ServiceServer<GreeterProcedures>(GreeterProcedures.All, new ServiceServerOptions<GreeterProcedures>());
                 },
                 () =>
                 {
-                    return new ServiceServer<GreeterProcedures, string>(GreeterProcedures.All, new ServiceServerOptions<GreeterProcedures> { FailFast = true });
+                    return new ServiceServer<GreeterProcedures>(GreeterProcedures.All, new ServiceServerOptions<GreeterProcedures> { FailFast = true });
                 },
             },
             (building) =>
@@ -315,7 +332,7 @@ public sealed class ServiceServerTests
 
         var failure = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return client.RequesterOf(GreeterProcedures.SayHello)("")().WaitAsync(Patience, Cancelled);
+            return client.RequesterOf(GreeterProcedures.SayHello)("").WaitAsync(Patience, Cancelled);
         });
 
         Assert.True(GreeterProcedures.Failures.Is(failure, SayHelloFailure.NobodyToGreet));
@@ -327,7 +344,7 @@ public sealed class ServiceServerTests
     {
         var refused = Assert.Throws<ArgumentException>(() =>
         {
-            return new ServiceServer<GreeterProcedures, string>([new Undescribed()]);
+            return new ServiceServer<GreeterProcedures>([new Undescribed()]);
         });
 
         Assert.Equal("sayHello is no descriptor of the service layer's: a RequestProcedure or a CommandProcedure (Parameter 'procedure')", refused.Message);
@@ -345,7 +362,7 @@ public sealed class ServiceServerTests
             {
                 var refused = Assert.Throws<ArgumentException>("procedures", () =>
                 {
-                    return new ServiceServer<MeetingProcedures, string>(procedures, options);
+                    return new ServiceServer<MeetingProcedures>(procedures, options);
                 });
 
                 Assert.StartsWith(refusal, refused.Message, StringComparison.Ordinal);
@@ -371,9 +388,8 @@ public sealed class ServiceServerTests
             return MeetingProcedures.Command(address, "tick");
         }).ToArray();
         IServiceProcedure<MeetingProcedures>[] procedures = [.. asks, .. news, .. ticks];
-        var service = new ServiceServer<MeetingProcedures, string>(procedures);
+        var service = new ServiceServer<MeetingProcedures>(procedures);
         var client = new ServiceClient<MeetingProcedures>(procedures, link.Client);
-        var commanding = new CommandOptions { ConnectionHandle = ServiceLink.Handle };
 
         service.On(asks[0], (_, response) =>
         {
@@ -414,12 +430,12 @@ public sealed class ServiceServerTests
 
         foreach (var (place, ask) in places.Zip(asks))
         {
-            Assert.Equal(place, await client.RequesterOf(ask)("")().WaitAsync(Patience, Cancelled));
+            Assert.Equal(place, await client.RequesterOf(ask)("").WaitAsync(Patience, Cancelled));
         }
 
         foreach (var (place, tick) in places.Zip(ticks))
         {
-            Assert.Equal(place, await service.CommandOf(tick)("")(commanding).WaitAsync(Patience, Cancelled));
+            Assert.Equal(place, await service.CommandOf(tick, ServiceLink.Handle)("").WaitAsync(Patience, Cancelled));
         }
 
         foreach (var (place, described) in places.Zip(news))
@@ -431,7 +447,7 @@ public sealed class ServiceServerTests
                 heard.TrySetResult(notification);
 
                 return Task.CompletedTask;
-            })().WaitAsync(Patience, Cancelled);
+            }).WaitAsync(Patience, Cancelled);
 
             await service.NotifierOf(described)(place).WaitAsync(Patience, Cancelled);
             Assert.Equal(place, await heard.Task.WaitAsync(Patience, Cancelled));
@@ -444,8 +460,8 @@ public sealed class ServiceServerTests
         await using var link = await ServiceLink.Open();
         var asked = MeetingProcedures.Request(new ProcedureAddress(9, 1), "ping");
         var commanded = MeetingProcedures.Command(new ProcedureAddress(9, 1), "ping");
-        var answering = new ServiceServer<MeetingProcedures, string>([asked]);
-        var commanding = new ServiceServer<MeetingProcedures, string>([commanded]);
+        var answering = new ServiceServer<MeetingProcedures>([asked]);
+        var commanding = new ServiceServer<MeetingProcedures>([commanded]);
         var requesting = new ServiceClient<MeetingProcedures>([asked], link.Client);
         var obeying = new ServiceClient<MeetingProcedures>([commanded], link.Client);
 
@@ -460,10 +476,10 @@ public sealed class ServiceServerTests
         answering.Offer(link.Server);
         commanding.Offer(link.Server);
 
-        Assert.Equal("the server", await requesting.RequesterOf(asked)("")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("the server", await requesting.RequesterOf(asked)("").WaitAsync(Patience, Cancelled));
         Assert.Equal(
             "the client",
-            await commanding.CommandOf(commanded)("")(new CommandOptions { ConnectionHandle = ServiceLink.Handle }).WaitAsync(Patience, Cancelled));
+            await commanding.CommandOf(commanded, ServiceLink.Handle)("").WaitAsync(Patience, Cancelled));
     }
 
     [Fact]
@@ -483,8 +499,8 @@ public sealed class ServiceServerTests
             return response.Answer("in");
         });
 
-        Assert.Equal("Hello, Bead!", await client.RequesterOf(GreeterProcedures.SayHello)("Bead")().WaitAsync(Patience, Cancelled));
-        Assert.Equal("in", await client.RequesterOf(GreeterProcedures.Login)("ada")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("Hello, Bead!", await client.RequesterOf(GreeterProcedures.SayHello)("Bead").WaitAsync(Patience, Cancelled));
+        Assert.Equal("in", await client.RequesterOf(GreeterProcedures.Login)("ada").WaitAsync(Patience, Cancelled));
     }
 
     [Fact]
@@ -567,11 +583,11 @@ public sealed class ServiceServerTests
             });
             Assert.Throws<ArgumentException>(() =>
             {
-                return greeter.CommandOf(otherClock);
+                return greeter.CommandOf(otherClock, ServiceLink.Handle);
             });
             var sameClock = GreeterProcedures.Clock;
 
-            Assert.NotNull(greeter.CommandOf(sameClock));
+            Assert.NotNull(greeter.CommandOf(sameClock, ServiceLink.Handle));
         }
 
         var sameHello = GreeterProcedures.SayHello;
@@ -588,8 +604,8 @@ public sealed class ServiceServerTests
 
         var client = ClientOf(link);
 
-        Assert.Equal("hello", await client.RequesterOf(sameHello)("hello")().WaitAsync(Patience, Cancelled));
-        Assert.Equal("news", await client.RequesterOf(sameNews)("news")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("hello", await client.RequesterOf(sameHello)("hello").WaitAsync(Patience, Cancelled));
+        Assert.Equal("news", await client.RequesterOf(sameNews)("news").WaitAsync(Patience, Cancelled));
     }
 
     [Fact]
@@ -613,7 +629,7 @@ public sealed class ServiceServerTests
         var server = new InterceptedServer(link.Server);
         var greeter = GreeterOf();
         var client = ClientOf(link);
-        var clock = greeter.CommandOf(GreeterProcedures.Clock);
+        var clock = greeter.CommandOf(GreeterProcedures.Clock, ServiceLink.Handle);
 
         client.On(GreeterProcedures.Clock, (request, response) =>
         {
@@ -622,7 +638,7 @@ public sealed class ServiceServerTests
 
         Assert.Throws<InvalidOperationException>(() =>
         {
-            return clock("now");
+            _ = clock("now");
         });
         Assert.Empty(server.Intercepted.Declared);
 
@@ -632,7 +648,7 @@ public sealed class ServiceServerTests
         {
             Assert.Equal(
                 $"noon, {asked}",
-                await greeter.CommandOf(GreeterProcedures.Clock)(asked)(new CommandOptions { ConnectionHandle = ServiceLink.Handle }).WaitAsync(Patience, Cancelled));
+                await greeter.CommandOf(GreeterProcedures.Clock, ServiceLink.Handle)(asked).WaitAsync(Patience, Cancelled));
         }
 
         Assert.Equal(["requester clock", "requester guarded"], server.Intercepted.Declared.Order(StringComparer.Ordinal));
@@ -667,7 +683,7 @@ public sealed class ServiceServerTests
             first.TrySetResult();
 
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         await news("after").WaitAsync(Patience, Cancelled);
         await first.Task.WaitAsync(Patience, Cancelled);
@@ -726,7 +742,7 @@ public sealed class ServiceServerTests
             {
                 return procedure.ProcedureName;
             }).Order(StringComparer.Ordinal));
-        Assert.Equal((ushort)ProtocolCode.ProcedureUnknown, await CodeOf(client.RequesterOf(GreeterProcedures.Login)("ada")()));
+        Assert.Equal((ushort)ProtocolCode.ProcedureUnknown, await CodeOf(client.RequesterOf(GreeterProcedures.Login)("ada")));
     }
 
     [Fact]
@@ -752,11 +768,7 @@ public sealed class ServiceServerTests
 
         await Record.ExceptionAsync(() =>
         {
-            return greeter.CommandOf(GreeterProcedures.Clock)("now")(new CommandOptions
-            {
-                ConnectionHandle = ServiceLink.Handle,
-                Timeout = TimeSpan.FromMilliseconds(50),
-            }).WaitAsync(Patience, Cancelled);
+            return greeter.CommandOf(GreeterProcedures.Clock, ServiceLink.Handle)("now", new CommandOptions { Timeout = TimeSpan.FromMilliseconds(50) }).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(
@@ -768,7 +780,7 @@ public sealed class ServiceServerTests
     public async Task Answers_PAYLOAD_UNDECODABLE_to_a_request_that_leaves_a_required_field_unset_before_its_resolver()
     {
         await using var link = await ServiceLink.Open();
-        var server = new ServiceServer<RequiredProcedures, string>([RequiredProcedures.Echo]);
+        var server = new ServiceServer<RequiredProcedures>([RequiredProcedures.Echo]);
         var client = new ServiceClient<RequiredProcedures>([RequiredProcedures.RawEcho], link.Client);
         var resolved = new List<Probe>();
 
@@ -781,7 +793,7 @@ public sealed class ServiceServerTests
         server.Offer(link.Server);
 
         // * a peer of no such codec sends what the codec refuses to read (spec 17.9.7)
-        Assert.Equal((ushort)ProtocolCode.PayloadUndecodable, await CodeOf(client.RequesterOf(RequiredProcedures.RawEcho)(RequiredProcedures.Unset.ToByteArray())()));
+        Assert.Equal((ushort)ProtocolCode.PayloadUndecodable, await CodeOf(client.RequesterOf(RequiredProcedures.RawEcho)(RequiredProcedures.Unset.ToByteArray())));
         Assert.Empty(resolved);
         Assert.Empty(link.Reported);
     }
@@ -790,7 +802,7 @@ public sealed class ServiceServerTests
     public async Task Answers_PROCEDURE_FAILED_to_a_result_that_leaves_a_required_field_unset_and_reports_it()
     {
         await using var link = await ServiceLink.Open();
-        var server = new ServiceServer<RequiredProcedures, string>([RequiredProcedures.Echo]);
+        var server = new ServiceServer<RequiredProcedures>([RequiredProcedures.Echo]);
         var client = new ServiceClient<RequiredProcedures>([RequiredProcedures.Echo], link.Client);
 
         server.On(RequiredProcedures.Echo, (_, response) =>
@@ -799,7 +811,7 @@ public sealed class ServiceServerTests
         });
         server.Offer(link.Server);
 
-        Assert.Equal((ushort)ProtocolCode.ProcedureFailed, await CodeOf(client.RequesterOf(RequiredProcedures.Echo)(new Probe())()));
+        Assert.Equal((ushort)ProtocolCode.ProcedureFailed, await CodeOf(client.RequesterOf(RequiredProcedures.Echo)(new Probe())));
 
         // * reported in the codec's words, its writer's (spec 17.2, item 5)
         var reported = await link.FirstReported.WaitAsync(Patience, Cancelled);
@@ -814,7 +826,7 @@ public sealed class ServiceServerTests
     public async Task Answers_PAYLOAD_INVALID_with_its_violations_to_a_request_its_rules_refuse_before_its_resolver()
     {
         await using var link = await ServiceLink.Open();
-        var server = new ServiceServer<CheckedProcedures, string>(CheckedProcedures.All);
+        var server = new ServiceServer<CheckedProcedures>(CheckedProcedures.All);
         var client = new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client);
         var seen = new List<string>();
 
@@ -826,11 +838,11 @@ public sealed class ServiceServerTests
         });
         server.Offer(link.Server);
 
-        Assert.Equal("hi", await client.RequesterOf(CheckedProcedures.Echo)("hi")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("hi", await client.RequesterOf(CheckedProcedures.Echo)("hi").WaitAsync(Patience, Cancelled));
 
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return client.RequesterOf(CheckedProcedures.Echo)("")().WaitAsync(Patience, Cancelled);
+            return client.RequesterOf(CheckedProcedures.Echo)("").WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(((ushort)ProtocolCode.PayloadInvalid, FailureScope.Protocol), (refused.Code, refused.Scope));
@@ -864,7 +876,7 @@ public sealed class ServiceServerTests
 
                 return CheckedProcedures.NotEmpty(request, options);
             }));
-        var server = new ServiceServer<CheckedProcedures, string>([broken]);
+        var server = new ServiceServer<CheckedProcedures>([broken]);
         var client = new ServiceClient<CheckedProcedures>([broken], link.Client);
         var seen = new List<string>();
 
@@ -877,8 +889,8 @@ public sealed class ServiceServerTests
         server.Offer(link.Server);
 
         // * one it judges goes as ever; one it fails to judge fails, its resolver never reached
-        Assert.Equal("hi", await client.RequesterOf(broken)("hi")().WaitAsync(Patience, Cancelled));
-        Assert.Equal((ushort)ProtocolCode.ProcedureFailed, await CodeOf(client.RequesterOf(broken)("")()));
+        Assert.Equal("hi", await client.RequesterOf(broken)("hi").WaitAsync(Patience, Cancelled));
+        Assert.Equal((ushort)ProtocolCode.ProcedureFailed, await CodeOf(client.RequesterOf(broken)("")));
         Assert.Equal(["hi"], seen);
         Assert.IsType<ArgumentOutOfRangeException>(await link.FirstReported.WaitAsync(Patience, Cancelled));
         Assert.Single(link.Reported);
@@ -888,7 +900,7 @@ public sealed class ServiceServerTests
     public async Task Validates_a_command_before_it_goes_when_its_options_say_so()
     {
         await using var link = await ServiceLink.Open();
-        var validating = new ServiceServer<CheckedProcedures, string>(
+        var validating = new ServiceServer<CheckedProcedures>(
             CheckedProcedures.All,
             new ServiceServerOptions<CheckedProcedures> { Admissions = new CheckedAdmissions(), Validates = true });
         var client = new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client);
@@ -902,10 +914,9 @@ public sealed class ServiceServerTests
         });
         validating.Offer(link.Server);
 
-        var call = new CommandOptions { ConnectionHandle = ServiceLink.Handle };
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return validating.CommandOf(CheckedProcedures.Shout)("")(call).WaitAsync(Patience, Cancelled);
+            return validating.CommandOf(CheckedProcedures.Shout, ServiceLink.Handle)("").WaitAsync(Patience, Cancelled);
         });
 
         // * refused here, before it went: the client never heard it
@@ -913,7 +924,7 @@ public sealed class ServiceServerTests
         Assert.Equal((FailureOrigin.Local, RouterSide.Server), (refused.Origin, refused.Side));
         Assert.Equal(CheckedProcedures.Detail, refused.Detail);
         Assert.Empty(heard);
-        Assert.Equal("HI", await validating.CommandOf(CheckedProcedures.Shout)("hi")(call).WaitAsync(Patience, Cancelled));
+        Assert.Equal("HI", await validating.CommandOf(CheckedProcedures.Shout, ServiceLink.Handle)("hi").WaitAsync(Patience, Cancelled));
         Assert.Equal(["hi"], heard);
     }
 
@@ -929,7 +940,7 @@ public sealed class ServiceServerTests
             {
                 throw broken;
             }));
-        var validating = new ServiceServer<CheckedProcedures, string>(
+        var validating = new ServiceServer<CheckedProcedures>(
             [shout],
             new ServiceServerOptions<CheckedProcedures> { Admissions = new CheckedAdmissions(), Validates = true });
         var client = new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client);
@@ -950,7 +961,7 @@ public sealed class ServiceServerTests
 
         var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
         {
-            return validating.CommandOf(shout)("hi")(new CommandOptions { ConnectionHandle = ServiceLink.Handle }).WaitAsync(Patience, Cancelled);
+            return validating.CommandOf(shout, ServiceLink.Handle)("hi").WaitAsync(Patience, Cancelled);
         });
 
         Assert.Same(broken, thrown);
@@ -971,7 +982,7 @@ public sealed class ServiceServerTests
             {
                 throw broken;
             }));
-        var validating = new ServiceServer<CheckedProcedures, string>(
+        var validating = new ServiceServer<CheckedProcedures>(
             [shout],
             new ServiceServerOptions<CheckedProcedures> { Admissions = new CheckedAdmissions(), Validates = true });
         var client = new ServiceClient<CheckedProcedures>(CheckedProcedures.All, link.Client);
@@ -995,12 +1006,354 @@ public sealed class ServiceServerTests
 
         var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
         {
-            return validating.CommandOf(shout)("hi")(new CommandOptions { ConnectionHandle = ServiceLink.Handle }).WaitAsync(Patience, Cancelled);
+            return validating.CommandOf(shout, ServiceLink.Handle)("hi").WaitAsync(Patience, Cancelled);
         });
 
         // * its call fails with the rule's own throw, and nothing went: the client never heard it
         Assert.Same(broken, thrown);
         Assert.Empty(sent);
         Assert.Empty(heard);
+    }
+
+    [Fact]
+    public async Task Offers_a_service_on_a_server_of_any_session_type()
+    {
+        await using var link = await ServiceLink.Open();
+        await using var numbered = new Server<int>(new MemoryTransportServer());
+
+        // a server of string sessions, and one of numbers, taken by one parameter with no type argument
+        foreach (var offered in new IBeadServer[] { link.Server, numbered })
+        {
+            var greeter = GreeterOf();
+
+            greeter.On(GreeterProcedures.SayHello, (request, response) =>
+            {
+                return response.Answer($"Hello, {request.Payload}!");
+            });
+            greeter.Offer(offered);
+            Assert.Throws<InvalidOperationException>(() =>
+            {
+                greeter.Offer(offered);
+            });
+        }
+
+        Assert.Equal("Hello, Bead!", await ClientOf(link).RequesterOf(GreeterProcedures.SayHello)("Bead").WaitAsync(Patience, Cancelled));
+    }
+
+    [Fact]
+    public async Task Refuses_a_command_called_before_its_service_is_offered_at_the_call()
+    {
+        await using var link = await ServiceLink.Open();
+        var greeter = GreeterOf();
+        var client = ClientOf(link);
+        var clock = greeter.CommandOf(GreeterProcedures.Clock, ServiceLink.Handle);
+
+        client.On(GreeterProcedures.Clock, (_, response) =>
+        {
+            return response.Answer("noon");
+        });
+
+        // * thrown at the call, never by its task
+        var refused = Assert.Throws<InvalidOperationException>(() =>
+        {
+            _ = clock("now");
+        });
+
+        Assert.Equal("clock is a command of a service not offered yet: its requester is made as the service is offered", refused.Message);
+
+        greeter.Offer(link.Server);
+
+        // what was given before the offer works after it
+        Assert.Equal("noon", await clock("now").WaitAsync(Patience, Cancelled));
+    }
+
+    [Fact]
+    public async Task Sends_one_connection_a_command_and_a_notification_by_to()
+    {
+        await using var room = await OpenRoom.Open();
+        var timeout = new CommandOptions { Timeout = TimeSpan.FromSeconds(1) };
+
+        Assert.Equal("bob", await room.AskNameOf(room.Bob)("who?", timeout).WaitAsync(Patience, Cancelled));
+        Assert.Equal(["bob"], await room.Reached(room.NotifierOf(Recipients.To(room.Bob))));
+    }
+
+    [Fact]
+    public async Task Notifies_by_to_every_session_the_connection_holds_and_no_other_connection()
+    {
+        var procedures = RoomProcedures.Of([]);
+        var address = procedures.Join.Procedure.Address;
+        var transport = new MemoryTransportServer();
+        await using var server = new Server<string>(transport, new ServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Verify = (carried, _) =>
+                {
+                    return ValueTask.FromResult<ElsewhereSession?>(new ElsewhereSession { Id = carried });
+                },
+            },
+        });
+        var room = new ServiceServer<RoomProcedures>(procedures.All);
+        var handles = new ConcurrentQueue<string>();
+
+        // each as its peer, its call and what it said
+        var heard = new ConcurrentQueue<string>();
+        var answered = new ConcurrentQueue<uint>();
+
+        room.On(procedures.Join, (request, response) =>
+        {
+            handles.Enqueue(request.ConnectionHandle);
+
+            return response.Answer("joined");
+        });
+        room.Offer(server);
+        await transport.Start();
+
+        // two peers, each subscribed in its connection's session and in ada's, whom it presents: a
+        // Bead client subscribes in its connection's alone
+        await using var first = new MemoryTransportClient();
+        await using var second = new MemoryTransportClient();
+
+        foreach (var (peer, client) in new[] { first, second }.Index())
+        {
+            client.Message += (message) =>
+            {
+                var envelope = EnvelopeCodec.ReadEnvelope(message.Bytes.Span, new EnvelopeReadOptions { Side = RouterSide.Client });
+
+                if (envelope?.Header.Kind == EnvelopeKind.Notification)
+                {
+                    heard.Enqueue($"{peer} {envelope.Header.CallId} {PayloadCodecs.Text.Decode(envelope.Payload)}");
+                }
+                else if (envelope?.Header.Kind == EnvelopeKind.Result)
+                {
+                    answered.Enqueue(envelope.Header.CallId);
+                }
+            };
+            await client.Connect(new MemoryTransportClientConnectOptions { Server = transport });
+
+            foreach (var (callId, carried) in new (uint, string?)[] { (1, null), (3, "ada") })
+            {
+                var subscribing = new Envelope
+                {
+                    Header = new RequestHeader
+                    {
+                        CallId = callId,
+                        Credential = carried is null ? null : Credential.Elsewhere(),
+                        OpensSubscription = true,
+                        ProcedureId = address.ProcedureId,
+                        ServiceId = address.ServiceId,
+                    },
+                };
+
+                await client.Send(new TransportMessage(EnvelopeCodec.WriteEnvelope(subscribing), false) { Credential = carried });
+            }
+
+            // one peer after the other: resolvers run on the pool, and the first handle is to be the
+            // first peer's
+            await BrokerPair.Until(() =>
+            {
+                return answered.Count == 2 * (peer + 1);
+            }, "each subscription is answered");
+        }
+
+        Assert.True(handles.TryPeek(out var handle));
+        await room.NotifierOf(procedures.Join, Recipients.To(handle))("one").WaitAsync(Patience, Cancelled);
+        await room.NotifierOf(procedures.Join)("last").WaitAsync(Patience, Cancelled);
+        await BrokerPair.Until(() =>
+        {
+            return heard.Count == 6;
+        }, "each subscription hears what is said last");
+
+        Assert.Equal(["0 1 last", "0 1 one", "0 3 last", "0 3 one", "1 1 last", "1 3 last"], heard.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Notifies_each_connection_of_a_list_once_one_given_twice_among_them_and_nobody_for_an_empty_list()
+    {
+        await using var room = await OpenRoom.Open();
+
+        Assert.Equal(["ada", "eve"], await room.Reached(room.NotifierOf(Recipients.ToEach([room.Eve, room.Ada, room.Eve]))));
+
+        // * whatever enumerates
+        Assert.Equal(["ada"], await room.Reached(room.NotifierOf(Recipients.ToEach(new HashSet<string> { room.Ada }))));
+        Assert.Empty(await room.Reached(room.NotifierOf(Recipients.ToEach([]))));
+    }
+
+    [Fact]
+    public async Task Reads_a_list_of_connections_as_it_is_given_never_as_it_grows_after()
+    {
+        await using var room = await OpenRoom.Open();
+        var joined = new List<string> { room.Ada };
+        var notify = room.NotifierOf(Recipients.ToEach(joined));
+
+        joined.Add(room.Bob);
+
+        Assert.Equal(["ada"], await room.Reached(notify));
+    }
+
+    [Fact]
+    public async Task Notifies_every_connection_but_the_one_toOthers_names()
+    {
+        await using var room = await OpenRoom.Open();
+
+        Assert.Equal(["ada", "eve"], await room.Reached(room.NotifierOf(Recipients.ToOthers(room.Bob))));
+    }
+
+    [Fact]
+    public async Task Passes_over_a_handle_no_connection_has_and_fails_a_command_to_it()
+    {
+        await using var room = await OpenRoom.Open();
+
+        Assert.Empty(await room.Reached(room.NotifierOf(Recipients.To(Nobody))));
+        Assert.Equal(["ada"], await room.Reached(room.NotifierOf(Recipients.ToEach([Nobody, room.Ada]))));
+        Assert.Equal(["ada", "bob", "eve"], await room.Reached(room.NotifierOf(Recipients.ToOthers(Nobody))));
+
+        var failed = await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return room.AskNameOf(Nobody)("who?").WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.EndsWith("is not an open connection", failed.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Keeps_by_the_filter_among_the_connections_each_helper_names()
+    {
+        await using var room = await OpenRoom.Open();
+        var ada = room.Ada;
+        var options = new NotifyOptions
+        {
+            Filter = (subscriber) =>
+            {
+                return subscriber.ConnectionHandle != ada;
+            },
+        };
+
+        Assert.Equal(["bob", "eve"], await room.Reached(room.NotifierOf(), options));
+        Assert.Empty(await room.Reached(room.NotifierOf(Recipients.To(ada)), options));
+        Assert.Equal(["bob"], await room.Reached(room.NotifierOf(Recipients.ToEach([ada, room.Bob])), options));
+        Assert.Equal(["eve"], await room.Reached(room.NotifierOf(Recipients.ToOthers(room.Bob)), options));
+    }
+
+    [Fact]
+    public async Task Encodes_a_notification_once_for_the_connections_of_a_list()
+    {
+        await using var room = await OpenRoom.Open();
+
+        Assert.Equal(["ada", "bob", "eve"], await room.Reached(room.NotifierOf(Recipients.ToEach([room.Ada, room.Bob, room.Eve]))));
+        Assert.Equal(["hi", "last"], room.Encoded);
+    }
+
+    [Fact]
+    public async Task Reaches_nobody_through_what_to_gave_once_its_connection_closed_and_fails_its_command()
+    {
+        await using var room = await OpenRoom.Open();
+        var askName = room.AskNameOf(room.Bob);
+        var notify = room.NotifierOf(Recipients.To(room.Bob));
+
+        await room.Leave("bob");
+
+        Assert.Empty(await room.Reached(notify));
+
+        var failed = await Assert.ThrowsAsync<DisconnectException>(() =>
+        {
+            return askName("who?").WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.EndsWith("is not an open connection", failed.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Refuses_a_null_handle_as_a_helper_is_called_and_a_null_in_its_list()
+    {
+        // * refused as the helper is called, its service offered or not
+        var service = UnofferedInterop();
+
+        Assert.Throws<ArgumentNullException>(() =>
+        {
+            return service.To(null!);
+        });
+        Assert.Throws<ArgumentNullException>(() =>
+        {
+            return service.ToOthers(null!);
+        });
+        Assert.Throws<ArgumentNullException>(() =>
+        {
+            return service.ToEach(null!);
+        });
+
+        var refused = Assert.Throws<ArgumentException>(() =>
+        {
+            return service.ToEach([Nobody, null!]);
+        });
+
+        Assert.StartsWith("a list of connections' handles holds a null", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Fakes_what_a_service_sends_by_its_delegates()
+    {
+        // what a resolver would do with what it is given
+        static async Task<string?> Greet(InteropOutbound outbound)
+        {
+            var name = (await outbound.To(Nobody).Command.Clock(JsonOf("who?"))).GetString();
+
+            await outbound.Notify.Ticks(JsonOf($"{name} is here"));
+            await outbound.ToEach([Nobody]).Notify.Ticks(JsonOf("welcome"));
+            await outbound.ToOthers(Nobody).Notify.Ticks(JsonOf("say hello"));
+
+            return name;
+        }
+
+        var sent = new List<string>();
+
+        InteropNotifiers NotifyOf(string whom)
+        {
+            return new InteropNotifiers
+            {
+                Ticks = (notification, _) =>
+                {
+                    sent.Add($"{whom}: {notification.GetString()}");
+
+                    return Task.CompletedTask;
+                },
+            };
+        }
+
+        var fake = new InteropOutbound
+        {
+            Notify = NotifyOf("all"),
+            To = (connectionHandle) =>
+            {
+                return new ServiceConnection<InteropCommands, InteropNotifiers>
+                {
+                    Command = new InteropCommands
+                    {
+                        Clock = (_, _) =>
+                        {
+                            return Task.FromResult(JsonOf("Ada"));
+                        },
+                    },
+                    Notify = NotifyOf(connectionHandle),
+                };
+            },
+            ToEach = (connectionHandles) =>
+            {
+                return new ServiceConnections<InteropNotifiers> { Notify = NotifyOf(string.Join(' ', connectionHandles)) };
+            },
+            ToOthers = (connectionHandle) =>
+            {
+                return new ServiceConnections<InteropNotifiers> { Notify = NotifyOf($"not {connectionHandle}") };
+            },
+        };
+
+        Assert.Equal("Ada", await Greet(fake));
+        Assert.Equal(["all: Ada is here", $"{Nobody}: welcome", $"not {Nobody}: say hello"], sent);
+
+        // * a service's server gives what the fake stands for; this one is not offered
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return Greet(UnofferedInterop().Outbound);
+        });
     }
 }

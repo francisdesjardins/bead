@@ -307,31 +307,31 @@ fn offered_on(service: &Service, server: &Server) -> ServiceServer {
     offered
         .on(
             &service.echo,
-            Arc::new(|request, response| response.result(format!("{}!", request.payload))),
+            Arc::new(|request, response| response.answer(format!("{}!", request.payload))),
         )
         .expect("echo answered");
     offered
         .on(
             &service.raw,
-            Arc::new(|request, response| response.result(request.payload)),
+            Arc::new(|request, response| response.answer(request.payload)),
         )
         .expect("raw answered");
     offered
         .on(
             &service.json,
-            Arc::new(|request, response| response.result(request.payload)),
+            Arc::new(|request, response| response.answer(request.payload)),
         )
         .expect("json answered");
     offered
         .on_notifying(
             &service.news,
-            Arc::new(|_request, response| response.result("open".to_owned())),
+            Arc::new(|_request, response| response.answer("open".to_owned())),
         )
         .expect("news answered");
     offered
         .on_notifying(
             &service.bytes,
-            Arc::new(|_request, response| response.result(Bytes::new())),
+            Arc::new(|_request, response| response.answer(Bytes::new())),
         )
         .expect("bytes answered");
     offered.offer(server).expect("offered");

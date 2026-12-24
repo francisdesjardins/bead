@@ -505,17 +505,13 @@ export interface IRequestOptions {
   timeout?: number | undefined;
 }
 
-/**
- * What a command takes: a request's options, the connection it goes to and its close on timeout.
- */
-export interface ICommandOptions<Handle extends string = ConnectionHandle> extends IRequestOptions {
+/** What a command takes: a request's options and its close on timeout. */
+export interface ICommandOptions extends IRequestOptions {
   /**
-   * Whether the connection it names is closed when it goes unanswered past its timeout; the
+   * Whether the connection it goes to is closed when it goes unanswered past its timeout; the
    * manager's default when not given. Only a manager that can close a connection does.
    */
   closeOnTimeout?: boolean | undefined;
-  /** The connection the command goes to: a server's names its client. */
-  connectionHandle: Handle;
 }
 
 /**
@@ -1056,6 +1052,8 @@ export interface INotifyRequest<Handle extends string = ConnectionHandle> {
   /** What it replaces, queued for a paced subscription: the one of the same key. */
   key?: NotificationKey | undefined;
   procedure: IProcedureAddress;
+  /** Which connections it goes to; every one when not given. */
+  recipients?: Recipients<Handle> | undefined;
 }
 
 /** What a router's `request` sends a payload with: its procedure, its options, and its hooks. */
@@ -1289,29 +1287,25 @@ export type ServerConnectionHandle = 'server';
 
 // interfaces
 
-/**
- * A call bound to its payload: called with its options, it goes. Never a promise: awaiting it, its
- * options' call forgotten, is a compile error (TS1320), where it would send nothing.
- */
-export interface IBoundCall<Result, Options extends unknown[] = [options?: IRequestOptions]> {
-  (...options: Options): Promise<Result>;
-  /** Never set: what makes awaiting the bound call, its options' call forgotten, TS1320. */
-  readonly then?: (guard: never) => never;
-}
+/** A command to one connection: its payload, then the options of that call. */
+export type ICommand<RequestPayload, ResponsePayload> = (
+  requestPayload: RequestPayload,
+  options?: ICommandOptions
+) => Promise<ResponsePayload>;
 
 /**
- * A command bound to its payload: called with its options, which name its connection, it goes.
+ * Notifies one procedure's subscribers, those `options` keep among them: every one, or those of
+ * the connections a helper names.
  */
-export type IBoundCommand<Result, Handle extends string = ConnectionHandle> = IBoundCall<
-  Result,
-  [options: ICommandOptions<Handle>]
->;
+export type INotifier<Notification, Handle extends string = ConnectionHandle> = (
+  notification: Notification,
+  options?: INotifyOptions<Handle>
+) => Promise<void>;
 
-/**
- * A subscribing call bound to its payload and its callback: called with its options, it registers
- * the callback, as {@link INotification} says.
- */
-export type IRegistrar = IBoundCall<INotificationRegistration, [options?: IRegistrationOptions]>;
+/** Which connections a notification goes to: those named, or every one but one. */
+export type Recipients<Handle extends string = ConnectionHandle> =
+  | { readonly except: Handle; readonly only?: undefined }
+  | { readonly except?: undefined; readonly only: ReadonlySet<Handle> };
 
 /**
  * What a subscribing call takes: a timeout, a destination and a signal, and no credential, which it
@@ -1384,8 +1378,9 @@ export interface IDebugEvent {
 export interface INotification<RequestPayload, NotificationPayload> extends INotificationLike {
   (
     requestPayload: RequestPayload,
-    callback: (notification: NotificationPayload) => unknown
-  ): IRegistrar;
+    callback: (notification: NotificationPayload) => unknown,
+    options?: IRegistrationOptions
+  ): Promise<INotificationRegistration>;
 }
 
 export interface INotificationDependencies<
@@ -1439,7 +1434,7 @@ export interface INotificationRegistration {
   [Symbol.asyncDispose](): Promise<void>;
 }
 
-/** A request resolver that can also notify. */
+/** A request resolver that can also notify, every subscriber or those of the connections named. */
 export interface INotificationResolver<
   NotificationPayload,
   Handle extends string = ConnectionHandle,
@@ -1453,7 +1448,16 @@ export interface INotificationResolver<
    * none: a server's router counts it failed for each subscription it was for and reports why once,
    * and it resolves all the same (spec 17.2, item 6).
    */
-  notify: (notification: NotificationPayload, options?: INotifyOptions<Handle>) => Promise<void>;
+  notify: INotifier<NotificationPayload, Handle>;
+  /** Notifies the subscriptions of one connection. */
+  to: (connectionHandle: Handle) => INotifier<NotificationPayload, Handle>;
+  /**
+   * Notifies those of each connection of a list, once each, the list read as this is called; an
+   * empty one, nobody.
+   */
+  toEach: (connectionHandles: Iterable<Handle>) => INotifier<NotificationPayload, Handle>;
+  /** Notifies those of every connection but one. */
+  toOthers: (connectionHandle: Handle) => INotifier<NotificationPayload, Handle>;
 }
 
 export interface INotificationResolverDependencies<
@@ -1483,21 +1487,18 @@ export interface INotificationSerializerClient<
   decodeNotification: (notification: Uint8Array) => NotificationPayload;
 }
 
-/**
- * A command as a server's requester calls it: its payload, then the options of that call, which
- * name the connection it goes to.
- */
-export interface ICommand<
+/** A command as a server's manager makes it: its call to one connection, by `to`. */
+export interface ICommandRequester<
   RequestPayload,
   ResponsePayload,
   Handle extends string = ConnectionHandle,
 > extends IProcedure {
-  (requestPayload: RequestPayload): IBoundCommand<ResponsePayload, Handle>;
+  to: (connectionHandle: Handle) => ICommand<RequestPayload, ResponsePayload>;
 }
 
 /** A procedure as a client's requester calls it: its payload, then the options of that call. */
 export interface IRequest<RequestPayload, ResponsePayload> extends IProcedure {
-  (requestPayload: RequestPayload): IBoundCall<ResponsePayload>;
+  (requestPayload: RequestPayload, options?: IRequestOptions): Promise<ResponsePayload>;
 }
 
 export interface IRequestDependencies<
@@ -1507,10 +1508,8 @@ export interface IRequestDependencies<
   serializer: IRequestSerializerClient<RequestPayload, ResponsePayload>;
 }
 
-/** Whom a notification goes to, among those subscribed to it, and what it replaces. */
+/** Which subscriptions a notification keeps, among those it goes to, and what it replaces. */
 export interface INotifyOptions<Handle extends string = ConnectionHandle> {
-  /** A connection left out: the one whose request made the change, say. */
-  exclude?: Handle | undefined;
   /**
    * Whether a subscription gets it, by its subscriber — its connection and the session that holds
    * it: those of one user, say. One argument, so what a subscriber holds may grow without breaking
@@ -1772,10 +1771,11 @@ export interface IServiceManagerServer<Handle extends string = ConnectionHandle>
     options?: IEventIteratorOptions
   ): AsyncIterableIterator<ServiceManagerEventMap[K], undefined>;
   /**
-   * As {@link IServiceManager.getRequestResolver}, with a `notify` on the resolver, on a server's
-   * router alone. Past the types, or on a manager over a router whose side its type does not name,
-   * one asked for on a client's router, which hears notifications, is a {@link ProgrammerError} as
-   * it is made, before spec 16.10's reasons.
+   * As {@link IServiceManager.getRequestResolver}, with a `notify` on the resolver, and `to`,
+   * `toEach` and `toOthers`, which name the connections it goes to, on a server's router alone.
+   * Past the types, or on a manager over a router whose side its type does not name, one asked for
+   * on a client's router, which hears notifications, is a {@link ProgrammerError} as it is made,
+   * before spec 16.10's reasons.
    */
   getNotificationResolver<
     RequestPayload,
@@ -1794,8 +1794,8 @@ export interface IServiceManagerServer<Handle extends string = ConnectionHandle>
     callback: NotificationResolverCallback<RequestPayload, ResponsePayload, Failure, Handle>
   ) => INotificationResolver<NotificationPayload, Handle>;
   /**
-   * A command: a procedure the server asks one client to run, on a server's router alone — its
-   * options name the connection it goes to, which the types require. The same as
+   * A command: a procedure the server asks one client to run, on a server's router alone, its `to`
+   * naming the connection it goes to. The same as
    * {@link IServiceManager.getRequest} on the wire; told to `debug` as a `command`. Past the types,
    * or on a manager over a router whose side its type does not name, one asked for on a client's
    * router, which makes requests, is a {@link ProgrammerError} as it is made, before spec 16.10's
@@ -1804,7 +1804,7 @@ export interface IServiceManagerServer<Handle extends string = ConnectionHandle>
   getCommand<RequestPayload, ResponsePayload>(
     procedure: IProcedure,
     dependencies: IRequestDependencies<RequestPayload, ResponsePayload>
-  ): ICommand<RequestPayload, ResponsePayload, Handle>;
+  ): ICommandRequester<RequestPayload, ResponsePayload, Handle>;
   /**
    * A procedure to answer, on a server's router alone: given its callback, the resolver is made and
    * registered in the router. Past the types, or on a manager over a router whose side its type

@@ -89,7 +89,7 @@ public sealed class NotificationManagerTests
 
         Assert.Equal(1u, notifications.SubscriptionOf(ProcedureOf(10, 1), First));
         Assert.Equal(3u, notifications.SubscriptionOf(ProcedureOf(10, 1), new Subscriber { ConnectionHandle = First, Identifier = grace with { } }));
-        Assert.Equal([(First, 1u), (First, 3u), (First, 5u), (First, 7u)], notifications.Candidates(ProcedureOf(10, 1)));
+        Assert.Equal([(First, 1u), (First, 3u), (First, 5u), (First, 7u)], notifications.Candidates(ProcedureOf(10, 1), Recipients.Every));
         Assert.Equal(grace, notifications.SubscriptionAt(3, First)!.Value.Session);
         Assert.Null(notifications.SubscriptionAt(1, First)!.Value.Session);
 
@@ -120,9 +120,9 @@ public sealed class NotificationManagerTests
         Assert.Equal(
             [new Subscription(1, First, ProcedureOf(10, 1)), new Subscription(5, First, ProcedureOf(20, 1)), new Subscription(3, Second, ProcedureOf(10, 2))],
             notifications.Subscriptions());
-        Assert.Equal([(First, 1u)], notifications.Candidates(ProcedureOf(10, 1)));
-        Assert.Equal([(Second, 3u)], notifications.Candidates(ProcedureOf(10, 2)));
-        Assert.Equal([(First, 5u)], notifications.Candidates(ProcedureOf(20, 1)));
+        Assert.Equal([(First, 1u)], notifications.Candidates(ProcedureOf(10, 1), Recipients.Every));
+        Assert.Equal([(Second, 3u)], notifications.Candidates(ProcedureOf(10, 2), Recipients.Every));
+        Assert.Equal([(First, 5u)], notifications.Candidates(ProcedureOf(20, 1), Recipients.Every));
     }
 
     [Fact]
@@ -145,7 +145,7 @@ public sealed class NotificationManagerTests
         {
             return subscription.CallId;
         }));
-        Assert.Equal([(Second, 7u), (third, 9u)], notifications.Candidates(ProcedureOf(10, 1)));
+        Assert.Equal([(Second, 7u), (third, 9u)], notifications.Candidates(ProcedureOf(10, 1), Recipients.Every));
     }
 
     [Fact]
@@ -156,7 +156,7 @@ public sealed class NotificationManagerTests
         notifications.Register(ProcedureOf(10, 1), CallOf(13, First));
         notifications.Register(ProcedureOf(10, 1), CallOf(13, Second));
 
-        Assert.Equal([(First, 13u), (Second, 13u)], notifications.Candidates(ProcedureOf(10, 1)));
+        Assert.Equal([(First, 13u), (Second, 13u)], notifications.Candidates(ProcedureOf(10, 1), Recipients.Every));
         Assert.True(notifications.Has(13, First));
         Assert.True(notifications.Has(13, Second));
 
@@ -175,15 +175,23 @@ public sealed class NotificationManagerTests
         notifications.Register(ProcedureOf(10, 1), CallOf(3, Second));
         notifications.Register(ProcedureOf(10, 2), CallOf(5, Second));
 
-        var candidates = notifications.Candidates(ProcedureOf(10, 1));
+        var candidates = notifications.Candidates(ProcedureOf(10, 1), Recipients.Every);
 
         Assert.Equal([(First, 1u), (Second, 3u)], candidates);
 
         candidates.Clear();
 
-        Assert.Equal(2, notifications.Candidates(ProcedureOf(10, 1)).Count);
-        Assert.Empty(notifications.Candidates(ProcedureOf(10, 3)));
-        Assert.Empty(notifications.Candidates(ProcedureOf(99, 1)));
+        Assert.Equal(2, notifications.Candidates(ProcedureOf(10, 1), Recipients.Every).Count);
+        Assert.Empty(notifications.Candidates(ProcedureOf(10, 3), Recipients.Every));
+        Assert.Empty(notifications.Candidates(ProcedureOf(99, 1), Recipients.Every));
+
+        // those a helper names, one of no connection passed over
+        Assert.Equal([(Second, 3u)], notifications.Candidates(ProcedureOf(10, 1), Recipients.ToEach([Second])));
+        Assert.Equal([(First, 1u)], notifications.Candidates(ProcedureOf(10, 1), Recipients.To(First)));
+        Assert.Equal([(First, 1u)], notifications.Candidates(ProcedureOf(10, 1), Recipients.ToEach([Unknown, First])));
+        Assert.Empty(notifications.Candidates(ProcedureOf(10, 1), Recipients.ToEach([])));
+        Assert.Equal([(Second, 3u)], notifications.Candidates(ProcedureOf(10, 1), Recipients.ToOthers(First)));
+        Assert.Equal([(First, 1u), (Second, 3u)], notifications.Candidates(ProcedureOf(10, 1), Recipients.ToOthers(Unknown)));
     }
 
     [Fact]
@@ -205,7 +213,7 @@ public sealed class NotificationManagerTests
 
         // nothing of what was refused is held
         Assert.False(notifications.Has(9, First));
-        Assert.Empty(notifications.Candidates(ProcedureOf(20, 2)));
+        Assert.Empty(notifications.Candidates(ProcedureOf(20, 2), Recipients.Every));
         Assert.Null(notifications.SubscriptionOf(ProcedureOf(20, 2), First));
     }
 
@@ -225,9 +233,9 @@ public sealed class NotificationManagerTests
 
         Assert.Empty(notifications.Subscriptions(First));
         Assert.Equal([new Subscription(3, Second, ProcedureOf(10, 1))], notifications.Subscriptions(Second));
-        Assert.Equal([(Second, 3u)], notifications.Candidates(ProcedureOf(10, 1)));
-        Assert.Empty(notifications.Candidates(ProcedureOf(10, 2)));
-        Assert.Empty(notifications.Candidates(ProcedureOf(20, 1)));
+        Assert.Equal([(Second, 3u)], notifications.Candidates(ProcedureOf(10, 1), Recipients.Every));
+        Assert.Empty(notifications.Candidates(ProcedureOf(10, 2), Recipients.Every));
+        Assert.Empty(notifications.Candidates(ProcedureOf(20, 1), Recipients.Every));
         Assert.False(notifications.Has(1, First));
     }
 
@@ -258,7 +266,7 @@ public sealed class NotificationManagerTests
         Assert.Equal(3u, notifications.Unregister(3, Second));
         Assert.Null(notifications.Unregister(3, Second));
         Assert.Null(notifications.Unregister(99, First));
-        Assert.Empty(notifications.Candidates(ProcedureOf(20, 1)));
+        Assert.Empty(notifications.Candidates(ProcedureOf(20, 1), Recipients.Every));
         Assert.Equal([new Subscription(1, First, ProcedureOf(10, 1))], notifications.Subscriptions(First));
         Assert.Empty(notifications.Subscriptions(Second));
 

@@ -31,7 +31,7 @@ async fn served() -> Served {
         .get_request_resolver(&echo(), text())
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("registered");
     server

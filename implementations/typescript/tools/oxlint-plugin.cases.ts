@@ -187,10 +187,6 @@ export interface IOtherBound<O extends unknown[]> {
 // listed generic rests: where their values are typed is judged
 export type EmitterListener<P extends unknown[]> = (...params: P) => void;
 
-export interface IBoundCall<Result, Options extends unknown[]> {
-  (...options: Options): Promise<Result>;
-}
-
 export const nameAfter = <F extends (...params: never[]) => unknown>(callable: F): F => {
   return callable;
 };

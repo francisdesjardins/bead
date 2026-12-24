@@ -1091,7 +1091,7 @@ export interface IBrokerTransportServerOptions {
    * `maximumConnections` open connections, never counting a half-open one, and takes them again
    * once it holds fewer. Its adapter must offer groups.
    */
-  group?: boolean | undefined;
+  isInGroup?: boolean | undefined;
   /**
    * The connections it holds at once, half-open ones among them; past them, an OPEN takes the place
    * of the oldest half-open connection, or is refused 503 `busy` where none is half-open (spec

@@ -43,7 +43,7 @@ test.describe('the demo, over MQTT 5', () => {
       email: 'ada@example.org',
       name: 'ada',
       seats: 2,
-    })();
+    });
 
     expect(welcome).toBe('welcome, ada: 2 seats held, confirmed by email to ada@example.org');
   });

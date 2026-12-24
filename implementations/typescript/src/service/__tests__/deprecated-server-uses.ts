@@ -7,7 +7,7 @@
 // dependencies
 
 import { createServiceServer, type ServiceResolvers } from '../service-server';
-import { ArchiveProcedures } from './fixtures';
+import { ArchiveProcedures, CONNECTION } from './fixtures';
 
 // constants
 
@@ -31,16 +31,29 @@ export const ARCHIVE_RESOLVERS: ServiceResolvers<typeof ArchiveProcedures> = {
 
 // definition
 
-/** Each command's requester and notifier of the archive's server side, by its name. */
+/** Each command and notifier of the archive's server side, by its name, whatever gives it. */
 export const serverSideUses = (): readonly unknown[] => {
   const archive = createServiceServer(ArchiveProcedures);
 
+  const one = archive.to(CONNECTION);
+  const each = archive.toEach([CONNECTION]);
+  const others = archive.toOthers(CONNECTION);
+
   return [
-    archive.command.ping,
-    // oxlint-disable-next-line typescript/no-deprecated -- a command's requester, mapped from a deprecated descriptor
-    archive.command.poke,
+    one.command.ping,
+    // oxlint-disable-next-line typescript/no-deprecated -- a command, mapped from a deprecated descriptor
+    one.command.poke,
     archive.notify.follow,
     // oxlint-disable-next-line typescript/no-deprecated -- a notifier, mapped from a deprecated descriptor
     archive.notify.watch,
+    one.notify.follow,
+    // oxlint-disable-next-line typescript/no-deprecated -- one connection's notifier, mapped alike
+    one.notify.watch,
+    each.notify.follow,
+    // oxlint-disable-next-line typescript/no-deprecated -- a list's notifier, mapped alike
+    each.notify.watch,
+    others.notify.follow,
+    // oxlint-disable-next-line typescript/no-deprecated -- the notifier of every connection but one, mapped alike
+    others.notify.watch,
   ];
 };

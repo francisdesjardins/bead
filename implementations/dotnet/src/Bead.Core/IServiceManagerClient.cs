@@ -27,7 +27,7 @@ public interface IServiceManagerClient
         NotificationDependencies<TRequest, TResponse, TNotification> dependencies);
 
     /// <summary>A requester of <paramref name="procedure"/>, as <see cref="ServiceManager.GetRequest{TRequest, TResponse}"/> makes one.</summary>
-    Func<TRequest, BoundCall<TResponse>> GetRequest<TRequest, TResponse>(
+    Request<TRequest, TResponse> GetRequest<TRequest, TResponse>(
         Procedure procedure,
         RequestDependencies<TRequest, TResponse> dependencies);
 

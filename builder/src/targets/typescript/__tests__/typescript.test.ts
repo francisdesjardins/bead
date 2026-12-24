@@ -369,10 +369,12 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
     );
   }
 
-  // * the wiring and a file that prints a command's record name the runtime's contract 9
-  expect(contentOf(written, 'bead_wiring.ts')).toContain('void GENERATED_CODE_SUPPORTS_VERSION_9;');
+  // * the wiring and the service's file name the runtime's contract 11
+  expect(contentOf(written, 'bead_wiring.ts')).toContain(
+    'void GENERATED_CODE_SUPPORTS_VERSION_11;'
+  );
   expect(contentOf(written, 'station_bead.ts')).toContain(
-    'void GENERATED_CODE_SUPPORTS_VERSION_9;'
+    'void GENERATED_CODE_SUPPORTS_VERSION_11;'
   );
 });
 
@@ -630,9 +632,9 @@ test('writes two services of one .proto in one file, the contract with the runti
     'bead/comments/v1/comments_bead.ts'
   );
 
-  expect(content).toContain('export class CommentsServer<Data = unknown> {');
-  expect(content).toContain('export class OtherServer<Data = unknown> {');
-  expect(content.match(/GENERATED_CODE_SUPPORTS_VERSION_7;/gu)).toHaveLength(1);
+  expect(content).toContain('export class CommentsServer {');
+  expect(content).toContain('export class OtherServer {');
+  expect(content.match(/GENERATED_CODE_SUPPORTS_VERSION_11;/gu)).toHaveLength(1);
   expect(content.match(/^\/\/ @generated/gmu)).toHaveLength(1);
 });
 
@@ -716,7 +718,7 @@ test('puts the header above the imports', () => {
     `// Messages: protoc-gen-es ${protocGenEsVersion()}, for @bufbuild/protobuf ${PROTOBUF_FLOOR} or later.`,
     '/* eslint-disable */',
     '',
-    `import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceCommandResolvers, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "${DEFAULT_RUNTIME}";`,
+    `import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "${DEFAULT_RUNTIME}";`,
   ]);
   expect(content.split('eslint-disable')).toHaveLength(2);
 });
@@ -734,7 +736,7 @@ test('aliases a runtime type a class of the service takes the name of', () => {
   );
 
   expect(content).toContain(
-    'import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceCommandResolvers as ServiceCommandResolvers$1, ServiceResolvers as ServiceResolvers$1, ServiceServerOptions as ServiceServerOptions$1 }'
+    'import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers as ServiceCommandResolvers$1, ServiceResolvers as ServiceResolvers$1, ServiceServerOptions as ServiceServerOptions$1 }'
   );
   expect(content).toContain(
     'export type ServiceCommandResolvers = ServiceCommandResolvers$1<typeof ServiceProcedures>;'
@@ -867,6 +869,7 @@ test('marks every type of a deprecated service', () => {
     'const OldCommentsProcedures',
     'const OldCommentsFailures',
     'type OldCommentsResolvers',
+    'type OldCommentsOutbound',
     'type OldCommentsServerOptions',
     'type OldCommentsAdmissions',
     'type OldCommentsClientOptions',
@@ -880,7 +883,7 @@ test('marks every type of a deprecated service', () => {
   }
 
   // and its procedure, deprecated through it: its descriptor, its requester and its overload
-  expect(content.split('@deprecated Use CommentsService.')).toHaveLength(13);
+  expect(content.split('@deprecated Use CommentsService.')).toHaveLength(14);
 });
 
 test('marks a deprecated failure where a caller and a resolver name it', () => {

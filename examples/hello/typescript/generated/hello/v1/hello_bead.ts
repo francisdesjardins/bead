@@ -6,8 +6,8 @@ import type { IViolationRule, IViolationSink } from "@francisdesjardins/bead/pro
 import { protoCodecOf, validatorOf } from "@francisdesjardins/bead/proto";
 import type { CountDownRequest } from "./hello_pb.ts";
 import { AskNameRequestSchema, AskNameResponseSchema, CountDownRequestSchema, CountDownResponseSchema, SayHelloRequestSchema, SayHelloResponseSchema, TickSchema } from "./hello_pb.ts";
-import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceCommandResolvers, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_7, GENERATED_CODE_SUPPORTS_VERSION_9, requestOf } from "@francisdesjardins/bead/service";
+import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
+import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf } from "@francisdesjardins/bead/service";
 
 
 // * each request's rules, judged before its resolver, every rule a site of its own (spec 18, decision 0035)
@@ -103,38 +103,53 @@ export type HelloWindows = NonNullable<HelloClientOptions['windows']>;
 export type HelloCommandResolvers = ServiceCommandResolvers<typeof HelloProcedures>;
 
 /**
+ * What the server side of `hello.v1.HelloService` sends: to every subscriber, or to the connections a helper names.
+ */
+export type HelloOutbound = IServiceOutbound<typeof HelloProcedures>;
+
+/**
  * The server side of `hello.v1.HelloService`, offered on one Bead server: only its resolvers are written.
  */
-export class HelloServer<Data = unknown> {
-  /**
-   * The requester of each command, made as the service is offered.
-   */
-  public readonly command: IServiceServer<typeof HelloProcedures, Data>['command'];
+export class HelloServer {
   /**
    * Notifies each procedure's subscribers.
    */
-  public readonly notify: IServiceServer<typeof HelloProcedures, Data>['notify'];
+  public readonly notify: IServiceServer<typeof HelloProcedures>['notify'];
+  /**
+   * Its commands and its notifications to the one connection a handle names.
+   */
+  public readonly to: IServiceServer<typeof HelloProcedures>['to'];
+  /**
+   * Its notifications to each connection of a list of handles, once each.
+   */
+  public readonly toEach: IServiceServer<typeof HelloProcedures>['toEach'];
+  /**
+   * Its notifications to every connection but the one a handle names.
+   */
+  public readonly toOthers: IServiceServer<typeof HelloProcedures>['toOthers'];
   /**
    * Offers every resolver, now and later, on one Bead server, once.
    */
-  public readonly offer: IServiceServer<typeof HelloProcedures, Data>['offer'];
+  public readonly offer: IServiceServer<typeof HelloProcedures>['offer'];
   /**
    * Registers a procedure's resolver by its name, before or after the offer.
    */
-  public readonly on: IServiceServer<typeof HelloProcedures, Data>['on'];
+  public readonly on: IServiceServer<typeof HelloProcedures>['on'];
   /**
    * The procedures a client calls that no resolver answers yet.
    */
-  public readonly proceduresWithoutResolver: IServiceServer<typeof HelloProcedures, Data>['proceduresWithoutResolver'];
+  public readonly proceduresWithoutResolver: IServiceServer<typeof HelloProcedures>['proceduresWithoutResolver'];
 
   /**
    * Its options, its hooks among them, required since a procedure names one: greeted.
    */
   public constructor(options: HelloServerOptions) {
-    const service = createServiceServer<typeof HelloProcedures, Data>(HelloProcedures, options);
+    const service = createServiceServer<typeof HelloProcedures>(HelloProcedures, options);
 
-    this.command = service.command;
     this.notify = service.notify;
+    this.to = service.to;
+    this.toEach = service.toEach;
+    this.toOthers = service.toOthers;
     this.offer = service.offer;
     this.on = service.on;
     this.proceduresWithoutResolver = service.proceduresWithoutResolver;
@@ -177,6 +192,4 @@ export class HelloClient {
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator
-void GENERATED_CODE_SUPPORTS_VERSION_7;
-// oxlint-disable-next-line typescript/no-meaningless-void-operator
-void GENERATED_CODE_SUPPORTS_VERSION_9;
+void GENERATED_CODE_SUPPORTS_VERSION_11;

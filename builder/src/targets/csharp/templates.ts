@@ -55,6 +55,31 @@ const NATIVE = Object.freeze({
   json: ['global::System.Text.Json.JsonElement', 'global::Bead.PayloadCodecs.Json'],
 } as const);
 
+// what a server side sends with no helper
+const NOTIFY_DOC = "Notifies each procedure's subscribers.";
+
+// the helpers that name the connections a notification or a command goes to, in their order
+const HELPERS = Object.freeze([
+  {
+    name: 'To',
+    takes: 'string',
+    parameter: 'connectionHandle',
+    doc: 'Its commands and its notifications to the one connection a handle names.',
+  },
+  {
+    name: 'ToEach',
+    takes: 'global::System.Collections.Generic.IEnumerable<string>',
+    parameter: 'connectionHandles',
+    doc: 'Its notifications to each connection of a list of handles, once each.',
+  },
+  {
+    name: 'ToOthers',
+    takes: 'string',
+    parameter: 'connectionHandle',
+    doc: 'Its notifications to every connection but the one a handle names.',
+  },
+] as const);
+
 // ! the characters C# reads as a line's end besides LF (ECMA-334, new-line-character), each of which
 // would end a `///` line or a string literal: CR, NEL, LS and PS
 const LINE_ENDS = /[\r\u{85}\u{2028}\u{2029}]/gu;
@@ -291,19 +316,27 @@ export const printService = (model: IServiceModel, options: ICSharpTemplateOptio
 
     return `global::Bead.${kind}<${procedures}, ${typesOf(procedure)}, ${failureOf(procedure)}>`;
   };
-  // a command's call takes the options that name its connection, a request's every call's
-  const requesterOf = (procedure: IProcedureEntry): string => {
-    const bound = procedure.procedureKind === 'command' ? 'BoundCommand' : 'BoundCall';
+  // the delegate a procedure is called by: a client's request, or a server's command
+  const callOf = (procedure: IProcedureEntry): string => {
+    const call = procedure.procedureKind === 'command' ? 'Command' : 'Request';
 
-    return `global::System.Func<${typeOf(procedure.request)}, global::Bead.${bound}<${typeOf(procedure.result)}>>`;
+    return `global::Bead.${call}<${typeOf(procedure.request)}, ${typeOf(procedure.result)}>`;
   };
-  const requesterDocOf = (procedure: IProcedureEntry, indent: string): string[] => {
+  const callDocOf = (procedure: IProcedureEntry, indent: string): string[] => {
+    const kind = procedure.procedureKind === 'command' ? 'command' : 'requester of';
+
     return docOf(
       procedure.description === undefined
-        ? { markup: `The requester of <c>${procedure.procedureName}</c>.` }
+        ? { markup: `The ${kind} <c>${procedure.procedureName}</c>.` }
         : { description: procedure.description },
       indent
     );
+  };
+  // what a helper gives, its commands beside its notifiers for the one connection `To` names
+  const givenOf = (helper: (typeof HELPERS)[number]['name']): string => {
+    return helper === 'To'
+      ? `global::Bead.ServiceConnection<${name}Commands, ${name}Notifiers>`
+      : `global::Bead.ServiceConnections<${name}Notifiers>`;
   };
   // a resolver's callback, as the layer's `On` takes it
   const callbackOf = (procedure: IProcedureEntry): string => {
@@ -592,12 +625,12 @@ export const printService = (model: IServiceModel, options: ICSharpTemplateOptio
     classOf(
       {
         type: `${name}Commands`,
-        doc: `The requester of each command of ${shown}, its server's, by its rpc's name.`,
+        doc: `The commands of ${shown} to one connection, each by its rpc's name.`,
       },
       servedSide.commands.map((procedure) => {
         return {
-          doc: requesterDocOf(procedure, INDENT),
-          declaration: `public required ${requesterOf(procedure)} ${upperFirst(procedure.procedureName)} ${accessorsOf(deprecationOf(service, procedure))}`,
+          doc: callDocOf(procedure, INDENT),
+          declaration: `public required ${callOf(procedure)} ${upperFirst(procedure.procedureName)} ${accessorsOf(deprecationOf(service, procedure))}`,
         };
       })
     );
@@ -614,6 +647,24 @@ export const printService = (model: IServiceModel, options: ICSharpTemplateOptio
           declaration: `public required global::Bead.Notifier<${notifiedOf(procedure)}> ${upperFirst(procedure.procedureName)} ${accessorsOf(deprecationOf(service, procedure))}`,
         };
       })
+    );
+    classOf(
+      {
+        type: `${name}Outbound`,
+        doc: `What the server side of ${shown} sends: to every subscriber, or to the connections a helper names.`,
+      },
+      [
+        {
+          doc: [`${INDENT}/// <summary>${NOTIFY_DOC}</summary>`],
+          declaration: `public required ${name}Notifiers Notify { get; init; }`,
+        },
+        ...HELPERS.map((helper) => {
+          return {
+            doc: [`${INDENT}/// <summary>${helper.doc}</summary>`],
+            declaration: `public required global::System.Func<${helper.takes}, ${givenOf(helper.name)}> ${helper.name} { get; init; }`,
+          };
+        }),
+      ]
     );
     resolversOf(`${name}Resolvers`, {
       doc: `Each procedure's resolver the server side of ${shown} answers, by its rpc's name: every one is required.`,
@@ -666,39 +717,54 @@ export const printService = (model: IServiceModel, options: ICSharpTemplateOptio
   if (servedSide !== undefined) {
     // * the server: the layer's members, its options the layer's, typed by the service
     const server = `${name}Server`;
-    const layer = `global::Bead.ServiceServer<${procedures}, TData>`;
+    const layer = `global::Bead.ServiceServer<${procedures}>`;
     const serverOptions = `global::Bead.ServiceServerOptions<${procedures}>`;
-    const holders = [
-      ...statementOf('Command = ', {
-        value: initializerOf(`${name}Commands`, {
-          members: servedSide.commands.map((procedure) => {
-            const rpc = upperFirst(procedure.procedureName);
+    // a helper's lambda, a member of the outbound's initializer: what it gives, made as it is called
+    const helped = ({ name: helper, parameter }: (typeof HELPERS)[number]): string => {
+      const at = INDENT.repeat(4);
+      const commands = initializerOf(`${name}Commands`, {
+        members: servedSide.commands.map((procedure) => {
+          const rpc = upperFirst(procedure.procedureName);
 
-            return [rpc, `_service.CommandOf(${procedures}.${rpc})`] as const;
-          }),
-          indent: `${INDENT}${INDENT}`,
+          return [rpc, `_service.CommandOf(${procedures}.${rpc}, ${parameter})`] as const;
         }),
+        indent: `${at}${INDENT}`,
+      });
+
+      return [
+        `(${parameter}) =>`,
+        `${INDENT.repeat(3)}{`,
+        ...statementOf('return ', {
+          value: initializerOf(givenOf(helper), {
+            members: [
+              ...(helper === 'To' ? [['Command', commands.join('\n')] as const] : []),
+              ['Notify', `NotifiersTo(global::Bead.Recipients.${helper}(${parameter}))`] as const,
+            ],
+            indent: at,
+          }),
+          indent: at,
+        }),
+        `${INDENT.repeat(3)}}`,
+      ].join('\n');
+    };
+    const holders = statementOf('Outbound = ', {
+      value: initializerOf(`${name}Outbound`, {
+        members: [
+          ['Notify', 'NotifiersTo(global::Bead.Recipients.Every)'] as const,
+          ...HELPERS.map((helper) => {
+            return [helper.name, helped(helper)] as const;
+          }),
+        ],
         indent: `${INDENT}${INDENT}`,
       }),
-      ...statementOf('Notify = ', {
-        value: initializerOf(`${name}Notifiers`, {
-          members: servedSide.notifying.map((procedure) => {
-            const rpc = upperFirst(procedure.procedureName);
-
-            return [rpc, `_service.NotifierOf(${procedures}.${rpc})`] as const;
-          }),
-          indent: `${INDENT}${INDENT}`,
-        }),
-        indent: `${INDENT}${INDENT}`,
-      }),
-    ];
+      indent: `${INDENT}${INDENT}`,
+    });
 
     lines.push(
       '',
       `/// <summary>The server side of ${shown}, offered on one Bead server: only its resolvers are written.</summary>`,
-      '/// <typeparam name="TData">What a session of its server keeps.</typeparam>',
       ...serviceMark,
-      `public sealed class ${server}<TData>`,
+      `public sealed class ${server}`,
       '{',
       `${INDENT}private readonly ${layer} _service;`,
       ''
@@ -737,12 +803,28 @@ export const printService = (model: IServiceModel, options: ICSharpTemplateOptio
 
     lines.push(
       '',
-      `${INDENT}/// <summary>The requester of each command, made as the service is offered.</summary>`,
-      `${INDENT}public ${name}Commands Command { get; }`,
+      `${INDENT}/// <summary>What it sends: to every subscriber, or to the connections a helper names.</summary>`,
+      `${INDENT}public ${name}Outbound Outbound { get; }`,
       '',
-      `${INDENT}/// <summary>Notifies each procedure's subscribers.</summary>`,
-      `${INDENT}public ${name}Notifiers Notify { get; }`,
+      `${INDENT}/// <summary>${NOTIFY_DOC}</summary>`,
+      `${INDENT}public ${name}Notifiers Notify`,
+      `${INDENT}{`,
+      `${INDENT}${INDENT}get`,
+      `${INDENT}${INDENT}{`,
+      `${INDENT}${INDENT}${INDENT}return Outbound.Notify;`,
+      `${INDENT}${INDENT}}`,
+      `${INDENT}}`,
       '',
+      ...HELPERS.flatMap((helper) => {
+        return [
+          `${INDENT}/// <summary>${helper.doc}</summary>`,
+          `${INDENT}public ${givenOf(helper.name)} ${helper.name}(${helper.takes} ${helper.parameter})`,
+          `${INDENT}{`,
+          `${INDENT}${INDENT}return Outbound.${helper.name}(${helper.parameter});`,
+          `${INDENT}}`,
+          '',
+        ];
+      }),
       `${INDENT}/// <summary>Registers a request's resolver, before or after the offer.</summary>`,
       `${INDENT}public void On<TRequest, TResult, TFailure>(`,
       `${INDENT}${INDENT}global::Bead.RequestProcedure<${procedures}, TRequest, TResult, TFailure> procedure,`,
@@ -762,7 +844,7 @@ export const printService = (model: IServiceModel, options: ICSharpTemplateOptio
       `${INDENT}}`,
       '',
       `${INDENT}/// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>`,
-      `${INDENT}public void Offer(global::Bead.IBeadServer<TData> server)`,
+      `${INDENT}public void Offer(global::Bead.IBeadServer server)`,
       `${INDENT}{`,
       `${INDENT}${INDENT}_service.Offer(server);`,
       `${INDENT}}`,
@@ -771,6 +853,22 @@ export const printService = (model: IServiceModel, options: ICSharpTemplateOptio
       `${INDENT}public global::System.Collections.Generic.IReadOnlyList<global::Bead.Procedure> ProceduresWithoutResolver()`,
       `${INDENT}{`,
       `${INDENT}${INDENT}return _service.ProceduresWithoutResolver();`,
+      `${INDENT}}`,
+      '',
+      // static where it reads nothing of its instance: CA1822 asks for it at `latest-recommended`
+      `${INDENT}private ${servedSide.notifying.length === 0 ? 'static ' : ''}${name}Notifiers NotifiersTo(global::Bead.Recipients recipients)`,
+      `${INDENT}{`,
+      ...statementOf('return ', {
+        value: initializerOf(`${name}Notifiers`, {
+          members: servedSide.notifying.map((procedure) => {
+            const rpc = upperFirst(procedure.procedureName);
+
+            return [rpc, `_service.NotifierOf(${procedures}.${rpc}, recipients)`] as const;
+          }),
+          indent: `${INDENT}${INDENT}`,
+        }),
+        indent: `${INDENT}${INDENT}`,
+      }),
       `${INDENT}}`,
       '}'
     );
@@ -814,9 +912,9 @@ export const printService = (model: IServiceModel, options: ICSharpTemplateOptio
     for (const procedure of calledSide.answered) {
       lines.push(
         '',
-        ...requesterDocOf(procedure, INDENT),
+        ...callDocOf(procedure, INDENT),
         ...obsoleteOf(deprecationOf(service, procedure), INDENT),
-        `${INDENT}public ${requesterOf(procedure)} ${upperFirst(procedure.procedureName)} { get; }`
+        `${INDENT}public ${callOf(procedure)} ${upperFirst(procedure.procedureName)} { get; }`
       );
     }
 

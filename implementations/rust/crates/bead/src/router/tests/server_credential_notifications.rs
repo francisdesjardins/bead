@@ -43,7 +43,7 @@ fn serving() -> (Served, Notifier<TextCodec>) {
         )
         .expect("news resolved")
         .on(Arc::new(|_, response: Response<TextCodec>| {
-            response.result("subscribed".to_owned())
+            response.answer("subscribed".to_owned())
         }))
         .expect("news registered");
     (served, notifier)

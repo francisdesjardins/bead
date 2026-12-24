@@ -32,7 +32,7 @@ pub(super) async fn play() {
         .expect("clock resolved")
         .on(Arc::new(|request, response| {
             assert_eq!(request.payload, json!("What time is it where you are?"));
-            response.result(json!("noon"))
+            response.answer(json!("noon"))
         }))
         .expect("clock offered");
     for (procedure, payload, expected) in [

@@ -15,7 +15,7 @@ public sealed class SubsetsTests
     public void A_server_class_refuses_a_resolver_of_a_procedure_it_does_not_serve()
     {
         // * no hook named: audit's, auditor, is a procedure called here, not served
-        var server = new ShopServer<object>();
+        var server = new ShopServer();
         ServiceResolverCallback<JsonElement, JsonElement, NoFailure> callback = (request, response) =>
         {
             return response.Answer(request.Payload);

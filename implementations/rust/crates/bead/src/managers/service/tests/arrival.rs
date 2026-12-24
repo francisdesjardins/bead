@@ -125,7 +125,7 @@ async fn a_received_call_starts_as_it_arrives_its_admission_and_its_decoding_cou
             .expect("a resolver")
             .on(Arc::new(move |request, response| {
                 clock.spend(10);
-                response.result(request.payload)
+                response.answer(request.payload)
             }))
             .expect("registered");
         let handler = router

@@ -20,7 +20,7 @@ internal sealed class TranscodingService : IAsyncDisposable
     private int _cancelled;
     private int _requires;
     private int _reported;
-    private TranscodingServer<string>? _transcoding;
+    private TranscodingServer? _transcoding;
 
     private TranscodingService(MemoryTransportServer memory, Server<string> server)
     {
@@ -104,7 +104,7 @@ internal sealed class TranscodingService : IAsyncDisposable
     public static async Task<TranscodingService> Start()
     {
         var memory = new MemoryTransportServer();
-        var server = new Server<string>(new JoinedServerTransport([memory]), new ServerOptions
+        var server = new Server<string>(new JoinedTransportServer([memory]), new ServerOptions
         {
             Credentials = new Credentials
             {
@@ -130,7 +130,7 @@ internal sealed class TranscodingService : IAsyncDisposable
 
     private void Offer()
     {
-        var transcoding = new TranscodingServer<string>();
+        var transcoding = new TranscodingServer();
 
         _transcoding = transcoding;
 
@@ -283,7 +283,7 @@ internal sealed class TranscodingService : IAsyncDisposable
 
             try
             {
-                await transcoding.Command.Answer(new Empty())(new CommandOptions { ConnectionHandle = request.ConnectionHandle });
+                await transcoding.To(request.ConnectionHandle).Command.Answer(new Empty());
             }
             catch (FailureException failed)
             {

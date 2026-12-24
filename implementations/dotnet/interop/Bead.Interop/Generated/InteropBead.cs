@@ -327,11 +327,11 @@ public sealed class InteropAdmissions : global::Bead.IServiceAdmissions<InteropP
     }
 }
 
-/// <summary>The requester of each command of <c>Interop</c>, its server's, by its rpc's name.</summary>
+/// <summary>The commands of <c>Interop</c> to one connection, each by its rpc's name.</summary>
 public sealed class InteropCommands
 {
     /// <summary>Answers the time where its client is.</summary>
-    public required global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCommand<global::System.Text.Json.JsonElement>> Clock { get; init; }
+    public required global::Bead.Command<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Clock { get; init; }
 }
 
 /// <summary>What notifies the subscribers of each procedure of <c>Interop</c> that notifies.</summary>
@@ -339,6 +339,22 @@ public sealed class InteropNotifiers
 {
     /// <summary>Notifies the subscribers of <c>ticks</c>.</summary>
     public required global::Bead.Notifier<global::System.Text.Json.JsonElement> Ticks { get; init; }
+}
+
+/// <summary>What the server side of <c>Interop</c> sends: to every subscriber, or to the connections a helper names.</summary>
+public sealed class InteropOutbound
+{
+    /// <summary>Notifies each procedure's subscribers.</summary>
+    public required InteropNotifiers Notify { get; init; }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnection<InteropCommands, InteropNotifiers>> To { get; init; }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public required global::System.Func<global::System.Collections.Generic.IEnumerable<string>, global::Bead.ServiceConnections<InteropNotifiers>> ToEach { get; init; }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnections<InteropNotifiers>> ToOthers { get; init; }
 }
 
 /// <summary>Each procedure's resolver the server side of <c>Interop</c> answers, by its rpc's name: every one is required.</summary>
@@ -429,30 +445,74 @@ public sealed class InteropCommandResolvers
 }
 
 /// <summary>The server side of <c>Interop</c>, offered on one Bead server: only its resolvers are written.</summary>
-/// <typeparam name="TData">What a session of its server keeps.</typeparam>
-public sealed class InteropServer<TData>
+public sealed class InteropServer
 {
-    private readonly global::Bead.ServiceServer<InteropProcedures, TData> _service;
+    private readonly global::Bead.ServiceServer<InteropProcedures> _service;
 
     /// <summary>The server side of <c>Interop</c>, given the layer's options, its hooks among them, required since a procedure names one: nobody.</summary>
     public InteropServer(global::Bead.ServiceServerOptions<InteropProcedures> options)
     {
         _service = new(InteropProcedures.All, options);
-        Command = new InteropCommands
+        Outbound = new InteropOutbound
         {
-            Clock = _service.CommandOf(InteropProcedures.Clock),
-        };
-        Notify = new InteropNotifiers
-        {
-            Ticks = _service.NotifierOf(InteropProcedures.Ticks),
+            Notify = NotifiersTo(global::Bead.Recipients.Every),
+            To = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnection<InteropCommands, InteropNotifiers>
+                {
+                    Command = new InteropCommands
+                    {
+                        Clock = _service.CommandOf(InteropProcedures.Clock, connectionHandle),
+                    },
+                    Notify = NotifiersTo(global::Bead.Recipients.To(connectionHandle)),
+                };
+            },
+            ToEach = (connectionHandles) =>
+            {
+                return new global::Bead.ServiceConnections<InteropNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToEach(connectionHandles)),
+                };
+            },
+            ToOthers = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnections<InteropNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToOthers(connectionHandle)),
+                };
+            },
         };
     }
 
-    /// <summary>The requester of each command, made as the service is offered.</summary>
-    public InteropCommands Command { get; }
+    /// <summary>What it sends: to every subscriber, or to the connections a helper names.</summary>
+    public InteropOutbound Outbound { get; }
 
     /// <summary>Notifies each procedure's subscribers.</summary>
-    public InteropNotifiers Notify { get; }
+    public InteropNotifiers Notify
+    {
+        get
+        {
+            return Outbound.Notify;
+        }
+    }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public global::Bead.ServiceConnection<InteropCommands, InteropNotifiers> To(string connectionHandle)
+    {
+        return Outbound.To(connectionHandle);
+    }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public global::Bead.ServiceConnections<InteropNotifiers> ToEach(global::System.Collections.Generic.IEnumerable<string> connectionHandles)
+    {
+        return Outbound.ToEach(connectionHandles);
+    }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public global::Bead.ServiceConnections<InteropNotifiers> ToOthers(string connectionHandle)
+    {
+        return Outbound.ToOthers(connectionHandle);
+    }
 
     /// <summary>Registers a request's resolver, before or after the offer.</summary>
     public void On<TRequest, TResult, TFailure>(
@@ -473,7 +533,7 @@ public sealed class InteropServer<TData>
     }
 
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
-    public void Offer(global::Bead.IBeadServer<TData> server)
+    public void Offer(global::Bead.IBeadServer server)
     {
         _service.Offer(server);
     }
@@ -482,6 +542,14 @@ public sealed class InteropServer<TData>
     public global::System.Collections.Generic.IReadOnlyList<global::Bead.Procedure> ProceduresWithoutResolver()
     {
         return _service.ProceduresWithoutResolver();
+    }
+
+    private InteropNotifiers NotifiersTo(global::Bead.Recipients recipients)
+    {
+        return new InteropNotifiers
+        {
+            Ticks = _service.NotifierOf(InteropProcedures.Ticks, recipients),
+        };
     }
 }
 
@@ -519,58 +587,58 @@ public sealed class InteropClient
     }
 
     /// <summary>Answers its request's payload.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Echo { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Echo { get; }
 
     /// <summary>Answers an application failure, on purpose.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Fail { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Fail { get; }
 
     /// <summary>Answers once a delay passed, and counts the calls cancelled first.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Slow { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Slow { get; }
 
     /// <summary>Answers how many calls to slow its connection cancelled.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Cancellations { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Cancellations { get; }
 
     /// <summary>Admits nobody.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Denied { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Denied { get; }
 
     /// <summary>Throws before it answers.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Broken { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Broken { get; }
 
     /// <summary>Answers a string of the length asked for.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Bytes { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Bytes { get; }
 
     /// <summary>Answers what its client's clock answers.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Ask { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Ask { get; }
 
     /// <summary>Notifies what tick notifies, to its call's session's subscription.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Ticks { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Ticks { get; }
 
     /// <summary>Notifies a value to the subscription to ticks.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Tick { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Tick { get; }
 
     /// <summary>Opens a new session for its connection.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Login { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Login { get; }
 
     /// <summary>Ends its connection's session.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Logout { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Logout { get; }
 
     /// <summary>Answers the name its call's session holds.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Whoami { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Whoami { get; }
 
     /// <summary>Registers its caller's connection as a destination of the relay.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Register { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Register { get; }
 
     /// <summary>Takes out the destination its caller's connection registered last.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Unregister { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Unregister { get; }
 
     /// <summary>Ends a credential's session on every connection that keeps it.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> EndSession { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> EndSession { get; }
 
     /// <summary>Ends every credential's session of an issuer.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> EndSessionsOf { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> EndSessionsOf { get; }
 
     /// <summary>Counts the names it is given, held to the rules each server judges it by before its resolver: 50 at most, each of 1 to 3 characters.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Checked { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Checked { get; }
 
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public InteropNotifications Notifications { get; }
@@ -588,5 +656,5 @@ public sealed class InteropClient
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion7;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
 }

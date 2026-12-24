@@ -1060,7 +1060,7 @@ async fn a_listener_s_panic_is_reported_and_the_transport_goes_on() {
         .expect("echo resolved")
         .on(Arc::new(
             |request, response: crate::managers::service::Response<crate::payloads::TextCodec>| {
-                response.result(request.payload)
+                response.answer(request.payload)
             },
         ))
         .expect("echo registered");
@@ -1447,7 +1447,7 @@ mod intake {
             )
             .expect("echo resolved")
             .on(Arc::new(|request, response: Response<RawCodec>| {
-                response.result(request.payload)
+                response.answer(request.payload)
             }))
             .expect("echo registered");
 
@@ -1825,7 +1825,7 @@ mod intake {
             )
             .expect("echo resolved")
             .on(Arc::new(|request, response: Response<RawCodec>| {
-                response.result(request.payload)
+                response.answer(request.payload)
             }))
             .expect("echo registered");
         pair.server.router().on_debug(Arc::new(

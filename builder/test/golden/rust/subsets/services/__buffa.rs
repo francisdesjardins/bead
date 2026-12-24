@@ -242,11 +242,11 @@ pub struct ShopServerOptions {
     pub validates: Option<bool>,
 }
 
-/// The requester of each command of `Shop`, its server's, by its name.
+/// The commands of `Shop` to one connection, each by its name.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ShopCommands {
-    /// The requester of `refreshCatalogue`.
+    /// The command `refreshCatalogue`.
     ///
     /// <p>Asks a client to refresh its catalogue.</p>
     pub refresh_catalogue: ::bead::Command<::bead::JsonCodec, ::bead::JsonCodec>,
@@ -336,13 +336,60 @@ impl ::core::fmt::Debug for ShopCommandResolvers {
     }
 }
 
+/// What the server side of `Shop` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ShopOutbound {
+    ask_refresh_catalogue: ::bead::CommandRequester<::bead::JsonCodec, ::bead::JsonCodec>,
+    notify: ShopNotifiers,
+}
+
+impl ShopOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &ShopNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ShopCommands, ShopNotifiers> {
+        ::bead::ServiceConnection::new(
+            ShopCommands {
+                refresh_catalogue: self.ask_refresh_catalogue.to(connection_handle),
+            },
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ShopNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ShopNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, recipients: &::bead::Recipients) -> ShopNotifiers {
+        ShopNotifiers {
+            watch_orders: self.notify.watch_orders.addressed(recipients),
+        }
+    }
+}
+
 /// The server side of `Shop`, offered on one Bead server: only its resolvers are written.
 #[derive(Debug, Clone)]
 pub struct ShopServer {
     procedures: &'static ShopProcedures,
     service: ::bead::ServiceServer,
-    command: ShopCommands,
-    notify: ShopNotifiers,
+    outbound: ShopOutbound,
 }
 
 impl ShopServer {
@@ -364,31 +411,51 @@ impl ShopServer {
             ::bead::ServiceProcedure::from(&procedures.watch_orders),
             ::bead::ServiceProcedure::from(&procedures.refresh_catalogue),
         ], &layer)?;
-        let command = ShopCommands {
-            refresh_catalogue: service.command_of(&procedures.refresh_catalogue)?,
-        };
-        let notify = ShopNotifiers {
-            watch_orders: service.notifier_of(&procedures.watch_orders)?,
+        let outbound = ShopOutbound {
+            ask_refresh_catalogue: service.command_of(&procedures.refresh_catalogue)?,
+            notify: ShopNotifiers {
+                watch_orders: service.notifier_of(&procedures.watch_orders)?,
+            },
         };
 
         Ok(Self {
             procedures,
             service,
-            command,
-            notify,
+            outbound,
         })
     }
 
-    /// The requester of each command, made as the service is offered.
+    /// What it sends: to every subscriber, or to the connections a helper names.
     #[must_use]
-    pub const fn command(&self) -> &ShopCommands {
-        &self.command
+    pub fn outbound(&self) -> ShopOutbound {
+        self.outbound.clone()
     }
 
     /// Notifies each procedure's subscribers.
     #[must_use]
     pub const fn notify(&self) -> &ShopNotifiers {
-        &self.notify
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ShopCommands, ShopNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ShopNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ShopNotifiers> {
+        self.outbound.to_others(connection_handle)
     }
 
     /// Registers the resolver of `placeOrder`, before or after the offer.
@@ -562,4 +629,4 @@ impl ShopClient {
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;

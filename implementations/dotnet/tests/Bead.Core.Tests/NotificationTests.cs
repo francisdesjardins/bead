@@ -119,7 +119,7 @@ public sealed class NotificationTests : IDisposable
     {
         await _services.GetRequest(
             InteropProcedures.Tick.Procedure,
-            new RequestDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() })(JsonOf($"{{\"value\":{value}}}"))()
+            new RequestDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() })(JsonOf($"{{\"value\":{value}}}"))
             .WaitAsync(Patience, Cancelled);
         await Settle();
     }
@@ -172,13 +172,13 @@ public sealed class NotificationTests : IDisposable
             heard.Add(value.GetInt32());
 
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
         await using var second = await ticks.Register(JsonOf("null"), (value) =>
         {
             also.Add(value.GetInt32());
 
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         await Tick(1);
         await Tick(2);
@@ -203,7 +203,7 @@ public sealed class NotificationTests : IDisposable
             heard.Add(value.GetInt32());
 
             return heard.Count == 1 ? holding.Task : Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         Assert.Single(_sent, (header) =>
         {
@@ -237,7 +237,7 @@ public sealed class NotificationTests : IDisposable
             heard.Add(value.GetInt32());
 
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
         var callId = ((RequestHeader)_sent.Single((header) =>
         {
             return header is RequestHeader { OpensSubscription: true };
@@ -272,7 +272,7 @@ public sealed class NotificationTests : IDisposable
         await using var registration = await ticks.Register(JsonOf("null"), (_) =>
         {
             return holding.Task;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         // one sent and held, two queued, the fourth past the server's bound of two
         for (var value = 1; value <= 4; value += 1)
@@ -290,7 +290,7 @@ public sealed class NotificationTests : IDisposable
         await using var again = await ticks.Register(JsonOf("null"), (_) =>
         {
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(2, _sent.Count((header) =>
         {
@@ -313,7 +313,7 @@ public sealed class NotificationTests : IDisposable
         await using var registration = await ticks.Register(JsonOf("null"), (_) =>
         {
             return Task.CompletedTask;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         _clientEnd.CloseConnection();
         await Settle();
@@ -328,7 +328,7 @@ public sealed class NotificationTests : IDisposable
         var ticks = TicksOf();
         var heard = new List<string>();
 
-        await Task.WhenAll(ticks.Register(JsonOf("null"), HeardBy(heard, "a"))(), ticks.Register(JsonOf("null"), HeardBy(heard, "b"))())
+        await Task.WhenAll(ticks.Register(JsonOf("null"), HeardBy(heard, "a")), ticks.Register(JsonOf("null"), HeardBy(heard, "b")))
             .WaitAsync(Patience, Cancelled);
         await Tick(1);
 
@@ -350,8 +350,8 @@ public sealed class NotificationTests : IDisposable
 
             return Task.CompletedTask;
         });
-        var first = await ticks.Register(JsonOf("null"), Unheard)().WaitAsync(Patience, Cancelled);
-        var second = await ticks.Register(JsonOf("null"), Unheard)().WaitAsync(Patience, Cancelled);
+        var first = await ticks.Register(JsonOf("null"), Unheard).WaitAsync(Patience, Cancelled);
+        var second = await ticks.Register(JsonOf("null"), Unheard).WaitAsync(Patience, Cancelled);
 
         await first.Unregister().WaitAsync(Patience, Cancelled);
 
@@ -383,7 +383,7 @@ public sealed class NotificationTests : IDisposable
             dropped.Enqueue(failure);
         };
 
-        var registering = ticks.Register(JsonOf("{\"hold\":1}"), HeardBy(heard, "held"))();
+        var registering = ticks.Register(JsonOf("{\"hold\":1}"), HeardBy(heard, "held"));
 
         await SettleUntil(() =>
         {
@@ -425,15 +425,15 @@ public sealed class NotificationTests : IDisposable
         var fetched = new TaskCompletionSource();
         var failure = new IOException("fetch failed");
 
-        await using var synchronous = await ticks.Register(JsonOf("null"), Unheard)().WaitAsync(Patience, Cancelled);
+        await using var synchronous = await ticks.Register(JsonOf("null"), Unheard).WaitAsync(Patience, Cancelled);
         await using var fetching = await ticks.Register(JsonOf("null"), (_) =>
         {
             return fetched.Task;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
         await using var failing = await ticks.Register(JsonOf("null"), (_) =>
         {
             return Task.FromException(failure);
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         var settling = ticks.Trigger("1"u8.ToArray());
 
@@ -465,16 +465,16 @@ public sealed class NotificationTests : IDisposable
         await using var first = await ticks.Register(JsonOf("null"), (_) =>
         {
             return holding.Task;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
         await using var second = await ticks.Register(JsonOf("null"), (_) =>
         {
             throw thrown;
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
         await using var third = await ticks.Register(JsonOf("null"), async (value) =>
         {
             await Task.Yield();
             heard.Add(value.GetInt32());
-        })().WaitAsync(Patience, Cancelled);
+        }).WaitAsync(Patience, Cancelled);
 
         await Tick(1);
 
@@ -519,9 +519,9 @@ public sealed class NotificationTests : IDisposable
         var ticks = TicksOf();
         var heard = new List<string>();
         var callback = HeardBy(heard, "heard");
-        var first = await ticks.Register(JsonOf("null"), callback)().WaitAsync(Patience, Cancelled);
+        var first = await ticks.Register(JsonOf("null"), callback).WaitAsync(Patience, Cancelled);
 
-        await using var second = await ticks.Register(JsonOf("null"), callback)().WaitAsync(Patience, Cancelled);
+        await using var second = await ticks.Register(JsonOf("null"), callback).WaitAsync(Patience, Cancelled);
 
         await Tick(1);
         await first.Unregister().WaitAsync(Patience, Cancelled);
@@ -544,7 +544,7 @@ public sealed class NotificationTests : IDisposable
             return ticks.Trigger("1"u8.ToArray()).WaitAsync(Patience, Cancelled);
         });
 
-        await using var registration = await ticks.Register(JsonOf("null"), HeardBy(heard, "heard"))().WaitAsync(Patience, Cancelled);
+        await using var registration = await ticks.Register(JsonOf("null"), HeardBy(heard, "heard")).WaitAsync(Patience, Cancelled);
 
         _clientEnd.Deliver(EnvelopeCodec.WriteEnvelope(new Envelope
         {

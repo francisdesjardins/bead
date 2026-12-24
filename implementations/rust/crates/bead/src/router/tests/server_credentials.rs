@@ -162,7 +162,7 @@ async fn requests_run_in_none_without_a_session_of_and_one_presenting_a_credenti
         .expect("echo resolved")
         .on(Arc::new(
             |request, response: crate::managers::service::Response<crate::payloads::TextCodec>| {
-                response.result(
+                response.answer(
                     if request.session.is_none() {
                         "none"
                     } else {

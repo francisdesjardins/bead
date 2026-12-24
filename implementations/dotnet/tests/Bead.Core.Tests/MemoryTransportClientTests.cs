@@ -211,7 +211,7 @@ public sealed class MemoryTransportClientTests
         await transport.Start();
         await caller.Connect(new MemoryTransportClientConnectOptions { Server = transport, CancellationToken = Cancelled });
 
-        var whoami = await new InteropClient(linked).Whoami(JsonSerializer.SerializeToElement<object?>(null))().WaitAsync(Patience, Cancelled);
+        var whoami = await new InteropClient(linked).Whoami(JsonSerializer.SerializeToElement<object?>(null)).WaitAsync(Patience, Cancelled);
 
         Assert.Equal("ada", whoami.GetString());
     }

@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
@@ -32,25 +31,25 @@ public sealed partial class ServiceManagerTests
     public async Task Fills_what_the_options_leave_out_and_passes_a_destination_as_it_is()
     {
         var router = new RecordingRouter(RouterSide.Client);
-        var requester = new ServiceManager(router).GetRequest(Echo, Asked)(new Text("a"));
+        var requester = new ServiceManager(router).GetRequest(Echo, Asked);
         var server = new RecordingRouter();
-        var command = new ServiceManager(server).GetCommand(Echo, Asked)(new Text("a"));
+        var command = new ServiceManager(server).GetCommand(Echo, Asked).To(Handle);
         var closing = new ServiceManager(server, new ServiceManagerOptions
         {
             Defaults = new RequestDefaults { CloseOnTimeout = true },
-        }).GetCommand(Echo, Asked)(new Text("a"));
+        }).GetCommand(Echo, Asked).To(Handle);
 
-        await requester().WaitAsync(Patience, Cancelled);
+        await requester(new Text("a")).WaitAsync(Patience, Cancelled);
 
         // a destination is the call's alone, passed on as it is, left out included
-        await requester(new RequestOptions { DestinationId = null }).WaitAsync(Patience, Cancelled);
-        await requester(new RequestOptions { DestinationId = 4, Timeout = TimeSpan.FromMilliseconds(10) }).WaitAsync(Patience, Cancelled);
+        await requester(new Text("a"), new RequestOptions { DestinationId = null }).WaitAsync(Patience, Cancelled);
+        await requester(new Text("a"), new RequestOptions { DestinationId = 4, Timeout = TimeSpan.FromMilliseconds(10) }).WaitAsync(Patience, Cancelled);
 
-        // a command's connection as it names it, and a close on timeout only where the call or the
+        // a command's connection as `To` names it, and a close on timeout only where the call or the
         // defaults have one
-        await command(new CommandOptions { ConnectionHandle = Handle, DestinationId = 2 }).WaitAsync(Patience, Cancelled);
-        await closing(new CommandOptions { ConnectionHandle = Handle }).WaitAsync(Patience, Cancelled);
-        await closing(new CommandOptions { CloseOnTimeout = false, ConnectionHandle = Handle }).WaitAsync(Patience, Cancelled);
+        await command(new Text("a"), new CommandOptions { DestinationId = 2 }).WaitAsync(Patience, Cancelled);
+        await closing(new Text("a")).WaitAsync(Patience, Cancelled);
+        await closing(new Text("a"), new CommandOptions { CloseOnTimeout = false }).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(
             [
@@ -75,12 +74,44 @@ public sealed partial class ServiceManagerTests
     }
 
     [Fact]
+    public async Task Calls_with_its_payload_then_its_options_in_one_call()
+    {
+        var router = new RecordingRouter(RouterSide.Client);
+        var manager = new ServiceManager(router);
+        var request = manager.GetRequest(Echo, Asked);
+        var news = manager.GetNotification(Echo, Notified());
+
+        Assert.Equal(new Text("a"), await request(new Text("a")).WaitAsync(Patience, Cancelled));
+        Assert.Equal(
+            new Text("b"),
+            await request(new Text("b"), new RequestOptions { Timeout = TimeSpan.FromMilliseconds(100) }).WaitAsync(Patience, Cancelled));
+
+        await using var registration = await news.Register(
+            new Text("c"),
+            (_) =>
+            {
+                return Task.CompletedTask;
+            },
+            new RegistrationOptions { Timeout = TimeSpan.FromMilliseconds(200) }).WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(
+            [
+                (new Text("a"), TimeoutDefault),
+                (new Text("b"), TimeSpan.FromMilliseconds(100)),
+                (new Text("c"), TimeSpan.FromMilliseconds(200)),
+            ],
+            router.Requests.Select((sent) =>
+            {
+                return (sent.Payload, sent.Request.Options.Timeout);
+            }));
+    }
+
+    [Fact]
     public async Task Sends_the_encoded_payload_with_the_resolved_options_and_decodes_the_answer()
     {
         var router = new RecordingRouter(RouterSide.Client);
 
-        var echoed = await new ServiceManager(router).GetRequest(Echo, Asked)(new Text("hello"))(
-            new RequestOptions { Timeout = TimeSpan.FromMilliseconds(100) }).WaitAsync(Patience, Cancelled);
+        var echoed = await new ServiceManager(router).GetRequest(Echo, Asked)(new Text("hello"), new RequestOptions { Timeout = TimeSpan.FromMilliseconds(100) }).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(new Text("hello"), echoed);
 
@@ -104,8 +135,8 @@ public sealed partial class ServiceManagerTests
 
         using var source = new CancellationTokenSource();
 
-        await requester(new Text("a"))().WaitAsync(Patience, Cancelled);
-        await requester(new Text("b"))(new RequestOptions
+        await requester(new Text("a")).WaitAsync(Patience, Cancelled);
+        await requester(new Text("b"), new RequestOptions
         {
             CancellationToken = source.Token,
             DestinationId = 2,
@@ -113,7 +144,7 @@ public sealed partial class ServiceManagerTests
         }).WaitAsync(Patience, Cancelled);
 
         // a manager given no defaults waits 5 s
-        await new ServiceManager(router).GetRequest(Echo, Asked)(new Text("c"))().WaitAsync(Patience, Cancelled);
+        await new ServiceManager(router).GetRequest(Echo, Asked)(new Text("c")).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(
             [
@@ -131,21 +162,17 @@ public sealed partial class ServiceManagerTests
     public async Task A_command_names_the_connection_it_goes_to()
     {
         var router = new RecordingRouter();
-        var command = new ServiceManager(router).GetCommand(Echo, Asked)(new Text("a"));
+        var command = new ServiceManager(router).GetCommand(Echo, Asked);
 
-        await command(new CommandOptions { ConnectionHandle = Handle }).WaitAsync(Patience, Cancelled);
+        await command.To(Handle)(new Text("a")).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(Handle, Assert.Single(router.Requests).Request.Options.ConnectionHandle);
 
-        // * its connection required by its type: a required member, and options without a default
-        Assert.True(typeof(CommandOptions).GetProperty(nameof(CommandOptions.ConnectionHandle))!.IsDefined(typeof(RequiredMemberAttribute), false));
-        Assert.False(Assert.Single(typeof(BoundCommand<Text>).GetMethod("Invoke")!.GetParameters()).HasDefaultValue);
-
-        // ! options a caller whose nullable context is off leaves none are refused as the call is made,
-        // before anything goes
+        // ! a handle a caller whose nullable context is off leaves null is refused as the helper is
+        // called, before anything goes
         Assert.Throws<ArgumentNullException>(() =>
         {
-            _ = command(null!);
+            _ = command.To(null!);
         });
         Assert.Single(router.Requests);
     }
@@ -268,7 +295,7 @@ public sealed partial class ServiceManagerTests
         });
         var seen = RecordDebug(manager);
 
-        await manager.GetRequest(Echo, Asked)(new Text("a"))().WaitAsync(Patience, Cancelled);
+        await manager.GetRequest(Echo, Asked)(new Text("a")).WaitAsync(Patience, Cancelled);
 
         // * a close on timeout is a command's alone: a client's request names no connection to close
         Assert.Null(Assert.Single(router.Requests).Request.Options.CloseOnTimeout);
@@ -290,13 +317,13 @@ public sealed partial class ServiceManagerTests
 
         foreach (var credential in new[] { Credential.Opaque(), jwt, elsewhere })
         {
-            await manager.GetRequest(Echo, Asked)(new Text("a"))(new RequestOptions { Credential = credential }).WaitAsync(Patience, Cancelled);
+            await manager.GetRequest(Echo, Asked)(new Text("a"), new RequestOptions { Credential = credential }).WaitAsync(Patience, Cancelled);
         }
 
-        await manager.GetRequest(Echo, Asked)(new Text("b"))().WaitAsync(Patience, Cancelled);
+        await manager.GetRequest(Echo, Asked)(new Text("b")).WaitAsync(Patience, Cancelled);
         Assert.Equal(8, seen.Count);
-        await manager.GetRequest(Echo, Asked)(new Text("c"))(new RequestOptions { Credential = Credential.Jwt("a.b.c") }).WaitAsync(Patience, Cancelled);
-        await manager.GetRequest(Echo, Asked)(new Text("d"))(new RequestOptions { Credential = Credential.Elsewhere("Interop sub=ada") }).WaitAsync(Patience, Cancelled);
+        await manager.GetRequest(Echo, Asked)(new Text("c"), new RequestOptions { Credential = Credential.Jwt("a.b.c") }).WaitAsync(Patience, Cancelled);
+        await manager.GetRequest(Echo, Asked)(new Text("d"), new RequestOptions { Credential = Credential.Elsewhere("Interop sub=ada") }).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(
             [Credential.Opaque(), jwt, elsewhere, null, Credential.Jwt("a.b.c"), Credential.Elsewhere("Interop sub=ada")],
@@ -345,7 +372,7 @@ public sealed partial class ServiceManagerTests
         };
         Assert.Same(failure, await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return requester(new Text("x"))().WaitAsync(Patience, Cancelled);
+            return requester(new Text("x")).WaitAsync(Patience, Cancelled);
         }));
         Assert.Equal<Exception?>(
             [null, failure],
@@ -363,7 +390,7 @@ public sealed partial class ServiceManagerTests
             };
             Assert.Same(reason, await Assert.ThrowsAsync<IOException>(() =>
             {
-                return requester(new Text("x"))().WaitAsync(Patience, Cancelled);
+                return requester(new Text("x")).WaitAsync(Patience, Cancelled);
             }));
             Assert.Same(reason, seen[^1].Error);
             Assert.Null(seen[^1].Event.Rx);
@@ -392,7 +419,7 @@ public sealed partial class ServiceManagerTests
         // * written before its trace and its deprecation: no call is made (spec 17.2, item 4)
         Assert.Equal("cannot write", (await Assert.ThrowsAsync<FormatException>(() =>
         {
-            return requester(new Text("x"))().WaitAsync(Patience, Cancelled);
+            return requester(new Text("x")).WaitAsync(Patience, Cancelled);
         })).Message);
         Assert.Empty(seen);
         Assert.Empty(deprecated);
@@ -409,8 +436,8 @@ public sealed partial class ServiceManagerTests
         var (procedureName, series) = Assert.Single(router.Declared);
 
         Assert.Equal("echo", procedureName);
-        await requester(new Text("a"))().WaitAsync(Patience, Cancelled);
-        await requester(new Text("b"))().WaitAsync(Patience, Cancelled);
+        await requester(new Text("a")).WaitAsync(Patience, Cancelled);
+        await requester(new Text("b")).WaitAsync(Patience, Cancelled);
         Assert.Single(router.Declared);
         Assert.Equal([true, true], router.Requests.Select((sent) =>
         {
@@ -432,10 +459,10 @@ public sealed partial class ServiceManagerTests
 
         var requester = manager.GetRequest(old, Asked);
 
-        await requester(new Text("a"))().WaitAsync(Patience, Cancelled);
-        await requester(new Text("b"))().WaitAsync(Patience, Cancelled);
-        await manager.GetRequest(Echo, Asked)(new Text("c"))().WaitAsync(Patience, Cancelled);
-        await manager.GetRequest(empty, Asked)(new Text("d"))().WaitAsync(Patience, Cancelled);
+        await requester(new Text("a")).WaitAsync(Patience, Cancelled);
+        await requester(new Text("b")).WaitAsync(Patience, Cancelled);
+        await manager.GetRequest(Echo, Asked)(new Text("c")).WaitAsync(Patience, Cancelled);
+        await manager.GetRequest(empty, Asked)(new Text("d")).WaitAsync(Patience, Cancelled);
 
         Assert.Equal([old, old, empty], seen);
     }
@@ -457,8 +484,8 @@ public sealed partial class ServiceManagerTests
 
         var requester = manager.GetRequest(old, Asked);
 
-        Assert.Equal(new Text("a"), await requester(new Text("a"))().WaitAsync(Patience, Cancelled));
-        Assert.Equal(new Text("b"), await requester(new Text("b"))().WaitAsync(Patience, Cancelled));
+        Assert.Equal(new Text("a"), await requester(new Text("a")).WaitAsync(Patience, Cancelled));
+        Assert.Equal(new Text("b"), await requester(new Text("b")).WaitAsync(Patience, Cancelled));
         Assert.Equal([old, old], seen);
         Assert.Equal<(Exception, string?)>([(thrown, null), (thrown, null)], router.Reports);
     }
@@ -489,11 +516,7 @@ public sealed partial class ServiceManagerTests
         {
             return Record.ExceptionAsync(() =>
             {
-                return call.Manager.GetCommand(Echo, Asked)(new Text("run"))(new CommandOptions
-                {
-                    CloseOnTimeout = call.CloseOnTimeout,
-                    ConnectionHandle = Handle,
-                }).WaitAsync(Patience, Cancelled);
+                return call.Manager.GetCommand(Echo, Asked).To(Handle)(new Text("run"), new CommandOptions { CloseOnTimeout = call.CloseOnTimeout }).WaitAsync(Patience, Cancelled);
             });
         }
 
@@ -553,7 +576,7 @@ public sealed partial class ServiceManagerTests
 
         Assert.Same(late, await Assert.ThrowsAsync<TimeoutException>(() =>
         {
-            return manager.GetCommand(Echo, Asked)(new Text("run"))(new CommandOptions { CloseOnTimeout = true, ConnectionHandle = Handle })
+            return manager.GetCommand(Echo, Asked).To(Handle)(new Text("run"), new CommandOptions { CloseOnTimeout = true })
                 .WaitAsync(Patience, Cancelled);
         }));
         Assert.Equal(["Tx sent", $"closes {Handle}", "Rx no answer came in 10 milliseconds"], told);
@@ -569,7 +592,7 @@ public sealed partial class ServiceManagerTests
 
         Assert.Equal(
             new Text("run"),
-            await command(new Text("run"))(new CommandOptions { ConnectionHandle = Handle }).WaitAsync(Patience, Cancelled));
+            await command.To(Handle)(new Text("run")).WaitAsync(Patience, Cancelled));
         Assert.Equal(Handle, Assert.Single(router.Requests).Request.Options.ConnectionHandle);
         Assert.Equal([(DebugDirection.Tx, DebugType.Command), (DebugDirection.Rx, DebugType.Command)], StepsOf(seen));
     }
@@ -585,10 +608,10 @@ public sealed partial class ServiceManagerTests
             Defaults = new RequestDefaults { CloseOnTimeout = true },
         });
         var seen = RecordDebug(manager);
-        var command = manager.GetCommand(Echo, Asked)(new Text("run"));
+        var command = manager.GetCommand(Echo, Asked).To(Handle);
 
-        await command(new CommandOptions { ConnectionHandle = Handle }).WaitAsync(Patience, Cancelled);
-        await command(new CommandOptions { CloseOnTimeout = false, ConnectionHandle = Handle }).WaitAsync(Patience, Cancelled);
+        await command(new Text("run")).WaitAsync(Patience, Cancelled);
+        await command(new Text("run"), new CommandOptions { CloseOnTimeout = false }).WaitAsync(Patience, Cancelled);
 
         Assert.Equal<bool?>(
             [true, false],

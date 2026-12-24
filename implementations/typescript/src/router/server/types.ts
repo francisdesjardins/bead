@@ -31,6 +31,7 @@ import type {
   ISubscriber,
   NotificationKey,
   ProcedureId,
+  Recipients,
   RedactedHeader,
   RouterActivity,
   RouterLimitsOptions,
@@ -54,8 +55,14 @@ import type {
 
 /** Who is notified of which procedure of which service, by connection, session and call id. */
 export interface INotificationManager {
-  /** The subscriptions notified of a procedure, as copies: each connection's, in each session. */
-  candidates(procedureAddress: IProcedureAddress): NotificationCandidates;
+  /**
+   * The subscriptions notified of a procedure, as copies: each connection's, in each session, or
+   * those `recipients` names.
+   */
+  candidates(
+    procedureAddress: IProcedureAddress,
+    recipients?: Recipients<TransportServerConnectionHandle>
+  ): NotificationCandidates;
   /** Forgets every subscription of a connection, as when it closes. */
   clean(connectionHandle: TransportServerConnectionHandle): void;
   /**

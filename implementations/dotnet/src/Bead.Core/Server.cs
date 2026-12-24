@@ -11,7 +11,7 @@ public interface IServerTransport : IRouterServerTransport
     /// <summary>
     /// The type every handle it draws begins with, one of <see cref="TransportTypes"/> (spec 15.1),
     /// which tells its connections from another type's; none for one whose handles are of several
-    /// types, a <see cref="JoinedServerTransport"/>'s, which no join takes.
+    /// types, a <see cref="JoinedTransportServer"/>'s, which no join takes.
     /// </summary>
     string? Type { get; }
 

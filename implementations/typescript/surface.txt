@@ -610,18 +610,13 @@
   CommandName	src/service/descriptors.ts
   FailureError	src/router/shared/errors.ts
   FailureNameOf	src/service/descriptors.ts
-  GENERATED_CODE_SUPPORTS_VERSION_10	src/service/generated-code.ts
-  GENERATED_CODE_SUPPORTS_VERSION_6	src/service/generated-code.ts
-  GENERATED_CODE_SUPPORTS_VERSION_7	src/service/generated-code.ts
+  GENERATED_CODE_SUPPORTS_VERSION_11	src/service/generated-code.ts
   GENERATED_CODE_SUPPORTS_VERSION_8	src/service/generated-code.ts
-  GENERATED_CODE_SUPPORTS_VERSION_9	src/service/generated-code.ts
   GivenOf	src/service/descriptors.ts
   HookName	src/service/descriptors.ts
   IAdmissionHook	src/service/descriptors.ts
   IAdmissionRequest	src/router/shared/types.ts
   IApplicationFailure	src/router/shared/types.ts
-  IBoundCall	src/router/shared/types.ts
-  IBoundCommand	src/router/shared/types.ts
   ICallSession	src/router/shared/types.ts
   ICommand	src/router/shared/types.ts
   ICommandOptions	src/router/shared/types.ts
@@ -633,19 +628,21 @@
   IListedFailureError	src/service/failures.ts
   INotification	src/router/shared/types.ts
   INotificationRegistration	src/router/shared/types.ts
-  INotifier	src/service/service-server.ts
+  INotifier	src/router/shared/types.ts
   INotifyOptions	src/router/shared/types.ts
   IPayloadCodec	src/router/shared/payloads.ts
   IProcedure	src/router/shared/types.ts
   IReadViolations	src/router/shared/violations.ts
-  IRegistrar	src/router/shared/types.ts
   IRegistrationOptions	src/router/shared/types.ts
   IRequest	src/router/shared/types.ts
   IRequestInit	src/service/descriptors.ts
   IRequestProps	src/router/shared/types.ts
   IServiceClient	src/service/service-client.ts
   IServiceClientOptions	src/service/service-client.ts
+  IServiceConnection	src/service/service-server.ts
+  IServiceConnections	src/service/service-server.ts
   IServiceDescriptor	src/service/descriptors.ts
+  IServiceOutbound	src/service/service-server.ts
   IServiceResponse	src/service/service-server.ts
   IServiceServer	src/service/service-server.ts
   ISubscriber	src/router/shared/types.ts
@@ -658,6 +655,8 @@
   ProgrammerError	src/transport/shared/errors.ts
   RequestDescriptor	src/service/descriptors.ts
   ServiceCommandResolvers	src/service/service-client.ts
+  ServiceCommands	src/service/service-server.ts
+  ServiceNotifiers	src/service/service-server.ts
   ServiceProcedures	src/service/descriptors.ts
   ServiceResolverCallback	src/service/service-server.ts
   ServiceResolvers	src/service/service-server.ts
@@ -698,10 +697,9 @@
   IAdmissionRequest	src/router/shared/types.ts
   IApplicationFailure	src/router/shared/types.ts
   IBeforeRequest	src/router/shared/types.ts
-  IBoundCall	src/router/shared/types.ts
-  IBoundCommand	src/router/shared/types.ts
   ICommand	src/router/shared/types.ts
   ICommandOptions	src/router/shared/types.ts
+  ICommandRequester	src/router/shared/types.ts
   IDebugEvent	src/router/shared/types.ts
   IDebugFilter	src/router/shared/types.ts
   IEventIteratorOptions	src/transport/shared/types.ts
@@ -721,6 +719,7 @@
   INotificationResponse	src/router/shared/types.ts
   INotificationSerializerClient	src/router/shared/types.ts
   INotificationSerializerServer	src/router/shared/types.ts
+  INotifier	src/router/shared/types.ts
   INotifyOptions	src/router/shared/types.ts
   INotifyRequest	src/router/shared/types.ts
   IProcedure	src/router/shared/types.ts
@@ -728,7 +727,6 @@
   IProcedureSeries	src/router/shared/metrics-registry.ts
   IProtocolFailure	src/router/shared/types.ts
   IReceivedFailure	src/router/shared/types.ts
-  IRegistrar	src/router/shared/types.ts
   IRegistrationOptions	src/router/shared/types.ts
   IRequest	src/router/shared/types.ts
   IRequestDependencies	src/router/shared/types.ts
@@ -762,6 +760,7 @@
   ProgrammerError	src/transport/shared/errors.ts
   ProtocolCode	src/router/shared/constants.ts
   REQUEST_DEFAULTS	src/router/shared/service-requester.ts
+  Recipients	src/router/shared/types.ts
   RedactedHeader	src/router/shared/types.ts
   RequestDefaults	src/router/shared/service-requester.ts
   RequestResolverCallback	src/router/shared/types.ts
@@ -1663,7 +1662,7 @@ src/router/server/types.ts IDestinationRegistration
     readonly label: string | undefined
 src/router/server/types.ts INotificationManager
   interface INotificationManager
-    candidates(procedureAddress: IProcedureAddress): NotificationCandidates
+    candidates(procedureAddress: IProcedureAddress, recipients?: Recipients<TransportServerConnectionHandle>): NotificationCandidates
     clean(connectionHandle: TransportServerConnectionHandle): void
     gauges(): IGauges<TransportServerConnectionHandle>
     has(callId: CallId, connectionHandle: TransportServerConnectionHandle): boolean
@@ -1955,7 +1954,7 @@ src/router/shared/service-requester.ts REQUEST_DEFAULTS
 src/router/shared/service-requester.ts RequestDefaults
   type RequestDefaults = Pick<IResolvedRequestOptions, 'closeOnTimeout' | 'timeout'>
 src/router/shared/service-requester.ts resolveRequestOptions
-  const resolveRequestOptions(defaults: RequestDefaults, options?: IRequestOptions | ICommandOptions): IResolvedRequestOptions
+  const resolveRequestOptions(defaults: RequestDefaults, options?: IRequestOptions | (ICommandOptions & {connectionHandle: string})): IResolvedRequestOptions
 src/router/shared/types.ts AccessRefusalStage
   type AccessRefusalStage = 'admission' | 'credential'
 src/router/shared/types.ts AdmissionFailure
@@ -2010,12 +2009,6 @@ src/router/shared/types.ts IBeforeRequest
   interface IBeforeRequest<Handle extends string = ConnectionHandle>
     (request: IAdmissionRequest<Handle>): boolean
     readonly refusal?: AdmissionFailure | undefined
-src/router/shared/types.ts IBoundCall
-  interface IBoundCall<Result, Options extends unknown[] = [options?: IRequestOptions]>
-    (...options: Options): Promise<Result>
-    readonly then?: (guard: never) => never
-src/router/shared/types.ts IBoundCommand
-  type IBoundCommand<Result, Handle extends string = ConnectionHandle> = IBoundCall<Result, [options: ICommandOptions<Handle>]>
 src/router/shared/types.ts ICallSession
   interface ICallSession
     readonly data: unknown
@@ -2032,8 +2025,17 @@ src/router/shared/types.ts IChunkHeader
     kind: typeof EnvelopeKind.CHUNK
     offset: number
 src/router/shared/types.ts ICommand
-  interface ICommand<RequestPayload, ResponsePayload, Handle extends string = ConnectionHandle> extends IProcedure
-    (requestPayload: RequestPayload): IBoundCommand<ResponsePayload, Handle>
+  type ICommand<RequestPayload, ResponsePayload> = (requestPayload: RequestPayload, options?: ICommandOptions) => Promise<ResponsePayload>
+src/router/shared/types.ts ICommandOptions
+  interface ICommandOptions extends IRequestOptions
+    closeOnTimeout?: boolean | undefined
+    credential?: RequestCredential | undefined
+    destinationId?: DestinationId | undefined
+    signal?: AbortSignal | undefined
+    timeout?: number | undefined
+src/router/shared/types.ts ICommandRequester
+  interface ICommandRequester<RequestPayload, ResponsePayload, Handle extends string = ConnectionHandle> extends IProcedure
+    to: (connectionHandle: Handle) => ICommand<RequestPayload, ResponsePayload>
     procedureId: ProcedureId
     serviceId: ServiceId
     deprecation?: {message?: string | undefined} | undefined
@@ -2041,14 +2043,6 @@ src/router/shared/types.ts ICommand
     procedureKind?: ProcedureKind | undefined
     procedureName: string
     serviceRevision: ServiceRevision
-src/router/shared/types.ts ICommandOptions
-  interface ICommandOptions<Handle extends string = ConnectionHandle> extends IRequestOptions
-    closeOnTimeout?: boolean | undefined
-    connectionHandle: Handle
-    credential?: RequestCredential | undefined
-    destinationId?: DestinationId | undefined
-    signal?: AbortSignal | undefined
-    timeout?: number | undefined
 src/router/shared/types.ts ICredentialRefused
   interface ICredentialRefused
     readonly refused: string
@@ -2128,7 +2122,7 @@ src/router/shared/types.ts IJwtSetKey
     readonly jwk: Jwk
 src/router/shared/types.ts INotification
   interface INotification<RequestPayload, NotificationPayload> extends INotificationLike
-    (requestPayload: RequestPayload, callback: (notification: NotificationPayload) => unknown): IRegistrar
+    (requestPayload: RequestPayload, callback: (notification: NotificationPayload) => unknown, options?: IRegistrationOptions): Promise<INotificationRegistration>
     procedureId: ProcedureId
     serviceId: ServiceId
     readonly window?: number | undefined
@@ -2168,7 +2162,10 @@ src/router/shared/types.ts INotificationRegistration
     [Symbol.asyncDispose](): Promise<void>
 src/router/shared/types.ts INotificationResolver
   interface INotificationResolver<NotificationPayload, Handle extends string = ConnectionHandle> extends IRequestResolver<Handle>
-    notify: (notification: NotificationPayload, options?: INotifyOptions<Handle>) => Promise<void>
+    notify: INotifier<NotificationPayload, Handle>
+    to: (connectionHandle: Handle) => INotifier<NotificationPayload, Handle>
+    toEach: (connectionHandles: Iterable<Handle>) => INotifier<NotificationPayload, Handle>
+    toOthers: (connectionHandle: Handle) => INotifier<NotificationPayload, Handle>
     procedureId: ProcedureId
     serviceId: ServiceId
     admit?(request: IAdmissionRequest<Handle>): IFailure | undefined
@@ -2196,9 +2193,10 @@ src/router/shared/types.ts INotificationSerializerServer
     encodeNotification: (notification: NotificationPayload) => Uint8Array
     decode: (request: Uint8Array) => RequestPayload
     encode: (response: ResponsePayload) => Uint8Array
+src/router/shared/types.ts INotifier
+  type INotifier<Notification, Handle extends string = ConnectionHandle> = (notification: Notification, options?: INotifyOptions<Handle>) => Promise<void>
 src/router/shared/types.ts INotifyOptions
   interface INotifyOptions<Handle extends string = ConnectionHandle>
-    exclude?: Handle | undefined
     filter?: ((subscriber: ISubscriber<Handle>) => boolean) | undefined
     key?: NotificationKey | undefined
 src/router/shared/types.ts INotifyRequest
@@ -2206,6 +2204,7 @@ src/router/shared/types.ts INotifyRequest
     filter?: ((subscriber: ISubscriber<Handle>) => boolean) | undefined
     key?: NotificationKey | undefined
     procedure: IProcedureAddress
+    recipients?: Recipients<Handle> | undefined
 src/router/shared/types.ts IProcedure
   interface IProcedure extends IProcedureAddress
     deprecation?: {message?: string | undefined} | undefined
@@ -2231,13 +2230,11 @@ src/router/shared/types.ts IReceivedFailure
     relays: number
     code: number
     scope: FailureScope
-src/router/shared/types.ts IRegistrar
-  type IRegistrar = IBoundCall<INotificationRegistration, [options?: IRegistrationOptions]>
 src/router/shared/types.ts IRegistrationOptions
   type IRegistrationOptions = Pick<IRequestOptions, 'destinationId' | 'signal' | 'timeout'>
 src/router/shared/types.ts IRequest
   interface IRequest<RequestPayload, ResponsePayload> extends IProcedure
-    (requestPayload: RequestPayload): IBoundCall<ResponsePayload>
+    (requestPayload: RequestPayload, options?: IRequestOptions): Promise<ResponsePayload>
     procedureId: ProcedureId
     serviceId: ServiceId
     deprecation?: {message?: string | undefined} | undefined
@@ -2404,7 +2401,7 @@ src/router/shared/types.ts IServiceManager
     getCommandResolver<RequestPayload, ResponsePayload, Failure extends ResolverFailure = ResolverFailure>(procedure: IProcedure, dependencies: IRequestResolverDependencies<RequestPayload, ResponsePayload, Handle>): (callback: RequestResolverCallback<RequestPayload, ResponsePayload, Failure, Handle>) => IRequestResolver<Handle>
     getRequest<RequestPayload, ResponsePayload>(procedure: IProcedure, dependencies: IRequestDependencies<RequestPayload, ResponsePayload>): IRequest<RequestPayload, ResponsePayload>
     getNotificationResolver<RequestPayload, ResponsePayload, NotificationPayload, Failure extends ResolverFailure = ResolverFailure>(procedure: IProcedure, dependencies: INotificationResolverDependencies<RequestPayload, ResponsePayload, NotificationPayload, Handle>): (callback: NotificationResolverCallback<RequestPayload, ResponsePayload, Failure, Handle>) => INotificationResolver<NotificationPayload, Handle>
-    getCommand<RequestPayload, ResponsePayload>(procedure: IProcedure, dependencies: IRequestDependencies<RequestPayload, ResponsePayload>): ICommand<RequestPayload, ResponsePayload, Handle>
+    getCommand<RequestPayload, ResponsePayload>(procedure: IProcedure, dependencies: IRequestDependencies<RequestPayload, ResponsePayload>): ICommandRequester<RequestPayload, ResponsePayload, Handle>
     getRequestResolver<RequestPayload, ResponsePayload, Failure extends ResolverFailure = ResolverFailure>(procedure: IProcedure, dependencies: IRequestResolverDependencies<RequestPayload, ResponsePayload, Handle>): (callback: RequestResolverCallback<RequestPayload, ResponsePayload, Failure, Handle>) => IRequestResolver<Handle>
 src/router/shared/types.ts IServiceManagerClient
   interface IServiceManagerClient<Handle extends string = ConnectionHandle>
@@ -2429,7 +2426,7 @@ src/router/shared/types.ts IServiceManagerServer
     emit<K extends Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>>(event: K, ...params: ServiceManagerEventMap[K]): boolean
     events<K extends Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>>(event: K, options?: IEventIteratorOptions): AsyncIterableIterator<ServiceManagerEventMap[K], undefined>
     getNotificationResolver<RequestPayload, ResponsePayload, NotificationPayload, Failure extends ResolverFailure = ResolverFailure>(procedure: IProcedure, dependencies: INotificationResolverDependencies<RequestPayload, ResponsePayload, NotificationPayload, Handle>): (callback: NotificationResolverCallback<RequestPayload, ResponsePayload, Failure, Handle>) => INotificationResolver<NotificationPayload, Handle>
-    getCommand<RequestPayload, ResponsePayload>(procedure: IProcedure, dependencies: IRequestDependencies<RequestPayload, ResponsePayload>): ICommand<RequestPayload, ResponsePayload, Handle>
+    getCommand<RequestPayload, ResponsePayload>(procedure: IProcedure, dependencies: IRequestDependencies<RequestPayload, ResponsePayload>): ICommandRequester<RequestPayload, ResponsePayload, Handle>
     getRequestResolver<RequestPayload, ResponsePayload, Failure extends ResolverFailure = ResolverFailure>(procedure: IProcedure, dependencies: IRequestResolverDependencies<RequestPayload, ResponsePayload, Handle>): (callback: RequestResolverCallback<RequestPayload, ResponsePayload, Failure, Handle>) => IRequestResolver<Handle>
     off<K extends Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>>(event: K, listener: EmitterListener<ServiceManagerEventMap[K]>): this
     on<K extends Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>>(event: K, listener: EmitterListener<ServiceManagerEventMap[K]>): this
@@ -2454,6 +2451,8 @@ src/router/shared/types.ts NotificationResolverCallback
   type NotificationResolverCallback<RequestPayload, ResponsePayload, Failure extends ResolverFailure, Handle extends string = ConnectionHandle> = (request: IRequestProps<RequestPayload, Handle>, response: INotificationResponse<ResponsePayload, Failure>) => Promise<void>
 src/router/shared/types.ts ProcedureId
   type ProcedureId = number
+src/router/shared/types.ts Recipients
+  type Recipients<Handle extends string = ConnectionHandle> = | {readonly except: Handle; readonly only?: undefined} | {readonly except?: undefined; readonly only: ReadonlySet<Handle>}
 src/router/shared/types.ts RedactedHeader
   type RedactedHeader = WithoutCredential<EnvelopeHeader> & {credentialScheme?: number | undefined}
 src/router/shared/types.ts RequestCredential
@@ -2739,16 +2738,10 @@ src/service/failures.ts IListedFailureError
     public isProtocol(codes: ProtocolCode | readonly ProtocolCode[], side?: RouterSide): boolean {return (this.scope === FailureScope.PROTOCOL && (typeof codes === 'number' ? [codes] : codes).includes(this.code as ProtocolCode) && (side === undefined || side === this.side))}
 src/service/failures.ts failuresOf
   const failuresOf<const Name extends string>(serviceId: ServiceId, codes: Readonly<Record<Name, number>>): IFailureCatalogue<Name>
-src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_10
-  const GENERATED_CODE_SUPPORTS_VERSION_10: true
-src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_6
-  const GENERATED_CODE_SUPPORTS_VERSION_6: true
-src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_7
-  const GENERATED_CODE_SUPPORTS_VERSION_7: true
+src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_11
+  const GENERATED_CODE_SUPPORTS_VERSION_11: true
 src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_8
   const GENERATED_CODE_SUPPORTS_VERSION_8: true
-src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_9
-  const GENERATED_CODE_SUPPORTS_VERSION_9: true
 src/service/service-client.ts IServiceClient
   interface IServiceClient<S extends ServiceProcedures>
     readonly notifications: {readonly [Name in keyof S as Name extends NotifyingName<S> ? Name : never]: INotification<GivenOf<S[Name]['request']>, ValueOf<NonNullable<S[Name]['notification']>>>}
@@ -2767,17 +2760,33 @@ src/service/service-server.ts IJudgingOptions
   interface IJudgingOptions
     readonly failFast?: boolean | undefined
     readonly validates?: boolean | undefined
-src/service/service-server.ts INotifier
-  type INotifier<Notification, Handle extends string = TransportServerConnectionHandle> = (notification: Notification, options?: INotifyOptions<Handle>) => Promise<void>
+src/service/service-server.ts IServiceConnection
+  interface IServiceConnection<S extends ServiceProcedures>
+    readonly command: ServiceCommands<S>
+    readonly notify: ServiceNotifiers<S>
+src/service/service-server.ts IServiceConnections
+  type IServiceConnections<S extends ServiceProcedures> = Pick<IServiceConnection<S>, 'notify'>
+src/service/service-server.ts IServiceOutbound
+  interface IServiceOutbound<S extends ServiceProcedures>
+    readonly notify: ServiceNotifiers<S>
+    readonly to: (connectionHandle: TransportServerConnectionHandle) => IServiceConnection<S>
+    readonly toEach: (connectionHandles: Iterable<TransportServerConnectionHandle>) => IServiceConnections<S>
+    readonly toOthers: (connectionHandle: TransportServerConnectionHandle) => IServiceConnections<S>
 src/service/service-server.ts IServiceResponse
   type IServiceResponse<Descriptor extends IServiceDescriptor> = Descriptor extends {readonly procedure: {readonly procedureKind: typeof ProcedureKind.NOTIFIES}} ? INotificationResponse<GivenOf<Descriptor['result']>, ServiceFailureOf<Descriptor>> : IResponse<GivenOf<Descriptor['result']>, ServiceFailureOf<Descriptor>>
 src/service/service-server.ts IServiceServer
-  interface IServiceServer<S extends ServiceProcedures, Data = unknown>
-    readonly command: {readonly [Name in keyof S as Name extends CommandName<S> ? Name : never]: ICommand<GivenOf<S[Name]['request']>, ValueOf<S[Name]['result']>, TransportServerConnectionHandle>}
-    readonly notify: {readonly [Name in keyof S as Name extends NotifyingName<S> ? Name : never]: INotifier<GivenOf<NonNullable<S[Name]['notification']>>>}
-    offer: (server: IServer<IServerTransportLike, Data>) => void
+  interface IServiceServer<S extends ServiceProcedures> extends IServiceOutbound<S>
+    offer: (server: OfferedServer) => void
     on: <Name extends AnsweredName<S>>(name: Name, callback: ServiceResolverCallback<S[Name]>) => void
     proceduresWithoutResolver: () => readonly IProcedure[]
+    readonly notify: ServiceNotifiers<S>
+    readonly to: (connectionHandle: TransportServerConnectionHandle) => IServiceConnection<S>
+    readonly toEach: (connectionHandles: Iterable<TransportServerConnectionHandle>) => IServiceConnections<S>
+    readonly toOthers: (connectionHandle: TransportServerConnectionHandle) => IServiceConnections<S>
+src/service/service-server.ts ServiceCommands
+  type ServiceCommands<S extends ServiceProcedures> = {readonly [Name in keyof S as Name extends CommandName<S> ? Name : never]: ICommand<GivenOf<S[Name]['request']>, ValueOf<S[Name]['result']>>}
+src/service/service-server.ts ServiceNotifiers
+  type ServiceNotifiers<S extends ServiceProcedures> = {readonly [Name in keyof S as Name extends NotifyingName<S> ? Name : never]: INotifier<GivenOf<NonNullable<S[Name]['notification']>>, TransportServerConnectionHandle>}
 src/service/service-server.ts ServiceResolverCallback
   type ServiceResolverCallback<Descriptor extends IServiceDescriptor, Handle extends string = TransportServerConnectionHandle> = (request: IRequestProps<ValueOf<Descriptor['request']>, Handle>, response: IServiceResponse<Descriptor>) => Promise<void>
 src/service/service-server.ts ServiceResolvers
@@ -2785,7 +2794,7 @@ src/service/service-server.ts ServiceResolvers
 src/service/service-server.ts ServiceServerOptions
   type ServiceServerOptions<S extends ServiceProcedures> = [HookName<S>] extends [never] ? [options?: IJudgingOptions & {readonly admissions?: Readonly<Record<string, never>> | undefined}] : [options: IJudgingOptions & {readonly admissions: Readonly<Record<HookName<S>, IAdmissionHook<TransportServerConnectionHandle>>>}]
 src/service/service-server.ts createServiceServer
-  const createServiceServer<const S extends ServiceProcedures, Data = unknown>(procedures: S, ...options: ServiceServerOptions<S>): IServiceServer<S, Data>
+  const createServiceServer<const S extends ServiceProcedures>(procedures: S, ...options: ServiceServerOptions<S>): IServiceServer<S>
 src/transcoding/binding.ts IBindingOptions
   interface IBindingOptions
     readonly body?: Uint8Array | undefined
@@ -3477,7 +3486,7 @@ src/transport/server/types.ts HTTPTransportServer
 src/transport/server/types.ts IBrokerTransportServerOptions
   interface IBrokerTransportServerOptions
     acceptTimeout?: number | undefined
-    group?: boolean | undefined
+    isInGroup?: boolean | undefined
     maximumConnections?: number | undefined
     maximumConnectionsPerAddress?: number | undefined
     maximumUnsentBytes?: number | undefined
@@ -3916,8 +3925,8 @@ src/transport/shared/broker-participant.ts IBrokerParticipant
     on(event: 'debug', listener: (event: IParticipantDebugEvent) => void): this
     start(options?: {signal?: AbortSignal | undefined}): Promise<void>
     stop(): Promise<void>
-    transportClient(options?: IBrokerTransportClientOptions): BrokerTransportClient
-    transportServer(options: IBrokerTransportServerOptions): BrokerTransportServer
+    client(options?: IBrokerTransportClientOptions): BrokerTransportClient
+    server(options: IBrokerTransportServerOptions): BrokerTransportServer
     [Symbol.asyncDispose](): Promise<void>
 src/transport/shared/broker-participant.ts IBrokerParticipantOptions
   interface IBrokerParticipantOptions

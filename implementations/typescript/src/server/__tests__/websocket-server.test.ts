@@ -236,11 +236,10 @@ test('WebSocket server closes a client that lets a command go unanswered when to
     });
 
     await client.connect({ host, port });
-    await client.services.getRequest(openSession, { serializer: text })('me')();
+    await client.services.getRequest(openSession, { serializer: text })('me');
 
     await expect(
-      server.services.getCommand(ping, { serializer: text })('ping')({
-        connectionHandle: await opened.promise,
+      server.services.getCommand(ping, { serializer: text }).to(await opened.promise)('ping', {
         timeout: 50,
       })
     ).rejects.toBeInstanceOf(TimeoutError);
@@ -341,13 +340,12 @@ test.describe('a WebSocket server and client, carrying transfers', () => {
     });
 
     // the clock is no part of it: a generous timeout
-    const resulted = await client.services.getRequest(echo, { serializer: bytes })(request)({
+    const resulted = await client.services.getRequest(echo, { serializer: bytes })(request, {
       timeout: 30_000,
     });
-    const answered = await server.services.getCommand(ping, { serializer: bytes })(command)({
-      connectionHandle: await opened.promise,
-      timeout: 30_000,
-    });
+    const answered = await server.services
+      .getCommand(ping, { serializer: bytes })
+      .to(await opened.promise)(command, { timeout: 30_000 });
 
     expect([digestOf(resulted), digestOf(answered)]).toEqual([digestOf(result), digestOf(answer)]);
     expect(heard).toEqual([digestOf(request), digestOf(command)]);
@@ -358,7 +356,7 @@ test.describe('a WebSocket server and client, carrying transfers', () => {
     await using ends = await connectWith();
 
     await expect(
-      ends.client.services.getRequest(echo, { serializer: bytes })(patternOf(20 * MIB))()
+      ends.client.services.getRequest(echo, { serializer: bytes })(patternOf(20 * MIB))
     ).rejects.toMatchObject({
       code: ProtocolCode.PAYLOAD_TOO_LARGE,
       detail: 'a payload is 16777216 bytes at most, not 20971520',
@@ -375,7 +373,7 @@ test.describe('a WebSocket server and client, carrying transfers', () => {
       return response(result);
     });
 
-    const resulted = await client.services.getRequest(echo, { serializer: bytes })(request)();
+    const resulted = await client.services.getRequest(echo, { serializer: bytes })(request);
 
     expect(digestOf(resulted)).toBe(digestOf(result));
     expect(Math.max(...taken.server, ...taken.client)).toBeLessThanOrEqual(1_024);
@@ -440,7 +438,7 @@ test.describe('a WebSocket server and client, carrying transfers', () => {
 
     const ask = (procedure: IProcedure) => {
       return client.services
-        .getRequest(procedure, { serializer: bytes })(patternOf(102_400))()
+        .getRequest(procedure, { serializer: bytes })(patternOf(102_400))
         .catch((reason: unknown) => {
           return reason;
         });
@@ -554,17 +552,17 @@ test.describe('a WebSocket relay, its leg B on a pipe to a device', () => {
     const echoing = client.services.getRequest(echo, { serializer: text });
 
     // a relay is a door: without a session, nothing goes through it, and the device sees nothing
-    await expect(echoing('hi')({ destinationId: 7 })).rejects.toMatchObject({
+    await expect(echoing('hi', { destinationId: 7 })).rejects.toMatchObject({
       code: ProtocolCode.SESSION_REQUIRED,
       origin: 'peer',
       relays: 0,
     });
     expect(presented).toEqual([]);
-    await client.services.getRequest(openSession, { serializer: text })('me')();
-    await expect(echoing('hi')({ destinationId: 7 })).resolves.toBe('HI');
+    await client.services.getRequest(openSession, { serializer: text })('me');
+    await expect(echoing('hi', { destinationId: 7 })).resolves.toBe('HI');
 
     const refused = await client.services
-      .getRequest(unknown, { serializer: text })('hi')({ destinationId: 7 })
+      .getRequest(unknown, { serializer: text })('hi', { destinationId: 7 })
       .catch((reason: unknown) => {
         return reason;
       });
@@ -601,8 +599,8 @@ test.describe('a WebSocket relay, its leg B on a pipe to a device', () => {
 
     const echoing = client.services.getRequest(echo, { serializer: text });
 
-    await expect(echoing('hi')({ destinationId: 7 })).resolves.toBe('HI');
-    await expect(echoing('hi')({ destinationId: 8 })).rejects.toMatchObject({
+    await expect(echoing('hi', { destinationId: 7 })).resolves.toBe('HI');
+    await expect(echoing('hi', { destinationId: 8 })).rejects.toMatchObject({
       code: ProtocolCode.ACCESS_DENIED,
     });
   });
@@ -652,11 +650,11 @@ test.describe('a WebSocket relay, its leg B on a pipe to a device', () => {
     const denied = { code: ProtocolCode.ACCESS_DENIED, detail: '', relays: 0 };
 
     // in no session, nothing goes through
-    await expect(echoing('before')({ destinationId: 7 })).rejects.toMatchObject(denied);
-    await client.services.getRequest(signIn, { serializer: text })('ada')();
+    await expect(echoing('before', { destinationId: 7 })).rejects.toMatchObject(denied);
+    await client.services.getRequest(signIn, { serializer: text })('ada');
     // the destination its session names, and no other, registered or not
-    await expect(echoing('named')({ destinationId: 7 })).resolves.toBe('NAMED');
-    await expect(echoing('other')({ destinationId: 8 })).rejects.toMatchObject(denied);
+    await expect(echoing('named', { destinationId: 7 })).resolves.toBe('NAMED');
+    await expect(echoing('other', { destinationId: 8 })).rejects.toMatchObject(denied);
     expect(heard).toEqual(['named']);
   });
 
@@ -678,9 +676,9 @@ test.describe('a WebSocket relay, its leg B on a pipe to a device', () => {
 
       return response(result);
     });
-    await client.services.getRequest(openSession, { serializer: text })('me')();
+    await client.services.getRequest(openSession, { serializer: text })('me');
 
-    const resulted = await client.services.getRequest(echo, { serializer: bytes })(request)({
+    const resulted = await client.services.getRequest(echo, { serializer: bytes })(request, {
       destinationId: 7,
       timeout: 30_000,
     });
@@ -712,11 +710,11 @@ test.describe('a WebSocket relay, its leg B on a pipe to a device', () => {
         );
       });
     });
-    await client.services.getRequest(openSession, { serializer: text })('me')();
+    await client.services.getRequest(openSession, { serializer: text })('me');
 
     const controller = new AbortController();
     const asking = client.services
-      .getRequest(held, { serializer: text })('wait')({
+      .getRequest(held, { serializer: text })('wait', {
         destinationId: 7,
         signal: controller.signal,
       })
@@ -777,8 +775,8 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         const echoing = client.services.getRequest(echo, { serializer: text });
 
         // nothing but the procedure that opens a session answers without one: the server refuses
-        await expect(echoing('hi')()).rejects.toBeInstanceOf(FailureError);
-        await expect(echoing('hi')()).rejects.toMatchObject({
+        await expect(echoing('hi')).rejects.toBeInstanceOf(FailureError);
+        await expect(echoing('hi')).rejects.toMatchObject({
           code: ProtocolCode.SESSION_REQUIRED,
           origin: 'peer',
           side: 'server',
@@ -786,17 +784,15 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
 
         const sessionToken = await client.services.getRequest(openSession, { serializer: text })(
           'me'
-        )();
+        );
 
         expect(sessionToken).toBe(server.sessions.sessionTokenOf(await opened.promise));
         expect(client.router.sessionToken).toBe(sessionToken);
-        await expect(echoing('hi')()).resolves.toBe('HI');
+        await expect(echoing('hi')).resolves.toBe('HI');
 
         // the server commands the client it names
         await expect(
-          server.services.getCommand(ping, { serializer: text })('ping')({
-            connectionHandle: await opened.promise,
-          })
+          server.services.getCommand(ping, { serializer: text }).to(await opened.promise)('ping')
         ).resolves.toBe('pong');
 
         // silent past its connection timeout, the client is closed, and its session goes with it
@@ -855,11 +851,11 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         const registration = await client.services.getNotification(news, {
           serializer: { ...text, decodeNotification: text.decode },
           unsubscribe: (callId) => {
-            return unsubscribing(String(callId))();
+            return unsubscribing(String(callId));
           },
         })('subscribe', (payload) => {
           heard.push(payload);
-        })();
+        });
 
         await expect
           .poll(() => {
@@ -899,7 +895,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         });
         const first = await subscribe('subscribe', (payload) => {
           heard.push(`first ${payload}`);
-        })();
+        });
 
         await first.unregister();
         await expect
@@ -910,7 +906,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
 
         await subscribe('subscribe', (payload) => {
           heard.push(`again ${payload}`);
-        })();
+        });
         await newsResolver.notify('flash');
 
         await expect
@@ -951,11 +947,10 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         });
 
         await client.connect({ host, port });
-        await client.services.getRequest(openSession, { serializer: text })('me')();
+        await client.services.getRequest(openSession, { serializer: text })('me');
 
         await expect(
-          server.services.getCommand(ping, { serializer: text })('ping')({
-            connectionHandle: await opened.promise,
+          server.services.getCommand(ping, { serializer: text }).to(await opened.promise)('ping', {
             timeout: 50,
           })
         ).rejects.toBeInstanceOf(TimeoutError);
@@ -997,7 +992,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         await client.connect({ host, port });
 
         await expect(
-          client.services.getRequest(echo, { serializer: text })('hi')({ timeout: 50 })
+          client.services.getRequest(echo, { serializer: text })('hi', { timeout: 50 })
         ).rejects.toBeInstanceOf(TimeoutError);
         await expect
           .poll(() => {
@@ -1040,7 +1035,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         });
 
         await client.connect({ host, port });
-        await client.services.getRequest(openSession, { serializer: text })('me')();
+        await client.services.getRequest(openSession, { serializer: text })('me');
 
         const dropped = Promise.withResolvers<unknown>();
 
@@ -1054,7 +1049,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
 
         await notification('subscribe', () => {
           return undefined;
-        })();
+        });
 
         expect(client.router.sessionToken).toBeDefined();
         await expect(dropped.promise).resolves.toEqual(news);
@@ -1065,7 +1060,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         await expect(
           notification('subscribe', () => {
             return undefined;
-          })()
+          })
         ).rejects.toMatchObject({ code: ProtocolCode.SESSION_REQUIRED });
       } finally {
         await client[Symbol.asyncDispose]();
@@ -1101,12 +1096,12 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
 
         await notification('subscribe', (payload) => {
           heard.push(payload);
-        })();
+        });
 
         const plain = client.services.getRequest(news, { serializer: text });
 
-        await expect(plain('again')()).resolves.toBe('ok');
-        await expect(plain('fail')()).rejects.toMatchObject({
+        await expect(plain('again')).resolves.toBe('ok');
+        await expect(plain('fail')).rejects.toMatchObject({
           code: ProtocolCode.PROCEDURE_FAILED,
         });
         await newsResolver.notify('still');
@@ -1185,7 +1180,7 @@ test('keeps two sockets from one address and port, to two of its addresses, as t
     await alice.connect({ host: '127.0.0.1', port });
     localPort = server.transport.clients[0]?.port;
     expect(localPort).toBeGreaterThan(0);
-    await alice.services.getRequest(openSession, { serializer: text })('alice')();
+    await alice.services.getRequest(openSession, { serializer: text })('alice');
     await other.connect({ host: '127.0.0.2', port });
 
     // one address and one port, two connections: the second is in no session of the first's
@@ -1193,13 +1188,13 @@ test('keeps two sockets from one address and port, to two of its addresses, as t
 
     expect([first?.port, second?.port]).toEqual([localPort, localPort]);
     expect(first?.connectionHandle).not.toBe(second?.connectionHandle);
-    await expect(
-      other.services.getRequest(whoami, { serializer: text })('')()
-    ).rejects.toMatchObject({ code: ProtocolCode.SESSION_REQUIRED });
-    await expect(alice.services.getRequest(whoami, { serializer: text })('')()).resolves.toBe(
+    await expect(other.services.getRequest(whoami, { serializer: text })('')).rejects.toMatchObject(
+      { code: ProtocolCode.SESSION_REQUIRED }
+    );
+    await expect(alice.services.getRequest(whoami, { serializer: text })('')).resolves.toBe(
       'alice'
     );
-    await expect(alice.services.getRequest(echo, { serializer: text })('hi')()).resolves.toBe('HI');
+    await expect(alice.services.getRequest(echo, { serializer: text })('hi')).resolves.toBe('HI');
 
     // the stop reaches each, going away, and resolves
     await server[Symbol.asyncDispose]();
@@ -1283,7 +1278,7 @@ test('answers leg A DESTINATION_LOST when its leg B over WebSocket is dropped be
     // takes them no more once the platform's buffers are full
     const outcomes = await Promise.all(
       Array.from({ length: 64 }, () => {
-        return calling(new Uint8Array(1_000_000))({ destinationId: 7, timeout: 30_000 }).catch(
+        return calling(new Uint8Array(1_000_000), { destinationId: 7, timeout: 30_000 }).catch(
           (reason: unknown) => {
             return reason;
           }

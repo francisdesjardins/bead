@@ -187,7 +187,7 @@ public sealed class HttpInteropTests(InteropTests.TypeScriptServer server, Inter
             await client.Connect(new HttpTransportClientConnectOptions { Host = "127.0.0.1", Port = httpPort, Pathname = ConnectedPathname, CancellationToken = Cancelled });
 
             using var value = JsonDocument.Parse($$"""{"at":"{{ConnectedPathname}}"}""");
-            var echoed = await new InteropClient(client).Echo(value.RootElement)().WaitAsync(Patience, Cancelled);
+            var echoed = await new InteropClient(client).Echo(value.RootElement).WaitAsync(Patience, Cancelled);
 
             Assert.Equal(ConnectedPathname, echoed.GetProperty("at").GetString());
         }

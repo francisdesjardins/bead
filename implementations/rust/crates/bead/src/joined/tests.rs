@@ -15,7 +15,7 @@ use std::time::SystemTime;
 
 use bytes::Bytes;
 
-use super::JoinedServerTransport;
+use super::JoinedTransportServer;
 use crate::broker::adapter::BrokerAdapter;
 use crate::broker::client::{
     BrokerTransportClient, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
@@ -59,7 +59,7 @@ fn january_first() -> SystemTime {
 
 // the words a join of `transports` is refused in
 fn refusal_of(transports: Vec<Arc<dyn ServerTransport>>) -> String {
-    JoinedServerTransport::new(transports)
+    JoinedTransportServer::new(transports)
         .expect_err("refused")
         .message()
         .to_owned()
@@ -279,7 +279,7 @@ async fn reads_each_type_once_in_order_then_each_clock_once_and_lets_a_read_thro
             })
             .collect();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            JoinedServerTransport::new(transports)
+            JoinedTransportServer::new(transports)
         }));
 
         if failure.is_some() {
@@ -500,7 +500,7 @@ async fn hands_on_each_transport_s_events_with_the_handle_it_drew() {
         clock: Arc::clone(&shared),
         ..Paired::default()
     });
-    let joined = JoinedServerTransport::new(vec![
+    let joined = JoinedTransportServer::new(vec![
         Arc::new(memory.clone()),
         Arc::new(brokered.server.clone()),
         Arc::<Paired>::clone(&paired),
@@ -654,7 +654,7 @@ async fn asks_each_connection_s_flags_of_the_transport_that_drew_it_and_sends_an
         clock: Arc::clone(&shared),
         calls: Mutex::default(),
     });
-    let joined = JoinedServerTransport::new(vec![
+    let joined = JoinedTransportServer::new(vec![
         Arc::new(memory.clone()),
         Arc::new(brokered.server.clone()),
         Arc::<Paired>::clone(&paired),
@@ -809,7 +809,7 @@ async fn keeps_the_clock_its_first_transport_named_as_it_was_joined() {
         ..Paired::default()
     });
     let joined =
-        JoinedServerTransport::new(vec![Arc::<Paired>::clone(&first), second]).expect("a join");
+        JoinedTransportServer::new(vec![Arc::<Paired>::clone(&first), second]).expect("a join");
 
     assert_eq!(
         reads.load(Ordering::Relaxed),
@@ -858,7 +858,7 @@ async fn refuses_to_join_two_transports_of_one_type() {
 
     // a join names no type of its own, so no join takes it; nor is none taken, nor one on another
     // clock than the others
-    let joined = JoinedServerTransport::new(vec![Arc::new(first)]).expect("a join");
+    let joined = JoinedTransportServer::new(vec![Arc::new(first)]).expect("a join");
 
     assert_eq!(joined.transport_type(), None, "no type of its own");
     assert_eq!(
@@ -895,7 +895,7 @@ async fn refuses_to_join_two_transports_of_one_type() {
     );
 
     // * one clock is the join's
-    let together = JoinedServerTransport::new(vec![
+    let together = JoinedTransportServer::new(vec![
         Arc::new(elsewhere),
         Arc::new(Paired {
             clock: Arc::clone(&shared),
@@ -923,7 +923,7 @@ async fn refuses_a_join_for_the_first_of_its_rules_any_transport_breaks_in_the_o
     let a = of("A", &first);
     let b = of("B", &second);
     let join: Arc<dyn ServerTransport> =
-        Arc::new(JoinedServerTransport::new(vec![of("C", &first)]).expect("a join"));
+        Arc::new(JoinedTransportServer::new(vec![of("C", &first)]).expect("a join"));
 
     // * each rule is judged over every transport before the next: a later rule's refusal means
     // every earlier one holds
@@ -976,7 +976,7 @@ async fn joins_two_transports_given_no_clock_on_the_platform_s() {
         .server(&BrokerTransportServerOptions::new(["interop"]))
         .expect("a server");
     let clocks = [memory.clock(), brokered.clock()];
-    let joined = JoinedServerTransport::new(vec![Arc::new(memory), Arc::new(brokered)])
+    let joined = JoinedTransportServer::new(vec![Arc::new(memory), Arc::new(brokered)])
         .expect("one clock, the platform's");
     let clock = joined.clock();
 
@@ -1022,7 +1022,7 @@ async fn stops_every_transport_it_joined_and_sums_their_gauges() {
         clock: Arc::clone(&shared),
         ..Paired::default()
     });
-    let joined = JoinedServerTransport::new(vec![
+    let joined = JoinedTransportServer::new(vec![
         Arc::new(memory.clone()),
         Arc::<Paired>::clone(&paired),
         Arc::<Paired>::clone(&uncounted),
@@ -1112,7 +1112,7 @@ async fn serves_one_service_offered_once_to_a_client_of_each_transport() {
     let memory = memory_on(&shared).await;
     let brokered = brokered(&shared);
     let joined: Arc<dyn ServerTransport> = Arc::new(
-        JoinedServerTransport::new(vec![
+        JoinedTransportServer::new(vec![
             Arc::new(memory.clone()),
             Arc::new(brokered.server.clone()),
         ])
@@ -1135,7 +1135,7 @@ async fn serves_one_service_offered_once_to_a_client_of_each_transport() {
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     server.services().on_debug(Arc::new(
@@ -1246,7 +1246,7 @@ async fn a_joined_transport_pauses_the_connection_on_the_transport_that_drew_it(
         clock: Arc::clone(&shared),
         ..Paired::default()
     });
-    let joined = JoinedServerTransport::new(vec![
+    let joined = JoinedTransportServer::new(vec![
         Arc::new(memory.clone()),
         Arc::<Paired>::clone(&paired),
     ])
@@ -1339,7 +1339,7 @@ async fn a_joined_transport_answers_whether_a_connection_takes_a_procedure_by_th
         clock: Arc::clone(&shared),
         ..Paired::default()
     });
-    let joined = JoinedServerTransport::new(vec![Arc::new(memory), Arc::<Paired>::clone(&paired)])
+    let joined = JoinedTransportServer::new(vec![Arc::new(memory), Arc::<Paired>::clone(&paired)])
         .expect("a join");
     let local: ConnectionHandle = Arc::from("type=MEMORY;ip=local;ordinal=1");
     let socket: ConnectionHandle = Arc::from(SOCKET);
@@ -1385,7 +1385,7 @@ async fn a_joined_transport_asks_of_procedures_only_when_one_of_its_transports_n
     let clock = SteppingClock::new(january_first());
     let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
     let memory = memory_on(&shared).await;
-    let unnamed = JoinedServerTransport::new(vec![
+    let unnamed = JoinedTransportServer::new(vec![
         Arc::new(memory.clone()),
         Arc::new(Paired {
             clock: Arc::clone(&shared),
@@ -1399,7 +1399,7 @@ async fn a_joined_transport_asks_of_procedures_only_when_one_of_its_transports_n
         "none of its transports names procedures"
     );
 
-    let named = JoinedServerTransport::new(vec![
+    let named = JoinedTransportServer::new(vec![
         Arc::new(memory),
         Arc::new(Paired {
             taking: Some(Vec::new()),
@@ -1508,7 +1508,7 @@ async fn fails_its_dispose_with_what_a_transport_it_joined_failed_to_stop_with_o
         ending: None,
         calls: Mutex::default(),
     });
-    let joined = JoinedServerTransport::new(vec![
+    let joined = JoinedTransportServer::new(vec![
         Arc::<Stopping>::clone(&failing),
         Arc::<Stopping>::clone(&other),
     ])
@@ -1540,9 +1540,9 @@ async fn fails_its_dispose_with_what_a_transport_it_joined_failed_to_stop_with_o
 async fn joined_transport_diagnostics_name_their_transport_parts() {
     let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())
         .expect("a memory transport");
-    let expected = format!("JoinedServerTransport {{ transports: [{memory:?}], .. }}");
+    let expected = format!("JoinedTransportServer {{ transports: [{memory:?}], .. }}");
     let transport: Arc<dyn ServerTransport> = Arc::new(memory);
-    let joined = JoinedServerTransport::new(vec![transport]).expect("joined");
+    let joined = JoinedTransportServer::new(vec![transport]).expect("joined");
     assert_eq!(format!("{joined:?}"), expected);
     joined.stop().await.expect("stopped");
 }

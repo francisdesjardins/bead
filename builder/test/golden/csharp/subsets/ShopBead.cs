@@ -150,11 +150,11 @@ public sealed class ShopAdmissions : global::Bead.IServiceAdmissions<ShopProcedu
     }
 }
 
-/// <summary>The requester of each command of <c>Shop</c>, its server's, by its rpc's name.</summary>
+/// <summary>The commands of <c>Shop</c> to one connection, each by its rpc's name.</summary>
 public sealed class ShopCommands
 {
     /// <summary>Asks a client to refresh its catalogue.</summary>
-    public required global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCommand<global::System.Text.Json.JsonElement>> RefreshCatalogue { get; init; }
+    public required global::Bead.Command<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> RefreshCatalogue { get; init; }
 }
 
 /// <summary>What notifies the subscribers of each procedure of <c>Shop</c> that notifies.</summary>
@@ -162,6 +162,22 @@ public sealed class ShopNotifiers
 {
     /// <summary>Notifies the subscribers of <c>watchOrders</c>.</summary>
     public required global::Bead.Notifier<global::System.Text.Json.JsonElement> WatchOrders { get; init; }
+}
+
+/// <summary>What the server side of <c>Shop</c> sends: to every subscriber, or to the connections a helper names.</summary>
+public sealed class ShopOutbound
+{
+    /// <summary>Notifies each procedure's subscribers.</summary>
+    public required ShopNotifiers Notify { get; init; }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnection<ShopCommands, ShopNotifiers>> To { get; init; }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public required global::System.Func<global::System.Collections.Generic.IEnumerable<string>, global::Bead.ServiceConnections<ShopNotifiers>> ToEach { get; init; }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnections<ShopNotifiers>> ToOthers { get; init; }
 }
 
 /// <summary>Each procedure's resolver the server side of <c>Shop</c> answers, by its rpc's name: every one is required.</summary>
@@ -207,41 +223,85 @@ public sealed class ShopCommandResolvers
 }
 
 /// <summary>The server side of <c>Shop</c>, offered on one Bead server: only its resolvers are written.</summary>
-/// <typeparam name="TData">What a session of its server keeps.</typeparam>
-public sealed class ShopServer<TData>
+public sealed class ShopServer
 {
-    private readonly global::Bead.ServiceServer<ShopProcedures, TData> _service;
+    private readonly global::Bead.ServiceServer<ShopProcedures> _service;
 
     /// <summary>The server side of <c>Shop</c>, whose procedures name no hook.</summary>
     public ShopServer()
-        : this(new global::Bead.ServiceServer<ShopProcedures, TData>(ShopProcedures.Served))
+        : this(new global::Bead.ServiceServer<ShopProcedures>(ShopProcedures.Served))
     {
     }
 
     /// <summary>The server side of <c>Shop</c>, given the layer's options, which name no hook.</summary>
     public ShopServer(global::Bead.ServiceServerOptions<ShopProcedures> options)
-        : this(new global::Bead.ServiceServer<ShopProcedures, TData>(ShopProcedures.Served, options))
+        : this(new global::Bead.ServiceServer<ShopProcedures>(ShopProcedures.Served, options))
     {
     }
 
-    private ShopServer(global::Bead.ServiceServer<ShopProcedures, TData> service)
+    private ShopServer(global::Bead.ServiceServer<ShopProcedures> service)
     {
         _service = service;
-        Command = new ShopCommands
+        Outbound = new ShopOutbound
         {
-            RefreshCatalogue = _service.CommandOf(ShopProcedures.RefreshCatalogue),
-        };
-        Notify = new ShopNotifiers
-        {
-            WatchOrders = _service.NotifierOf(ShopProcedures.WatchOrders),
+            Notify = NotifiersTo(global::Bead.Recipients.Every),
+            To = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnection<ShopCommands, ShopNotifiers>
+                {
+                    Command = new ShopCommands
+                    {
+                        RefreshCatalogue = _service.CommandOf(ShopProcedures.RefreshCatalogue, connectionHandle),
+                    },
+                    Notify = NotifiersTo(global::Bead.Recipients.To(connectionHandle)),
+                };
+            },
+            ToEach = (connectionHandles) =>
+            {
+                return new global::Bead.ServiceConnections<ShopNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToEach(connectionHandles)),
+                };
+            },
+            ToOthers = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnections<ShopNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToOthers(connectionHandle)),
+                };
+            },
         };
     }
 
-    /// <summary>The requester of each command, made as the service is offered.</summary>
-    public ShopCommands Command { get; }
+    /// <summary>What it sends: to every subscriber, or to the connections a helper names.</summary>
+    public ShopOutbound Outbound { get; }
 
     /// <summary>Notifies each procedure's subscribers.</summary>
-    public ShopNotifiers Notify { get; }
+    public ShopNotifiers Notify
+    {
+        get
+        {
+            return Outbound.Notify;
+        }
+    }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public global::Bead.ServiceConnection<ShopCommands, ShopNotifiers> To(string connectionHandle)
+    {
+        return Outbound.To(connectionHandle);
+    }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public global::Bead.ServiceConnections<ShopNotifiers> ToEach(global::System.Collections.Generic.IEnumerable<string> connectionHandles)
+    {
+        return Outbound.ToEach(connectionHandles);
+    }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public global::Bead.ServiceConnections<ShopNotifiers> ToOthers(string connectionHandle)
+    {
+        return Outbound.ToOthers(connectionHandle);
+    }
 
     /// <summary>Registers a request's resolver, before or after the offer.</summary>
     public void On<TRequest, TResult, TFailure>(
@@ -262,7 +322,7 @@ public sealed class ShopServer<TData>
     }
 
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
-    public void Offer(global::Bead.IBeadServer<TData> server)
+    public void Offer(global::Bead.IBeadServer server)
     {
         _service.Offer(server);
     }
@@ -271,6 +331,14 @@ public sealed class ShopServer<TData>
     public global::System.Collections.Generic.IReadOnlyList<global::Bead.Procedure> ProceduresWithoutResolver()
     {
         return _service.ProceduresWithoutResolver();
+    }
+
+    private ShopNotifiers NotifiersTo(global::Bead.Recipients recipients)
+    {
+        return new ShopNotifiers
+        {
+            WatchOrders = _service.NotifierOf(ShopProcedures.WatchOrders, recipients),
+        };
     }
 }
 
@@ -293,13 +361,13 @@ public sealed class ShopClient
     }
 
     /// <summary>Lists the orders.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> ListOrders { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> ListOrders { get; }
 
     /// <summary>Notifies each order placed.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> WatchOrders { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> WatchOrders { get; }
 
     /// <summary>Audits the orders, for an auditor.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Audit { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Audit { get; }
 
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public ShopNotifications Notifications { get; }
@@ -317,5 +385,5 @@ public sealed class ShopClient
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion7;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
 }

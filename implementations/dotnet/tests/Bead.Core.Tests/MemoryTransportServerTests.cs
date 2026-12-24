@@ -209,7 +209,7 @@ public sealed class MemoryTransportServerTests
 
         var failed = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return new InteropClient(linked).Echo(JsonOf("hi"))().WaitAsync(Patience, Cancelled);
+            return new InteropClient(linked).Echo(JsonOf("hi")).WaitAsync(Patience, Cancelled);
         });
         var refusal = await refused.Task.WaitAsync(Patience, Cancelled);
 
@@ -482,7 +482,7 @@ public sealed class MemoryTransportServerTests
         await caller.Connect(new MemoryTransportClientConnectOptions { Server = transport, CancellationToken = Cancelled });
 
         var payload = new string('x', 20 * 1_024);
-        var echoed = await new InteropClient(linked).Echo(JsonOf(payload))().WaitAsync(Patience, Cancelled);
+        var echoed = await new InteropClient(linked).Echo(JsonOf(payload)).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(payload, echoed.GetString());
 
@@ -722,7 +722,7 @@ public sealed class MemoryTransportServerTests
 
         var refused = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return new InteropClient(linked).Echo(JsonOf("x"))().WaitAsync(Patience, Cancelled);
+            return new InteropClient(linked).Echo(JsonOf("x")).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal((ushort)ProtocolCode.ServiceUnknown, refused.Code);

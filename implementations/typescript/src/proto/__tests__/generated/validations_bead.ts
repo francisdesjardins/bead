@@ -7,8 +7,8 @@ import { bytesContain, bytesEndWith, bytesEqual, bytesStartWith, codePointLength
 import type { Bytes, Enums, Floats, Inner, Maps, Nested, Numbers, Oneofs, Order, Pair, Patterns, Presence, Repeated, Strings, Wrappers } from "./validations_pb";
 import { BytesSchema, EnumsSchema, FloatsSchema, MapsSchema, NestedSchema, NumbersSchema, OneofsSchema, OrderSchema, PairSchema, PatternsSchema, PresenceSchema, RepeatedSchema, StringsSchema, TakenSchema, WrappersSchema } from "./validations_pb";
 import { isFieldSet } from "@bufbuild/protobuf";
-import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceResolvers, ServiceServerOptions } from "../../../service/service";
-import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_7, requestOf } from "../../../service/service";
+import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceResolvers, ServiceServerOptions } from "../../../service/service";
+import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf } from "../../../service/service";
 
 
 // * each request's rules, judged before its resolver, every rule a site of its own (spec 18, decision 0035)
@@ -2112,38 +2112,53 @@ export type ValidationsClientOptions = IServiceClientOptions<typeof ValidationsP
 export type ValidationsWindows = NonNullable<ValidationsClientOptions['windows']>;
 
 /**
+ * What the server side of `bead.validations.v1.ValidationsService` sends: to every subscriber, or to the connections a helper names.
+ */
+export type ValidationsOutbound = IServiceOutbound<typeof ValidationsProcedures>;
+
+/**
  * The server side of `bead.validations.v1.ValidationsService`, offered on one Bead server: only its resolvers are written.
  */
-export class ValidationsServer<Data = unknown> {
-  /**
-   * The requester of each command, made as the service is offered.
-   */
-  public readonly command: IServiceServer<typeof ValidationsProcedures, Data>['command'];
+export class ValidationsServer {
   /**
    * Notifies each procedure's subscribers.
    */
-  public readonly notify: IServiceServer<typeof ValidationsProcedures, Data>['notify'];
+  public readonly notify: IServiceServer<typeof ValidationsProcedures>['notify'];
+  /**
+   * Its commands and its notifications to the one connection a handle names.
+   */
+  public readonly to: IServiceServer<typeof ValidationsProcedures>['to'];
+  /**
+   * Its notifications to each connection of a list of handles, once each.
+   */
+  public readonly toEach: IServiceServer<typeof ValidationsProcedures>['toEach'];
+  /**
+   * Its notifications to every connection but the one a handle names.
+   */
+  public readonly toOthers: IServiceServer<typeof ValidationsProcedures>['toOthers'];
   /**
    * Offers every resolver, now and later, on one Bead server, once.
    */
-  public readonly offer: IServiceServer<typeof ValidationsProcedures, Data>['offer'];
+  public readonly offer: IServiceServer<typeof ValidationsProcedures>['offer'];
   /**
    * Registers a procedure's resolver by its name, before or after the offer.
    */
-  public readonly on: IServiceServer<typeof ValidationsProcedures, Data>['on'];
+  public readonly on: IServiceServer<typeof ValidationsProcedures>['on'];
   /**
    * The procedures a client calls that no resolver answers yet.
    */
-  public readonly proceduresWithoutResolver: IServiceServer<typeof ValidationsProcedures, Data>['proceduresWithoutResolver'];
+  public readonly proceduresWithoutResolver: IServiceServer<typeof ValidationsProcedures>['proceduresWithoutResolver'];
 
   /**
    * Its options, which name no hook.
    */
   public constructor(options?: ValidationsServerOptions) {
-    const service = createServiceServer<typeof ValidationsProcedures, Data>(ValidationsProcedures, options);
+    const service = createServiceServer<typeof ValidationsProcedures>(ValidationsProcedures, options);
 
-    this.command = service.command;
     this.notify = service.notify;
+    this.to = service.to;
+    this.toEach = service.toEach;
+    this.toOthers = service.toOthers;
     this.offer = service.offer;
     this.on = service.on;
     this.proceduresWithoutResolver = service.proceduresWithoutResolver;
@@ -2241,4 +2256,4 @@ export class ValidationsClient {
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator
-void GENERATED_CODE_SUPPORTS_VERSION_7;
+void GENERATED_CODE_SUPPORTS_VERSION_11;

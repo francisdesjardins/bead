@@ -783,7 +783,7 @@ async fn carries_a_transfer_under_its_routers_credit() {
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<RawCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     pair.client.router().on_debug(Arc::new(

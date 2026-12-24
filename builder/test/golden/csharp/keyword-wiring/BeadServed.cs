@@ -13,7 +13,7 @@ namespace Bead.KeywordWiring.V1;
 /// </summary>
 public static class ServedProcedures
 {
-    /// <summary>The procedures the transport <c>webSocket</c> takes: <c>Class/report</c>, <c>Client/report</c>, <c>Options/report</c>, <c>Async/report</c>, <c>Object/report</c>, <c>Server/report</c>.</summary>
+    /// <summary>The procedures the transport <c>webSocket</c> takes: <c>Class/report</c>, <c>Client/report</c>, <c>Options/report</c>, <c>Async/report</c>, <c>Object/report</c>, <c>Server/report</c>, <c>To/to</c>, <c>Mqtt/offer</c>, <c>Mqtt/to</c>, <c>Mqtt/notify</c>, <c>Mqtt/command</c>.</summary>
     public static global::System.Collections.Generic.IReadOnlyList<global::Bead.ProcedureAddress> WebSocket { get; } =
     [
         new(1, 1),
@@ -22,6 +22,11 @@ public static class ServedProcedures
         new(4, 1),
         new(5, 1),
         new(6, 1),
+        new(7, 1),
+        new(8, 1),
+        new(8, 2),
+        new(8, 3),
+        new(8, 4),
     ];
 }
 

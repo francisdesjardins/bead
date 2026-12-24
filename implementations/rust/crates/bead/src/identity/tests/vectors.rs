@@ -100,7 +100,7 @@ fn echo() -> Procedure {
 }
 
 fn callback() -> crate::ResolverCallback<JsonCodec, JsonCodec> {
-    Arc::new(|request, response| response.result(request.payload))
+    Arc::new(|request, response| response.answer(request.payload))
 }
 
 fn declare(way: &str, (procedure, routers): (&Procedure, &Routers)) -> Result<(), ProgrammerError> {

@@ -95,13 +95,12 @@ public sealed record ServiceServerOptions<TService>
 /// <summary>
 /// The server side of the service whose type tag is <typeparamref name="TService"/>, offered on one
 /// Bead server: a resolver of each request registered by <c>On</c>, before or after
-/// <see cref="Offer"/>; a requester of each command and a notifier of each procedure that notifies.
-/// Each resolver and requester is declared once, its admission made of its rule as the service is
-/// offered.
+/// <see cref="Offer"/>; each command to a connection it names, and a notifier of each procedure that
+/// notifies. Each resolver and requester is declared once, its admission made of its rule as the
+/// service is offered.
 /// </summary>
 /// <typeparam name="TService">The service's type tag.</typeparam>
-/// <typeparam name="TData">What a session of the server keeps.</typeparam>
-public sealed class ServiceServer<TService, TData>
+public sealed class ServiceServer<TService>
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<ProcedureAddress, IServiceProcedure<TService>> _procedures = [];
@@ -109,14 +108,14 @@ public sealed class ServiceServer<TService, TData>
     private readonly RequesterJudging _judging;
 
     // what registers each resolver given, kept until the service is offered, and run at once after
-    private readonly Dictionary<ProcedureAddress, Action<IBeadServer<TData>>> _resolvers = [];
+    private readonly Dictionary<ProcedureAddress, Action<IBeadServer>> _resolvers = [];
 
     // what the service holds once offered: its server, each hook's admission, each command's
     // requester, and the resolver of each procedure that notifies
     private readonly Dictionary<string, BeforeRequest> _admissions = new(StringComparer.Ordinal);
     private readonly Dictionary<ProcedureAddress, object> _commands = [];
     private readonly Dictionary<ProcedureAddress, object> _notifiers = [];
-    private IBeadServer<TData>? _server;
+    private IBeadServer? _server;
 
     /// <summary>
     /// The server side of <paramref name="procedures"/>: two at one address, one the service layer
@@ -238,11 +237,11 @@ public sealed class ServiceServer<TService, TData>
     /// requester made, and every resolver registered, now and as each is given. A second offer is an
     /// <see cref="InvalidOperationException"/>.
     /// </summary>
-    public void Offer(IBeadServer<TData> server)
+    public void Offer(IBeadServer server)
     {
         ArgumentNullException.ThrowIfNull(server);
 
-        List<Action<IBeadServer<TData>>> registering;
+        List<Action<IBeadServer>> registering;
 
         lock (_gate)
         {
@@ -274,19 +273,20 @@ public sealed class ServiceServer<TService, TData>
     }
 
     /// <summary>
-    /// The requester of a command: given its request, the call to the client its options name. One
-    /// called before the service is offered is an <see cref="InvalidOperationException"/>; a command
+    /// A command to the connection <paramref name="connectionHandle"/> names. One called before the
+    /// service is offered is an <see cref="InvalidOperationException"/>, thrown at the call; a command
     /// the service lacks, an <see cref="ArgumentException"/>.
     /// </summary>
-    public Func<TRequest, BoundCommand<TResult>> CommandOf<TRequest, TResult, TFailure>(CommandProcedure<TService, TRequest, TResult, TFailure> procedure)
+    public Command<TRequest, TResult> CommandOf<TRequest, TResult, TFailure>(CommandProcedure<TService, TRequest, TResult, TFailure> procedure, string connectionHandle)
         where TFailure : IApplicationFailure
     {
         ArgumentNullException.ThrowIfNull(procedure);
+        ArgumentNullException.ThrowIfNull(connectionHandle);
         ServiceLayer.CheckKnown(_procedures, procedure);
 
         var address = procedure.Procedure.Address;
 
-        return (request) =>
+        return (request, options) =>
         {
             object? made;
 
@@ -295,23 +295,24 @@ public sealed class ServiceServer<TService, TData>
                 _commands.TryGetValue(address, out made);
             }
 
-            if (made is not Func<TRequest, BoundCommand<TResult>> requester)
+            if (made is not CommandRequester<TRequest, TResult> requester)
             {
                 throw new InvalidOperationException(
                     $"{procedure.Procedure.ProcedureName} is a command of a service not offered yet: its requester is made as the service is offered");
             }
 
-            return requester(request);
+            return requester.To(connectionHandle)(request, options);
         };
     }
 
     /// <summary>
-    /// What notifies the subscribers of a procedure that notifies, as its options filter them: before
+    /// What notifies the subscribers of a procedure that notifies on the connections of
+    /// <paramref name="recipients"/>, every one when none is given, as its options filter them: before
     /// the service is offered, or before its resolver is registered, it sends nothing and resolves. A
     /// procedure the service lacks is an <see cref="ArgumentException"/>.
     /// </summary>
     public Notifier<TNotification> NotifierOf<TRequest, TResult, TNotification, TFailure>(
-        RequestProcedure<TService, TRequest, TResult, TNotification, TFailure> procedure)
+        RequestProcedure<TService, TRequest, TResult, TNotification, TFailure> procedure, Recipients? recipients = null)
         where TFailure : IApplicationFailure
     {
         ArgumentNullException.ThrowIfNull(procedure);
@@ -328,7 +329,9 @@ public sealed class ServiceServer<TService, TData>
                 _notifiers.TryGetValue(address, out resolver);
             }
 
-            return resolver is INotificationResolver<TNotification> notifier ? notifier.Notify(notification, options) : Task.CompletedTask;
+            return resolver is IRecipientsNotifier<TNotification> notifier
+                ? notifier.NotifierTo(recipients ?? Recipients.Every)(notification, options)
+                : Task.CompletedTask;
         };
     }
 
@@ -349,11 +352,11 @@ public sealed class ServiceServer<TService, TData>
 
     // a resolver given: kept, and registered at once once the service is offered; a second for its
     // procedure refused, as the router refuses one
-    private void Register(IServiceProcedure<TService> procedure, Action<IBeadServer<TData>> register)
+    private void Register(IServiceProcedure<TService> procedure, Action<IBeadServer> register)
     {
         ServiceLayer.CheckKnown(_procedures, procedure);
 
-        IBeadServer<TData>? server;
+        IBeadServer? server;
 
         lock (_gate)
         {
@@ -383,7 +386,7 @@ public sealed class ServiceServer<TService, TData>
 
     // the admission of a rule on the server it is offered on: none for every call, the server's own
     // for a session, and the hook's, made once, for a hook
-    private BeforeRequest? AdmissionOf((AdmissionRule Rule, IBeadServer<TData> Server) admitting)
+    private BeforeRequest? AdmissionOf((AdmissionRule Rule, IBeadServer Server) admitting)
     {
         var (rule, server) = admitting;
 
@@ -395,6 +398,26 @@ public sealed class ServiceServer<TService, TData>
             _ => throw new UnreachableException(),
         };
     }
+}
+
+/// <summary>What a service's server sends to one connection: its commands and its notifications.</summary>
+/// <typeparam name="TCommands">The service's commands, by their names.</typeparam>
+/// <typeparam name="TNotifiers">The service's notifiers, by their names.</typeparam>
+public sealed class ServiceConnection<TCommands, TNotifiers>
+{
+    /// <summary>Each command, to that connection.</summary>
+    public required TCommands Command { get; init; }
+
+    /// <summary>Notifies each procedure's subscribers on that connection.</summary>
+    public required TNotifiers Notify { get; init; }
+}
+
+/// <summary>What a service's server sends to several connections: its notifications.</summary>
+/// <typeparam name="TNotifiers">The service's notifiers, by their names.</typeparam>
+public sealed class ServiceConnections<TNotifiers>
+{
+    /// <summary>Notifies each procedure's subscribers on those connections.</summary>
+    public required TNotifiers Notify { get; init; }
 }
 
 /// <summary>What the server side and the client side of a service check alike.</summary>
