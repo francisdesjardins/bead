@@ -1,6 +1,7 @@
 // dependencies
 
 import { ERROR_EVENT } from './constants';
+import { toError } from './errors';
 import type { EmitterEventMap, IEmitter, IEmitterRegistration } from './types';
 
 // helpers
@@ -24,6 +25,29 @@ export const tellError = <E extends EmitterEventMap<E> & { [ERROR_EVENT]: unknow
   params: E[ERROR_EVENT]
 ): boolean => {
   return emitter.emitEach(ERROR_EVENT, { onError: dropThrown, params });
+};
+
+/**
+ * The one `tell` of a router's or a manager's events: each listener of `emitter` called within a
+ * guard (spec 9.0), what one throws given to `report` with the connection the event names, if any.
+ * It returns whether the event had a listener.
+ */
+export const createTell = <E extends EmitterEventMap<E>, Handle extends string>(
+  emitter: IEmitter<E>,
+  report: (error: Error, connectionHandle?: Handle) => void
+) => {
+  return <K extends keyof E>(
+    event: K,
+    params: E[K],
+    options?: { connectionHandle?: Handle | undefined }
+  ): boolean => {
+    return emitter.emitEach(event, {
+      onError: (thrown) => {
+        report(toError(thrown), options?.connectionHandle);
+      },
+      params,
+    });
+  };
 };
 
 /**

@@ -66,6 +66,10 @@ export interface IRouterClient<
   readonly sessionToken: SessionToken | undefined;
   readonly transport: Transport;
 
+  /**
+   * Tells `event` to its listeners. What one throws reaches the caller, as with Node's
+   * `EventEmitter`, but for `error`, whose listeners are each called within a guard.
+   */
   emit<K extends ROUTER_CLIENT_EVENTS>(event: K, ...params: RouterClientEventMap[K]): boolean;
   /**
    * Every `event` from now on, as its arguments, for `for await`; the signal, a `break` or a throw
@@ -216,11 +220,13 @@ export type RouterClientConnectionHandle = ServerConnectionHandle;
 
 /** Event name → the arguments its listeners receive. */
 export type RouterClientEventMap = {
+  /** What the router just did. What a listener throws is reported to `error`, and changes nothing. */
   activity: [activity: RouterClientActivity];
   /**
    * The default credential was withdrawn, a call that presented it refused SESSION_REQUIRED: its
    * scheme alone, never its bytes, so the application renews it, by a call that presents none, and
-   * gives it again. Until then, a call that would present it fails before it goes.
+   * gives it again. Until then, a call that would present it fails before it goes. What a listener
+   * throws is reported to `error`, and changes nothing.
    */
   credentialWithdrawn: [credentialScheme: CredentialScheme];
   /**

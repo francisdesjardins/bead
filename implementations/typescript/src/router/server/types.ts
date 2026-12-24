@@ -43,6 +43,7 @@ import type {
   CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   CREATED_EVENT,
   DELETED_EVENT,
+  REPORT_TO,
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   UPDATED_EVENT,
 } from './constants';
@@ -243,6 +244,11 @@ export interface ISessionChange<Data, Value> {
 /**
  * The sessions, by connection, with their inactivity timers. A connection with no session has no
  * timer.
+ *
+ * What a listener throws is reported by the server that holds the manager. It is unseen with no
+ * server, and when what the server's builder gives calls the manager method by method: a copy of the
+ * manager made by a spread keeps the report. A manager written by hand calls its own listeners, and
+ * what one throws is that manager's to handle.
  */
 export interface ISessionManager<Data> {
   /** The clock its timers run on, and its activity is read on. */
@@ -342,6 +348,15 @@ export interface ISessionManager<Data> {
   /** As {@link ISessionManager.updateConnectionInactivityTimeout}, for the session timeout. */
   updateSessionInactivityTimeout(session: ISession<Data>): ISession<Data> | undefined;
   /**
+   * What its server calls as it is built, giving where to report what a listener of its events
+   * throws, with the session's connection; a manager without it reports nowhere.
+   *
+   * @internal
+   */
+  [REPORT_TO]?(
+    report: (error: Error, connectionHandle: TransportServerConnectionHandle) => void
+  ): void;
+  /**
    * What `using` calls: stops every timer and forgets every session, without events. A `set` after
    * it is a {@link DisconnectError}.
    */
@@ -393,7 +408,11 @@ export interface ISessionTimeoutIds {
 
 // types
 
-/** Event name → the arguments its listeners receive; every session is a copy, a change's among them. */
+/**
+ * Event name → the arguments its listeners receive; every session is a copy, a change's among them.
+ * What a listener throws is reported on the `error` of its server's router, with the session's
+ * connection, and changes nothing.
+ */
 export type SessionManagerEventMap<Data = unknown> = {
   connectionInactivityTimeoutChanged: [change: ISessionChange<Data, number>];
   /** The session as it is when its timer fires. */
@@ -480,6 +499,10 @@ export interface IRouterServer<
    * serves.
    */
   endSessionsOf(issuer: string): Promise<void>;
+  /**
+   * Tells `event` to its listeners. What one throws reaches the caller, as with Node's
+   * `EventEmitter`, but for `error`, whose listeners are each called within a guard.
+   */
   emit<K extends ROUTER_SERVER_EVENTS>(event: K, ...params: RouterServerEventMap[K]): boolean;
   /**
    * Every `event` from now on, as its arguments, for `for await`; the signal, a `break` or a throw
@@ -823,6 +846,10 @@ export type RouterServerEventMap = {
    * Built only while someone listens; what a listener throws is reported with its connection.
    */
   accessRefused: [refusal: IAccessRefusal<TransportServerConnectionHandle>];
+  /**
+   * What the router just did, and with which connection. What a listener throws is reported to
+   * `error` with that connection, and changes nothing.
+   */
   activity: [activity: RouterServerActivity, connectionHandle: TransportServerConnectionHandle];
   /** Each envelope, out or in; built only while someone listens. */
   debug: [info: IRouterServerDebugInfo];

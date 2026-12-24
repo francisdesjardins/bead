@@ -6,6 +6,7 @@ import {
   CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   CREATED_EVENT,
   DELETED_EVENT,
+  REPORT_TO,
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   UPDATED_EVENT,
 } from '../router/server/constants';
@@ -453,6 +454,11 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     });
   };
 
+  // what a listener of a session's event throws is the router's to report; a manager without the port
+  // reports nowhere
+  sessions[REPORT_TO]?.((error, connectionHandle) => {
+    router.report(error, connectionHandle);
+  });
   sessions.on(CREATED_EVENT, onSessionCreated);
   sessions.on(UPDATED_EVENT, onSessionStored);
   sessions.on(DELETED_EVENT, onSessionDeleted);

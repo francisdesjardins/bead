@@ -6,13 +6,18 @@ import { expect, test } from '@playwright/test';
 import { WebSocketServer } from 'ws';
 import { InteropProcedures } from '../../../interop/generated/interop_bead';
 import { offerInterop } from '../../../interop/handlers';
+import { createClient } from '../../client/client';
 import { createRouterServer } from '../../router/server/router-server';
 import { createSessionManager } from '../../router/server/session-manager';
 import { CredentialScheme, EnvelopeKind } from '../../router/shared/constants';
 import { bytesOf, readEnvelope } from '../../router/shared/envelope';
 import { toSessionToken } from '../../router/shared/identifiers';
 import { createServiceManager } from '../../router/shared/service-manager';
-import type { IRouterServerOptions } from '../../router/server/types';
+import type {
+  IRouterServerOptions,
+  ISessionManager,
+  SESSION_MANAGER_EVENTS,
+} from '../../router/server/types';
 import type {
   Credential,
   Envelope,
@@ -27,6 +32,8 @@ import type {
   ITransportServerRefusal,
   TransportServerConnectionHandle,
 } from '../../transport/server/types';
+import { createMemoryTransportClient } from '../../transport/client/memory-transport-client';
+import { createMemoryTransportServer } from '../../transport/server/memory-transport-server';
 import { createWebSocketTransportServer } from '../../transport/server/websocket-transport-server';
 import { createEmitter } from '../../transport/shared/emitter';
 import { ProgrammerError } from '../../transport/shared/errors';
@@ -74,6 +81,12 @@ const openSession: IProcedure = {
 const echo: IProcedure = {
   procedureId: 2,
   procedureName: 'echo',
+  serviceId: 1,
+  serviceRevision: 1,
+};
+const greet: IProcedure = {
+  procedureId: 30,
+  procedureName: 'greet',
   serviceId: 1,
   serviceRevision: 1,
 };
@@ -182,7 +195,10 @@ const createScriptedTransport = ({
   return { ask, closed, control, emitter, listen, open, sent, transport };
 };
 
-/** A server whose `openSession` stores a session with `timeouts`, and whose `echo` needs one. */
+/**
+ * A server whose `openSession` stores a session with `timeouts`, whose `echo` needs one, and whose
+ * `greet` needs none.
+ */
 const createSessionServer = (
   timeouts: { connectionInactivityTimeout: number; sessionInactivityTimeout: number },
   options?: IServerOptions
@@ -204,6 +220,9 @@ const createSessionServer = (
   })((request, response) => {
     return response(request.payload);
   });
+  server.services.getRequestResolver(greet, { serializer: text })((request, response) => {
+    return response(request.payload);
+  });
 
   return { ...scripted, server };
 };
@@ -218,6 +237,37 @@ const delaysArmed = (clock: ReturnType<typeof createTestClock>) => {
   return clock.armed.map(({ delay }) => {
     return delay;
   });
+};
+
+/** What the server's router reports from now on: each error, and the connection it names. */
+const recordReports = (server: Pick<IServer, 'router'>) => {
+  const reports: [Error, string | undefined][] = [];
+
+  server.router.on('error', (error, connectionHandle) => {
+    reports.push([error, connectionHandle]);
+  });
+
+  return reports;
+};
+
+/**
+ * Asks `greet` over `connectionHandle`, and waits for its answer: what was queued before it, a
+ * report or a close, has run.
+ */
+const answered = async (
+  { ask, sent }: Pick<ReturnType<typeof createScriptedTransport>, 'ask' | 'sent'>,
+  connectionHandle: Handle
+) => {
+  const before = sent.length;
+
+  ask(connectionHandle, { procedure: greet });
+  await expect
+    .poll(() => {
+      return sent.slice(before).map(({ connectionHandle: to, envelope }) => {
+        return [to, envelope?.kind];
+      });
+    })
+    .toEqual([[connectionHandle, EnvelopeKind.RESULT]]);
 };
 
 // definition
@@ -1627,6 +1677,337 @@ test.describe('createServer', () => {
       expect(server.health().status).toBe('pass');
       await server[Symbol.asyncDispose]();
     });
+  });
+});
+
+// spec 9.0
+test.describe("a session listener's throw", () => {
+  const second: Handle = 'type=WS;ip=127.0.0.1;port=50002;ordinal=1';
+  const failure = new Error('listener bug');
+  const sessionToken = toSessionToken(new Uint8Array(16).fill(1));
+
+  test('a session listener that throws as a call changes a session is reported on the router with its connection, the listeners after it told, and the change stands', async () => {
+    type Sessions = IServer['sessions'];
+
+    const timeouts = { connectionInactivityTimeout: 1_000, sessionInactivityTimeout: 2_000 };
+    const store = (sessions: Sessions, data: string) => {
+      return sessions.set({ ...sessions.create(first), ...timeouts, data, sessionToken });
+    };
+    const rows: [event: SESSION_MANAGER_EVENTS, act: (sessions: Sessions) => unknown][] = [
+      [
+        'created',
+        (sessions) => {
+          return store(sessions, 'ada');
+        },
+      ],
+      [
+        'updated',
+        (sessions) => {
+          return store(sessions, 'grace');
+        },
+      ],
+      [
+        'dataChanged',
+        (sessions) => {
+          return sessions.updateData({ ...sessions.create(first), data: 'grace' });
+        },
+      ],
+      [
+        'connectionInactivityTimeoutChanged',
+        (sessions) => {
+          return sessions.updateConnectionInactivityTimeout({
+            ...sessions.create(first),
+            connectionInactivityTimeout: 3_000,
+          });
+        },
+      ],
+      [
+        'sessionInactivityTimeoutChanged',
+        (sessions) => {
+          return sessions.updateSessionInactivityTimeout({
+            ...sessions.create(first),
+            sessionInactivityTimeout: 3_000,
+          });
+        },
+      ],
+      [
+        'lastActivityChanged',
+        (sessions) => {
+          return sessions.updateLastActivity(sessions.create(first));
+        },
+      ],
+      [
+        'deleted',
+        (sessions) => {
+          return sessions.delete(first);
+        },
+      ],
+    ];
+
+    for (const [event, act] of rows) {
+      const clock = createTestClock();
+      const quiet = createSessionServer(forever, { clock });
+      const scripted = createSessionServer(forever, { clock });
+
+      await using untold = quiet.server;
+      await using server = scripted.server;
+      const reports = recordReports(server);
+      const heard: string[] = [];
+
+      for (const { open, server: opened } of [quiet, scripted]) {
+        open(first);
+
+        if (event !== 'created') {
+          store(opened.sessions, 'ada');
+        }
+      }
+
+      const before = server.sessions.get(first);
+
+      clock.tick(1);
+      server.sessions.on(event, () => {
+        throw failure;
+      });
+      server.sessions.on(event, () => {
+        heard.push(event);
+      });
+
+      // what it returns, and what it leaves stored, as on a server nobody listens to
+      expect(act(server.sessions), event).toEqual(act(untold.sessions));
+      expect(server.sessions.get(first), event).toEqual(untold.sessions.get(first));
+      expect(server.sessions.get(first), event).not.toEqual(before);
+
+      await answered(scripted, second);
+
+      expect(heard, event).toEqual([event]);
+      expect(reports, event).toEqual([[failure, first]]);
+    }
+  });
+
+  test('a session listener that throws as a timer reaches its timeout is reported on the router with its connection, the listeners after it told, and the timeout does what it does', async () => {
+    for (const kind of ['connection', 'session'] as const) {
+      const event = `${kind}InactivityTimeoutReached` as const;
+      const clock = createTestClock();
+      const scripted = createScriptedTransport({ clock });
+      const heard: string[] = [];
+
+      await using server = createServer(
+        {
+          // ! listening before the server does, so the throw comes ahead of what the timeout does
+          sessions: (options) => {
+            const sessions = createSessionManager(options);
+
+            sessions.on(event, () => {
+              throw failure;
+            });
+            sessions.on(event, () => {
+              heard.push(event);
+            });
+
+            return sessions;
+          },
+          transport: scripted.transport,
+        },
+        { clock }
+      );
+      const reports = recordReports(server);
+
+      server.services.getRequestResolver(greet, { serializer: text })((request, response) => {
+        return response(request.payload);
+      });
+      scripted.open(first);
+      server.sessions.set({
+        ...server.sessions.create(first),
+        ...forever,
+        [`${kind}InactivityTimeout`]: 100,
+      });
+      clock.tick(100);
+      await answered(scripted, second);
+
+      expect(heard).toEqual([event]);
+      expect(reports).toEqual([[failure, first]]);
+      expect([scripted.closed, server.sessions.has(first)]).toEqual(
+        kind === 'connection' ? [[first], true] : [[], false]
+      );
+    }
+  });
+
+  test("what a session listener throws as a message or a close comes is told on the router's error, never the transport's", async () => {
+    const clock = createTestClock();
+    const transport = createMemoryTransportServer({ clock });
+
+    await using server = createServer({ transport });
+    await using client = createClient({ transport: createMemoryTransportClient() });
+    await using other = createClient({ transport: createMemoryTransportClient() });
+    const reports = recordReports(server);
+    const transportErrors: Error[] = [];
+    const heard: string[] = [];
+    const opened: Handle[] = [];
+    const closed = Promise.withResolvers<undefined>();
+
+    transport.on('error', (error) => {
+      transportErrors.push(error);
+    });
+    transport.on('connection', (_, connectionHandle) => {
+      opened.push(connectionHandle);
+    });
+    server.services.getRequestResolver(greet, { serializer: text })((request, response) => {
+      return response(request.payload);
+    });
+    await transport.start();
+    await client.connect({ server: transport });
+    await other.connect({ server: transport });
+
+    const greeting = client.services.getRequest(greet, { serializer: text });
+    const [handle = first] = opened;
+
+    server.sessions.getOrElseSet(handle);
+
+    for (const event of ['lastActivityChanged', 'deleted'] as const) {
+      server.sessions.on(event, () => {
+        throw failure;
+      });
+      server.sessions.on(event, () => {
+        heard.push(event);
+      });
+    }
+
+    clock.tick(1);
+
+    await expect(greeting('hi')()).resolves.toBe('hi');
+    expect(heard).toEqual(['lastActivityChanged']);
+    expect(reports).toEqual([[failure, handle]]);
+
+    transport.on('close', () => {
+      closed.resolve(undefined);
+    });
+    await client.disconnect();
+    await closed.promise;
+    await expect(other.services.getRequest(greet, { serializer: text })('later')()).resolves.toBe(
+      'later'
+    );
+
+    expect(heard).toEqual(['lastActivityChanged', 'deleted']);
+    expect(reports).toEqual([
+      [failure, handle],
+      [failure, handle],
+    ]);
+    expect(transportErrors).toEqual([]);
+  });
+
+  test('reports what a session listener throws through a manager its builder wrapped by a spread, and nothing through one it wrapped method by method', async () => {
+    const byMethod = (manager: ISessionManager<unknown>): ISessionManager<unknown> => {
+      const wrapper: ISessionManager<unknown> = {
+        clock: manager.clock,
+        timers: manager.timers,
+        connectionHandles: () => {
+          return manager.connectionHandles();
+        },
+        create: (connectionHandle) => {
+          return manager.create(connectionHandle);
+        },
+        delete: (connectionHandle) => {
+          return manager.delete(connectionHandle);
+        },
+        events: (event, options) => {
+          return manager.events(event, options);
+        },
+        gauges: () => {
+          return manager.gauges();
+        },
+        get: (connectionHandle) => {
+          return manager.get(connectionHandle);
+        },
+        getAll: () => {
+          return manager.getAll();
+        },
+        getOrElseSet: (connectionHandle) => {
+          return manager.getOrElseSet(connectionHandle);
+        },
+        has: (connectionHandle) => {
+          return manager.has(connectionHandle);
+        },
+        off: (event, listener) => {
+          return (manager.off(event, listener), wrapper);
+        },
+        on: (event, listener) => {
+          return (manager.on(event, listener), wrapper);
+        },
+        once: (event, listener) => {
+          return (manager.once(event, listener), wrapper);
+        },
+        removeAllListeners: (event) => {
+          return (manager.removeAllListeners(event), wrapper);
+        },
+        resetConnectionInactivityTimeout: (session, timeout) => {
+          manager.resetConnectionInactivityTimeout(session, timeout);
+        },
+        resetSessionInactivityTimeout: (session, timeout) => {
+          manager.resetSessionInactivityTimeout(session, timeout);
+        },
+        sessionTokenOf: (connectionHandle) => {
+          return manager.sessionTokenOf(connectionHandle);
+        },
+        set: (session) => {
+          return manager.set(session);
+        },
+        touch: (connectionHandle) => {
+          return manager.touch(connectionHandle);
+        },
+        updateConnectionInactivityTimeout: (session) => {
+          return manager.updateConnectionInactivityTimeout(session);
+        },
+        updateData: (session) => {
+          return manager.updateData(session);
+        },
+        updateLastActivity: (session) => {
+          return manager.updateLastActivity(session);
+        },
+        updateSessionInactivityTimeout: (session) => {
+          return manager.updateSessionInactivityTimeout(session);
+        },
+        [Symbol.dispose]: () => {
+          manager[Symbol.dispose]();
+        },
+      };
+
+      return wrapper;
+    };
+
+    for (const isSpread of [true, false]) {
+      const manager = createSessionManager();
+      const given = isSpread ? { ...manager } : byMethod(manager);
+      const scripted = createScriptedTransport();
+
+      await using server = createServer({
+        sessions: () => {
+          return given;
+        },
+        transport: scripted.transport,
+      });
+      const reports = recordReports(server);
+      const heard: string[] = [];
+
+      server.services.getRequestResolver(greet, { serializer: text })((request, response) => {
+        return response(request.payload);
+      });
+      scripted.open(first);
+      server.sessions.on('created', () => {
+        throw failure;
+      });
+      server.sessions.on('created', ({ connectionHandle }) => {
+        heard.push(connectionHandle);
+      });
+
+      const session = server.sessions.set(server.sessions.create(first));
+
+      expect(session, String(isSpread)).toEqual(server.sessions.get(first));
+
+      await answered(scripted, second);
+
+      expect(heard, String(isSpread)).toEqual([first]);
+      expect(reports, String(isSpread)).toEqual(isSpread ? [[failure, first]] : []);
+    }
   });
 });
 

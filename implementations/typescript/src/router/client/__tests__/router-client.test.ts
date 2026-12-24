@@ -1319,6 +1319,34 @@ test.describe('createRouterClient', () => {
       ]);
     });
 
+    // spec 9.0 and 13.4
+    test('a credentialWithdrawn listener that throws is reported, the listeners after it told, and the call fails as its server refused it', async () => {
+      const { deliver, transport } = createScriptedTransport();
+      using router = createRouterClient(transport, { credential: JWT });
+      const errors = recordErrors(router);
+      const failure = new Error('listener bug');
+      const heard: CredentialScheme[] = [];
+
+      router.on('credentialWithdrawn', () => {
+        throw failure;
+      });
+      router.on('credentialWithdrawn', (scheme) => {
+        heard.push(scheme);
+      });
+
+      const refused = router.request(new Uint8Array(0), { options, procedure: service });
+
+      deliver(sessionRequiredOf(1));
+
+      await expect(refused).rejects.toMatchObject({
+        code: ProtocolCode.SESSION_REQUIRED,
+        origin: 'peer',
+      });
+      expect(router.isCredentialWithdrawn).toBe(true);
+      expect(heard).toEqual([CredentialScheme.JWT]);
+      expect(errors).toEqual([failure]);
+    });
+
     // spec 13.4
     test('after a withdrawal, a call that gives its own credential or NONE goes, and a default given again, or none given, ends the withdrawal', async () => {
       const scripted = createScriptedTransport();
@@ -2093,8 +2121,12 @@ test.describe('createRouterClient', () => {
 
       expect(codesOf(errors)).toEqual([ProtocolCode.SUBSCRIPTION_UNKNOWN, 'callback failed']);
       expect((errors[0] as FailureError).detail).toBe('no subscription under call 1');
-      // neither is told as activity: the first has no subscription, the second's trigger threw
-      expect(activity).not.toContain('notification');
+      // the first has no subscription; the second reached its own, whatever its trigger threw
+      expect(
+        activity.filter((what) => {
+          return what === 'notification';
+        })
+      ).toEqual(['notification']);
     });
 
     // spec 10.3, 12.9.2
@@ -3261,6 +3293,41 @@ test.describe('createRouterClient', () => {
       );
       expect(plain.raw).toHaveLength(1);
       expect(watched.raw).toEqual(plain.raw);
+    });
+
+    // spec 9.0
+    test('an activity listener that throws is reported, the listeners after it told, and the call goes on', async () => {
+      for (const thrownOn of ['request', 'response'] as const) {
+        const { deliver, sent, transport } = createScriptedTransport();
+        using router = createRouterClient(transport);
+        const errors = recordErrors(router);
+        const failure = new Error('listener bug');
+        const heard: string[] = [];
+
+        router.on('activity', (activity) => {
+          if (activity === thrownOn) {
+            throw failure;
+          }
+        });
+        router.on('activity', (activity) => {
+          heard.push(activity);
+        });
+
+        const answering = router.request(new Uint8Array(0), { options, procedure: service });
+
+        // the request is told as it went, in a later turn than the call
+        await expect
+          .poll(() => {
+            return heard;
+          }, thrownOn)
+          .toEqual(['request']);
+        deliver(resultOf(1));
+
+        await expect(answering, thrownOn).resolves.toMatchObject({ header: { callId: 1 } });
+        expect(sent, thrownOn).toHaveLength(1);
+        expect(heard, thrownOn).toEqual(['request', 'response']);
+        expect(errors, thrownOn).toEqual([failure]);
+      }
     });
 
     // debugging 2.2 and 2.3

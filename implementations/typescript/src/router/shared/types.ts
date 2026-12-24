@@ -1671,6 +1671,10 @@ export interface IServiceManagerClient<Handle extends string = ConnectionHandle>
    */
   readonly isDebugging: boolean;
 
+  /**
+   * Tells `event` to its listeners. What one throws reaches the caller, as with Node's
+   * `EventEmitter`.
+   */
   emit<K extends SERVICE_MANAGER_EVENTS>(event: K, ...params: ServiceManagerEventMap[K]): boolean;
   /**
    * Every `event` from now on, as its arguments, for `for await`; the signal, a `break` or a throw
@@ -1751,6 +1755,10 @@ export interface IServiceManagerServer<Handle extends string = ConnectionHandle>
    */
   readonly isDebugging: boolean;
 
+  /**
+   * Tells `event` to its listeners. What one throws reaches the caller, as with Node's
+   * `EventEmitter`.
+   */
   emit<K extends Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>>(
     event: K,
     ...params: ServiceManagerEventMap[K]
@@ -1902,12 +1910,16 @@ export type ServiceManagerEventMap = {
    * call's connection, on a server — and changes nothing of the call.
    */
   debug: [error: unknown, info: IDebugEvent];
-  /** A deprecated procedure was called; its `deprecation` says what to use instead, when it says. */
+  /**
+   * A deprecated procedure was called; its `deprecation` says what to use instead, when it says.
+   * What a listener throws is reported on the router's `error`, and changes nothing.
+   */
   deprecated: [procedure: IProcedure];
   /**
    * A notification was dropped: its callbacks hear nothing more, and a registration asks anew.
    * `failure` is what the other end ended its subscription with — its session ended, its queue past
-   * its bounds — and `undefined` when it went with its connection.
+   * its bounds — and `undefined` when it went with its connection. What a listener throws is reported
+   * on the router's `error`, and changes nothing.
    */
   dropped: [procedure: IProcedure, failure: IReceivedFailure | undefined];
 };

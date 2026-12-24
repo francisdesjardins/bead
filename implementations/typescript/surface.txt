@@ -1797,6 +1797,7 @@ src/router/server/types.ts ISessionManager
     touch(connectionHandle: TransportServerConnectionHandle): boolean
     updateLastActivity(session: ISession<Data>): ISession<Data> | undefined
     updateSessionInactivityTimeout(session: ISession<Data>): ISession<Data> | undefined
+    [REPORT_TO]?(report: (error: Error, connectionHandle: TransportServerConnectionHandle) => void): void
     [Symbol.dispose](): void
 src/router/server/types.ts ISessionManagerOptions
   interface ISessionManagerOptions

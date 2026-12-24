@@ -3,7 +3,7 @@
 // dependencies
 
 import { assertHeld, clockOf } from '../../transport/shared/clock';
-import { createEmitter } from '../../transport/shared/emitter';
+import { createEmitter, createTell } from '../../transport/shared/emitter';
 import { ProgrammerError, toError } from '../../transport/shared/errors';
 import { createEventMethods } from '../../transport/shared/lifecycle';
 import { isAdmissionFailure } from './admission';
@@ -216,6 +216,10 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
     ),
   });
   const emitter = createEmitter<ServiceManagerEventMap>();
+  // what a listener throws is reported through the router, and changes nothing of the call
+  const tell = createTell<ServiceManagerEventMap, Handle>(emitter, (error, connectionHandle) => {
+    router.report(error, connectionHandle);
+  });
   // the notifications this manager made, one per procedure, kept for its life: asked for again,
   // the same one is given
   const notifications = createProcedureMap<{
@@ -231,15 +235,8 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
 
   const serviceTrace = createServiceTrace<Handle>(
     {
-      // each listener within a guard: what one throws is reported through the router, with the
-      // call's connection, and changes nothing of the call
       emit: ({ connectionHandle, error, info }) => {
-        emitter.emitEach(DEBUG_EVENT, {
-          onError: (thrown) => {
-            router.report(toError(thrown), connectionHandle);
-          },
-          params: [error, info],
-        });
+        tell(DEBUG_EVENT, [error, info], { connectionHandle });
       },
       isDebugging,
     },
@@ -257,7 +254,7 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
     closeConnection,
     defaults,
     deprecated: (procedure) => {
-      emitter.emit(DEPRECATED_EVENT, procedure);
+      tell(DEPRECATED_EVENT, [procedure]);
     },
     nameAfter,
     procedureOf,
@@ -311,7 +308,7 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
         return nameAfter(callable, procedure);
       },
       onDropped: (failure) => {
-        emitter.emit(DROPPED_EVENT, procedureOf(procedure), failure);
+        tell(DROPPED_EVENT, [procedureOf(procedure), failure]);
       },
       requesterOf: (subscribes) => {
         return callOf(procedure, { dependencies, subscribes, type: 'request' });

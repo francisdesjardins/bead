@@ -39,7 +39,7 @@ export interface INotificationContext<RequestPayload, ResponsePayload, Notificat
   ) => (options: IRegistrationOptions) => Promise<{ callId: CallId; payload: ResponsePayload }>;
   router: Pick<
     IRouterLike,
-    'failures' | 'hasNotification' | 'registerNotification' | 'unregisterNotification'
+    'failures' | 'hasNotification' | 'registerNotification' | 'report' | 'unregisterNotification'
   >;
   /**
    * Tells `debug` of a notification that came in: the failure it met, or none, and its payload, or
@@ -249,7 +249,14 @@ export const createNotification = <RequestPayload, ResponsePayload, Notification
 
         const returned: unknown[] = [];
 
-        callbacks.emit(TRIGGER_EVENT, notificationPayload, returned);
+        // one that throws before it returns has settled: reported in its turn, the ones after it
+        // called
+        callbacks.emitEach(TRIGGER_EVENT, {
+          onError: (reason) => {
+            router.report(toError(reason));
+          },
+          params: [notificationPayload, returned],
+        });
 
         return Promise.allSettled(returned);
       },
