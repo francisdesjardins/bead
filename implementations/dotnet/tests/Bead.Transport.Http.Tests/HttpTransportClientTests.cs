@@ -1087,10 +1087,14 @@ public sealed partial class HttpTransportClientTests
 
                     await server.ConnectAsync(IPAddress.Loopback, _target, _stop.Token);
 
+                    // ! both taken before a pump runs: one whose end closed already shuts the other's
+                    // writing down, and a socket shut down gives its stream no more
+                    var (asking, answering) = (client.GetStream(), server.GetStream());
+
                     lock (_sockets)
                     {
-                        _pumps.Add(Pump((client.GetStream(), server.GetStream()), true));
-                        _pumps.Add(Pump((server.GetStream(), client.GetStream()), false));
+                        _pumps.Add(Pump((asking, answering), true));
+                        _pumps.Add(Pump((answering, asking), false));
                     }
                 }
             }

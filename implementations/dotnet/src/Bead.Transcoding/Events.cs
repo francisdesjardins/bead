@@ -190,8 +190,10 @@ public sealed class HttpEvents
     private static void Settle(Task written, TaskCompletionSource taken)
     {
         written.ContinueWith(
-            (_) =>
+            (done) =>
             {
+                // read: a write that failed as its client left is no unobserved exception
+                _ = done.Exception;
                 taken.TrySetResult();
             },
             CancellationToken.None,

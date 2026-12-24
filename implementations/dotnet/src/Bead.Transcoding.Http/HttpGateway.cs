@@ -1380,6 +1380,13 @@ public sealed class HttpGateway : IAsyncDisposable
         // each write after the one before it, once its response took it, the response's head with the first
         async Task Write(ReadOnlyMemory<byte> bytes)
         {
+            // ! its exchange over, its context is its host's again, maybe the next exchange's: the
+            // failure that ends a stream whose client left comes here late
+            if (drop.IsOver)
+            {
+                return;
+            }
+
             Beat();
 
             if (!response.HasStarted)
@@ -2179,8 +2186,10 @@ public sealed class HttpGateway : IAsyncDisposable
             }
 
             written.ContinueWith(
-                (_) =>
+                (done) =>
                 {
+                    // read: a write that failed as its client left is no unobserved exception
+                    _ = done.Exception;
                     stream.Ended.TrySetResult();
                 },
                 CancellationToken.None,
