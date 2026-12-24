@@ -107,8 +107,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its own, it could throw an `ObjectDisposedException`.
 - On the C# side, a WebSocket connect refused by its server keeps the server's status when its client
   is disposed as it fails. It said it was disposed.
-- On the C# side, a callback that a handler given to an HTTP client registers on the token of its
-  connect's request no longer fails or holds the client's dispose when it throws or blocks.
+- On the C# side, a callback that a handler given to an HTTP client registers on a request's token no
+  longer fails or holds what ends the connection, a dispose, a disconnect or a reconnection, when it
+  throws or blocks.
 - A reconnection ended as its last attempt opened closes what that attempt opened and nothing else. On
   the C# and Rust sides it could close a connection its client had opened since. On every side, when
   the client was already closing that connection, the client could read closed before the close was
