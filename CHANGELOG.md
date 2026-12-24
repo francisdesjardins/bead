@@ -122,6 +122,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, a client that its own clock disposes of as its connect arms its timeout ends
   closed, that connect failed. The connect went on, and the disposed client was left open. On the
   Rust side, over HTTP and WebSocket, that dispose could hang.
+- On the Rust side, an in-memory client whose server closes its connection as it opens closes with
+  it. It could stay open, its connection gone.
 - An HTTP client whose clock refuses it a timer after its connect loses its connection and tells why
   on its `error`. On the TypeScript side the refusal was an unhandled rejection. On the C# and Rust
   sides the client stayed open, hearing nothing.

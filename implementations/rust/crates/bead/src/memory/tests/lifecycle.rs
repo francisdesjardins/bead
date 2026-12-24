@@ -732,3 +732,48 @@ async fn reads_closed_as_its_server_hears_its_close_never_closing() {
     assert_eq!(*locked(&read), [ReadyState::Closed], "as its server heard");
     assert_eq!(client.ready_state(), ReadyState::Closed, "closed still");
 }
+
+// closes each connection as it comes
+struct ClosesAtOnce(crate::memory::MemoryTransportServer);
+
+impl ServerListener for ClosesAtOnce {
+    fn on_connection(&self, connection_handle: &ConnectionHandle) {
+        drop(self.0.send(message_of(b"early", None), connection_handle));
+        drop(self.0.close(connection_handle));
+    }
+}
+
+// ! met by chance alone: a round's close crosses the opening or it does not, and none may be lost
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_close_of_its_server_s_as_its_connect_opens_leaves_no_client_open_behind_it() {
+    let kit = Kit::started().await;
+
+    kit.ends
+        .server
+        .listen(Arc::new(ClosesAtOnce(kit.ends.server.clone())));
+
+    let mut open = 0_usize;
+    let mut opened = 0_usize;
+
+    for _round in 0..20_000 {
+        let client = kit.client();
+        let connecting = kit.connect(
+            &client,
+            ConnectWith {
+                signal: None,
+                timeout: Some(TIMEOUT),
+            },
+        );
+
+        if client_life::within(connecting).await.is_ok() {
+            opened = opened.saturating_add(1);
+            kit.rested().await;
+
+            if client.ready_state() == ReadyState::Open {
+                open = open.saturating_add(1);
+            }
+        }
+    }
+
+    assert_eq!((open, opened > 0), (0, true), "{opened} opened");
+}

@@ -38,7 +38,7 @@ use crate::transport::{
 #[cfg(test)]
 mod tests;
 
-// what refuses a text message at either end, as the other sides word it (spec 15.2)
+// what refuses a text message at either end, as the other sides word it (spec 15.1)
 const TEXT_REFUSED: &str = "an in-memory connection carries envelopes, as bytes";
 
 /// The type an in-memory connection's handle names.
@@ -1181,7 +1181,13 @@ impl MemoryTransportClient {
                 }
             }
 
-            client.settle((&attempt, accepted));
+            if accepted.is_ok() {
+                // ! it opens in a turn of the pipe, as what its server sends and its close are told:
+                // one met as it opens would be lost, and its client left open
+                later_on(&pipe, move || client.settle((&attempt, accepted)));
+            } else {
+                client.settle((&attempt, accepted));
+            }
         });
 
         Ok(reply)
