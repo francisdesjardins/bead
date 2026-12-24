@@ -1090,10 +1090,14 @@ export const createWebSocketTransportClient = (
               socket.readyState === WebSocket.OPEN
             ) {
               try {
-                flushQueue();
-                socket.close();
+                try {
+                  flushQueue();
+                } finally {
+                  // ! closed whatever the flush throws, or the socket stays open with nobody to hear it
+                  socket.close();
+                }
               } catch {
-                /* a close that throws changes nothing: the socket is dropped below either way */
+                /* what throws changes nothing: the socket is dropped below either way */
               }
             }
 

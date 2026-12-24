@@ -30,6 +30,7 @@ import {
   type TransportClientEventMap,
 } from '../transport-client';
 import * as constants from '../../shared/constants';
+import { SOCKET_MARK } from '../../shared/send-queue';
 import {
   DURATIONS,
   givenOf,
@@ -1912,6 +1913,43 @@ test.describe('WebSocketTransportClient, with a scripted WebSocket', () => {
       await again;
 
       expect(client.isOpen()).toBe(true);
+    }
+  });
+
+  test('a send that throws as a disconnect or a dispose empties its queue leaves no socket open', async () => {
+    for (const end of ['disconnect', 'quick disconnect', 'dispose']) {
+      const { FakeWebSocket, sockets } = createFakeWebSocket({ canPing: true });
+      const client = createWebSocketTransportClient({ WebSocket: FakeWebSocket });
+      const connecting = client.connect({ host: 'h', port: 1 });
+      const [socket] = sockets;
+
+      socket?.fireOpen();
+      await connecting;
+
+      if (socket === undefined) {
+        throw new Error('no socket was made');
+      }
+
+      // full, so every send but the first waits in the queue
+      Object.assign(socket, { bufferedAmount: SOCKET_MARK });
+
+      for (let sent = 0; sent < 4; sent += 1) {
+        await client.send({ data: new Uint8Array(8).buffer });
+      }
+
+      socket.send = () => {
+        throw new Error('send refused');
+      };
+
+      if (end === 'dispose') {
+        await client[Symbol.asyncDispose]();
+      } else {
+        await client.disconnect({ isQuick: end === 'quick disconnect' });
+      }
+
+      expect(client.isClosed()).toBe(true);
+      expect(socket.closeCodes).toHaveLength(1);
+      expect(socket.readyState).toBe(3);
     }
   });
 
