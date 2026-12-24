@@ -13,6 +13,7 @@ use crate::router::core::Undo;
 use crate::router::types::{CallAddress, ConnectionHandle, SessionIdentifier};
 use crate::testing::SteppingClock;
 use crate::testing::scripted::{ScriptedServer, handle_of};
+use crate::testing::sessions::presented;
 
 fn first() -> ConnectionHandle {
     handle_of(1)
@@ -38,8 +39,7 @@ fn call((call_id, handle, paced): (u32, ConnectionHandle, bool)) -> SubscribingC
         call_id,
         connection_handle: handle,
         paced,
-        end: None,
-        identifier: None,
+        presented: None,
         series: None,
     }
 }
@@ -301,7 +301,7 @@ async fn holds_a_place_a_procedure_for_each_session_of_a_connection_and_drop_giv
             id: "grace".to_owned(),
         };
         let in_grace = |call_id| SubscribingCall {
-            identifier: Some(grace.clone()),
+            presented: Some(presented(grace.clone(), None)),
             ..call((call_id, first(), false))
         };
         assert!(success(state, call((1, first(), false))).is_some());

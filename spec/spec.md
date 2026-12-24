@@ -115,7 +115,7 @@ to one meaning of `advance`. The why of each rule is in the decisions:
 - [0062](../docs/decisions/0062-a-server-takes-several-transports-through-one.md): the joined
   transport, and a list's refusals judged rule by rule, section 15.14.
 
-**Version: 0.22.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
+**Version: 0.23.0**, of layout `0xA1`, its broker parcels of layout `0xB1`. Each of its
 conformance files repeats it as its `specVersion`, and follows its schema in
 [`schemas/`](schemas/). It moves by [Semantic Versioning](https://semver.org/spec/v2.0.0.html) at
 0.x, without pre-releases
@@ -1193,25 +1193,39 @@ step, on the clock its side runs on (decision 0011):
    `SESSION_REQUIRED` (section 13.11).
 
 A side keeps a credential's session, per connection and identifier, only while it bounds a
-subscription (section 11.3): its end, the later of those its calls resolved to, and the
+subscription (section 11.3): its end, the later of those its calls resolved to, its data, and the
 subscriptions it bounds. Two identifiers are one when their credential scheme, their claim's name
 and their values are equal, octet for octet — a `JWT`'s `{ issuer, sid }` or `{ issuer, sub }`, an
 `ELSEWHERE`'s verifier's `id` — so one `sub` under two issuers names two sessions. A call whose
 credential resolves to the identifier of a session its connection keeps moves that end to the later
 of the two, in whatever order resolutions settle, and runs with it: a credential renewed keeps its
-subscriptions. One that resolves to a session not kept runs with its own end, and keeps it once it
-subscribes. The application ends a credential's session by its identifier: that session ends on
-every connection that keeps it, and the subscriptions it bounds with it, and nothing else. It ends
-every credential's session of an issuer alike, by that issuer, as when a key of that issuer's leaks:
-each `JWT`'s session whose identifier's issuer it is, octet for octet, whatever its `sid` or `sub`,
-on every connection that keeps one, and the subscriptions they bound with them, and nothing else —
-an `ELSEWHERE`'s identifier names no issuer. Ending a session refuses no credential, so a credential
-that still holds opens it anew — a call that resolved to it before it ended, and subscribes as it is
-answered after, among them (section 13.6), and a token a leaked key signed, while that key serves
-(section 13.8). A session that ends — at its end, by its identifier or its issuer, or with its
-connection — ends the subscriptions it bounds (section 13.6). A token under a subscription, its
-`exp` an hour past the reading that times its session, arms 3,660,000 ms; one 30 days past,
-2,147,483,647 ms, then 444,576,353.
+subscriptions. A `JWT` a relay verified for a destination (section 14.3, step 1), and whose `aud`
+([RFC 7519 §4.1.3](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.3)) does not name this side's
+audience as well, moves nothing of a session kept, neither its end nor its data, and its call runs
+with its own end. One whose `aud` does moves its session as if it were presented to this side, and
+so does an `ELSEWHERE` a relay verified, which names no audience. A call whose credential resolves
+to a session not kept runs with its own end, and keeps it once it subscribes. A session's data comes
+with a credential presented in it, the one that opened it or one that resolves while it is kept. A
+`JWT`'s is that of the token whose end the session keeps and, among tokens of one end, of the one
+whose request its connection took last. An `ELSEWHERE`'s is what its verifier made of the credential
+whose request its connection took last. Among them, the order their resolutions settle in counts for
+nothing. No data is read past the end of the credential it came with: a session that outlasts that
+end is read with no data until a call brings its own (section 13.11). A call runs with its own
+credential's data. The application ends a credential's session by its identifier: that session ends
+on every connection that keeps it, and the subscriptions it bounds with it, and nothing else. It
+ends every credential's session of an issuer alike, by that issuer, as when a key of that issuer's
+leaks: each `JWT`'s session whose identifier's issuer it is, octet for octet, whatever its `sid` or
+`sub`, on every connection that keeps one, and the subscriptions they bound with them, and nothing
+else — an `ELSEWHERE`'s identifier names no issuer. Ending a session refuses no credential, so a
+credential that still holds opens it anew — a call that resolved to it before it ended, and
+subscribes as it is answered after, among them (section 13.6), and a token a leaked key signed,
+while that key serves (section 13.8). A session opened anew ends with the credential that opens it,
+whatever end was kept before it was ended or its last subscription went. An application that
+withdraws what a token says before its end refuses that token by its own admission, then ends the
+session. A session that ends — at its end, by its identifier or its issuer, or with its connection —
+ends the subscriptions it bounds (section 13.6). A token under a subscription, its `exp` an hour
+past the reading that times its session, arms 3,660,000 ms; one 30 days past, 2,147,483,647 ms, then
+444,576,353.
 
 13.11. A side resolves an `ELSEWHERE` by its verifier, the application's: a side given none takes
 no `ELSEWHERE` (section 9.2, step 6). It asks the verifier once per request that presents one and

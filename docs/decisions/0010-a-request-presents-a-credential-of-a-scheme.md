@@ -294,6 +294,69 @@ and the subscriptions it bounds, on every connection that keeps it, and nothing 
 that still holds opens it anew, so ending a session is no revocation. The application may end every
 credential's session of an issuer alike, as when a key of its leaks.
 
+**A session kept has its data, which a notification's filter reads**
+([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md),
+On the public API made simpler; spec 13.10). Each call still runs with its own credential's data. The
+session's is:
+
+| Session              | Its data                                                                                                                      |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| a `JWT`'s            | that of the token whose end the session keeps, and among tokens of one end, of the one whose request its connection took last |
+| an `ELSEWHERE`'s     | what its verifier made of the credential whose request its connection took last                                               |
+| the connection's own | what a call presenting no credential would find as the notification goes                                                      |
+
+The two schemes differ for a reason. A `JWT` states its claims until its `exp` (RFC 7519 §4.1.4), so
+an older token that still holds is as good as a newer one, and the end decides. An `ELSEWHERE` states
+nothing by itself: its verifier says what the application trusts as it is asked, so its last answer
+replaces the one before.
+
+No data is read past the end of the credential it came with. An `ELSEWHERE`'s verifier may give a
+later call a sooner end than the session keeps: past that end, a filter reads the session with its
+identifier and its end, and no data, until a call brings its own. A filter by role then leaves that
+subscriber out, even where an earlier credential still holds. A `JWT`'s data has the end its session
+keeps, so it never meets this.
+
+The rules hold among the credential that opened the session and those that resolve while it is kept.
+A credential that resolved before any call subscribed leaves nothing in it. The order is the one the
+router took the requests in, so it draws a number as it takes a request that presents a credential,
+and the order in which resolutions settle changes nothing.
+
+Set aside:
+
+- the data of the call that subscribed: renewals push the end, and the first token's claims would be
+  read long past its `exp`;
+- the last credential to resolve, for the session or among tokens of one end: an older token that
+  settles last would put its claims back;
+- the `JWT` issued last, by `iat`: an older token still gives its right to each call that presents
+  it, and a filter would hide a right the calls have;
+- the later end for an `ELSEWHERE` too: one given first with no end would never be replaced;
+- the credential presented last, for both schemes: a token of two hours that holds a subscription
+  would be hidden once a shorter one presented after it ended, from a client that only listens;
+- the end the call ran with in place of its credential's own: a shorter token that joins the session
+  runs with the session's end, and its claims would outlive it;
+- data remembered before a call subscribes: the router would keep data for sessions it does not hold.
+
+**A session opened anew ends with the credential that opens it.** A call may resolve while its
+session is kept and be answered once it is not: the application ended it, or its last subscription
+went. If that call subscribes, the session takes its credential's own end, whatever later end was
+kept before.
+
+**A right is withdrawn by the application's own admission, then by the session's end.** A token that
+says `admin` for 24 hours gives that role to a filter until it ends, though each later token of its
+session is shorter and lacks it. To withdraw the role sooner, an application acts twice:
+
+1. it refuses the token. It keeps the `jti` it withdrew, which RFC 9068 §2.2 requires of an access
+   token, and both the subscribing procedure's hook and the filter read that list, so a call admitted
+   earlier and answered later is left out too;
+2. it ends the session by its identifier, so the client's subscriptions fail `SESSION_REQUIRED` and
+   it learns of it.
+
+An `ELSEWHERE` has no `jti`, and a verifier that comes to refuse a credential touches no session. Its
+verifier puts in the session's data what the application withdraws by, the id of a session of its
+own, say. The hook and the filter read the list of those withdrawn, the verifier refuses the
+credential from then on, and the application ends the session. A session with no end is otherwise
+read for as long as its connection stays.
+
 ### A transport's credential and TLS
 
 **A transport may carry a credential beside an envelope, both ways**: it hands the router what it
@@ -379,15 +442,22 @@ given as `requireSession` refuses every credential the relay forwards without ve
 `ACCESS_DENIED`. With `verifies`, the relay verifies what it forwards besides, with its side's
 `credentials`, at step 1 of section 14.3, before `beforeRoute`: a `JWT` against the set of audiences
 its registrations hold. A credential that does not hold, or a `JWT` that names none of those
-audiences, is refused `SESSION_REQUIRED` there, and `beforeRoute` reads the credential's session. At
-step 1, a scheme the relay neither resolves nor forwards is refused `CREDENTIAL_UNSUPPORTED`, and an
-`ELSEWHERE` that carried nothing `SESSION_REQUIRED`. A call the relay cannot forward — to a
-destination of another audience or of none, over a leg B that cannot carry it, or in the clear off
-the machine — is refused `DESTINATION_UNREACHABLE`, at a step of its own, section 14.3's fifth,
-before the limits' step, the sixth: its credential may hold, and its route does not; with
-`verifies`, that step holds a verified `aud` to its destination's own audience. A call that presents
-a credential never runs in leg B's session in place of its own. Leg B's header counts its
-credential, call by call, against the smaller of the two legs' limits (section 14.3, step 6).
+audiences, is refused `SESSION_REQUIRED` there, and `beforeRoute` reads the credential's session. A
+`JWT` so verified moves a session this side keeps, its end and its data, when its `aud` names this
+side's audience as well, as the same token presented here would, since a client may present one
+token to a server and to a device behind it. One whose `aud` leaves this side out moves nothing, and
+its call runs with its own end: this side would refuse that token (RFC 7519 §4.1.3, RFC 8725 §3.9),
+so it neither reads its claims nor keeps a subscription by it. An `ELSEWHERE` names no audience, and
+its verifier is asked the same question for a relayed call and for one made here (spec 13.11), so
+one moves its session either way. At step 1, a scheme the relay neither resolves nor forwards is
+refused `CREDENTIAL_UNSUPPORTED`, and an `ELSEWHERE` that carried nothing `SESSION_REQUIRED`. A call
+the relay cannot forward — to a destination of another audience or of none, over a leg B that cannot
+carry it, or in the clear off the machine — is refused `DESTINATION_UNREACHABLE`, at a step of its
+own, section 14.3's fifth, before the limits' step, the sixth: its credential may hold, and its
+route does not; with `verifies`, that step holds a verified `aud` to its destination's own audience.
+A call that presents a credential never runs in leg B's session in place of its own. Leg B's header
+counts its credential, call by call, against the smaller of the two legs' limits (section 14.3, step
+6).
 
 ### What a side reports, and the names
 
@@ -408,7 +478,8 @@ bytes, nor the transport's field; only its scheme, `credentialScheme`.
 - the call's session, `session`, on the request admission reads and on the request a resolver
   receives, never a bearer credential its call came with, which reaches the verifier and a relay
   alone: none when the call runs in none; its data; and, for a credential's session, its
-  identifier, the record above, and its end;
+  identifier, the record above, and its end. A notification's filter reads its subscriber's session
+  in the same form, its data absent once the credential that gave it has ended;
 - the header a procedure and its admission are handed, whose credential says of a `JWT` its scheme
   alone, never its token;
 - `sessionOf`, the router's hook asked once per request, with its call's signal, between holding
@@ -425,7 +496,7 @@ bytes, nor the transport's field; only its scheme, `credentialScheme`.
   subscriptions it bounds; `endSessionsOf(issuer)`, every credential's session of an issuer, on
   every connection that keeps one;
 - `verifies`, among a relay's options, has it verify what it forwards besides, at step 1 of section
-  14.3;
+  14.3; a `JWT` so verified moves a session this side keeps only when its `aud` names this side too;
 - `credential`, among a client's options for its default, and among a request's options for that
   call alone: a call may present none whatever the default, and `OPAQUE` stands for the session the
   client learned;

@@ -281,6 +281,10 @@ public sealed class Server<TData> : IBeadServer<TData>
                     ResolverScheduler = options?.ResolverScheduler,
                     Scheduler = options?.Scheduler,
                     SessionTokenOf = Sessions.SessionTokenOf,
+                    ConnectionSessionOf = (connectionHandle) =>
+                    {
+                        return Sessions.Get(connectionHandle) is { } session ? new CallSession { Data = session.Data } : null;
+                    },
                     SessionOf = (request, _) =>
                     {
                         // in the turn it came: its token read at once with its data, so a session

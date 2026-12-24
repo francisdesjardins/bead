@@ -297,6 +297,15 @@ but one. Each gives a `Notify` of its own, and `Filter`, in `NotifyOptions`, nar
 to a handle no connection has reaches nobody. `Outbound` holds all four as delegates, so a test can give a
 resolver one of its own.
 
+A filter reads the subscriber's `ConnectionHandle` and its `Session`: the session its subscription is in as the
+notification goes, with its `Data`, its `End` and its `Identifier`. A subscriber in no session has none. Once a
+client renews its `JWT`, `Session.Data` holds the claims of the token that ends last. An `ELSEWHERE`'s session
+holds what your verifier made of the last call, and no data once that credential has ended.
+
+To withdraw a role before its token ends, refuse that token's `jti` in both the hook and the filter, then call
+`server.Router.EndSession(identifier)`. Ending the session alone is not enough: a token that still holds opens
+a new one.
+
 A command goes to one connection, by `To(connectionHandle).Command.<Name>`, and fails when that connection is
 closed.
 

@@ -1120,12 +1120,21 @@ export interface ITransportCarried {
 }
 
 /**
- * Who holds a subscription: a connection, in a session of its own — a credential's, named by its
- * identifier; its connection's session, which a call presenting none runs in, none.
+ * A credential's session, which its identifier names. Internal: no entry point exports it.
  */
+export interface ICredentialSession extends ICallSession {
+  readonly identifier: SessionIdentifier;
+}
+
+/** Who holds a subscription, as a notification's filter reads it. */
 export interface ISubscriber<Handle extends string = ConnectionHandle> {
   readonly connectionHandle: Handle;
-  readonly identifier?: SessionIdentifier | undefined;
+  /**
+   * The session its subscription is in as the notification goes; none when it is in none. Its data
+   * is the session's (spec 13.10), which may differ from what the call that subscribed ran with.
+   * Filters share one copy of a connection's session's data, which none may change.
+   */
+  readonly session?: ICallSession | undefined;
 }
 
 // types

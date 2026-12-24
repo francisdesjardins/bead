@@ -355,7 +355,7 @@ test.describe('createServiceManager', () => {
       }).toThrow(new ProgrammerError("to takes a connection's handle, a string, not undefined"));
     });
 
-    test("hands the filter one subscriber, its connection and its session's identifier", async () => {
+    test('hands the filter one subscriber, its connection and its session, its data, its end and its identifier', async () => {
       const { calls, router } = createFakeRouter();
       const manager = createServiceManager(router);
       const resolver = manager.getNotificationResolver(echo, { serializer: serverSerializer })(
@@ -363,7 +363,11 @@ test.describe('createServiceManager', () => {
           return Promise.resolve();
         }
       );
-      const grace = { id: 'grace', scheme: CredentialScheme.ELSEWHERE } as const;
+      const session = {
+        data: 'grace',
+        end: 1,
+        identifier: { id: 'grace', scheme: CredentialScheme.ELSEWHERE },
+      } as const;
       const seen: unknown[] = [];
 
       await resolver.notify(
@@ -372,7 +376,7 @@ test.describe('createServiceManager', () => {
           filter: (subscriber) => {
             seen.push(subscriber);
 
-            return subscriber.identifier !== undefined;
+            return subscriber.session?.data === 'grace';
           },
         }
       );
@@ -380,13 +384,10 @@ test.describe('createServiceManager', () => {
       const [{ filter } = { filter: undefined }] = calls.notify;
 
       expect([
-        filter?.({ connectionHandle: 'a', identifier: grace }),
+        filter?.({ connectionHandle: 'a', session }),
         filter?.({ connectionHandle: 'a' }),
       ]).toEqual([true, false]);
-      expect(seen).toEqual([
-        { connectionHandle: 'a', identifier: grace },
-        { connectionHandle: 'a' },
-      ]);
+      expect(seen).toEqual([{ connectionHandle: 'a', session }, { connectionHandle: 'a' }]);
     });
 
     test('tells the router what a notification is about, for a paced subscription to keep its latest', async () => {

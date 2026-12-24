@@ -165,8 +165,7 @@ pub use managers::service::{
     Request, RequestDefaults, RequestDependencies, RequestOptions, RequestProps,
     RequestResolverDependencies, ResolverCallback, ResolverOf, Response, ServiceCall,
     ServiceManager, ServiceManagerClient, ServiceManagerOptions, ServiceManagerServer,
-    ServiceRouter, Subscriber, SubscriberFilter, Traced, TracedError, TracedValue, Unsubscribe,
-    Validate, ValidateOptions,
+    ServiceRouter, Traced, TracedError, TracedValue, Unsubscribe, Validate, ValidateOptions,
 };
 pub use managers::sessions::{Session, SessionEvent, SessionManagerOptions};
 pub use memory::{
@@ -207,15 +206,15 @@ pub use router::relay::{
     RelayTarget,
 };
 pub use router::server::{
-    ActivityListener, Call, EnvelopeListener, ErrorListener, NotifyFilter, RefusalListener,
-    RouterServer, RouterServerOptions, SessionOf, SessionRequest, SessionTokenProvider,
+    ActivityListener, Call, EnvelopeListener, ErrorListener, RefusalListener, RouterServer,
+    RouterServerOptions, SessionOf, SessionRequest, SessionTokenProvider,
 };
 pub use router::types::{
     AccessRefusal, AccessRefusalStage, BoxFuture, CallAddress, CallSession, ConnectionHandle,
     Gauges, INTAKE_DEFAULTS, IntakeLimits, IntakeLimitsOptions, LIMIT_DEFAULTS, NotifyRequest,
     Recipients, RequestCredential, ResolvedRequestOptions, RouterActivity, RouterAnswer,
     RouterError, RouterLimits, RouterLimitsOptions, RouterRequest, RouterResult, SessionIdentifier,
-    Signal, SignalReason, TransportMessage,
+    Signal, SignalReason, Subscriber, SubscriberFilter, TransportMessage,
 };
 pub use server::{
     Health, HealthCheck, HealthStatus, LayerGauges, Server, ServerGauges, ServerOptions,

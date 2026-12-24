@@ -19,6 +19,7 @@ import type {
   INotificationManager,
   INotificationManagerOptions,
   IPacing,
+  IPresented,
   ISubscription,
 } from './types';
 
@@ -61,6 +62,7 @@ interface INotificationTarget extends IProcedureAddress {
   readonly connectionTargets: Map<CallId, INotificationTarget>;
   readonly identifier: SessionIdentifier | undefined;
   readonly pacing: IPacing | undefined;
+  readonly presented: IPresented | undefined;
   readonly series: INotifyingSeries | undefined;
   readonly sessionKey: string;
 }
@@ -243,13 +245,17 @@ export const createNotificationManager = (
     pacingOf: (callId, connectionHandle) => {
       return targetsByConnection.get(connectionHandle)?.get(callId)?.pacing;
     },
+    presentedOf: (callId, connectionHandle) => {
+      return targetsByConnection.get(connectionHandle)?.get(callId)?.presented;
+    },
     seriesOf: (callId, connectionHandle) => {
       return targetsByConnection.get(connectionHandle)?.get(callId)?.series;
     },
     register: (
       { procedureId, serviceId },
-      { callId, connectionHandle, identifier, paced: isPaced, series }
+      { callId, connectionHandle, paced: isPaced, presented, series }
     ) => {
+      const identifier = presented?.session.identifier;
       const holder = subscriptionOf({ procedureId, serviceId }, { connectionHandle, identifier });
 
       // the first subscription of a session wins: another would take the notifications from the
@@ -302,6 +308,7 @@ export const createNotificationManager = (
         connectionTargets,
         identifier,
         pacing,
+        presented,
         procedureId,
         series,
         serviceId,

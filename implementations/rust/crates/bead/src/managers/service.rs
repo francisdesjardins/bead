@@ -30,10 +30,10 @@ use crate::payloads::{PayloadCodec, decoded, encoded, refusal_saying};
 use crate::router::admissions::BeforeRequest;
 use crate::router::client::{NotificationLike, RouterClient};
 use crate::router::core::{AdmissionRequest, AdmitFn, Answerer, Handler, RequestResolverProps};
-use crate::router::server::{NotifyFilter, RouterServer};
+use crate::router::server::RouterServer;
 use crate::router::types::{
     BoxFuture, CallSession, ConnectionHandle, NotifyRequest, Recipients, RequestCredential,
-    ResolvedRequestOptions, RouterAnswer, RouterError, RouterRequest, SessionIdentifier, Signal,
+    ResolvedRequestOptions, RouterAnswer, RouterError, RouterRequest, Signal, SubscriberFilter,
 };
 use crate::transport::{Listened, ListenerId, caught};
 use crate::violations::{Judged, detail_bound_of, is_refused, violations_detail_of};
@@ -2395,19 +2395,6 @@ impl Error for ResolverFailed {}
 
 // ── Notifications, sent ──────────────────────────────────────────────────────────────────────
 
-/// Who a notification goes to: a subscription's connection, and its session's identifier.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Subscriber {
-    /// Its connection.
-    pub connection_handle: ConnectionHandle,
-    /// Its credential's session's identifier; none for its connection's.
-    pub identifier: Option<SessionIdentifier>,
-}
-
-/// Which subscriptions a notification goes to: each it keeps.
-pub type SubscriberFilter = Arc<dyn Fn(&Subscriber) -> bool + Send + Sync>;
-
 /// How a notification is sent.
 #[derive(Clone, Default)]
 #[non_exhaustive]
@@ -2443,19 +2430,6 @@ impl NotifyOptions {
 
         self
     }
-}
-
-fn filter_of(options: &NotifyOptions) -> Option<NotifyFilter> {
-    let filter = options.filter.clone()?;
-
-    Some(Arc::new(
-        move |handle: &ConnectionHandle, identifier: Option<&SessionIdentifier>| {
-            filter(&Subscriber {
-                connection_handle: Arc::clone(handle),
-                identifier: identifier.cloned(),
-            })
-        },
-    ))
 }
 
 /// A resolver that notifies, its callback to come.
@@ -2653,7 +2627,7 @@ where
             let mut request = NotifyRequest::new(shared.procedure.address());
 
             request.recipients = self.recipients.clone();
-            request.filter = filter_of(options);
+            request.filter.clone_from(&options.filter);
             request.key.clone_from(&options.key);
             request
         });

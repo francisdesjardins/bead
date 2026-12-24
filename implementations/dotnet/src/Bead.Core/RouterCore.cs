@@ -83,6 +83,9 @@ internal sealed partial class RouterCore : IDisposable
     private volatile bool _isDisposed;
     private bool _isStateDisposed;
 
+    // how many requests it took to their credential, read and drawn on its scheduler
+    private long _taken;
+
     /// <summary>A core for the side <paramref name="port"/> is, with its options.</summary>
     public RouterCore(IRouterCorePort port, RouterCoreOptions? options = null)
     {
@@ -313,7 +316,7 @@ internal sealed partial class RouterCore : IDisposable
         var transfer = response.Failure is null
             ? ResultTransferOf(response.Payload, (result, _placement.PayloadLimitOf(resolver?.MaximumPayloadBytes), header))
             : null;
-        var undo = _port.BeforeAnswer(new AnswerInfo(target, response.Failure is not null, resolver) { Session = answering.Session });
+        var undo = _port.BeforeAnswer(new AnswerInfo(target, response.Failure is not null, resolver) { Presented = answering.Presented });
 
         // its answer going out: a second goes nowhere, and this one closes the call once done
         _answeringCalls.Answer(target);
@@ -1125,6 +1128,9 @@ internal sealed partial class RouterCore : IDisposable
             _ = AnsweringCalls.Run(answering);
         }
 
+        // ! drawn as the request is taken, before any resolution: resolutions settle in any order
+        answering.Number = _taken += 1;
+
         ValueTask<CredentialResolution> resolving;
 
         try
@@ -1218,10 +1224,16 @@ internal sealed partial class RouterCore : IDisposable
             return;
         }
 
-        // a credential's session runs with the end its side keeps for its identifier, renewed by it
-        arrival.Answering.Session = resolvedSession is { Identifier: not null } session
-            ? _port.OnResolved(session, arrival.Target.ConnectionHandle)
-            : resolvedSession;
+        arrival.Answering.Session = resolvedSession;
+        arrival.Answering.OwnEnd = resolvedSession?.End;
+
+        // a credential's session runs with the end its side keeps for its identifier, renewed by it;
+        // one a relay verified for its destination alone runs with its own
+        if (arrival.Answering.Presented is { } presented && !resolution.Result.IsForDestination)
+        {
+            arrival.Answering.Session = _port.OnResolved(presented, arrival.Target.ConnectionHandle);
+        }
+
         Admit(resolver, arrival);
     }
 
@@ -1829,12 +1841,13 @@ internal sealed partial class RouterCore : IDisposable
     }
 
     /// <summary>
-    /// The session a request this side dispatched runs in, its call's, while its call is open; none
-    /// for one in none, or gone. On the core's scheduler alone.
+    /// What a request this side dispatched presented for its credential's session, while its call is
+    /// open; none in its connection's session or in none, or for a call gone. On the core's scheduler
+    /// alone.
     /// </summary>
-    internal CallSession? SessionOf(AnswerTarget target)
+    internal Presented? PresentedOf(AnswerTarget target)
     {
-        return _answeringCalls.CallOf(target.Header)?.Session;
+        return _answeringCalls.CallOf(target.Header)?.Presented;
     }
 
     /// <summary>The series a procedure's notifications count into, its resolver's as it was registered; none for none.</summary>

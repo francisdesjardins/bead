@@ -1667,6 +1667,7 @@ src/router/server/types.ts INotificationManager
     has(callId: CallId, connectionHandle: TransportServerConnectionHandle): boolean
     readonly notifications: Notifications
     pacingOf(callId: CallId, connectionHandle: TransportServerConnectionHandle): IPacing | undefined
+    presentedOf(callId: CallId, connectionHandle: TransportServerConnectionHandle): IPresented | undefined
     seriesOf(callId: CallId, connectionHandle: TransportServerConnectionHandle): INotifyingSeries | undefined
     register(procedureAddress: IProcedureAddress, subscription: ISubscribingCall): CallId
     subscriptionOf(procedureAddress: IProcedureAddress, place: ISubscriptionPlace): CallId | undefined
@@ -1738,6 +1739,7 @@ src/router/server/types.ts IRouterServerOptions
     pacing?: PacingLimitsOptions | undefined
     relay?: IRelayOptions | undefined
     sessionOf?: SessionOf<TransportServerConnectionHandle> | undefined
+    connectionSessionOf?: | ((connectionHandle: TransportServerConnectionHandle) => ICallSession | undefined) | undefined
     sessionTokenOf?: | ((connectionHandle: TransportServerConnectionHandle) => SessionToken | undefined) | undefined
 src/router/server/types.ts IRouterServerTransportLike
   interface IRouterServerTransportLike
@@ -1795,6 +1797,7 @@ src/router/server/types.ts ISessionManager
     touch(connectionHandle: TransportServerConnectionHandle): boolean
     updateLastActivity(session: ISession<Data>): ISession<Data> | undefined
     updateSessionInactivityTimeout(session: ISession<Data>): ISession<Data> | undefined
+    [FILTERED_DATA_OF]?(connectionHandle: TransportServerConnectionHandle): Data | undefined
     [REPORT_TO]?(report: (error: Error, connectionHandle: TransportServerConnectionHandle) => void): void
     [Symbol.dispose](): void
 src/router/server/types.ts ISessionManagerOptions
@@ -1819,9 +1822,8 @@ src/router/server/types.ts ISessionTimeoutIds
     sessionTimeoutId: TimeoutId | undefined
 src/router/server/types.ts ISubscribingCall
   interface ISubscribingCall extends ICallAddress<TransportServerConnectionHandle>
-    end?: number | undefined
-    identifier?: SessionIdentifier | undefined
     paced?: boolean | undefined
+    presented?: IPresented | undefined
     series?: INotifyingSeries | undefined
     callId: CallId
     connectionHandle: Handle
@@ -2438,7 +2440,7 @@ src/router/shared/types.ts ISessionRequest
 src/router/shared/types.ts ISubscriber
   interface ISubscriber<Handle extends string = ConnectionHandle>
     readonly connectionHandle: Handle
-    readonly identifier?: SessionIdentifier | undefined
+    readonly session?: ICallSession | undefined
 src/router/shared/types.ts IUnregisterNotificationOptions
   interface IUnregisterNotificationOptions
     cancel?: boolean | undefined

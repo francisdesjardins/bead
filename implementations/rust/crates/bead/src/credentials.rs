@@ -21,7 +21,7 @@ use crate::envelope::Credential;
 use crate::errors::{CapacityError, ProgrammerError};
 use crate::jwt_verifier::{
     JwtAgainst, JwtAlgorithm, JwtKey, JwtRefusal, JwtSessionIdentifier, JwtVerdict, ReadJwt,
-    assert_jwt_key, read_jwt, verify_jwt,
+    assert_jwt_key, audiences_of, read_jwt, verify_jwt,
 };
 use crate::router::core::{Resolved, Unresolved};
 use crate::router::types::{BoxFuture, CallSession, RouterLimits, SessionIdentifier};
@@ -952,18 +952,30 @@ async fn resolve_jwt(
             claims,
             end,
             identifier,
-        } => Resolved::Session(CallSession {
-            data: Some(Value::Object(claims)),
-            end: Some(end),
-            identifier: Some(match identifier {
-                JwtSessionIdentifier::Sid { issuer, sid } => {
-                    SessionIdentifier::JwtSid { issuer, sid }
-                }
-                JwtSessionIdentifier::Sub { issuer, sub } => {
-                    SessionIdentifier::JwtSub { issuer, sub }
-                }
-            }),
-        }),
+        } => {
+            // ! a relay's call is held to its destination's audience, which this side's may not be
+            let is_for_this_side = audiences_of(claims.get("aud"))
+                .iter()
+                .any(|named| inner.audience.as_ref() == Some(named));
+            let session = CallSession {
+                data: Some(Value::Object(claims)),
+                end: Some(end),
+                identifier: Some(match identifier {
+                    JwtSessionIdentifier::Sid { issuer, sid } => {
+                        SessionIdentifier::JwtSid { issuer, sid }
+                    }
+                    JwtSessionIdentifier::Sub { issuer, sub } => {
+                        SessionIdentifier::JwtSub { issuer, sub }
+                    }
+                }),
+            };
+
+            if is_for_this_side {
+                Resolved::Session(session)
+            } else {
+                Resolved::ForDestination(session)
+            }
+        }
         // refused by the step of section 13.8 that refused it, which an access refused tells
         JwtVerdict::Refused(reason) => Resolved::Refused(reason.as_str().to_owned()),
     })

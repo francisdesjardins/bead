@@ -20,7 +20,9 @@ import type {
   IAccessRefusal,
   IBeforeRequest,
   ICallAddress,
+  ICallSession,
   ICredentials,
+  ICredentialSession,
   IFailure,
   IProcedureAddress,
   IntakeLimitsOptions,
@@ -43,6 +45,7 @@ import type {
   CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   CREATED_EVENT,
   DELETED_EVENT,
+  FILTERED_DATA_OF,
   REPORT_TO,
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   UPDATED_EVENT,
@@ -75,6 +78,14 @@ export interface INotificationManager {
   readonly notifications: Notifications;
   /** The pacing of `connectionHandle`'s subscription under `callId`; `undefined` when not paced. */
   pacingOf(callId: CallId, connectionHandle: TransportServerConnectionHandle): IPacing | undefined;
+  /**
+   * What the call of `connectionHandle`'s subscription under `callId` presented; `undefined` for
+   * one in its connection's session.
+   */
+  presentedOf(
+    callId: CallId,
+    connectionHandle: TransportServerConnectionHandle
+  ): IPresented | undefined;
   /**
    * The series a subscription counts its notifications into, as it was registered with; `undefined`
    * for one registered with none, or none under that call id.
@@ -118,15 +129,9 @@ export interface INotificationManagerOptions {
  * request asked to be paced.
  */
 export interface ISubscribingCall extends ICallAddress<TransportServerConnectionHandle> {
-  /**
-   * For a credential's session, its end as the call resolved it, in whole milliseconds since the
-   * epoch, which the router times while the session holds a subscription; none for a session
-   * without one.
-   */
-  end?: number | undefined;
-  /** A credential's session's identifier; none for its connection's session. */
-  identifier?: SessionIdentifier | undefined;
   paced?: boolean | undefined;
+  /** What it presented, for a credential's session; none for its connection's. */
+  presented?: IPresented | undefined;
   /** The series its notifications count into, at the side that notifies; none counts nothing. */
   series?: INotifyingSeries | undefined;
 }
@@ -138,6 +143,22 @@ export interface ISubscribingCall extends ICallAddress<TransportServerConnection
 export interface ISubscription
   extends IProcedureAddress, ICallAddress<TransportServerConnectionHandle> {
   identifier?: SessionIdentifier | undefined;
+}
+
+/**
+ * What a call presenting a credential brings to that credential's session (spec 13.10). Internal: no
+ * entry point exports it.
+ */
+export interface IPresented {
+  /** Its request's place in the order its router took them. */
+  readonly number: number;
+  /**
+   * Its credential's own end, in whole milliseconds since the epoch, which may be sooner than that
+   * of the session the call runs in; none for a credential without one.
+   */
+  readonly ownEnd: number | undefined;
+  /** The session the call runs in, its data the credential's. */
+  readonly session: ICredentialSession;
 }
 
 /**
@@ -362,6 +383,14 @@ export interface ISessionManager<Data> {
   updateLastActivity(session: ISession<Data>): ISession<Data> | undefined;
   /** As {@link ISessionManager.updateConnectionInactivityTimeout}, for the session timeout. */
   updateSessionInactivityTimeout(session: ISession<Data>): ISession<Data> | undefined;
+  /**
+   * What its server calls as a notification's filter reads a connection's session: a copy of that
+   * session's data, the same one until the session is set or its data updated. A manager without it
+   * is asked `get` each time.
+   *
+   * @internal
+   */
+  [FILTERED_DATA_OF]?(connectionHandle: TransportServerConnectionHandle): Data | undefined;
   /**
    * What its server calls as it is built, giving where to report what a listener of its events
    * throws, with the session's connection; a manager without it reports nowhere.
@@ -639,6 +668,16 @@ export interface IRouterServerOptions {
    * resolve by `credentials`.
    */
   sessionOf?: SessionOf<TransportServerConnectionHandle> | undefined;
+  /**
+   * What a notification's filter reads of a connection's own session, for a subscription no
+   * credential's session holds: asked as the filter reads it, `undefined` for none. A server gives
+   * its sessions'.
+   *
+   * @internal
+   */
+  connectionSessionOf?:
+    | ((connectionHandle: TransportServerConnectionHandle) => ICallSession | undefined)
+    | undefined;
   /**
    * The session of a connection — a session manager's token, say — which the router announces on
    * the next answer to it whenever it changed, and a command presenting `OPAQUE` presents;

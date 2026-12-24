@@ -18,6 +18,14 @@ export const UPDATED_EVENT = 'updated';
  */
 export const REPORT_TO: unique symbol = Symbol('bead.report-to');
 
+/**
+ * The key of the function by which a session manager gives its server a session's data for
+ * notifications' filters. No entry of the package exports it.
+ *
+ * @internal
+ */
+export const FILTERED_DATA_OF: unique symbol = Symbol('bead.filtered-data-of');
+
 // types
 
 export type CONNECTION_INACTIVITY_TIMEOUT_CHANGED_EVENT =

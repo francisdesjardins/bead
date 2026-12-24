@@ -13,9 +13,10 @@ use crate::constants::{ProtocolCode, RouterSide};
 use crate::envelope::Credential;
 use crate::errors::CallError;
 use crate::failure::FailureOrigin;
-use crate::managers::service::Subscriber;
 use crate::router::core::handed_header_of;
-use crate::router::types::{CallSession, RequestCredential, SessionIdentifier, session_key_of};
+use crate::router::types::{
+    CallSession, RequestCredential, SessionIdentifier, Subscriber, session_key_of,
+};
 use crate::session_token::SessionToken;
 use crate::testing::core_port::scripted_header;
 use crate::testing::surface::Consumer;
@@ -302,20 +303,26 @@ fn keys_a_session_by_its_scheme_its_claim_and_its_values_one_sub_under_two_issue
         identifiers.iter().collect::<BTreeSet<_>>().len(),
         identifiers.len()
     );
+    let session = |identifier: &SessionIdentifier| {
+        Some(Arc::new(CallSession {
+            identifier: Some(identifier.clone()),
+            ..CallSession::default()
+        }))
+    };
     let first = Subscriber {
         connection_handle: Arc::from("first"),
-        identifier: Some(grace.clone()),
+        session: session(&grace),
     };
     assert_ne!(
         Subscriber {
-            identifier: None,
+            session: None,
             ..first.clone()
         },
         first
     );
     assert_eq!(
         Subscriber {
-            identifier: Some(grace.clone()),
+            session: session(&grace),
             ..first.clone()
         },
         first
@@ -323,7 +330,7 @@ fn keys_a_session_by_its_scheme_its_claim_and_its_values_one_sub_under_two_issue
     assert_ne!(
         Subscriber {
             connection_handle: Arc::from("second"),
-            identifier: Some(grace)
+            session: session(&grace)
         },
         first
     );

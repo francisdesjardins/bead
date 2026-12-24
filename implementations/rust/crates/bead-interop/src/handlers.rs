@@ -104,6 +104,19 @@ fn rules_of_checked(request: &Value, sink: &mut dyn ViolationSink) -> bool {
     false
 }
 
+/// Whether a session names `role`: the name `login` gave, or one of its claims' `roles`.
+fn names_role(session: Option<&CallSession>, role: &str) -> bool {
+    let Some(data) = session.and_then(|session| session.data.as_ref()) else {
+        return false;
+    };
+
+    data.as_str() == Some(role)
+        || data
+            .get("roles")
+            .and_then(Value::as_array)
+            .is_some_and(|roles| roles.iter().any(|named| named.as_str() == Some(role)))
+}
+
 // ── The resolvers ────────────────────────────────────────────────────────────────────────────
 
 // a tick held, until the ticks of its session on its connection notified it enough
@@ -580,8 +593,9 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
         )?;
     }
 
-    // notifies the subscription its call's session holds on its connection, then lets the ticks of
-    // that session it was the last for answer, before it does
+    // notifies the subscription its call's session holds on its connection, or, given a role, each
+    // one there whose session names it, then lets the ticks of its call's session it was the last for
+    // answer, before it does
     {
         let kept = Arc::clone(&kept);
         let ticks = interop.notifier_of(&procedures_of.ticks)?;
@@ -598,6 +612,11 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                         .get("key")
                         .and_then(Value::as_str)
                         .map(str::to_owned);
+                    let role = request
+                        .payload
+                        .get("role")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
                     let value = request.payload.get("value").cloned().unwrap_or(Value::Null);
                     let session_key = session_key_of(
                         request
@@ -608,7 +627,16 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                     let held = holds_key_of(&request);
                     let mut options = NotifyOptions::default().filter(Arc::new(
                         move |subscriber: &bead::Subscriber| {
-                            session_key_of(subscriber.identifier.as_ref()) == session_key
+                            let subscribed = subscriber.session.as_deref();
+
+                            role.as_ref().map_or_else(
+                                || {
+                                    session_key_of(
+                                        subscribed.and_then(|session| session.identifier.as_ref()),
+                                    ) == session_key
+                                },
+                                |role| names_role(subscribed, role),
+                            )
                         },
                     ));
 

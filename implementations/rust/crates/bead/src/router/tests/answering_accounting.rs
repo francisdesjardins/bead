@@ -50,6 +50,7 @@ fn dispatch((call_id, name): (u32, &str), id: u64) -> Dispatch {
         header: scripted_header(call_id),
         handler: Mutex::new(None),
         session: Mutex::new(None),
+        presented: Mutex::new(None),
         answered: Mutex::new(None),
         origin: (None, None),
         run: crate::router::parts::ResolverRun::default(),

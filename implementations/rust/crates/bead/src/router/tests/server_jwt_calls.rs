@@ -24,9 +24,9 @@ use crate::router::server::RouterServerOptions;
 use crate::router::types::{RequestCredential, RouterAnswer};
 use crate::testing::pair::{Pair, PairOptions, echo};
 
-const ISSUER: &str = "https://issuer.example";
-const AUDIENCE: &str = "https://bead.example";
-const NOW: i64 = 1_767_225_600;
+pub(super) const ISSUER: &str = "https://issuer.example";
+pub(super) const AUDIENCE: &str = "https://bead.example";
+pub(super) const NOW: i64 = 1_767_225_600;
 const SECRET: [u8; 32] = [2; 32];
 
 #[expect(
@@ -178,7 +178,7 @@ async fn answers_an_admission_s_session_required_to_a_call_that_presented_a_cred
     served.dispose().await.expect("disposed");
 }
 
-fn jwk() -> serde_json::Map<String, Value> {
+pub(super) fn jwk() -> serde_json::Map<String, Value> {
     json!({"kty": "oct", "k": crate::base64url::encode(&SECRET), "kid": "set-key"})
         .as_object()
         .cloned()
@@ -193,7 +193,7 @@ fn jwt_of(extra: &Value) -> String {
     jwt_with_kid(extra, "set-key")
 }
 
-fn jwt_with_kid(extra: &Value, kid: &str) -> String {
+pub(super) fn jwt_with_kid(extra: &Value, kid: &str) -> String {
     let header = crate::base64url::encode(
         json!({"alg": "HS256", "typ": "at+jwt", "kid": kid})
             .to_string()
@@ -215,9 +215,9 @@ fn jwt_with_kid(extra: &Value, kid: &str) -> String {
 }
 
 type Ask = (String, CancellationToken, oneshot::Sender<KeySetAnswer>);
-type Asks = Arc<Mutex<Vec<Ask>>>;
+pub(super) type Asks = Arc<Mutex<Vec<Ask>>>;
 
-fn key_set() -> (JwtKeySet, Asks) {
+pub(super) fn key_set() -> (JwtKeySet, Asks) {
     let asks = Asks::default();
     let asking = Arc::clone(&asks);
     (
@@ -244,7 +244,7 @@ fn release(asks: &Asks) {
     );
 }
 
-fn release_keys(asks: &Asks, keys: &[JwtSetKey]) {
+pub(super) fn release_keys(asks: &Asks, keys: &[JwtSetKey]) {
     for (issuer, signal, reply) in core::mem::take(&mut *locked(asks)) {
         assert_eq!(issuer, ISSUER);
         assert!(

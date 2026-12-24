@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
 import { WebSocketServer } from 'ws';
 import { createWebSocketClient } from '../../../client/websocket-client';
+import { createServer } from '../../../server/server';
 import { allClosed, host, IMPLEMENTATIONS } from '../../../transport/shared/__tests__/fixtures';
 import { createWebSocketTransportServer } from '../../../transport/server/websocket-transport-server';
 import { createMemoryTransportServer } from '../../../transport/server/memory-transport-server';
@@ -25,6 +26,7 @@ import type {
   Credential,
   Envelope,
   IBeforeRequest,
+  ICallSession,
   ICredentials,
   IElsewhereSession,
   IFailure,
@@ -3744,12 +3746,13 @@ test.describe('createRouterServer, credentials', () => {
     }
   });
 
-  test("hands the filter one subscriber, its connection and its session's identifier", async () => {
+  test('hands the filter one subscriber, its connection and its session, its data, its end and its identifier', async () => {
     const { carry, deliver, transport } = createScriptedTransport();
+    const end = Date.now() + 3_600_000;
     using router = createRouterServer(transport, {
       credentials: {
         verify: (carried) => {
-          return Promise.resolve({ data: carried, id: carried });
+          return Promise.resolve({ data: { name: carried }, end, id: carried });
         },
       },
     });
@@ -3781,8 +3784,15 @@ test.describe('createRouterServer, credentials', () => {
 
     // * its subscriber alone: nothing of the subscription's call reaches a filter
     expect(seen).toStrictEqual([
-      { connectionHandle: first },
-      { connectionHandle: first, identifier: { id: 'ada', scheme: CredentialScheme.ELSEWHERE } },
+      { connectionHandle: first, session: undefined },
+      {
+        connectionHandle: first,
+        session: {
+          data: { name: 'ada' },
+          end,
+          identifier: { id: 'ada', scheme: CredentialScheme.ELSEWHERE },
+        },
+      },
     ]);
   });
 
@@ -3836,8 +3846,8 @@ test.describe('createRouterServer, credentials', () => {
     sent.length = 0;
 
     await notification.notify('to ada', {
-      filter: ({ identifier }) => {
-        return identifier !== undefined && 'id' in identifier && identifier.id === 'ada';
+      filter: ({ session }) => {
+        return session?.data === 'ada';
       },
     });
     await notification.notify('to all');
@@ -4375,6 +4385,832 @@ test.describe('createRouterServer, credentials', () => {
     expect(sent).toHaveLength(1);
     expect(router.notifications.subscriptions()).toHaveLength(1);
     expect(errors).toEqual([]);
+  });
+});
+
+test.describe('createRouterServer, the session a filter reads', () => {
+  const MINUTE = 60_000;
+  const ELSEWHERE = Object.freeze({ scheme: CredentialScheme.ELSEWHERE });
+  const GRACE = Object.freeze({ issuer: ISSUER, scheme: CredentialScheme.JWT, sub: 'grace' });
+  const ADA = Object.freeze({ id: 'ada', scheme: CredentialScheme.ELSEWHERE });
+  const DESTINATION = 'https://device.example';
+  const LATE_KID = 'set-2';
+  const LATE_KEY: IJwtSetKey = { ...SET_KEY, jwk: { ...SET_KEY.jwk, kid: LATE_KID } };
+  const flash: IProcedure = { ...news, procedureId: 7, procedureName: 'flash' };
+
+  /** A JWT of grace's named `name`, whose session ends `minutes` past {@link NOW}. */
+  const tokenOf = (
+    name: string,
+    minutes: number,
+    { claims = {}, kid }: { claims?: Record<string, unknown>; kid?: string | undefined } = {}
+  ) => {
+    return {
+      scheme: CredentialScheme.JWT,
+      // a session ends 60 s past its token's `exp`
+      token: jwtOf(NOW / 1_000 + minutes * 60 - 60, {
+        claims: { name, ...claims },
+        ...(kid === undefined ? {} : { kid }),
+      }),
+    } as const;
+  };
+
+  /** The connection each envelope went to, in order. */
+  const connectionsOf = (sent: ISentEnvelope[]): Handle[] => {
+    return sent.map(({ connectionHandle }) => {
+      return connectionHandle;
+    });
+  };
+
+  /** What a filter read of a session: what its credential was named, and its end in minutes. */
+  const readOf = (session: ICallSession | undefined) => {
+    if (session === undefined) {
+      return 'no session';
+    }
+
+    const { data, end } = session;
+
+    return [
+      typeof data === 'object' ? (data as { name?: unknown }).name : data,
+      end === undefined ? undefined : (end - NOW) / MINUTE,
+    ];
+  };
+
+  /**
+   * A router whose `echo` answers, whose `news` subscribes as it answers, and whose `flash` answers
+   * once released, subscribed at once, or by its answer alone when `isLate`. Its key set and its verifier answer as the test
+   * settles them, and a request that names destination 7 is answered by `second`, the connection
+   * behind it, which verifies {@link DESTINATION}.
+   */
+  const createReading = ({ isLate = false }: { isLate?: boolean } = {}) => {
+    const clock = createTestClock(NOW);
+    const scripted = createScriptedTransport({ clock });
+    const { asks, keySet } = createKeySet();
+    const settling = new Map<string, PromiseWithResolvers<IElsewhereSession | undefined>>();
+    const answers = new Map<number, PromiseWithResolvers<void>>();
+    const routed: unknown[] = [];
+    const entered = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    const router = createRouterServer(scripted.transport, {
+      clock,
+      credentials: {
+        audience: AUDIENCE,
+        keys: [KEY],
+        keySet,
+        verify: (carried) => {
+          const resolution = Promise.withResolvers<IElsewhereSession | undefined>();
+
+          settling.set(carried, resolution);
+
+          return resolution.promise;
+        },
+      },
+      relay: {
+        beforeRoute: ({ session }) => {
+          routed.push(readOf(session));
+
+          return true;
+        },
+        verifies: true,
+      },
+    });
+    const errors = recordErrors(router);
+    const services = createServiceManager(router);
+
+    /** Settles once the call was answered. */
+    const answered = (callId: number): Promise<void> => {
+      const known = answers.get(callId) ?? Promise.withResolvers<void>();
+
+      answers.set(callId, known);
+
+      return known.promise;
+    };
+
+    scripted.control.onSend = ({ connectionHandle, envelope }) => {
+      if (envelope?.kind === EnvelopeKind.RESULT || envelope?.kind === EnvelopeKind.FAILURE) {
+        void answered(envelope.header.callId);
+        answers.get(envelope.header.callId)?.resolve();
+      } else if (connectionHandle === second && envelope?.kind === EnvelopeKind.REQUEST) {
+        const { callId } = envelope.header;
+
+        queueMicrotask(() => {
+          scripted.deliver(second, resultOf(callId));
+        });
+      }
+    };
+    services.getRequestResolver(echo, { serializer: answering })((_request, response) => {
+      return response('echoed');
+    });
+
+    const newsResolver = services.getNotificationResolver(news, { serializer: answering })((
+      _request,
+      response
+    ) => {
+      return response('subscribed');
+    });
+    const flashResolver = services.getNotificationResolver(flash, { serializer: answering })(async (
+      _request,
+      response
+    ) => {
+      if (!isLate) {
+        response.registerNotification();
+      }
+
+      entered.resolve();
+      await released.promise;
+
+      return response('subscribed');
+    });
+
+    scripted.open(first);
+    scripted.open(second);
+    router.registerDestination(
+      { connectionHandle: second },
+      { audience: DESTINATION, destinationId: 7 }
+    );
+
+    /** A request on `callId`, presenting a token, or what its transport carries. */
+    const present = (
+      callId: number,
+      credential: ReturnType<typeof tokenOf> | string,
+      { destinationId, procedure = echo }: { destinationId?: number; procedure?: IProcedure } = {}
+    ): void => {
+      const isCarried = typeof credential === 'string';
+      const envelope = requestOf(callId, {
+        credential: isCarried ? ELSEWHERE : credential,
+        procedure,
+        ...(destinationId === undefined ? {} : { destinationId }),
+        ...(procedure === echo ? {} : { opensSubscription: true }),
+      });
+
+      if (isCarried) {
+        scripted.carry(first, { credential, envelope });
+      } else {
+        scripted.deliver(first, envelope);
+      }
+    };
+
+    /** Settles the verifier with `ada`'s session, its data what was carried, once it was asked. */
+    const verify = async (carried: string, minutes?: number): Promise<void> => {
+      await expect
+        .poll(() => {
+          return settling.has(carried);
+        })
+        .toBe(true);
+      settling.get(carried)?.resolve({
+        data: carried,
+        id: 'ada',
+        ...(minutes === undefined ? {} : { end: NOW + minutes * MINUTE }),
+      });
+    };
+
+    /** Settles the key set's ask `index` with `keys`, once it was asked. */
+    const serve = async (index: number, keys: readonly IJwtSetKey[]): Promise<void> => {
+      await expect
+        .poll(() => {
+          return asks.length;
+        })
+        .toBe(index + 1);
+      asks[index]?.settle.resolve(keys);
+    };
+
+    /** What a filter reads of each subscription to `news`, or to `flash`. */
+    const reads = async (resolver: typeof newsResolver = newsResolver) => {
+      const seen: unknown[] = [];
+
+      await resolver.notify('read', {
+        filter: ({ session }) => {
+          seen.push(readOf(session));
+
+          return false;
+        },
+      });
+
+      return seen;
+    };
+
+    /** The calls `first` was failed on, with their codes. */
+    const failed = () => {
+      return answersOf(scripted.sent).flatMap(([, kind, callId, code]) => {
+        return kind === 'failure' ? [[callId, code]] : [];
+      });
+    };
+
+    return {
+      ...scripted,
+      answered,
+      clock,
+      entered: entered.promise,
+      errors,
+      failed,
+      flashResolver,
+      newsResolver,
+      present,
+      reads,
+      release: () => {
+        released.resolve();
+      },
+      routed,
+      router,
+      serve,
+      verify,
+      [Symbol.dispose]: () => {
+        router[Symbol.dispose]();
+      },
+    };
+  };
+
+  /**
+   * A session of a JWT of 60 minutes, kept, then two tokens presented one after the other, the
+   * second settling first when `isReversed`: a key the key set has yet to give holds the slower one.
+   */
+  const renewInFlight = async (
+    reading: ReturnType<typeof createReading>,
+    {
+      isReversed,
+      later,
+      sooner,
+    }: {
+      isReversed: boolean;
+      later: [name: string, minutes: number];
+      sooner: [name: string, minutes: number];
+    }
+  ): Promise<void> => {
+    const { answered, clock, present, serve } = reading;
+    const [quick, slow] = [{ kid: SET_KID }, { kid: LATE_KID }];
+
+    present(1, tokenOf('kept', 60, quick), { procedure: news });
+    await serve(0, [SET_KEY]);
+    await answered(1);
+    // the key set may be asked again a minute later
+    await clock.tickAsync(MINUTE);
+    present(3, tokenOf(...sooner, isReversed ? slow : quick));
+    present(5, tokenOf(...later, isReversed ? quick : slow));
+    await answered(isReversed ? 5 : 3);
+    await serve(1, [SET_KEY, LATE_KEY]);
+    await answered(isReversed ? 3 : 5);
+  };
+
+  /** A server over memory with a client connected, subscribed to `news` in no session. */
+  const createSubscribedInNone = async () => {
+    const memory = createMemoryTransportServer();
+    const server = createServer<typeof memory, string>({ transport: memory });
+    const transport = createMemoryTransportClient();
+    const client = createRouterClient(transport);
+    const connected = Promise.withResolvers<Handle>();
+    const resolver = server.services.getNotificationResolver(news, { serializer: answering })(
+      ({ connectionHandle }, response) => {
+        connected.resolve(connectionHandle);
+
+        return response('subscribed');
+      }
+    );
+    const heard: string[] = [];
+    const last = Promise.withResolvers<void>();
+
+    await memory.start();
+    await transport.connect({ server: memory });
+    await createServiceManager(client).getNotification(news, { serializer: asking })(
+      'subscribe',
+      (payload) => {
+        heard.push(payload);
+
+        if (payload === 'to all') {
+          last.resolve();
+        }
+      }
+    );
+
+    return {
+      connectionHandle: await connected.promise,
+      heard,
+      last: last.promise,
+      resolver,
+      server,
+      [Symbol.asyncDispose]: async () => {
+        client[Symbol.dispose]();
+        await transport[Symbol.asyncDispose]();
+        await server[Symbol.asyncDispose]();
+      },
+    };
+  };
+
+  test('hands the filter no session for a subscription held in none', async () => {
+    await using subscribed = await createSubscribedInNone();
+    const { heard, last, resolver } = subscribed;
+    const seen: unknown[] = [];
+
+    await resolver.notify('to admins', {
+      filter: ({ session }) => {
+        seen.push(session);
+
+        const { roles } = (session?.data ?? {}) as { roles?: unknown };
+
+        return Array.isArray(roles) && roles.includes('admin');
+      },
+    });
+    await resolver.notify('to all');
+    await last;
+
+    expect(seen).toEqual([undefined]);
+    expect(heard).toEqual(['to all']);
+  });
+
+  test("hands the filter the connection's session as it is when the notification goes", async () => {
+    await using subscribed = await createSubscribedInNone();
+    const {
+      connectionHandle,
+      heard,
+      last,
+      resolver,
+      server: { sessions },
+    } = subscribed;
+    const seen: unknown[] = [];
+    const notifyAda = (payload: string): Promise<void> => {
+      return resolver.notify(payload, {
+        filter: ({ session }) => {
+          seen.push(session);
+
+          return session?.data === 'ada';
+        },
+      });
+    };
+
+    await notifyAda('before');
+    sessions.set({ ...sessions.create(connectionHandle), data: 'ada' });
+    await notifyAda('as ada');
+    sessions.updateData({ ...sessions.create(connectionHandle), data: 'bob' });
+    await notifyAda('as bob');
+    // a new session, in place of the one before
+    sessions.set({ ...sessions.create(connectionHandle), data: 'ada' });
+    await notifyAda('as ada again');
+    await resolver.notify('to all');
+    await last;
+
+    expect(seen).toEqual([undefined, { data: 'ada' }, { data: 'bob' }, { data: 'ada' }]);
+    expect(heard).toEqual(['as ada', 'as ada again', 'to all']);
+  });
+
+  // spec 13.10
+  test('keeps the data of the JWT whose end the session keeps, in either order they settle while it is kept', async () => {
+    for (const isReversed of [false, true]) {
+      using reading = createReading();
+
+      await renewInFlight(reading, {
+        isReversed,
+        later: ['of 90', 90],
+        sooner: ['of 120', 120],
+      });
+
+      expect(await reading.reads(), String(isReversed)).toEqual([['of 120', 120]]);
+      expect(reading.errors).toEqual([]);
+    }
+  });
+
+  // spec 13.10
+  test('keeps the data of the JWT that ends last when one that ends sooner is presented after it', async () => {
+    using reading = createReading();
+    const { answered, present, reads } = reading;
+
+    present(1, tokenOf('of 60', 60), { procedure: news });
+    await answered(1);
+
+    expect(await reads()).toEqual([['of 60', 60]]);
+
+    present(3, tokenOf('of 120', 120));
+    await answered(3);
+
+    expect(await reads()).toEqual([['of 120', 120]]);
+
+    present(5, tokenOf('of 30', 30));
+    await answered(5);
+
+    expect(await reads()).toEqual([['of 120', 120]]);
+  });
+
+  // spec 13.10
+  test('keeps the data of the JWT that ends last when one that ends sooner subscribes', async () => {
+    using reading = createReading();
+    const { answered, entered, flashResolver, present, reads, release } = reading;
+
+    present(1, tokenOf('of 120', 120), { procedure: news });
+    await answered(1);
+    present(3, tokenOf('of 30', 30), { procedure: flash });
+    await entered;
+
+    expect(await reads(flashResolver)).toEqual([['of 120', 120]]);
+
+    release();
+    await answered(3);
+
+    expect(await reads(flashResolver)).toEqual([['of 120', 120]]);
+    expect(await reads()).toEqual([['of 120', 120]]);
+  });
+
+  // spec 13.10
+  test('gives a session the data of the JWT presented last when two end together, in either order they settle while it is kept', async () => {
+    for (const isReversed of [false, true]) {
+      using reading = createReading();
+
+      await renewInFlight(reading, {
+        isReversed,
+        later: ['presented last', 60],
+        sooner: ['presented first', 60],
+      });
+
+      expect(await reading.reads(), String(isReversed)).toEqual([['presented last', 60]]);
+    }
+  });
+
+  // spec 13.10
+  test('takes nothing of a credential that settled before its session was kept', async () => {
+    using reading = createReading();
+    const { answered, present, reads } = reading;
+
+    present(1, tokenOf('of 120', 120));
+    await answered(1);
+    present(3, tokenOf('of 60', 60), { procedure: news });
+    await answered(3);
+
+    expect(await reads()).toEqual([['of 60', 60]]);
+
+    // presented after the one that opens its session, and settled before it
+    using carrying = createReading();
+
+    carrying.present(1, 'opening', { procedure: news });
+    carrying.present(3, 'settled before');
+    await carrying.verify('settled before', 120);
+    await carrying.answered(3);
+    await carrying.verify('opening', 60);
+    await carrying.answered(1);
+
+    expect(await carrying.reads()).toEqual([['opening', 60]]);
+  });
+
+  // spec 13.10
+  test("gives an ELSEWHERE's session what its verifier made of the call that came last, its end none or sooner, in either order they settle while it is kept", async () => {
+    for (const isReversed of [false, true]) {
+      for (const minutes of [undefined, 10]) {
+        using reading = createReading();
+        const { answered, present, reads, verify } = reading;
+        const settleLast = async (): Promise<void> => {
+          await verify('came last', minutes);
+          await answered(5);
+        };
+
+        present(1, 'kept', { procedure: news });
+        await verify('kept', 60);
+        await answered(1);
+        present(3, 'came first');
+        present(5, 'came last');
+
+        if (isReversed) {
+          await settleLast();
+        }
+
+        await verify('came first', 90);
+        await answered(3);
+
+        if (!isReversed) {
+          await settleLast();
+        }
+
+        expect(await reads(), `${String(isReversed)} ${String(minutes)}`).toEqual([
+          ['came last', minutes === undefined ? undefined : 90],
+        ]);
+      }
+    }
+  });
+
+  // spec 13.10
+  test("hands the filter an ELSEWHERE's session with no data once the credential that gave it has ended, and with the next call's data after", async () => {
+    using reading = createReading();
+    const { answered, clock, newsResolver, present, reads, verify } = reading;
+    const seen: unknown[] = [];
+
+    present(1, 'of 480', { procedure: news });
+    await verify('of 480', 480);
+    await answered(1);
+    present(3, 'of 10');
+    await verify('of 10', 10);
+    await answered(3);
+    await clock.tickAsync(10 * MINUTE - 1);
+
+    expect(await reads()).toEqual([['of 10', 480]]);
+
+    await clock.tickAsync(1);
+    await newsResolver.notify('read', {
+      filter: ({ session }) => {
+        seen.push(session);
+
+        return false;
+      },
+    });
+
+    expect(seen).toEqual([{ data: undefined, end: NOW + 480 * MINUTE, identifier: ADA }]);
+
+    present(5, 'of 31');
+    await verify('of 31', 31);
+    await answered(5);
+
+    expect(await reads()).toEqual([['of 31', 480]]);
+  });
+
+  // spec 13.10
+  test("hands the filter the call's own session once its session ended before its answer", async () => {
+    using reading = createReading();
+    const { answered, clock, entered, failed, flashResolver, present, reads, router } = reading;
+
+    present(1, tokenOf('of 120', 120), { procedure: news });
+    await answered(1);
+    present(3, tokenOf('of 30', 30), { procedure: flash });
+    await entered;
+
+    expect(await reads(flashResolver)).toEqual([['of 120', 120]]);
+
+    await router.endSession(GRACE);
+
+    expect(failed()).toEqual([[1, ProtocolCode.SESSION_REQUIRED]]);
+    expect(await reads(flashResolver)).toEqual([['of 30', 30]]);
+
+    // nor is it read past that end, its call still in flight
+    await clock.tickAsync(30 * MINUTE);
+
+    expect(await reads(flashResolver)).toEqual([[undefined, 30]]);
+  });
+
+  // a call in flight whose session ends by `leave` opens it anew as it is answered, and its own end
+  // is the session's
+  const playOpenedAnew = async (
+    leave: (reading: ReturnType<typeof createReading>) => Promise<void>,
+    { isLate }: { isLate: boolean }
+  ): Promise<void> => {
+    using reading = createReading({ isLate });
+    const { answered, clock, entered, errors, failed, flashResolver, present, reads, release } =
+      reading;
+
+    present(1, tokenOf('of 120', 120), { procedure: news });
+    await answered(1);
+    present(3, tokenOf('of 30', 30), { procedure: flash });
+    await entered;
+    await leave(reading);
+    release();
+    await answered(3);
+
+    const before = failed();
+
+    expect(await reads(flashResolver)).toEqual([['of 30', 30]]);
+
+    await clock.tickAsync(30 * MINUTE - 1);
+
+    expect(failed()).toEqual(before);
+
+    await clock.tickAsync(1);
+
+    expect(failed()).toEqual([...before, [3, ProtocolCode.SESSION_REQUIRED]]);
+    expect(errors).toEqual([]);
+  };
+
+  // spec 13.10
+  test('ends a session opened anew with the credential that opened it, never with the end kept before', async () => {
+    await playOpenedAnew(
+      ({ router }) => {
+        return router.endSession(GRACE);
+      },
+      { isLate: false }
+    );
+  });
+
+  // spec 13.10
+  test('ends a session opened anew with the credential that opened it, its last subscription gone before the answer', async () => {
+    await playOpenedAnew(
+      ({ deliver, router }) => {
+        deliver(first, cancelOf(1));
+
+        return expect
+          .poll(() => {
+            return router.notifications.subscriptions();
+          })
+          .toEqual([]);
+      },
+      { isLate: true }
+    );
+  });
+
+  // spec 13.10, 14.3
+  test('gives a session nothing of a JWT its relay verified for a destination alone, neither its data nor its end', async () => {
+    // a later end, then the same end, which the one presented last would take
+    for (const minutes of [120, 60]) {
+      using reading = createReading();
+      const { answered, clock, errors, failed, present, reads, routed, sent } = reading;
+
+      present(1, tokenOf('here', 60), { procedure: news });
+      await answered(1);
+      present(3, tokenOf('there', minutes, { claims: { aud: DESTINATION, roles: ['admin'] } }), {
+        destinationId: 7,
+      });
+      await answered(3);
+
+      // it crossed, its call run with its own data and its own end
+      expect(connectionsOf(sent)).toEqual([first, second, first]);
+      expect(routed).toEqual([['there', minutes]]);
+      expect(await reads()).toEqual([['here', 60]]);
+
+      await clock.tickAsync(60 * MINUTE - 1);
+
+      expect(failed()).toEqual([]);
+
+      await clock.tickAsync(1);
+
+      expect(failed()).toEqual([[1, ProtocolCode.SESSION_REQUIRED]]);
+      expect(errors).toEqual([]);
+    }
+  });
+
+  // spec 13.10, 14.3
+  test('gives a session the data and the end of a JWT its relay verified, once its audience names this side too', async () => {
+    using reading = createReading();
+    const { answered, clock, errors, failed, newsResolver, present, reads, sent } = reading;
+    const aud = [AUDIENCE, DESTINATION];
+
+    present(1, tokenOf('first', 60, { claims: { aud } }), { procedure: news });
+    await answered(1);
+    present(3, tokenOf('second', 120, { claims: { aud, roles: ['admin'] } }), { destinationId: 7 });
+    await answered(3);
+
+    expect(connectionsOf(sent)).toEqual([first, second, first]);
+    expect(await reads()).toEqual([['second', 120]]);
+
+    await clock.tickAsync(61 * MINUTE);
+    await newsResolver.notify('to admins', {
+      filter: ({ session }) => {
+        return (
+          (session?.data as { roles?: string[] } | undefined)?.roles?.includes('admin') === true
+        );
+      },
+    });
+
+    expect(answersOf(sent.slice(3))).toEqual([[first, EnvelopeKind.NOTIFICATION, 1, 'to admins']]);
+
+    await clock.tickAsync(59 * MINUTE);
+
+    expect(failed()).toEqual([[1, ProtocolCode.SESSION_REQUIRED]]);
+    expect(errors).toEqual([]);
+  });
+
+  // spec 13.10, 14.3
+  test("gives an ELSEWHERE's session what its verifier made of a relayed call", async () => {
+    using reading = createReading();
+    const { answered, present, reads, sent, verify } = reading;
+
+    present(1, 'here', { procedure: news });
+    await verify('here', 60);
+    await answered(1);
+    present(3, 'relayed', { destinationId: 7 });
+    await verify('relayed', 120);
+    await answered(3);
+
+    expect(connectionsOf(sent)).toEqual([first, second, first]);
+    expect(await reads()).toEqual([['relayed', 120]]);
+  });
+
+  test('reads a session given to subscribe that its router did not resolve as it was given, a call it takes later giving the data', async () => {
+    const { deliver, open, transport } = createScriptedTransport();
+    using router = createRouterServer(transport, {
+      credentials: { audience: AUDIENCE, keys: [KEY] },
+    });
+    const handed = Promise.withResolvers<IRequestResolverProps<Handle>>();
+    const end = Math.floor(Date.now() / 1_000) * 1_000 + 3_600_000;
+    const read = async () => {
+      const seen: unknown[] = [];
+
+      await router.notify(new Uint8Array(0), {
+        filter: ({ session }) => {
+          seen.push(session);
+
+          return false;
+        },
+        procedure: news,
+      });
+
+      return seen;
+    };
+
+    open(first);
+    router.registerResolver(
+      Object.assign((props: IRequestResolverProps<Handle>) => {
+        handed.resolve(props);
+
+        return Promise.withResolvers<void>().promise;
+      }, news)
+    );
+    router.registerResolver(
+      Object.assign(() => {
+        return Promise.resolve();
+      }, echo)
+    );
+    deliver(first, subscribingOf(1));
+
+    const session = { data: 'by hand', end, identifier: GRACE };
+
+    router.subscribe({ ...(await handed.promise), session });
+
+    expect(await read()).toEqual([session]);
+
+    // of two that end together, the one its router took
+    deliver(
+      first,
+      requestOf(3, {
+        credential: { scheme: CredentialScheme.JWT, token: jwtOf(end / 1_000 - 60) },
+      })
+    );
+    await expect
+      .poll(async () => {
+        const [seen] = (await read()) as { data?: unknown }[];
+
+        return seen?.data;
+      })
+      .toMatchObject({ sub: 'grace' });
+  });
+
+  // spec 13.10
+  test('leaves out a role withdrawn while its token still holds, once the hook and the filter read it withdrawn', async () => {
+    const { deliver, sent, transport } = createScriptedTransport();
+    using router = createRouterServer(transport, {
+      credentials: { audience: AUDIENCE, keys: [KEY] },
+    });
+    const services = createServiceManager(router);
+    const withdrawn = new Set<unknown>();
+    const entered = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    const rolesOf = (session: ICallSession | undefined): readonly unknown[] => {
+      const { jti, roles } = (session?.data ?? {}) as { jti?: unknown; roles?: unknown };
+
+      return withdrawn.has(jti) || !Array.isArray(roles) ? [] : roles;
+    };
+    const isAdmin = ({ session }: { session?: ICallSession | undefined }): boolean => {
+      return rolesOf(session).includes('admin');
+    };
+    const newsResolver = services.getNotificationResolver(news, {
+      beforeRequest: isAdmin,
+      serializer: answering,
+    })((_request, response) => {
+      return response('subscribed');
+    });
+    const flashResolver = services.getNotificationResolver(flash, {
+      beforeRequest: isAdmin,
+      serializer: answering,
+    })(async (_request, response) => {
+      entered.resolve();
+      await released.promise;
+
+      return response('subscribed');
+    });
+    const credential = {
+      scheme: CredentialScheme.JWT,
+      token: jwtOf(Math.floor(Date.now() / 1_000) + 3_600, {
+        claims: { jti: 'one', roles: ['admin'] },
+      }),
+    } as const;
+    const subscribe = (callId: number, procedure: IProcedure): void => {
+      deliver(first, requestOf(callId, { credential, opensSubscription: true, procedure }));
+    };
+    const answered = async (callId: number): Promise<void> => {
+      await expect
+        .poll(() => {
+          return answersOf(sent).some(([, kind, id]) => {
+            return id === callId && kind !== EnvelopeKind.NOTIFICATION;
+          });
+        })
+        .toBe(true);
+    };
+
+    subscribe(1, news);
+    await answered(1);
+
+    // admitted while the role holds, and answered once it is withdrawn
+    subscribe(3, flash);
+    await entered.promise;
+    await newsResolver.notify('to admins', { filter: isAdmin });
+    withdrawn.add('one');
+    await newsResolver.notify('to admins, withdrawn', { filter: isAdmin });
+    await newsResolver.notify('to all');
+    await router.endSession(GRACE);
+    released.resolve();
+    await answered(3);
+    await flashResolver.notify('to admins, withdrawn', { filter: isAdmin });
+    await flashResolver.notify('to all');
+    subscribe(5, news);
+    await answered(5);
+
+    expect(answersOf(sent)).toEqual([
+      [first, 'result', 1, 'subscribed'],
+      [first, EnvelopeKind.NOTIFICATION, 1, 'to admins'],
+      [first, EnvelopeKind.NOTIFICATION, 1, 'to all'],
+      [first, 'failure', 1, ProtocolCode.SESSION_REQUIRED],
+      [first, 'result', 3, 'subscribed'],
+      [first, EnvelopeKind.NOTIFICATION, 3, 'to all'],
+      [first, 'failure', 5, ProtocolCode.ACCESS_DENIED],
+    ]);
   });
 });
 

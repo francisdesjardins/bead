@@ -24,6 +24,7 @@ import {
   CREATED_EVENT,
   DATA_CHANGED_EVENT,
   DELETED_EVENT,
+  FILTERED_DATA_OF,
   LAST_ACTIVITY_CHANGED_EVENT,
   REPORT_TO,
   SESSION_INACTIVITY_TIMEOUT_CHANGED_EVENT,
@@ -351,6 +352,9 @@ export const createSessionManager = <Data>(
     }
   };
 
+  // the copy of its data each stored session gives notifications' filters, which goes with it
+  const filteredData = new WeakMap<StoredSession<Data>, { readonly data: Data | undefined }>();
+
   let isDisposed = false;
 
   // stamps a session's activity now and restarts both its timers; the stored session, not a copy
@@ -649,6 +653,7 @@ export const createSessionManager = <Data>(
       const isSimilar = areSimilar(newData, oldData);
 
       storedSession.data = newData;
+      filteredData.delete(storedSession);
 
       if (!isSimilar) {
         tellIfHeard(DATA_CHANGED_EVENT, {
@@ -712,6 +717,19 @@ export const createSessionManager = <Data>(
       }
 
       return copyOf(storedSession);
+    },
+    [FILTERED_DATA_OF]: (connectionHandle) => {
+      const session = storedOf(connectionHandle);
+
+      if (session === undefined) {
+        return undefined;
+      }
+
+      const copy = filteredData.get(session) ?? { data: structuredClone(session.data) };
+
+      filteredData.set(session, copy);
+
+      return copy.data;
     },
     // ! a function the server calls, never a value it sets: a wrapper made by a spread copies the
     // function, which reaches this manager's own state

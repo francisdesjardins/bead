@@ -15,10 +15,10 @@ use crate::identity::Procedure;
 use crate::managers::notification::NotificationKey;
 use crate::managers::service::{
     CommandOptions, Notifier, NotifyOptions, RequestDependencies, RequestResolverDependencies,
-    ServiceManager, ServiceManagerOptions, ServiceRouter, Subscriber, filter_of,
+    ServiceManager, ServiceManagerOptions, ServiceRouter,
 };
 use crate::payloads::TextCodec;
-use crate::router::types::{ConnectionHandle, SessionIdentifier};
+use crate::router::types::ConnectionHandle;
 use crate::testing::pair::echo;
 use crate::testing::{SteppingClock, instants};
 
@@ -262,43 +262,6 @@ async fn names_a_connection_by_the_same_helpers_on_a_manager_s_command_and_its_n
     );
     assert_eq!(call.await.expect("answered"), "who");
     fixture.router.dispose().await;
-}
-
-#[test]
-fn hands_the_filter_one_subscriber_its_connection_and_its_sessions_identifier() {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let hearing = Arc::clone(&seen);
-    let filter = filter_of(&NotifyOptions {
-        filter: Some(Arc::new(move |subscriber| {
-            locked(&hearing).push(subscriber.clone());
-            subscriber.identifier.is_some()
-        })),
-        ..NotifyOptions::default()
-    })
-    .expect("a filter");
-    let grace = SessionIdentifier::Elsewhere {
-        id: "grace".to_owned(),
-    };
-    assert_eq!(
-        [
-            filter(&Arc::from("a"), Some(&grace)),
-            filter(&Arc::from("a"), None),
-        ],
-        [true, false]
-    );
-    assert_eq!(
-        *locked(&seen),
-        [
-            Subscriber {
-                connection_handle: Arc::from("a"),
-                identifier: Some(grace)
-            },
-            Subscriber {
-                connection_handle: Arc::from("a"),
-                identifier: None
-            },
-        ]
-    );
 }
 
 #[tokio::test]

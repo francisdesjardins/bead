@@ -153,7 +153,7 @@
         },
         {
           "admission": "none",
-          "description": "Notifies what tick notifies, to its call's session's subscription.",
+          "description": "Notifies what tick notifies.",
           "failures": [
             "ON_PURPOSE"
           ],
@@ -172,7 +172,7 @@
         },
         {
           "admission": "none",
-          "description": "Notifies a value to the subscription to ticks.",
+          "description": "Notifies a value to its call's session's subscription to ticks, or to those of a role.",
           "failures": [],
           "procedureId": 11,
           "procedureKind": "request",
@@ -309,5 +309,5 @@
       "serviceRevision": 2
     }
   ],
-  "specVersion": "0.22.0"
+  "specVersion": "0.23.0"
 }

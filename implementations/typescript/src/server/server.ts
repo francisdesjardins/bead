@@ -6,6 +6,7 @@ import {
   CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   CREATED_EVENT,
   DELETED_EVENT,
+  FILTERED_DATA_OF,
   REPORT_TO,
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   UPDATED_EVENT,
@@ -390,6 +391,16 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
         return connectionSessionOf(header.credential, {
           dataOf: () => {
             return sessions.get(connectionHandle)?.data;
+          },
+          token: sessions.sessionTokenOf(connectionHandle),
+        });
+      },
+      connectionSessionOf: (connectionHandle) => {
+        return connectionSessionOf(undefined, {
+          dataOf: () => {
+            return sessions[FILTERED_DATA_OF] === undefined
+              ? sessions.get(connectionHandle)?.data
+              : sessions[FILTERED_DATA_OF](connectionHandle);
           },
           token: sessions.sessionTokenOf(connectionHandle),
         });

@@ -4,6 +4,7 @@ import { CredentialScheme } from '../../shared/constants';
 import type { INotifyingSeries } from '../../shared/metrics-registry';
 import { createNotificationManager } from '../notification-manager';
 import { createSubscriptionPlaces, type ISubscribed } from '../subscription-places';
+import { presentedOf } from './fixtures';
 
 // helpers
 
@@ -224,7 +225,7 @@ test.describe('createSubscriptionPlaces', () => {
     const { held, places } = createPlaces();
     const grace = { id: 'grace', scheme: CredentialScheme.ELSEWHERE } as const;
     const inGrace = (callId: number) => {
-      return { callId, connectionHandle: first, identifier: { ...grace } };
+      return { callId, connectionHandle: first, presented: presentedOf({ ...grace }) };
     };
 
     places.settle({ callId: 1, connectionHandle: first }, subscribing);

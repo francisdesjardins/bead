@@ -246,6 +246,7 @@ fn dispatch_of((connection_handle, header): (ConnectionHandle, RequestHeader)) -
         header,
         handler: Mutex::new(None),
         session: Mutex::new(None),
+        presented: Mutex::new(None),
         answered: Mutex::new(None),
         origin: (None, None),
         run: crate::router::parts::ResolverRun::default(),

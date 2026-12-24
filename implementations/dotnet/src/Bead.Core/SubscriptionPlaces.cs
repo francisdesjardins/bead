@@ -57,7 +57,7 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
         {
             foreach (var (holder, successor) in waiting.ToList())
             {
-                if (successor.Session?.Identifier == place.Identifier)
+                if (successor.Presented?.Session.Identifier == place.Identifier)
                 {
                     waiting.Remove(holder);
                     successors.Add(successor);
@@ -199,7 +199,7 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
                 _waiting[connectionHandle] = waiting;
             }
 
-            waiting[held] = new Waiting(callId, paced, answer.Procedure) { Session = call.Session };
+            waiting[held] = new Waiting(callId, paced, answer.Procedure) { Presented = call.Presented };
         }
 
         if (!isSubscribed)
@@ -319,7 +319,7 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
             return;
         }
 
-        var call = new SubscribingCall(waiting.CallId, connectionHandle, waiting.Paced) { Session = waiting.Session };
+        var call = new SubscribingCall(waiting.CallId, connectionHandle, waiting.Paced) { Presented = waiting.Presented };
 
         if (notifications.SubscriptionOf(waiting.Procedure, call.Place) is null)
         {
@@ -328,9 +328,9 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
     }
 
     // a call answered while another holds its place, the procedure, whether it asked to be paced,
-    // and the session it runs in, its place's
+    // and what it presented for the session of its place
     private sealed record Waiting(uint CallId, bool Paced, ProcedureAddress Procedure)
     {
-        public CallSession? Session { get; init; }
+        public Presented? Presented { get; init; }
     }
 }

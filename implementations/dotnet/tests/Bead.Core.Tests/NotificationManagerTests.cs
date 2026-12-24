@@ -73,7 +73,7 @@ public sealed class NotificationManagerTests
         var grace = new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = "https://a.example", Sub = "grace" };
         var inSession = (uint callId, SessionIdentifier identifier) =>
         {
-            return CallOf(callId, First) with { Session = new CallSession { Identifier = identifier } };
+            return CallOf(callId, First) with { Presented = new Presented(new CallSession { Identifier = identifier }, null, 1) };
         };
 
         Assert.Equal(1u, notifications.Register(ProcedureOf(10, 1), CallOf(1, First)));

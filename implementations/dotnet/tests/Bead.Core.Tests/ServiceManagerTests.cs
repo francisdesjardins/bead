@@ -1146,20 +1146,25 @@ public sealed partial class ServiceManagerTests
     }
 
     [Fact]
-    public async Task Hands_the_filter_one_subscriber_its_connection_and_its_session_s_identifier()
+    public async Task Hands_the_filter_one_subscriber_its_connection_and_its_session_its_data_its_end_and_its_identifier()
     {
         var router = new RecordingRouter();
         var resolver = new ServiceManager(router).GetNotificationResolver(Echo, Notifying)(UnansweringNotified);
-        var grace = new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = "https://a.example", Sub = "grace" };
-        var heard = new List<(string ConnectionHandle, SessionIdentifier? Identifier)>();
+        var grace = new CallSession
+        {
+            Data = "grace's",
+            End = 4_102_444_800_000,
+            Identifier = new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = "https://a.example", Sub = "grace" },
+        };
+        var heard = new List<Subscriber>();
 
         await resolver.Notify(new Text("news"), new NotifyOptions
         {
             Filter = (subscriber) =>
             {
-                heard.Add((subscriber.ConnectionHandle, subscriber.Identifier));
+                heard.Add(subscriber);
 
-                return subscriber.Identifier == grace;
+                return subscriber.Session is { Data: "grace's", End: 4_102_444_800_000, Identifier.Sub: "grace" };
             },
         }).WaitAsync(Patience, Cancelled);
 
@@ -1169,10 +1174,10 @@ public sealed partial class ServiceManagerTests
             [true, false],
             new[]
             {
-                filter(new Subscriber { ConnectionHandle = "a", Identifier = grace }),
+                filter(new Subscriber { ConnectionHandle = "a", Session = grace }),
                 filter(new Subscriber { ConnectionHandle = "a" }),
             });
-        Assert.Equal([("a", (SessionIdentifier?)grace), ("a", null)], heard);
+        Assert.Equal([new Subscriber { ConnectionHandle = "a", Session = grace }, new Subscriber { ConnectionHandle = "a" }], heard);
     }
 
     [Fact]

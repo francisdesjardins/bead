@@ -246,7 +246,7 @@ public sealed class SubscriptionPlacesTests
         var grace = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "grace" };
         var inGrace = (uint callId) =>
         {
-            return SubscribingOf(callId) with { Session = new CallSession { Identifier = grace } };
+            return SubscribingOf(callId) with { Presented = new Presented(new CallSession { Identifier = grace }, null, 1) };
         };
 
         places.Settle(SubscribingOf(1), Subscribing);

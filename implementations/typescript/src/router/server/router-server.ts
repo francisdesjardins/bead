@@ -18,6 +18,7 @@ import { CredentialScheme, EnvelopeKind, SERVER_FAILURES } from '../shared/const
 import { assertLimitsHoldJwt, createCredentialResolver, takesJwtOf } from '../shared/credentials';
 import { DisconnectError, FailureError } from '../shared/errors';
 import { checkDeclaration, checkProcedureKind } from '../shared/identity';
+import { namesAudience } from '../shared/jwt-verifier';
 import type { INotifyingSeries } from '../shared/metrics-registry';
 import { createProcedureMap } from '../shared/procedure-map';
 import { createRouterCore } from '../shared/router-core';
@@ -32,7 +33,6 @@ import type {
   ISessionRequest,
   ITransportCarried,
   RouterActivity,
-  SessionIdentifier,
   SessionOf,
 } from '../shared/types';
 import { createCredentialSessions } from './credential-sessions';
@@ -41,9 +41,11 @@ import { createRelay } from './relay';
 import { createSubscriptionPlaces, type ISubscribed } from './subscription-places';
 import type {
   IPacing,
+  IPresented,
   IRouterServer,
   IRouterServerOptions,
   IRouterServerTransportLike,
+  ISubscriptionPlace,
   RouterServerEventMap,
 } from './types';
 
@@ -167,20 +169,6 @@ const UNCOUNTED = Object.freeze({});
 // what an OPAQUE no session holds resolves to: refused, for its session
 const OPAQUE_REFUSED = Object.freeze({ refused: 'session' });
 
-// helpers
-
-/**
- * What a subscribing call holds its subscription in, beside its address: a credential's session,
- * its identifier and its end; nothing for its connection's.
- */
-const subscribingOf = (
-  session: ICallSession | undefined
-): { end?: number | undefined; identifier?: SessionIdentifier | undefined } => {
-  return session?.identifier === undefined
-    ? {}
-    : { end: session.end, identifier: session.identifier };
-};
-
 // definition
 
 /**
@@ -244,14 +232,22 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   const credentialSessions = createCredentialSessions({
     clock,
     notifications: createNotificationManager({ pacing: options?.pacing }),
-    onEnd: (place) => {
-      return endSession(place, {
+    onEnd: (subscriber) => {
+      return endSession(subscriber, {
         ...SERVER_FAILURES.sessionRequired,
         detail: CREDENTIAL_SESSION_ENDED,
       });
     },
   });
   const { notifications } = credentialSessions;
+  // the audience a JWT names to move a session kept here (spec 13.10)
+  const ownAudiences =
+    options?.credentials?.audience === undefined ? [] : [options.credentials.audience];
+  // what each call presented, by the session it runs in: ! the very object its resolver and its answer
+  // are handed
+  const presentedBy = new WeakMap<ICallSession, IPresented>();
+  // how many requests that present a credential were taken
+  let taken = 0;
   // the request of each paced subscription its resolver subscribed in flight, so one whose queue
   // goes past its bounds before the answer is answered with that failure; gone with the pacing
   const requests = new WeakMap<IPacing, IHandedRequestHeader>();
@@ -293,6 +289,26 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     return series === undefined ? UNCOUNTED : { series };
   };
 
+  // what a subscribing call presented, in a credential's session; nothing in its connection's. A
+  // session given to `subscribe` that this router did not resolve counts as taken before any other
+  const subscribingOf = (
+    session: ICallSession | undefined
+  ): { presented?: IPresented | undefined } => {
+    if (session?.identifier === undefined) {
+      return {};
+    }
+
+    const { end, identifier } = session;
+
+    return {
+      presented: presentedBy.get(session) ?? {
+        number: 0,
+        ownEnd: end,
+        session: { ...session, identifier },
+      },
+    };
+  };
+
   // what a connection's transport carries beside an envelope the router sends: any credential, or
   // none, and whether off the machine in the clear, each none when the transport does not say
   const carriageOf = (connectionHandle: TransportServerConnectionHandle) => {
@@ -328,6 +344,10 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         : session;
     }
 
+    // ! drawn as the request is taken, before any resolution: resolutions settle in any order
+    taken += 1;
+
+    const number = taken;
     // why it was refused, as its resolution says
     let refused: string | undefined;
 
@@ -348,8 +368,25 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
           return refused === undefined ? undefined : Object.freeze({ refused });
         }
 
-        // ! one that settles once its call ended moves no end: it is dropped
-        return signal.aborted ? undefined : credentialSessions.resolved(session, connectionHandle);
+        // ! one that settles once its call ended moves no session: it is dropped
+        if (signal.aborted) {
+          return undefined;
+        }
+
+        // ! a relay holds a JWT to its destination's audience: one that does not name this side's
+        // moves nothing of a session kept here (spec 13.10)
+        if (
+          credential.scheme === CredentialScheme.JWT &&
+          !namesAudience((session.data as { aud?: unknown }).aud, ownAudiences)
+        ) {
+          return session;
+        }
+
+        const presented = credentialSessions.resolved(session, { connectionHandle, number });
+
+        presentedBy.set(presented.session, presented);
+
+        return presented.session;
       });
   };
 
@@ -382,23 +419,23 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
       ...(takesProcedure === undefined ? {} : { takesProcedure }),
       beforeAnswer: ({ connectionHandle, header, isFailure, resolver, session }) => {
         const { callId, procedureId, serviceId } = header;
-        const { end, identifier } = subscribingOf(session);
+        const { presented } = subscribingOf(session);
 
         // a call in flight whose credential's session ended meanwhile keeps it anew as its answer
         // subscribes it, once that answer went: it ends behind it, its end reached
-        if (!isFailure && identifier !== undefined) {
+        if (!isFailure && presented !== undefined) {
           queueMicrotask(() => {
-            credentialSessions.held({ callId, connectionHandle, end, identifier });
+            credentialSessions.held({ callId, connectionHandle, presented });
           });
         }
 
         return places.settle(
           {
-            ...subscribingOf(session),
             ...seriesOfProcedure({ procedureId, serviceId }),
             callId,
             connectionHandle,
             paced: header.paced === true,
+            presented,
           },
           {
             isFailure,
@@ -536,13 +573,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   // identifier: each established subscription, and each call waiting, with a failure on its call id;
   // a call still in flight is left to its own answer, so no call is answered twice
   const endSession = async (
-    {
-      connectionHandle,
-      identifier,
-    }: {
-      connectionHandle: TransportServerConnectionHandle;
-      identifier?: SessionIdentifier | undefined;
-    },
+    { connectionHandle, identifier }: ISubscriptionPlace,
     failure: IFailure
   ): Promise<void> => {
     const ending = places.drop({ connectionHandle, identifier }).map(({ callId, series }) => {
@@ -711,11 +742,21 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     // who gets it is settled before any is sent: a filter that throws sends it to none
     const targets = notifications
       .candidates({ procedureId, serviceId }, recipients)
-      .filter(({ connectionHandle, identifier }) => {
+      .filter((subscription) => {
+        const { connectionHandle, identifier } = subscription;
+
         // * its subscriber alone, as the filter's type has it: the subscription's call stays here
         return (
           filter === undefined ||
-          filter(identifier === undefined ? { connectionHandle } : { connectionHandle, identifier })
+          filter({
+            connectionHandle,
+            // read as the filter asks it: one that never does copies nothing
+            get session() {
+              return identifier === undefined
+                ? options?.connectionSessionOf?.(connectionHandle)
+                : credentialSessions.readBy(subscription);
+            },
+          })
         );
       });
 

@@ -18,16 +18,26 @@ internal readonly record struct SubscriptionPlace
 }
 
 /// <summary>
-/// A call that subscribes: where it is, whether its request asked it paced, and the session it runs
-/// in, which bounds what it subscribes.
+/// What a call presented for the credential's session it runs in (spec 13.10): that session, with its
+/// own credential's data, that credential's own end, which may be sooner than the session's, and the
+/// number of its request, which orders what settles in any order.
+/// </summary>
+/// <param name="Session">The session its call runs in, a credential's.</param>
+/// <param name="OwnEnd">Its credential's own end, in whole milliseconds since the epoch; none for one that never ends.</param>
+/// <param name="Number">The number its router drew as it took the request.</param>
+internal readonly record struct Presented(CallSession Session, long? OwnEnd, long Number);
+
+/// <summary>
+/// A call that subscribes: where it is, whether its request asked it paced, and what it presented,
+/// whose session bounds what it subscribes.
 /// </summary>
 /// <param name="CallId">Its call id.</param>
 /// <param name="ConnectionHandle">Its connection.</param>
 /// <param name="Paced">Whether it is paced.</param>
 internal readonly record struct SubscribingCall(uint CallId, string ConnectionHandle, bool Paced)
 {
-    /// <summary>Its call's session: a credential's, by its identifier, or none for its connection's.</summary>
-    public CallSession? Session { get; init; }
+    /// <summary>What it presented for its credential's session; none for its connection's.</summary>
+    public Presented? Presented { get; init; }
 
     /// <summary>
     /// The place of its subscription: its connection, and its session's identifier, none for its
@@ -37,7 +47,7 @@ internal readonly record struct SubscribingCall(uint CallId, string ConnectionHa
     {
         get
         {
-            return new SubscriptionPlace { ConnectionHandle = ConnectionHandle, Identifier = Session?.Identifier };
+            return new SubscriptionPlace { ConnectionHandle = ConnectionHandle, Identifier = Presented?.Session.Identifier };
         }
     }
 }
@@ -206,6 +216,17 @@ internal sealed class NotificationManager(PacingLimits limits)
             : (null, null);
     }
 
+    /// <summary>
+    /// What the call of the subscription under <paramref name="callId"/> presented; none for its
+    /// connection's session, or for no subscription.
+    /// </summary>
+    public Presented? PresentedOf(uint callId, string connectionHandle)
+    {
+        return _targets.TryGetValue(connectionHandle, out var targets) && targets.TryGetValue(callId, out var target)
+            ? target.Presented
+            : null;
+    }
+
     /// <summary>The pacing of the subscription under <paramref name="callId"/>, when it is paced.</summary>
     public NotificationPacing? PacingOf(uint callId, string connectionHandle)
     {
@@ -246,9 +267,10 @@ internal sealed class NotificationManager(PacingLimits limits)
 
         candidates[call.Place] = call.CallId;
         targets[call.CallId] = new Target(
-            new Subscription(call.CallId, call.ConnectionHandle, procedure) { Session = call.Session?.Identifier },
+            new Subscription(call.CallId, call.ConnectionHandle, procedure) { Session = call.Place.Identifier },
             call.Paced ? new NotificationPacing(_limits) : null)
         {
+            Presented = call.Presented,
             Series = SeriesOf?.Invoke(procedure),
         };
         OnRegister?.Invoke(call);
@@ -337,10 +359,12 @@ internal sealed class NotificationManager(PacingLimits limits)
         OnRemove?.Invoke(target.Subscription);
     }
 
-    // one subscription, its pacing when its request asked for one, and the series its
-    // notifications count into
+    // one subscription, its pacing when its request asked for one, what its call presented, and the
+    // series its notifications count into
     private sealed record Target(Subscription Subscription, NotificationPacing? Pacing)
     {
+        public Presented? Presented { get; init; }
+
         public NotifyingSeries? Series { get; init; }
     }
 }

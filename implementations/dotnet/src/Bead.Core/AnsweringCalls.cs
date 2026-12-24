@@ -49,6 +49,21 @@ internal sealed class AnsweringCall
     /// <summary>The call's session, once its credential resolved; none for a call in none.</summary>
     public CallSession? Session { get; set; }
 
+    /// <summary>The end of its own credential, which the session it runs in may outlast; none for one that never ends.</summary>
+    public long? OwnEnd { get; set; }
+
+    /// <summary>The number its router drew as it took its request.</summary>
+    public long Number { get; set; }
+
+    /// <summary>What it presented for the credential's session it runs in; none in its connection's session, or in none.</summary>
+    public Presented? Presented
+    {
+        get
+        {
+            return Session is { Identifier: not null } session ? new Presented(session, OwnEnd, Number) : null;
+        }
+    }
+
     /// <summary>
     /// What its transport carried beside its request, kept for one presenting ELSEWHERE that names a
     /// destination alone, which its relay checks and moves to leg B; none for a procedure's call.

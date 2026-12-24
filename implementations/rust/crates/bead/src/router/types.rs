@@ -23,7 +23,6 @@ use crate::lock::locked;
 use crate::managers::notification::NotificationKey;
 use crate::metrics::ProcedureSeries;
 use crate::router::client::NotificationLike;
-use crate::router::server::NotifyFilter;
 
 #[cfg(test)]
 mod tests;
@@ -429,6 +428,17 @@ pub struct CallSession {
     pub identifier: Option<SessionIdentifier>,
 }
 
+/// What a call presented for a credential's session (spec 13.10).
+#[derive(Debug, Clone)]
+pub(crate) struct PresentedSession {
+    /// The session the call runs in, its data the credential's own.
+    pub(crate) session: Arc<CallSession>,
+    /// The credential's own end, which may be sooner than that of the session the call runs in.
+    pub(crate) own_end: Option<i64>,
+    /// Its request's place in the order its router took them.
+    pub(crate) number: u64,
+}
+
 /// The credential a call presents, among its options.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -627,6 +637,22 @@ impl Recipients {
     }
 }
 
+/// Who holds a subscription, as a notification's filter reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Subscriber {
+    /// Its connection.
+    pub connection_handle: ConnectionHandle,
+    /// The session its subscription is in as the notification goes, a credential's or its
+    /// connection's; none when it is in none. Its data is the session's (spec 13.10), which may
+    /// differ from what the call that subscribed ran with, and none once the credential it came with
+    /// ended.
+    pub session: Option<Arc<CallSession>>,
+}
+
+/// Which subscriptions a notification goes to: each it keeps.
+pub type SubscriberFilter = Arc<dyn Fn(&Subscriber) -> bool + Send + Sync>;
+
 /// What a server's router notifies: the procedure whose subscriptions hear it, the connections it
 /// goes to, what keeps each subscription, and the key its notifications are told apart by.
 #[non_exhaustive]
@@ -636,7 +662,7 @@ pub struct NotifyRequest {
     /// The connections it goes to: every one by default.
     pub recipients: Recipients,
     /// What keeps each subscription that hears it: every one when none.
-    pub filter: Option<NotifyFilter>,
+    pub filter: Option<SubscriberFilter>,
     /// The key a notification of its procedure is told apart by, which its subscription's window
     /// keeps the latest of.
     pub key: Option<NotificationKey>,

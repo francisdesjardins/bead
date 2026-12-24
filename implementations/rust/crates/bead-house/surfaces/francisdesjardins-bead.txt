@@ -208,8 +208,6 @@ crate
   use managers::service::ServiceManagerOptions
   use managers::service::ServiceManagerServer
   use managers::service::ServiceRouter
-  use managers::service::Subscriber
-  use managers::service::SubscriberFilter
   use managers::service::Traced
   use managers::service::TracedError
   use managers::service::TracedValue
@@ -284,7 +282,6 @@ crate
   use router::server::Call
   use router::server::EnvelopeListener
   use router::server::ErrorListener
-  use router::server::NotifyFilter
   use router::server::RefusalListener
   use router::server::RouterServer
   use router::server::RouterServerOptions
@@ -316,6 +313,8 @@ crate
   use router::types::SessionIdentifier
   use router::types::Signal
   use router::types::SignalReason
+  use router::types::Subscriber
+  use router::types::SubscriberFilter
   use router::types::TransportMessage
   use server::Health
   use server::HealthCheck
@@ -1814,11 +1813,6 @@ crate::managers::service
   struct ResolverOf<Req: PayloadCodec, Res: PayloadCodec>
     fn on(self, callback: ResolverCallback<Req, Res>) -> Result<(), ProgrammerError>
     implements Debug
-  struct Subscriber #[non_exhaustive]
-    pub connection_handle: ConnectionHandle
-    pub identifier: Option<SessionIdentifier>
-    derives Clone, Debug, Eq, PartialEq
-  type SubscriberFilter = Arc<dyn Fn(&Subscriber) -> bool + Send + Sync>
   struct NotifyOptions #[non_exhaustive]
     pub filter: Option<SubscriberFilter>
     pub key: Option<NotificationKey>
@@ -2272,7 +2266,6 @@ crate::router::server
     pub relay: Option<crate::router::relay::RelayOptions>
     implements Debug
     derives Clone, Default
-  type NotifyFilter = Arc<dyn Fn(&ConnectionHandle, Option<&SessionIdentifier>) -> bool + Send + Sync>
   struct Call
     fn refused(error: CallError) -> Self
     implements Future
@@ -2401,10 +2394,15 @@ crate::router::types
     ToOthers(ConnectionHandle)
     fn to_each<'handle, Handles>(connection_handles: Handles) -> Self where Handles: IntoIterator<Item = &'handle ConnectionHandle>,
     derives Clone, Debug, Default, Eq, PartialEq
+  struct Subscriber #[non_exhaustive]
+    pub connection_handle: ConnectionHandle
+    pub session: Option<Arc<CallSession>>
+    derives Clone, Debug, Eq, PartialEq
+  type SubscriberFilter = Arc<dyn Fn(&Subscriber) -> bool + Send + Sync>
   struct NotifyRequest #[non_exhaustive]
     pub procedure: ProcedureAddress
     pub recipients: Recipients
-    pub filter: Option<NotifyFilter>
+    pub filter: Option<SubscriberFilter>
     pub key: Option<NotificationKey>
     const fn new(procedure: ProcedureAddress) -> Self
     implements Debug

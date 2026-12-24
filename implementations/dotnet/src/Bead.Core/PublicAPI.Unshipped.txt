@@ -127,6 +127,10 @@ Bead.ServiceServer<TService>.On<TRequest, TResult, TNotification, TFailure>(Bead
 Bead.ServiceServer<TService>.ProceduresWithoutResolver() -> System.Collections.Generic.IReadOnlyList<Bead.Procedure!>!
 Bead.ServiceServer<TService>.ServiceServer(System.Collections.Generic.IReadOnlyList<Bead.IServiceProcedure<TService>!>! procedures) -> void
 Bead.ServiceServer<TService>.ServiceServer(System.Collections.Generic.IReadOnlyList<Bead.IServiceProcedure<TService>!>! procedures, Bead.ServiceServerOptions<TService>! options) -> void
+*REMOVED*Bead.Subscriber.Identifier.get -> Bead.SessionIdentifier?
+*REMOVED*Bead.Subscriber.Identifier.init -> void
+Bead.Subscriber.Session.get -> Bead.CallSession?
+Bead.Subscriber.Session.init -> void
 *REMOVED*const Bead.GeneratedCode.SupportsVersion10 = true -> bool
 const Bead.GeneratedCode.SupportsVersion11 = true -> bool
 *REMOVED*const Bead.GeneratedCode.SupportsVersion6 = true -> bool

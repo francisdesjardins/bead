@@ -303,8 +303,7 @@ async fn answers_a_request_of_a_layout_to_come_with_the_layouts_it_reads_under_o
                     &crate::managers::notification::SubscribingCall {
                         call_id: 9,
                         connection_handle: first(),
-                        end: None,
-                        identifier: None,
+                        presented: None,
                         paced: false,
                         series: None,
                     },

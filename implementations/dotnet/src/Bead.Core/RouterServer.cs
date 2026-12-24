@@ -187,6 +187,13 @@ public sealed record RouterServerOptions
     public Func<string, SessionToken?>? SessionTokenOf { get; init; }
 
     /// <summary>
+    /// The session of a connection, as a notification's filter reads it: what a call presenting none
+    /// would run in at that moment; none for none. Asked for each subscription held in its
+    /// connection's session, from the router's scheduler, and never waiting.
+    /// </summary>
+    internal Func<string, CallSession?>? ConnectionSessionOf { get; init; }
+
+    /// <summary>
     /// The call's session a request's credential resolves to, asked once per request, with the
     /// call's signal, between holding its call id and its admission (spec 9.2, step 6): none, for a
     /// request presenting none, runs it in none; for one presenting a credential, says that
@@ -273,6 +280,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
     private readonly NotificationManager _notifications;
     private readonly SubscriptionPlaces _places;
     private readonly Func<string, SessionToken?>? _sessionTokenOf;
+    private readonly Func<string, CallSession?>? _connectionSessionOf;
     private readonly Func<SessionRequest, CancellationToken, ValueTask<CallSession?>>? _sessionOf;
 
     // what resolves a JWT and an ELSEWHERE, from its credentials
@@ -282,7 +290,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
     private readonly IReadOnlyList<CredentialScheme> _credentialSchemes;
 
     // the credentials' sessions kept, by connection and identifier, each while it bounds a
-    // subscription: its end, and the one timer toward it
+    // subscription: its end, the one timer toward it, and what gives it its data
     private readonly Dictionary<SubscriptionPlace, Kept> _kept = [];
 
     // the requests that name a destination go on through it; none does until one is registered
@@ -327,6 +335,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
                 return _connections.Contains(connectionHandle);
             });
         _sessionTokenOf = options?.SessionTokenOf;
+        _connectionSessionOf = options?.ConnectionSessionOf;
         _sessionOf = options?.SessionOf;
         _metrics = options?.MetricsRegistry?.Give(RouterSide.Server);
         _listeners = new ListenerGuard((reason, connectionHandle) =>
@@ -619,7 +628,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             }
 
             var subscribed = _places.Subscribe(
-                new SubscribingCall(header.CallId, connectionHandle, header.Paced) { Session = _core.SessionOf(target) },
+                new SubscribingCall(header.CallId, connectionHandle, header.Paced) { Presented = _core.PresentedOf(target) },
                 new ProcedureAddress(header.ServiceId, header.ProcedureId));
 
             // the call took the place, in flight: its request answers it, should its queue go past
@@ -897,24 +906,28 @@ public sealed class RouterServer : IRouterLike, IDisposable
             });
     }
 
-    // the end a credential's session gives, in milliseconds since the epoch; none for one no timer
-    // ends
-    private static long? EndOf(CallSession session)
-    {
-        return session.End;
-    }
-
     // whether an end is later than another, none — a session no timer ends — the latest
     private static bool IsLater(long? end, long? than)
     {
         return than is { } before && (end is not { } after || after > before);
     }
 
-    // a call that subscribed in a credential's session keeps that session on its connection, with
-    // the later of its end and the one kept
+    // whether what a call presented gives a session its data in place of what gives it now: of two
+    // JWTs, the one that ends last, and the one taken last of two that end together; of two
+    // ELSEWHEREs, the one taken last
+    private static bool IsDataOf(Presented next, Presented held)
+    {
+        return next.Session.Identifier is not { Scheme: CredentialScheme.Jwt } || next.OwnEnd == held.OwnEnd
+            ? next.Number > held.Number
+            : IsLater(next.OwnEnd, held.OwnEnd);
+    }
+
+    // a call that subscribed in a credential's session keeps that session on its connection. ! It
+    // opens at its credential's own end: the end its call ran with may be that of a session kept
+    // before, and ended since
     private void OnSubscribed(SubscribingCall call)
     {
-        if (call.Session is not { Identifier: not null } session || !_connections.Contains(call.ConnectionHandle))
+        if (call.Presented is not { } presented || !_connections.Contains(call.ConnectionHandle))
         {
             return;
         }
@@ -923,18 +936,32 @@ public sealed class RouterServer : IRouterLike, IDisposable
 
         if (_kept.TryGetValue(place, out var kept))
         {
-            if (IsLater(EndOf(session), kept.End))
-            {
-                kept.End = EndOf(session);
-                Arm(place, kept);
-            }
+            Bring((place, kept), presented);
 
             return;
         }
 
-        kept = new Kept { End = EndOf(session) };
+        kept = new Kept { End = presented.OwnEnd, Presented = presented };
         _kept[place] = kept;
         Arm(place, kept);
+    }
+
+    // what a call presented, brought to the session kept, whatever the order resolutions settle in:
+    // its end the later of the two, and its data one of the two's
+    private void Bring((SubscriptionPlace Place, Kept Kept) held, Presented presented)
+    {
+        var (place, kept) = held;
+
+        if (IsDataOf(presented, kept.Presented))
+        {
+            kept.Presented = presented;
+        }
+
+        if (IsLater(presented.OwnEnd, kept.End))
+        {
+            kept.End = presented.OwnEnd;
+            Arm(place, kept);
+        }
     }
 
     // the subscriptions a notification goes to, as its filter keeps them, settled before any is sent
@@ -945,9 +972,32 @@ public sealed class RouterServer : IRouterLike, IDisposable
             return request.Filter is null || request.Filter(new Subscriber
             {
                 ConnectionHandle = candidate.ConnectionHandle,
-                Identifier = _notifications.SubscriptionAt(candidate.CallId, candidate.ConnectionHandle)?.Session,
+                Session = SessionReadOf(candidate.CallId, candidate.ConnectionHandle),
             });
         })];
+    }
+
+    // what a filter reads of the session a subscription is in: its connection's or, for a
+    // credential's, the one kept, a call in flight whose session is kept no more reading its own. No
+    // data is read past the end of the credential it came with
+    private CallSession? SessionReadOf(uint callId, string connectionHandle)
+    {
+        if (_notifications.PresentedOf(callId, connectionHandle) is not { } own)
+        {
+            return _connectionSessionOf?.Invoke(connectionHandle);
+        }
+
+        var identifier = own.Session.Identifier;
+        var kept = _kept.GetValueOrDefault(new SubscriptionPlace { ConnectionHandle = connectionHandle, Identifier = identifier });
+        var read = kept?.Presented ?? own;
+        var isPast = read.OwnEnd is { } end && end <= _core.Clock.GetUtcNow().ToUnixTimeMilliseconds();
+
+        return new CallSession
+        {
+            Data = isPast ? null : read.Session.Data,
+            End = kept is null ? own.OwnEnd : kept.End,
+            Identifier = identifier,
+        };
     }
 
     // a credential's session that bounds no subscription any more is kept no more, nor timed
@@ -974,9 +1024,11 @@ public sealed class RouterServer : IRouterLike, IDisposable
     }
 
     // a call resolving to the identifier of a session its connection keeps moves that end to the
-    // later of the two, and runs with it: a credential renewed keeps its subscriptions
-    private CallSession Renew(CallSession session, string connectionHandle)
+    // later of the two, and runs with it and its own data: a credential renewed keeps its
+    // subscriptions
+    private CallSession Renew(Presented presented, string connectionHandle)
     {
+        var session = presented.Session;
         var place = new SubscriptionPlace { ConnectionHandle = connectionHandle, Identifier = session.Identifier };
 
         if (!_kept.TryGetValue(place, out var kept))
@@ -984,11 +1036,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             return session;
         }
 
-        if (IsLater(EndOf(session), kept.End))
-        {
-            kept.End = EndOf(session);
-            Arm(place, kept);
-        }
+        Bring((place, kept), presented);
 
         return session with { End = kept.End };
     }
@@ -1307,7 +1355,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
         public Action? BeforeAnswer(AnswerInfo answer)
         {
             var (connectionHandle, header) = answer.Target;
-            var call = new SubscribingCall(header.CallId, connectionHandle, header.Paced) { Session = answer.Session };
+            var call = new SubscribingCall(header.CallId, connectionHandle, header.Paced) { Presented = answer.Presented };
             var undo = server._places.Settle(
                 call,
                 (answer.IsFailure,
@@ -1316,7 +1364,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
 
             // a call in flight whose session ended meanwhile keeps it anew as its answer subscribes
             // it, which ends it then should its end be reached
-            if (server._notifications.SubscriptionAt(header.CallId, connectionHandle) is { Session: { } identifier } && identifier == answer.Session?.Identifier)
+            if (server._notifications.SubscriptionAt(header.CallId, connectionHandle) is { Session: { } identifier } && identifier == answer.Presented?.Session.Identifier)
             {
                 server.OnSubscribed(call);
             }
@@ -1432,9 +1480,9 @@ public sealed class RouterServer : IRouterLike, IDisposable
             server._listeners.TellAbout(server.AccessRefused, (refusal, refusal.ConnectionHandle));
         }
 
-        public CallSession OnResolved(CallSession session, string connectionHandle)
+        public CallSession OnResolved(Presented presented, string connectionHandle)
         {
-            return server.Renew(session, connectionHandle);
+            return server.Renew(presented, connectionHandle);
         }
 
         public Task Send(TransportMessage message, string connectionHandle)
@@ -1456,11 +1504,13 @@ public sealed class RouterServer : IRouterLike, IDisposable
     }
 
     // a credential's session kept on a connection: its end in milliseconds since the epoch, none
-    // for one no timer ends, and the one timer toward it, whose arming stands while its generation
-    // does
+    // for one no timer ends, what the call that gives it its data presented, and the one timer
+    // toward its end, whose arming stands while its generation does
     private sealed class Kept
     {
         public long? End { get; set; }
+
+        public required Presented Presented { get; set; }
 
         public ITimer? Timer { get; set; }
 

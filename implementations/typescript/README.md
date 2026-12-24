@@ -359,6 +359,15 @@ and admits only by returning `true`. A call it refuses is answered `ACCESS_DENIE
 but one. Each gives a `notify` of its own, and its `filter` option narrows it further. A notification to a
 handle no connection has reaches nobody.
 
+A filter reads the subscriber's `connectionHandle` and its `session`: the session its subscription is in as
+the notification goes, with its `data`, its `end` and its `identifier`. A subscriber in no session has none.
+Once a client renews its `JWT`, `session.data` holds the claims of the token that ends last. An `ELSEWHERE`'s
+session holds what your verifier made of the last call, and no data once that credential has ended.
+
+To withdraw a role before its token ends, refuse that token's `jti` in both the hook and the filter, then call
+`server.router.endSession(identifier)`. Ending the session alone is not enough: a token that still holds
+opens a new one.
+
 A command goes to one connection, by `to(connectionHandle).command.<name>`, and fails when that connection is
 closed. When nobody answers it in time, `closeOnCommandTimeout: true` on the server closes that connection.
 

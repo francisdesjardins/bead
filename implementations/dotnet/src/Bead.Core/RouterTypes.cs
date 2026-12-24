@@ -488,8 +488,8 @@ public readonly record struct TracedEnvelope(string ConnectionHandle, IEnvelopeH
 /// <param name="Resolver">The handler its request was routed to, if any.</param>
 internal readonly record struct AnswerInfo(AnswerTarget Target, bool IsFailure, IRequestHandler? Resolver)
 {
-    /// <summary>The session the request it answers ran in, its call's; none for a call in none.</summary>
-    public CallSession? Session { get; init; }
+    /// <summary>What the request it answers presented for its credential's session; none in its connection's session, or in none.</summary>
+    public Presented? Presented { get; init; }
 }
 
 /// <summary>
@@ -723,13 +723,14 @@ internal interface IRouterCorePort
     }
 
     /// <summary>
-    /// A credential's session a request resolved to, while its call is still its own — never once
-    /// it ended: the side gives it the end it keeps for its identifier on the connection, the later
-    /// of the two, and so renews it (spec 13.10). As it came by default.
+    /// What a request presented for a credential's session, resolved while its call is still its own,
+    /// never once it ended: the side brings it to the session it keeps for that identifier on the
+    /// connection, which takes the later of the two ends and its data from one of them (spec 13.10),
+    /// and gives the session the call runs in. As it came by default.
     /// </summary>
-    CallSession OnResolved(CallSession session, string connectionHandle)
+    CallSession OnResolved(Presented presented, string connectionHandle)
     {
-        return session;
+        return presented.Session;
     }
 
     /// <summary>

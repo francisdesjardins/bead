@@ -78,6 +78,12 @@ internal readonly record struct CredentialResolution(CallSession? Session, strin
 {
     /// <summary>Why an OPAQUE does not hold, and any credential its side's own resolution does not hold.</summary>
     public const string SessionReason = "session";
+
+    /// <summary>
+    /// Whether it is a JWT's whose <c>aud</c> names a destination's audience and not this side's: its
+    /// call runs in its session, and a session kept here takes nothing of it (spec 13.10).
+    /// </summary>
+    public bool IsForDestination { get; init; }
 }
 
 /// <summary>

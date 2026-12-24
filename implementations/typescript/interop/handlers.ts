@@ -83,6 +83,13 @@ const nameOf = (session: ICallSession | undefined): unknown => {
   return (session.data as { sub?: unknown } | undefined)?.sub ?? null;
 };
 
+/** Whether a session names `role`: the name `login` gave, or one of its claims' `roles`. */
+const namesRole = (session: ICallSession | undefined, role: string): boolean => {
+  const { roles } = (session?.data ?? {}) as { roles?: unknown };
+
+  return session?.data === role || (Array.isArray(roles) && roles.includes(role));
+};
+
 /**
  * The identifier `endSession` names: `{"issuer":i,"sub":s}` or `{"issuer":i,"sid":s}`, a `JWT`'s;
  * `{"id":d}`, an `ELSEWHERE`'s; of these members alone, each a string. Anything else throws, which
@@ -372,17 +379,20 @@ export const offerInterop = (
     }
   });
 
-  // notifies the subscription its call's session holds on its connection, then lets the ticks of
-  // that session it was the last for answer, before it does
+  // notifies the subscription its call's session holds on its connection, or, given a role, each one
+  // there whose session names it, then lets the ticks of its call's session it was the last for
+  // answer, before it does
   interop.on('tick', async (request, response) => {
-    const { key, value } = request.payload as { key?: string; value: unknown };
+    const { key, role, value } = request.payload as { key?: string; role?: string; value: unknown };
     const { connectionHandle, session } = request;
     const sessionKey = sessionKeyOf(session?.identifier);
     const held = holdsKeyOf(request);
 
     await interop.to(connectionHandle).notify.ticks(value, {
-      filter: (subscriber) => {
-        return sessionKeyOf(subscriber.identifier) === sessionKey;
+      filter: ({ session: subscribed }) => {
+        return role === undefined
+          ? sessionKeyOf(subscribed?.identifier) === sessionKey
+          : namesRole(subscribed, role);
       },
       ...(key === undefined ? {} : { key }),
     });

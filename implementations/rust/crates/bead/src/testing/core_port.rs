@@ -398,6 +398,7 @@ impl Peer {
                 header: scripted_header(call.call_id),
                 handler: Mutex::new(None),
                 session: Mutex::new(None),
+                presented: Mutex::new(None),
                 answered: Mutex::new(None),
                 origin: (None, None),
                 run: crate::router::parts::ResolverRun::default(),

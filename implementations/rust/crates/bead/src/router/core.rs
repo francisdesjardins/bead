@@ -41,8 +41,8 @@ use crate::router::parts::{
 use crate::router::transfer::{Chunk, ChunkOutcome};
 use crate::router::types::{
     AccessRefusal, AccessRefusalStage, BoxFuture, CallAddress, CallSession, ConnectionHandle,
-    Gauges, RouterActivity, RouterAnswer, RouterError, RouterLimits, Signal, SignalReason,
-    TransportMessage,
+    Gauges, PresentedSession, RouterActivity, RouterAnswer, RouterError, RouterLimits, Signal,
+    SignalReason, TransportMessage,
 };
 use crate::session_token::SessionToken;
 use crate::transport::{Panicked, Sent, caught, caught_future, panicked_of};
@@ -205,6 +205,8 @@ pub(crate) struct Dispatch {
     pub(crate) header: RequestHeader,
     pub(crate) handler: Mutex<Option<Arc<Handler>>>,
     pub(crate) session: Mutex<Option<Arc<CallSession>>>,
+    /// What its call presented for the credential's session its side keeps, if any.
+    pub(crate) presented: Mutex<Option<PresentedSession>>,
     pub(crate) answered: Mutex<Option<FailureRecord>>,
     pub(crate) origin: (Option<String>, Option<u16>),
     /// Where its resolver stands, which its call shares.
@@ -286,6 +288,9 @@ impl fmt::Debug for RequestResolverProps {
 #[derive(Debug, Clone)]
 pub(crate) enum Resolved {
     Session(CallSession),
+    /// A `JWT`'s whose `aud` does not name this side, which a relay verified for its destination: its
+    /// call runs in it, and it moves nothing of a session this side keeps (spec 13.10).
+    ForDestination(CallSession),
     Refused(String),
     None,
 }
@@ -327,7 +332,7 @@ pub(crate) struct BeforeAnswer {
     pub(crate) header: RequestHeader,
     pub(crate) is_failure: bool,
     pub(crate) handler: Option<Arc<Handler>>,
-    pub(crate) session: Option<Arc<CallSession>>,
+    pub(crate) presented: Option<PresentedSession>,
 }
 
 /// What undoes what a side did before an answer that did not go out.
@@ -487,14 +492,15 @@ pub(crate) trait Side: Sized + Send + 'static {
         Ok(None)
     }
 
-    /// The session a credential resolved to, as the side keeps it: a credential's session a
-    /// connection keeps already takes the later of the two ends.
+    /// The session a call runs in, `presented` what its credential resolved to, and what it presented
+    /// for the credential's session its side keeps: one a connection keeps already takes the later of
+    /// the two ends, and the data of one of them.
     fn resolved(
         &mut self,
-        session: CallSession,
+        presented: PresentedSession,
         _connection_handle: &ConnectionHandle,
-    ) -> CallSession {
-        session
+    ) -> (Arc<CallSession>, Option<PresentedSession>) {
+        (presented.session, None)
     }
 
     /// Subscribes the connection a request came from to its procedure: a server's router does; a
@@ -1773,13 +1779,13 @@ fn answer_call<S: Side>(state: &mut S, (made, is_in_place): (CallAnswer<S>, bool
         }
         RouterAnswer::Failure(_) => None,
     };
-    let session = locked(&dispatch.session).clone();
+    let presented = locked(&dispatch.presented).clone();
     let undo = state.before_answer(BeforeAnswer {
         connection_handle: Arc::clone(&handle),
         header: dispatch.header.clone(),
         is_failure,
         handler,
-        session,
+        presented,
     });
     let call = CallAddress {
         connection_handle: Arc::clone(&handle),
@@ -2458,8 +2464,20 @@ fn resolve_session<S: Side>(
                     Resolved::Session(session) => {
                         let handle = Arc::clone(&dispatch.connection_handle);
 
-                        (Some(Arc::new(state.resolved(session, &handle))), None)
+                        // ! its number is its dispatch's, drawn as its request was taken:
+                        // resolutions settle in any order
+                        let presented = PresentedSession {
+                            own_end: session.end,
+                            session: Arc::new(session),
+                            number: dispatch.id,
+                        };
+                        let (session, presented) = state.resolved(presented, &handle);
+
+                        *locked(&dispatch.presented) = presented;
+
+                        (Some(session), None)
                     }
+                    Resolved::ForDestination(session) => (Some(Arc::new(session)), None),
                     Resolved::Refused(reason) => (None, Some(reason)),
                     Resolved::None => (None, None),
                 };
@@ -2676,6 +2694,7 @@ fn receive_request<S: Side>(
         header: handed,
         handler: Mutex::new(None),
         session: Mutex::new(None),
+        presented: Mutex::new(None),
         answered: Mutex::new(None),
         origin,
         run: ResolverRun::default(),

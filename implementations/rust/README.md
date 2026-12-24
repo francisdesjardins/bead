@@ -268,6 +268,16 @@ caller
     .await;
 ```
 
+A filter reads the subscriber's `connection_handle` and its `session`: the session its subscription is in as
+the notification goes, with its `data`, its `end` and its `identifier`. A subscriber in no session has none.
+Once a client renews its `JWT`, the session's `data` holds the claims of the token that ends last. An
+`ELSEWHERE`'s session holds what your verifier made of the last call, and no data once that credential has
+ended.
+
+To withdraw a role before its token ends, refuse that token's `jti` in both the hook and the filter, then call
+`server.router().end_session(identifier)`. Ending the session alone is not enough: a token that still holds
+opens a new one.
+
 A command goes to one connection, by `hello.to(&handle).command()`, and fails when that connection is closed.
 When nobody answers it in time, `close_on_command_timeout`, in `ServerOptions`, closes that connection.
 

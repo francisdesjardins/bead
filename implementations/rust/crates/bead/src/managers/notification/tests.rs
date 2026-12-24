@@ -15,6 +15,7 @@ use crate::failure::ProcedureAddress;
 use crate::identity::Procedure;
 use crate::metrics::{MetricsRegistry, MetricsRegistryOptions, NotificationSeries};
 use crate::router::types::{ConnectionHandle, Recipients, SessionIdentifier};
+use crate::testing::sessions::presented;
 
 const FIRST: &str = "type=WS;ip=127.0.0.1;port=50001;ordinal=1";
 const SECOND: &str = "type=WS;ip=127.0.0.1;port=50002;ordinal=1";
@@ -41,8 +42,7 @@ fn call((call_id, connection): (u32, &str)) -> SubscribingCall {
     SubscribingCall {
         call_id,
         connection_handle: handle(connection),
-        end: None,
-        identifier: None,
+        presented: None,
         paced: false,
         series: None,
     }
@@ -294,7 +294,7 @@ fn holds_one_subscription_a_procedure_for_each_session_of_a_connection_its_conne
             (
                 (10, 1),
                 SubscribingCall {
-                    identifier,
+                    presented: identifier.map(|named| presented(named, None)),
                     ..call((call_id, FIRST))
                 },
             ),
@@ -307,7 +307,7 @@ fn holds_one_subscription_a_procedure_for_each_session_of_a_connection_its_conne
             .register(
                 address((10, 1)),
                 &SubscribingCall {
-                    identifier: Some(grace.clone()),
+                    presented: Some(presented(grace.clone(), None)),
                     ..call((9, FIRST))
                 },
             )
