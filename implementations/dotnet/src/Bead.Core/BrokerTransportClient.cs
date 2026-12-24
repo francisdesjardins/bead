@@ -318,15 +318,17 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     public Task Send(TransportMessage message)
     {
         BrokerConnection? connection;
+        ReadyState readyState;
 
         lock (_gate)
         {
-            connection = _readyState == ReadyState.Open ? _connection : null;
+            connection = _connection;
+            readyState = _readyState;
         }
 
-        if (connection is null)
+        if (readyState != ReadyState.Open || connection is null)
         {
-            return Task.FromException(NotOpen.Of(_readyState));
+            return Task.FromException(NotOpen.Of(readyState));
         }
 
         if (message.IsText)

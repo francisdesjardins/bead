@@ -2569,4 +2569,27 @@ public sealed class MemoryTransportClientTests
     {
         return ClientContract.DisposedAsItOpens(new Benches(), 1);
     }
+
+    // spec 15.13
+    [Fact]
+    public async Task Reads_closed_as_its_server_hears_its_close_never_closing()
+    {
+        // * free rounds: its server hears of the close on a thread of its own, as soon as it is told
+        for (var round = 0; round < 200; round += 1)
+        {
+            await using var server = new MemoryTransportServer();
+            await using var client = new MemoryTransportClient();
+            var heard = new TaskCompletionSource<ReadyState>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            server.Close += (_, _) =>
+            {
+                heard.TrySetResult(client.ReadyState);
+            };
+            await server.Start();
+            await client.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = Cancelled });
+            await client.CloseConnection();
+            Assert.Equal(ReadyState.Closed, client.ReadyState);
+            Assert.Equal((round, ReadyState.Closed), (round, await heard.Task.WaitAsync(Patience, Cancelled)));
+        }
+    }
 }

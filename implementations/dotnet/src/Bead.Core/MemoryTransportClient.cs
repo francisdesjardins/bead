@@ -65,7 +65,7 @@ public sealed record MemoryTransportClientConnectOptions
 /// <c>POST /bead</c> carries one; what comes back carries none. It never leaves the process, so it
 /// is secure (spec 13.4), and holds no bound, heartbeat or timeout of its own but its connect's.
 /// Paused by its router, it holds what its server sends, in order, without bound, and hands it on
-/// once resumed (spec 15.12). It goes from <see cref="ReadyState.Uninitialized"/> through Connecting and Open to Closing and
+/// once resumed (spec 15.12). It goes from <see cref="ReadyState.Uninitialized"/> through Connecting and Open to
 /// Closed, and connects again once Closed — or reconnects, with the options of its last connect.
 /// </summary>
 public sealed class MemoryTransportClient : IClientTransport
@@ -297,17 +297,12 @@ public sealed class MemoryTransportClient : IClientTransport
 
             connection = _connection;
             _connection = null;
-            _readyState = ReadyState.Closing;
+            _readyState = ReadyState.Closed;
         }
 
         if (connection.CloseAtClient())
         {
             connection.Server.Released(connection, isClean);
-        }
-
-        lock (_gate)
-        {
-            _readyState = ReadyState.Closed;
         }
 
         _listeners.Tell(Close, (isClean, isQuick));
