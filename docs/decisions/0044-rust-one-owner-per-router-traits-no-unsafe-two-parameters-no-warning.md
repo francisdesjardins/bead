@@ -606,7 +606,7 @@ name, and no builder type where the other sides take an options object. The four
 
 ```rust
 let two_seconds = Duration::from_secs(2);
-let answer = hello.request().say_hello.call(request, &RequestOptions::default().timeout(two_seconds)).await?;
+let answer = hello.request().say_hello.call(request, &RequestOptions::default().timeout(two_seconds))?.await?;
 ```
 
 The form is hyper's, whose `max_headers` takes a number where its field is an `Option`; its reasons
