@@ -419,8 +419,8 @@
   {{transports}}
   <p class="space">
     Dans une page ou dans Node, le côté TypeScript ne dépend d'aucun paquet. Un projet ajoute les pairs facultatifs qu'il utilise : protobuf-es, MQTT.js,
-    rhea ou undici. Un serveur WebSocket dans Node prend aussi le <code>WebSocketServer</code> de
-    <code>ws</code>, que son application installe et lui passe.
+    rhea ou undici. Un serveur WebSocket dans Node a aussi besoin de <code>ws</code>, que son
+    application installe et que le serveur charge lui-même.
   </p>
 </section>
 
@@ -1947,7 +1947,7 @@
   <p>
     Le transport joint donne un seul routeur, une admission, une gestion des sessions, et chaque
     service offert une fois, quel que soit le transport de l'appel. C'est <code>joinTransports</code>
-    côté TypeScript, et <code>JoinedServerTransport</code> côtés C# et Rust. Chaque
+    côté TypeScript, et <code>JoinedTransportServer</code> côtés C# et Rust. Chaque
     connexion reste celle de son transport. C'est par là que la
     <a href="#transcodage">passerelle HTTP/JSON</a> appelle le serveur de son application. Chaque
     transport prend les procédures qu'on lui donne, toutes par défaut. Une requête à toute autre
