@@ -26,6 +26,9 @@ import { envelopeOf } from './fixtures';
 /** What a transport throws as a listener is taken off it. */
 export const ITS_OWN = 'its own';
 
+/** What it throws from the second time on. */
+export const NEXT_ONE = 'the next one';
+
 /** What the clock throws as it is asked to clear a timer. */
 export const UNCLEARED = 'the clock would not clear';
 
@@ -113,15 +116,15 @@ const createActing = <E extends EmitterEventMap<E>>() => {
         return count === 0 ? [] : [[event, count]];
       });
     },
-    /** Throws as a listener is taken off it: each time, or `times` alone. */
+    /** Throws as a listener is taken off it, each time or `times` alone: {@link ITS_OWN}, then {@link NEXT_ONE}. */
     refuse: (times = Infinity) => {
-      let left = times;
+      let thrown = 0;
 
       control.removing = () => {
-        if (left > 0) {
-          left -= 1;
+        if (thrown < times) {
+          thrown += 1;
 
-          throw new Error(ITS_OWN);
+          throw new Error(thrown === 1 ? ITS_OWN : NEXT_ONE);
         }
       };
     },

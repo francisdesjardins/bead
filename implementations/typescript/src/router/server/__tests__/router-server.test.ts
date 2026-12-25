@@ -2925,13 +2925,16 @@ test.describe('createRouterServer', () => {
       await nextTask();
       refuse(times);
 
-      for (const which of ['first', 'second']) {
+      for (const [which, given] of [
+        ['first', ITS_OWN],
+        ['second', 'returned'],
+      ] as const) {
         expect(
           thrownBy(() => {
             router[Symbol.dispose]();
           }),
           `${which}, ${String(times)}`
-        ).toBe(ITS_OWN);
+        ).toBe(given);
       }
 
       expect(await waiting, String(times)).toBe(UNANSWERED);

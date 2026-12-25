@@ -430,8 +430,9 @@ public sealed class Server<TData> : IBeadServer<TData>
     /// <summary>
     /// Follows its transport no more, disposes its router and its sessions, then disposes its
     /// transport, or stops it where it has no dispose. A step that fails keeps no other from its end,
-    /// and the first failure is what it gives. A later dispose settles with the first and gives its
-    /// outcome.
+    /// and the first failure is what it gives. Where its router was disposed before it, that is what
+    /// the router's dispose threw. A later dispose settles with the first and gives its outcome. A
+    /// transport that waits for it while a listener is taken off waits on itself.
     /// </summary>
     public ValueTask DisposeAsync()
     {
@@ -460,14 +461,27 @@ public sealed class Server<TData> : IBeadServer<TData>
     // has run before the transport is disposed: what it forgot keeps no timer past it
     private async Task Disposing(TaskCompletionSource disposed)
     {
+        // * a router whose own dispose came first threw to its caller, or may yet while it runs: that
+        // throw is this dispose's too, ahead of what the server's own steps throw
+        var isRouterFirst = Router.IsDisposeMade;
+        Exception? failure = null;
+
         try
         {
-            await Steps.AwaitEach([Unfollow, UnfollowSessions, ForgetAll, DisposeRouter, DisposeSessions, WhenRouterDisposed, DisposeTransport]);
-            disposed.SetResult();
+            await Steps.AwaitEach([Unfollow, UnfollowSessions, ForgetAll, DisposeRouter, DisposeSessions, WhenRouterDisposed, RouterFailed, DisposeTransport]);
         }
         catch (Exception reason)
         {
-            disposed.SetException(reason);
+            failure = isRouterFirst ? Router.DisposeFailure ?? reason : reason;
+        }
+
+        if (failure is null)
+        {
+            disposed.SetResult();
+        }
+        else
+        {
+            disposed.SetException(failure);
         }
     }
 
@@ -540,6 +554,12 @@ public sealed class Server<TData> : IBeadServer<TData>
     private Task WhenRouterDisposed()
     {
         return Router.WhenDisposed;
+    }
+
+    // ! once the router's first dispose ended: one made meanwhile returned in silence
+    private Task RouterFailed()
+    {
+        return Router.DisposeFailure is { } failure ? Task.FromException(failure) : Task.CompletedTask;
     }
 
     // a transport's dispose stops it first, so it is asked that alone

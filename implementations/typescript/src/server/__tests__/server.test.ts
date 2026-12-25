@@ -31,6 +31,7 @@ import {
   ECHO,
   heardBy,
   ITS_OWN,
+  NEXT_ONE,
   outcomeOf,
   requestOf,
   resultOf,
@@ -2482,6 +2483,10 @@ test.describe("a server's dispose", () => {
 
     await nextTask();
     refuse();
+    // * the last to fail, which the dispose does not give
+    control.ending = () => {
+      return Promise.reject(new Error('the close'));
+    };
 
     const disposing = [server[Symbol.asyncDispose](), server[Symbol.asyncDispose]()];
 
@@ -2548,18 +2553,24 @@ test.describe("a server's dispose", () => {
     const { control, open, transport } = createActingServer();
     const server = createServer({ transport });
     let call: Promise<string> | undefined;
+    let second: Promise<void> | undefined;
 
     open(first);
     control.removing = () => {
       if (call === undefined) {
         // ! set before the dispose, which takes listeners off too
         call = Promise.resolve('not made');
-        void server[Symbol.asyncDispose]();
+        second = server[Symbol.asyncDispose]();
         call = callOf(server.router, { connectionHandle: first });
       }
     };
 
-    await server[Symbol.asyncDispose]();
+    const disposing = server[Symbol.asyncDispose]();
+
+    expect(await outcomeOf(disposing)).toBe('settled');
+    // * the one promise, its transport disposed once
+    expect(second).toBe(disposing);
+    expect(control.asked).toBe(1);
 
     expect(await call).toBe(UNSENT);
     expect(control.sent).toBe(0);
@@ -2796,6 +2807,144 @@ test.describe("a server's dispose", () => {
     expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe(ITS_OWN);
     expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe(ITS_OWN);
     expect([errors, control.asked]).toEqual([[], 1]);
+  });
+
+  test("a dispose made while its router's first one runs gives what that one threw", async () => {
+    for (const what of ['the server', 'the server, ahead of the throw', 'the router'] as const) {
+      const { control, refuse, transport } = createActingServer();
+      const server = createServer({ transport });
+      let isServers = false;
+      let isWithin = false;
+      let within: Promise<string> | undefined;
+      const disposeWithin = (): void => {
+        if (isWithin) {
+          return;
+        }
+
+        // ! set before the dispose, which takes listeners off too
+        isWithin = true;
+
+        const own = thrownBy(() => {
+          server.router[Symbol.dispose]();
+        });
+
+        if (what === 'the router') {
+          within = Promise.resolve(own);
+
+          return;
+        }
+
+        isServers = true;
+        within = outcomeOf(server[Symbol.asyncDispose]());
+      };
+
+      // * ahead of the throw, the removal under way alone throws
+      if (what !== 'the server, ahead of the throw') {
+        refuse(1);
+      }
+
+      const { removing } = control;
+
+      control.removing = () => {
+        // * the server's own listeners alone are left: what they throw is not what it gives
+        if (isServers) {
+          throw new Error(NEXT_ONE);
+        }
+
+        if (what === 'the server, ahead of the throw' && !isWithin) {
+          disposeWithin();
+
+          throw new Error(ITS_OWN);
+        }
+
+        removing?.();
+        // * the second removal: the first one threw by now
+        disposeWithin();
+      };
+
+      expect(
+        thrownBy(() => {
+          server.router[Symbol.dispose]();
+        }),
+        what
+      ).toBe(ITS_OWN);
+      // * the router's own is a later one, which returns
+      expect(await within, what).toBe(what === 'the router' ? 'returned' : ITS_OWN);
+      expect(await outcomeOf(server[Symbol.asyncDispose]()), what).toBe(ITS_OWN);
+    }
+  });
+
+  // decision 0003
+  test("a later synchronous dispose of a server's router returns in silence, trying again the listeners that stayed", async () => {
+    const { control, refuse, transport } = createActingServer();
+    const server = createServer({ transport });
+    const dispose = (): string => {
+      return thrownBy(() => {
+        server.router[Symbol.dispose]();
+      });
+    };
+    let asked = 0;
+
+    refuse();
+    expect([dispose(), dispose()]).toEqual([ITS_OWN, 'returned']);
+    control.removing = () => {
+      asked += 1;
+    };
+    expect(dispose()).toBe('returned');
+    expect(asked, 'its three listeners').toBe(3);
+    expect(dispose()).toBe('returned');
+    expect(asked, 'none left').toBe(3);
+    expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe(ITS_OWN);
+    expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe(ITS_OWN);
+
+    // * a removal under way did not fail: a dispose made within it asks for the others alone
+    const acting = createActingServer();
+    const next = createServer({ transport: acting.transport });
+    const within: string[] = [];
+    let removals = 0;
+
+    acting.control.removing = () => {
+      removals += 1;
+
+      // ! bounded, and counted ahead of the dispose: asked again, each would make another without end
+      if (removals <= 10) {
+        within.push(
+          thrownBy(() => {
+            next.router[Symbol.dispose]();
+          })
+        );
+      }
+    };
+    next.router[Symbol.dispose]();
+    expect(removals, 'each asked once').toBe(3);
+    expect(within).toEqual(['returned', 'returned', 'returned']);
+    acting.control.removing = undefined;
+    expect(await outcomeOf(next[Symbol.asyncDispose]())).toBe('settled');
+  });
+
+  test('a router disposed cleanly gives nothing on a later dispose, though its transport throws since', async () => {
+    const { control, listeners, refuse, transport } = createActingServer();
+    const server = createServer({ transport });
+    let asked = 0;
+
+    expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe('settled');
+    refuse();
+
+    const { removing } = control;
+
+    // * counted, since a later dispose returns whatever its transport throws
+    control.removing = () => {
+      asked += 1;
+      removing?.();
+    };
+    expect(
+      thrownBy(() => {
+        server.router[Symbol.dispose]();
+      })
+    ).toBe('returned');
+    expect(asked).toBe(0);
+    expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe('settled');
+    expect([listeners(), control.asked]).toEqual([[], 1]);
   });
 
   // spec 13.7

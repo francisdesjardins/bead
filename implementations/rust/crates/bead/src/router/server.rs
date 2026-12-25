@@ -461,7 +461,10 @@ impl Side for ServerState {
         self.listeners.report(&panicked.clone().into(), None);
         resume(self);
 
-        if let Err(panicked) = unlisten(self) {
+        // * tried a last time where a dispose met a panic, which that dispose gives
+        if let Err(panicked) = unlisten(self)
+            && self.core.disposal.outcome().is_ok()
+        {
             self.listeners.report(&panicked.into(), None);
         }
 
@@ -1582,9 +1585,15 @@ fn resume(state: &ServerState) {
     }
 }
 
-/// Takes its listener off its transport, what that transport panics kept for each dispose to give.
+/// Takes its listener off its transport, what that transport panics kept for each dispose to give:
+/// the listener stays the router's then, for a later dispose to take off.
 pub(crate) fn let_go(state: &mut ServerState) {
+    let listener = state.listener.clone();
     let unlistened = unlisten(state);
+
+    if unlistened.is_err() {
+        state.listener = listener;
+    }
 
     state.core.disposal.keep(unlistened);
 }

@@ -13,6 +13,9 @@ internal static class Acting
     /// <summary>What a transport throws as a listener is taken off it.</summary>
     public const string ItsOwn = "its own";
 
+    /// <summary>What it throws from the second time on.</summary>
+    public const string NextOne = "the next one";
+
     /// <summary>What the clock throws as a timer is let go of.</summary>
     public const string Uncleared = "the clock would not clear";
 
@@ -71,13 +74,15 @@ internal static class Acting
     /// <summary>What throws <see cref="ItsOwn"/> as a listener is taken off: each time, or the first <paramref name="times"/>.</summary>
     public static Action Refusing(int times = int.MaxValue)
     {
+        var thrown = 0;
+
         return () =>
         {
-            if (times > 0)
+            if (thrown < times)
             {
-                times -= 1;
+                thrown += 1;
 
-                throw new InvalidOperationException(ItsOwn);
+                throw new InvalidOperationException(thrown == 1 ? ItsOwn : NextOne);
             }
         };
     }
@@ -200,6 +205,8 @@ internal sealed class UnclearingClock(FakeTimeProvider inner) : TimeProvider
 internal sealed class ActingServerTransport : IServerTransport, IAsyncDisposable
 {
     private readonly TaskCompletionSource _asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    // ! counted atomically: two disposes that both reach it do so at once, on two threads
+    private int _ended;
     private Action<string>? _connection;
     private Action<TransportMessage, string>? _message;
     private Action<bool, string>? _listen;
@@ -281,10 +288,16 @@ internal sealed class ActingServerTransport : IServerTransport, IAsyncDisposable
     public Action? Removing { get; set; }
 
     /// <summary>What its dispose, or its stop, waits on.</summary>
-    public Func<Task>? Ending { get; init; }
+    public Func<Task>? Ending { get; set; }
 
     /// <summary>How many times its dispose, or its stop, was asked.</summary>
-    public int Ended { get; private set; }
+    public int Ended
+    {
+        get
+        {
+            return Volatile.Read(ref _ended);
+        }
+    }
 
     /// <summary>Settles once its dispose, or its stop, was asked.</summary>
     public Task Asked
@@ -359,7 +372,7 @@ internal sealed class ActingServerTransport : IServerTransport, IAsyncDisposable
 
     public Task Shutdown()
     {
-        Ended += 1;
+        Interlocked.Increment(ref _ended);
         _asked.TrySetResult();
 
         return Ending?.Invoke() ?? Task.CompletedTask;

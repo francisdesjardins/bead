@@ -2596,9 +2596,12 @@ public sealed partial class RouterClientTests
             await Settle(router);
             transport.Removing = Acting.Refusing();
 
-            foreach (var isAwaited in forms)
+            foreach (var (index, isAwaited) in forms.Index())
             {
-                Assert.Equal(Acting.ItsOwn, isAwaited ? await Acting.OutcomeOf(router.DisposeAsync().AsTask()) : Acting.ThrownBy(router.Dispose));
+                // * a later synchronous one returns: the first told the throw
+                Assert.Equal(
+                    index > 0 && !isAwaited ? Acting.Settled : Acting.ItsOwn,
+                    isAwaited ? await Acting.OutcomeOf(router.DisposeAsync().AsTask()) : Acting.ThrownBy(router.Dispose));
             }
 
             Assert.Equal(Acting.Unanswered, await Acting.OutcomeOf(waiting));
@@ -2638,6 +2641,73 @@ public sealed partial class RouterClientTests
                 Interlocked.Increment(ref heard);
             }
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_dispose_made_while_a_client_s_router_s_first_one_runs_gives_what_that_one_threw(bool isThreaded)
+    {
+        var transport = new ActingClientTransport();
+        var (router, _) = RouterOver(transport);
+        var refusing = Acting.Refusing(1);
+        string? own = null;
+        Task<string>? awaited = null;
+
+        transport.Removing = () =>
+        {
+            refusing();
+
+            // * the second removal: the first one threw by now
+            if (own is not null)
+            {
+                return;
+            }
+
+            // ! set first: these disposes may take listeners off too
+            own = "not made";
+
+            if (isThreaded)
+            {
+                Task.Run(Dispose).Wait(TimeSpan.FromSeconds(10));
+            }
+            else
+            {
+                Dispose();
+            }
+        };
+
+        Assert.Equal(Acting.ItsOwn, Acting.ThrownBy(router.Dispose));
+        Assert.Equal(Acting.Settled, own);
+        Assert.Equal(Acting.ItsOwn, await Assert.IsAssignableFrom<Task<string>>(awaited));
+
+        void Dispose()
+        {
+            own = Acting.ThrownBy(router.Dispose);
+            awaited = Acting.OutcomeOf(router.DisposeAsync().AsTask());
+        }
+    }
+
+    // decision 0003
+    [Fact]
+    public async Task A_later_synchronous_dispose_of_a_client_s_router_returns_in_silence_its_awaited_one_giving_the_throw_each_time()
+    {
+        var transport = new ActingClientTransport { Removing = Acting.Refusing() };
+        var (router, _) = RouterOver(transport);
+        var asked = 0;
+
+        Assert.Equal(Acting.ItsOwn, Acting.ThrownBy(router.Dispose));
+        transport.Removing = () =>
+        {
+            asked += 1;
+        };
+        Assert.Equal((Acting.Settled, Acting.Settled), (Acting.ThrownBy(router.Dispose), Acting.ThrownBy(router.Dispose)));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(router.DisposeAsync().AsTask()));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(router.DisposeAsync().AsTask()));
+        Assert.Equal(Acting.Settled, Acting.ThrownBy(router.Dispose));
+
+        // * its one dispose is kept, and its transport asked no more
+        Assert.Equal(0, asked);
     }
 
     // ! in a frame of its own: what its router kept is garbage once it returned

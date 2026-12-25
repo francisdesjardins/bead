@@ -8,6 +8,9 @@ use crate::testing::{SteppingClock, scripted::ScriptedClient};
 use bytes::Bytes;
 use std::sync::{Arc, Mutex};
 
+// a dispose made within another, kept for its test to wait on
+type Made = Arc<Mutex<Option<BoxFuture<Result<(), RouterError>>>>>;
+
 fn fixture() -> (Arc<SteppingClock>, Arc<ScriptedClient>, RouterClient) {
     let clock = SteppingClock::new(crate::testing::instants::new_year());
     let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
@@ -405,6 +408,27 @@ async fn a_client_s_router_lets_go_of_all_it_holds_though_its_transport_throws_a
             assert!(acting.heard.words().is_empty(), "{:?}", acting.heard);
         }
     }
+}
+
+#[tokio::test]
+async fn a_dispose_made_while_a_client_s_router_s_first_one_runs_gives_what_that_one_threw() {
+    let acting = Acting::new();
+    let within: Made = Arc::default();
+    let (kept, router) = (Arc::clone(&within), acting.router.clone());
+
+    acting.settle().await;
+    acting.transport.unlistening.does(move || {
+        locked(&kept).get_or_insert_with(|| router.dispose());
+        panic!("its own")
+    });
+    assert_eq!(
+        settled(acting.router.dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+
+    let made = locked(&within).take().expect("made within");
+
+    assert_eq!(settled(made).await, Err(ITS_OWN.to_owned()));
 }
 
 // its owner over, no later job of a dispose's runs, so it lets go of its transport as it ends, over

@@ -507,6 +507,7 @@ async fn a_server_s_router_with_no_server_lets_go_of_all_it_holds_though_its_tra
         }
 
         assert_eq!(settled(router.dispose()).await, Err(ITS_OWN.to_owned()));
+        assert_eq!(transport.inner.listener_count(), 1, "refused each time");
         clock.stepping.settle().await;
 
         let failed = settled(waiting).await;
@@ -517,6 +518,10 @@ async fn a_server_s_router_with_no_server_lets_go_of_all_it_holds_though_its_tra
         } else {
             assert_eq!(failed, Err(UNANSWERED.to_owned()));
             assert!(heard.words().is_empty(), "{heard:?}");
+            // * a later dispose takes off the listener whose removal panicked
+            transport.unlistening.does(|| {});
+            assert_eq!(settled(router.dispose()).await, Err(ITS_OWN.to_owned()));
+            assert_eq!(transport.inner.listener_count(), 0, "taken off");
         }
     }
 }

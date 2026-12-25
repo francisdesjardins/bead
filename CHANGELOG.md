@@ -208,10 +208,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A client's dispose lets go of all it holds when its transport throws as its listeners are taken
   off, and gives that throw. On the TypeScript and C# sides, a later dispose of its router never
   settled, its calls waited for their timeouts and the transport was never disposed of. On the Rust
-  side the client's router ended, and the dispose gave no failure.
+  side the client's router ended, and the dispose gave no failure. On the TypeScript and C# sides,
+  its router's synchronous dispose throws on the first call alone, and its awaited dispose gives the
+  throw each time, one made while the first runs included.
 - On the TypeScript and C# sides, a server's router whose transport throws as its listeners are
-  taken off lets go of all it holds, throws again on a later dispose, and tries that removal again.
-  A server whose router was disposed so fails its own dispose with that throw, where it settled.
+  taken off lets go of all it holds, and its first dispose throws. A later one tries again to take
+  off the listeners that stayed, and returns. One made while the first runs returns as well. A
+  server whose router was disposed so, or is being disposed so, fails its own dispose with that first
+  throw, where it settled.
+- On the TypeScript and C# sides, a server's router disposed cleanly throws nothing on a later
+  dispose, though its transport refuses a listener's removal since.
+- On the Rust side, a router with no server whose transport panics as its listener is taken off
+  tries again on a later dispose. The listener stayed on that transport.
 - On the TypeScript and C# sides, a clock that throws as a timer is cleared no longer leaves a call
   waiting for good. The throw is reported on the router's `error`, and the timer left on that clock
   does nothing when it fires.

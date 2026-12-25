@@ -6,6 +6,7 @@ import {
   CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   CREATED_EVENT,
   DELETED_EVENT,
+  DISPOSE_FAILURE,
   REPORT_TO,
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   UPDATED_EVENT,
@@ -590,6 +591,14 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
         : transport.stop());
     } catch (reason) {
       failures.push(reason);
+    }
+
+    // ! read last: a router disposed already threw to its own caller, and one whose dispose made
+    // this one may have thrown since
+    const kept = router[DISPOSE_FAILURE]?.();
+
+    if (kept !== undefined) {
+      throw kept;
     }
 
     if (failures.length > 0) {

@@ -1758,6 +1758,8 @@ async fn a_server_disposes_of_all_it_holds_though_its_transport_throws_as_it_is_
 
     acting.settle().await;
     acting.transport.unlistening.panics("its own");
+    // * the last to fail, which the dispose does not give
+    acting.transport.disposed.gives(|| panic!("the close"));
 
     let (first, second) = (acting.server.dispose(), acting.server.dispose());
 
@@ -1777,13 +1779,23 @@ async fn a_server_disposes_of_all_it_holds_though_its_transport_throws_as_it_is_
 
     // its clock panics too as a timer is cancelled, a silence timer held or not: the transport's
     // panic is the one given
-    for options in [ServerOptions::default(), timed()] {
+    for (options, is_refusing_once) in [
+        (ServerOptions::default(), false),
+        (timed(), false),
+        (ServerOptions::default(), true),
+    ] {
         let is_timed = options.connection_inactivity_timeout.is_some();
         let acting = Acting::opened(&options).await;
         let waiting = call_of_server(acting.server.router());
+        let refused = AtomicUsize::new(0);
 
         acting.settle().await;
-        acting.transport.unlistening.panics("its own");
+        acting.transport.unlistening.does(move || {
+            assert!(
+                is_refusing_once && refused.fetch_add(1, Ordering::SeqCst) > 0,
+                "its own"
+            );
+        });
         acting.clock.refuse(true);
 
         let (first, second) = (acting.server.dispose(), acting.server.dispose());
@@ -1796,6 +1808,12 @@ async fn a_server_disposes_of_all_it_holds_though_its_transport_throws_as_it_is_
         settled(waiting).await.expect_err("failed");
         acting.settle().await;
         assert_eq!(acting.heard.words(), [UNCLEARED], "timed {is_timed}");
+        // * tried again as the router's owner ends
+        assert_eq!(
+            acting.transport.inner.listener_count(),
+            usize::from(!is_refusing_once),
+            "refusing once {is_refusing_once}"
+        );
     }
 }
 
@@ -2028,8 +2046,56 @@ async fn a_server_whose_own_router_was_disposed_first_gives_what_its_transport_t
         );
     }
 
+    // * its router gives it too from then on
+    assert_eq!(
+        settled(acting.server.router().dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+
     acting.settle().await;
     assert!(acting.heard.words().is_empty(), "{:?}", acting.heard);
+}
+
+#[tokio::test]
+async fn a_dispose_made_while_its_router_s_first_one_runs_gives_what_that_one_threw() {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+    let (own, whole) = (Within::default(), Within::default());
+    let (kept_own, kept_whole) = (Arc::clone(&own), Arc::clone(&whole));
+    let server = acting.server.clone();
+
+    acting.transport.unlistening.does(move || {
+        locked(&kept_own).get_or_insert_with(|| server.router().dispose());
+        locked(&kept_whole).get_or_insert_with(|| server.dispose());
+        panic!("its own")
+    });
+
+    // * the server's own router lets go of nothing until its server does: both are made then
+    assert_eq!(settled(acting.server.router().dispose()).await, Ok(()));
+    assert_eq!(
+        settled(acting.server.dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+    assert_eq!(settled_within(&own).await, Err(ITS_OWN.to_owned()));
+    assert_eq!(settled_within(&whole).await, Err(ITS_OWN.to_owned()));
+}
+
+#[tokio::test]
+async fn a_router_disposed_cleanly_gives_nothing_on_a_later_dispose_though_its_transport_throws_since()
+ {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+
+    assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+    acting.transport.unlistening.panics("its own");
+    assert_eq!(settled(acting.server.router().dispose()).await, Ok(()));
+    assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+    acting.settle().await;
+    assert_eq!(
+        (
+            acting.transport.inner.listener_count(),
+            acting.transport.disposed.asked()
+        ),
+        (0, 1)
+    );
 }
 
 // decision 0044: its owner over, no later job of a dispose's runs, so it lets go of its transport

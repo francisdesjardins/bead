@@ -6,7 +6,7 @@ import type {
   TransportServerConnectionHandle,
   TransportServerEventMap,
 } from '../../transport/server/types';
-import { clockOf, guardedClock, runEach } from '../../transport/shared/clock';
+import { clockOf, createLettingGo, guardedClock } from '../../transport/shared/clock';
 import { createEmitter, createTell, tellError } from '../../transport/shared/emitter';
 import { CancelError, ProgrammerError, toError } from '../../transport/shared/errors';
 import { CLOSE_EVENT, CONNECTION_EVENT, MESSAGE_EVENT } from '../../transport/shared/constants';
@@ -35,6 +35,7 @@ import type {
   SessionIdentifier,
   SessionOf,
 } from '../shared/types';
+import { DISPOSE_FAILURE } from './constants';
 import { createCredentialSessions } from './credential-sessions';
 import { createNotificationManager } from './notification-manager';
 import { createRelay } from './relay';
@@ -464,8 +465,18 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     { clock: timing, intake: options?.intake, limits, metrics, telling }
   );
 
-  // what its dispose threw first, which a later one gives too
-  let failure: Error | undefined;
+  // what its disposes threw first, kept for its server, and its listeners still to take off
+  const lettingGo = createLettingGo([
+    () => {
+      transport.off(CLOSE_EVENT, onClose);
+    },
+    () => {
+      transport.off(CONNECTION_EVENT, onConnection);
+    },
+    () => {
+      transport.off(MESSAGE_EVENT, onMessage);
+    },
+  ]);
 
   // the handle's mark, set at once by its dispose: a call or an answer made after it fails unsent
   let isDisposeMarked = false;
@@ -958,52 +969,46 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     unsubscribe: (call) => {
       return places.unsubscribe(call);
     },
+    // ! a function its server calls, never a value: a wrapper made by a spread would copy the value
+    // as it was then
+    [DISPOSE_FAILURE]: () => {
+      return lettingGo.failure;
+    },
     [Symbol.dispose]: () => {
+      const isFirst = !isDisposeMarked;
+
       // * in two steps (decision 0045): its handle's mark at once, and its transport heard no more;
       // what it holds let go then, or — disposed within a telling — in a later turn, behind what
       // that turn sends and what was made before it
       isDisposeMarked = true;
 
       // ! a later dispose runs them again: a listener whose removal threw is taken off then
-      try {
-        runEach([
-          () => {
-            transport.off(CLOSE_EVENT, onClose);
-          },
-          () => {
-            transport.off(CONNECTION_EVENT, onConnection);
-          },
-          () => {
-            transport.off(MESSAGE_EVENT, onMessage);
-          },
-          () => {
-            telling.defer(() => {
-              const followed = [...connections.values()];
+      lettingGo.unfollow();
+      lettingGo.attempt(() => {
+        telling.defer(() => {
+          const followed = [...connections.values()];
 
-              // what each connection held, answered, is dropped with the router
-              for (const connectionHandle of followed) {
-                dropWith(connectionHandle);
-              }
+          // what each connection held, answered, is dropped with the router
+          for (const connectionHandle of followed) {
+            dropWith(connectionHandle);
+          }
 
-              // no connection is followed any more, before any call hears of it: none is asked,
-              // subscribed or notified again
-              connections.clear();
-              places.clear();
-              credentialSessions[Symbol.dispose]();
-              core[Symbol.dispose]();
+          // no connection is followed any more, before any call hears of it: none is asked,
+          // subscribed or notified again
+          connections.clear();
+          places.clear();
+          credentialSessions[Symbol.dispose]();
+          core[Symbol.dispose]();
 
-              for (const connectionHandle of followed) {
-                notifications.clean(connectionHandle);
-              }
-            });
-          },
-        ]);
-      } catch (reason) {
-        failure ??= toError(reason);
-      }
+          for (const connectionHandle of followed) {
+            notifications.clean(connectionHandle);
+          }
+        });
+      });
 
-      if (failure !== undefined) {
-        throw failure;
+      // * the first alone (decision 0003): its server reads the port
+      if (isFirst && lettingGo.failure !== undefined) {
+        throw lettingGo.failure;
       }
     },
   };

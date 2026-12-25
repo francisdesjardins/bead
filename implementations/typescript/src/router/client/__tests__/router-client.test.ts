@@ -4204,7 +4204,7 @@ test.describe('createRouterClient', () => {
         await nextTask();
         refuse();
 
-        for (const form of forms) {
+        for (const [index, form] of forms.entries()) {
           const given =
             form === 'synchronous'
               ? thrownBy(() => {
@@ -4212,7 +4212,8 @@ test.describe('createRouterClient', () => {
                 })
               : await outcomeOf(router[Symbol.asyncDispose]());
 
-          expect(given, what).toBe(ITS_OWN);
+          // * a later synchronous one returns: the first told the throw
+          expect(given, what).toBe(index > 0 && form === 'synchronous' ? 'returned' : ITS_OWN);
         }
 
         expect(await waiting, what).toBe(UNANSWERED);
@@ -4225,6 +4226,60 @@ test.describe('createRouterClient', () => {
     } finally {
       process.off('unhandledRejection', onUnhandled);
     }
+  });
+
+  test("a dispose made while a client's router's first one runs gives what that one threw", async () => {
+    const { control, refuse, transport } = createActingClient();
+    const router = createRouterClient(transport);
+    const within: (Promise<string> | string)[] = [];
+
+    refuse(1);
+
+    const { removing } = control;
+
+    control.removing = () => {
+      removing?.();
+
+      if (within.length === 0) {
+        within.push(
+          thrownBy(() => {
+            router[Symbol.dispose]();
+          }),
+          outcomeOf(router[Symbol.asyncDispose]())
+        );
+      }
+    };
+
+    expect(
+      thrownBy(() => {
+        router[Symbol.dispose]();
+      })
+    ).toBe(ITS_OWN);
+    expect([within[0], await within[1]]).toEqual(['returned', ITS_OWN]);
+  });
+
+  // decision 0003
+  test("a later synchronous dispose of a client's router returns in silence, its awaited one giving the throw each time", async () => {
+    const { control, refuse, transport } = createActingClient();
+    const router = createRouterClient(transport);
+    const dispose = (): string => {
+      return thrownBy(() => {
+        router[Symbol.dispose]();
+      });
+    };
+    let asked = 0;
+
+    refuse();
+    expect(dispose()).toBe(ITS_OWN);
+    control.removing = () => {
+      asked += 1;
+    };
+    expect([dispose(), dispose()]).toEqual(['returned', 'returned']);
+    expect(await outcomeOf(router[Symbol.asyncDispose]())).toBe(ITS_OWN);
+    expect(await outcomeOf(router[Symbol.asyncDispose]())).toBe(ITS_OWN);
+    expect(dispose()).toBe('returned');
+    // * its one dispose is kept, and its transport asked no more
+    expect(asked).toBe(0);
   });
 
   // spec 15.12.17
