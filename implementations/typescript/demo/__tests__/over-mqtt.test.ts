@@ -7,7 +7,7 @@
 // dependencies
 
 import { expect, test } from '@playwright/test';
-import { createMetricsRegistry } from '../../src/router/shared/metrics-registry';
+import { createMetricsRegistry } from '../../src/debug/metrics-registry';
 import { SignUpClient } from '../generated/demo/v1/sign_up_bead';
 import { offer } from '../offer';
 import { clientOverMqtt, DEMO_NAME, serverOverMqtt } from '../over-mqtt';

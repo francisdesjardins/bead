@@ -8,7 +8,7 @@ use super::locked;
 use super::router_core_requester::opening as result_opening;
 use super::router_core_sessions::receive;
 use super::router_core_transfer_edges::{Outgoing, chunk, limits, opening, outgoing, serving};
-use crate::constants::ProtocolCode;
+use crate::envelope::constants::ProtocolCode;
 use crate::envelope::{ChunkHeader, Envelope};
 use crate::router::types::{RouterError, RouterLimitsOptions};
 use crate::testing::core_port::{Peer, completed, request_of};

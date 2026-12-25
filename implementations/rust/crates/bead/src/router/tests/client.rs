@@ -9,12 +9,12 @@ use tokio::sync::oneshot;
 
 use super::{Scripted, failure_of, locked, notification_of, result_of, token};
 use crate::UnregisterNotificationOptions;
-use crate::constants::{EnvelopeKind, ProtocolCode};
+use crate::envelope::constants::{EnvelopeKind, ProtocolCode};
 use crate::envelope::{Credential, Envelope};
-use crate::failure::Failure;
-use crate::identity::Procedure;
+use crate::failures::failure::Failure;
 use crate::router::client::{NotificationLike, Settled};
 use crate::router::types::{BoxFuture, RouterActivity, RouterError};
+use crate::service::identity::Procedure;
 
 /// A notification a test triggers and drops: it records the first byte of each payload and the
 /// code of each failure its drop was told; its callbacks settle at once, unless held for the test

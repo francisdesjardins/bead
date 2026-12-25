@@ -21,7 +21,7 @@ import {
 } from '@bufbuild/protobuf/wkt';
 import { expect, test } from '@playwright/test';
 import { MapsSchema, PresenceSchema } from '../../proto/__tests__/generated/validations_pb';
-import { ProgrammerError } from '../../transport/shared/errors';
+import { ProgrammerError } from '../../transport/errors';
 import { PatchProfileSchema } from './binding-fixtures/generated/patch_binding_pb';
 import type { HttpPayload } from '../routes';
 import {

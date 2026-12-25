@@ -8,7 +8,7 @@
 
 // dependencies
 
-import { parseItem } from '../../src/transport/shared/structured-fields';
+import { parseItem } from '../../src/screening/structured-fields';
 import {
   authorityOf,
   credentialOf,
@@ -22,12 +22,12 @@ import {
   originOf,
   ownAuthorityOf,
   requestTargetOf,
-} from '../../src/transport/server/hosts-and-origins';
+} from '../../src/screening/hosts-and-origins';
 import {
   addressOfEntry,
   clientAddressOf,
   trustedProxiesOf,
-} from '../../src/transport/server/trusted-proxies';
+} from '../../src/screening/trusted-proxies';
 
 // constants
 

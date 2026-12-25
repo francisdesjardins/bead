@@ -7,7 +7,7 @@
 
 // dependencies
 
-import { ProtocolCode } from '../../src/router/client/router-client';
+import { ProtocolCode } from '../../src/router/router-client';
 import type { ICall } from './calls';
 import {
   announcedOf,

@@ -9,13 +9,13 @@
 // dependencies
 
 import { InteropClient } from '../interop/generated/interop_bead';
-import { createClient } from '../src/client/client';
-import { CredentialScheme } from '../src/router/shared/constants';
-import { createBrokerParticipant } from '../src/transport/shared/broker-participant';
-import { BROKER_PUBLISHED } from '../src/transport/shared/constants';
-import { createMqttBrokerAdapter } from '../src/transport/shared/mqtt-broker-adapter';
-import { createHTTPTransportClient } from '../src/transport/client/http-transport-client';
-import { createWebSocketTransportClient } from '../src/transport/client/websocket-transport-client';
+import { createClient } from '../src/client';
+import { CredentialScheme } from '../src/envelope/constants';
+import { createBrokerParticipant } from '../src/broker/broker-participant';
+import { BROKER_PUBLISHED } from '../src/transport/constants';
+import { createMqttBrokerAdapter } from '../src/mqtt/mqtt-broker-adapter';
+import { createHTTPTransportClient } from '../src/http/http-transport-client';
+import { createWebSocketTransportClient } from '../src/websocket/websocket-transport-client';
 
 // interfaces
 

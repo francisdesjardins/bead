@@ -15,18 +15,23 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use crate::clock::{Schedule, SharedClock, Timer};
-use crate::constants::CredentialScheme;
-use crate::envelope::Credential;
-use crate::errors::{CapacityError, ProgrammerError};
-use crate::jwt_verifier::{
+use crate::credentials::jwt_verifier::{
     JwtAgainst, JwtAlgorithm, JwtKey, JwtRefusal, JwtSessionIdentifier, JwtVerdict, ReadJwt,
     assert_jwt_key, audiences_of, read_jwt, verify_jwt,
 };
+use crate::envelope::Credential;
+use crate::envelope::constants::CredentialScheme;
+use crate::failures::errors::{CapacityError, ProgrammerError};
 use crate::router::core::{Resolved, Unresolved};
 use crate::router::types::{BoxFuture, CallSession, RouterLimits, SessionIdentifier};
+use crate::runtime::clock::{Schedule, SharedClock, Timer};
 use crate::transport::{caught, caught_future};
 
+pub(crate) mod admissions;
+pub(crate) mod call_session;
+pub(crate) mod jwt_verifier;
+pub(crate) mod session_manager;
+pub(crate) mod session_token;
 #[cfg(test)]
 mod tests;
 
@@ -611,7 +616,7 @@ fn launch_ask(inner: &Arc<Inner>, Launch { issuer, id, signal }: Launch) {
     // is awaited, is its throw, failing its ask at once (decision 0044)
     let asking = caught(("a key set's ask", || ask(issuer.clone(), signal)));
 
-    crate::owner::spawn_counted((&inner.runtime, &inner.clock), async move {
+    crate::runtime::owner::spawn_counted((&inner.runtime, &inner.clock), async move {
         let answered: KeySetAnswer = match asking {
             Ok(asking) => caught_future(("a key set's ask", asking))
                 .await
@@ -705,7 +710,7 @@ fn arm(inner: &Arc<Inner>, entry: &mut IssuerKeys) {
         .map_or(Duration::ZERO, |deadline| deadline.saturating_sub(now));
     let milliseconds = left.as_nanos().div_ceil(1_000_000).max(1);
     let delay = Duration::from_millis(u64::try_from(milliseconds).unwrap_or(u64::MAX))
-        .min(crate::duration::LONGEST_TIMER);
+        .min(crate::runtime::duration::LONGEST_TIMER);
     let weak = Arc::downgrade(inner);
     let issuer = entry.issuer.clone();
 
@@ -1008,7 +1013,7 @@ async fn resolve_elsewhere(
 
     // the wall clock read as the verifier settles: a session whose end it reached does not hold
     if let Some(end) = end
-        && crate::clock::milliseconds_since_epoch(wall_now(inner)) >= end
+        && crate::runtime::clock::milliseconds_since_epoch(wall_now(inner)) >= end
     {
         return Ok(Resolved::Refused("end".to_owned()));
     }

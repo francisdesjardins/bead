@@ -7,9 +7,9 @@ use std::sync::Arc;
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
-use crate::constants::{EnvelopeKind, ProtocolCode, RouterSide};
+use crate::envelope::constants::{EnvelopeKind, ProtocolCode, RouterSide};
 use crate::envelope::{Envelope, ResultHeader};
-use crate::errors::CallError;
+use crate::failures::errors::CallError;
 use crate::router::core as router_core;
 use crate::router::types::{RouterError, RouterLimitsOptions, TransportMessage};
 use crate::testing::core_port::{Peer, completed, request_of};

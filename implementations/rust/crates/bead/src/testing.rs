@@ -15,8 +15,8 @@ use std::time::SystemTime;
 use serde::Deserialize;
 use tokio::sync::Notify;
 
-use crate::clock::{Clock, Schedule, Timer, TimerCallback};
-use crate::duration::LONGEST_TIMER;
+use crate::runtime::clock::{Clock, Schedule, Timer, TimerCallback};
+use crate::runtime::duration::LONGEST_TIMER;
 
 #[cfg(test)]
 pub(crate) mod acting;
@@ -608,7 +608,7 @@ impl Clock for SteppingClock {
         &self,
         schedule: Schedule,
         callback: TimerCallback,
-    ) -> Result<Arc<dyn Timer>, crate::errors::ProgrammerError> {
+    ) -> Result<Arc<dyn Timer>, crate::failures::errors::ProgrammerError> {
         let (due, period) = match schedule {
             Schedule::Once(due) => (due, None),
             Schedule::Every(period) => (period, Some(period)),

@@ -10,11 +10,11 @@ use bytes::Bytes;
 use super::server::{Served, first, header_of, second};
 use super::{Scripted, answered, locked, options_of, request_of as client_request_of, result_of};
 use crate::RouterRequest;
-use crate::constants::ProcedureKind;
+use crate::envelope::constants::ProcedureKind;
 use crate::envelope::{Envelope, RequestHeader};
-use crate::identity::Procedure;
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{ConnectionHandle, RouterResult};
+use crate::service::identity::Procedure;
 use crate::testing::pair::echo;
 
 // echo as a command, which a server's router makes
@@ -309,8 +309,8 @@ async fn write_the_destination_they_name_and_none_left_out() {
     reason = "both side parities with their wire, trace, callback and activity assertions"
 )]
 async fn go_out_on_a_call_id_of_its_side_naming_their_procedure_and_nothing_of_a_session() {
-    use crate::constants::RouterSide;
     use crate::debug::DebugDirection;
+    use crate::envelope::constants::RouterSide;
     use crate::router::types::{RouterActivity, RouterLimitsOptions};
     use crate::testing::core_port::{Peer, completed, request_of};
 
@@ -422,8 +422,8 @@ async fn go_out_on_a_call_id_of_its_side_naming_their_procedure_and_nothing_of_a
 
 #[tokio::test]
 async fn pair_by_call_id_alone_on_their_own_connection_once() {
-    use crate::constants::{ProtocolCode, RouterSide};
-    use crate::errors::CallError;
+    use crate::envelope::constants::{ProtocolCode, RouterSide};
+    use crate::failures::errors::CallError;
     use crate::router::types::{RouterActivity, RouterError, RouterLimitsOptions};
     use crate::testing::core_port::{Peer, completed, request_of};
 
@@ -471,7 +471,7 @@ async fn pair_by_call_id_alone_on_their_own_connection_once() {
 
 #[tokio::test]
 async fn keep_the_later_end_of_a_call_id_reserved_twice_clearing_the_timer_it_replaces() {
-    use crate::constants::RouterSide;
+    use crate::envelope::constants::RouterSide;
     use crate::router::requester;
     use crate::router::types::{CallAddress, RouterLimitsOptions};
     use crate::testing::core_port::Peer;
@@ -528,9 +528,9 @@ async fn direct_answer(
 #[tokio::test]
 async fn sends_a_call_on_a_call_id_of_its_side_settles_it_with_the_answer_paired_to_it_and_hands_its_port_an_answer_no_call_waits_on()
  {
-    use crate::constants::{ProtocolCode, RouterSide};
+    use crate::envelope::constants::{ProtocolCode, RouterSide};
     use crate::envelope::{FailureHeader, ResultHeader};
-    use crate::failure::Failure;
+    use crate::failures::failure::Failure;
     use crate::router::core::Answer;
     use crate::router::requester;
     use crate::router::types::{CallAddress, RouterError};

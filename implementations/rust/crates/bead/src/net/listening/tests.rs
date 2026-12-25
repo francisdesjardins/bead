@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use super::*;
-use crate::clock::SharedClock;
+use crate::runtime::clock::SharedClock;
 use crate::testing::{SteppingClock, patience, yield_now};
 
 const PATIENCE: Duration = Duration::from_secs(10);

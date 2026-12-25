@@ -135,8 +135,8 @@ fn receive_credit(state: &mut crate::testing::core_port::State, (call_id, end): 
 
 #[tokio::test]
 async fn takes_a_credit_that_comes_as_its_chunks_go_out_as_a_raise_alone_which_they_take_on() {
-    use crate::constants::RouterSide;
     use crate::envelope::Envelope;
+    use crate::envelope::constants::RouterSide;
     use crate::router::types::RouterLimitsOptions;
     use crate::testing::core_port::Peer;
 
@@ -190,8 +190,8 @@ async fn takes_a_credit_that_comes_as_its_chunks_go_out_as_a_raise_alone_which_t
 
 #[tokio::test]
 async fn sends_nothing_more_of_a_transfer_once_ended_even_as_a_credit_s_chunks_go_out() {
-    use crate::constants::RouterSide;
     use crate::envelope::Envelope;
+    use crate::envelope::constants::RouterSide;
     use crate::router::types::RouterLimitsOptions;
     use crate::testing::core_port::Peer;
 

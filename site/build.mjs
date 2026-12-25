@@ -56,7 +56,7 @@ const SKIN = join(ROOT, 'implementations', 'typescript', 'skin');
 const STACK = [
   'tokens.system.css',
   'tokens.skin.base.css',
-  'tokens.system.overrides.css',
+  'tokens.overrides.css',
   'tokens.skin.css',
   'chrome.css',
 ].map((name) => {

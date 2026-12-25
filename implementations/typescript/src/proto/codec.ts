@@ -14,7 +14,7 @@ import {
   type MessageShape,
   toBinary,
 } from '@bufbuild/protobuf';
-import { type IPayloadCodec, payloadCodecOf } from '../router/shared/payloads';
+import { type IPayloadCodec, payloadCodecOf } from '../envelope/payloads';
 import { assertProtoDepth } from './depth';
 import { checkProtoRecords, filtered, PROTO_REASONS } from './records';
 import { type RequiredPath, unsetNameOf, unsetPathOf } from './required';

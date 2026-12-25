@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { ProtocolCode } from '../../router/shared/constants';
+import { ProtocolCode } from '../../envelope/constants';
 import {
   type ICallFailure,
   problemOfFailure,

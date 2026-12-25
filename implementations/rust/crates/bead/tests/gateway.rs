@@ -6299,7 +6299,7 @@ async fn resets_over_http_2_the_stream_of_a_request_whose_target_or_a_field_hold
     // route matches among them, and a field past ASCII, each reset before its path is matched,
     // nothing drawn; what its target percent-encodes is no octet of it. A raw octet past ASCII in
     // its `:path` is the HTTP transport's wire's, which h2's client cannot send through
-    // `http::Uri`: `http/server/tests/over_tls.rs` writes its frames by hand
+    // `http::Uri`: `http/transport_server/tests/over_tls.rs` writes its frames by hand
     let fixture = started_with((
         |options: &mut HttpGatewayOptions| {
             options.tls = Some(bead::testing::tls::server_config().expect("the server's config"));

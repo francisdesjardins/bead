@@ -6,7 +6,7 @@
 
 // dependencies
 
-import { createWebSocketClient } from '../src/client/websocket-client';
+import { createWebSocketClient } from '../src/websocket/websocket-client';
 
 // interfaces
 

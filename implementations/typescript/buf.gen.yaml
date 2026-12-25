@@ -10,5 +10,5 @@ inputs:
     paths: [../../spec/codecs.proto]
 plugins:
   - local: [node, node_modules/@bufbuild/protoc-gen-es/bin/protoc-gen-es]
-    out: src/router/shared/__tests__
+    out: src/envelope/__tests__
     opt: target=ts

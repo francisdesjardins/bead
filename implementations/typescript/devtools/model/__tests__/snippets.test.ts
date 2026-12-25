@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { FailureScope, ProtocolCode } from '../../../src/router/client/router-client';
-import { CredentialScheme, EnvelopeKind } from '../../../src/router/shared/constants';
-import { writeEnvelope } from '../../../src/router/shared/envelope';
+import { FailureScope, ProtocolCode } from '../../../src/router/router-client';
+import { CredentialScheme, EnvelopeKind } from '../../../src/envelope/constants';
+import { writeEnvelope } from '../../../src/envelope/envelope';
 import { readBody } from '../../wire';
 import { codeOfCall, conversationOf } from '../snippets';
 import { trafficCall } from './book';

@@ -8,7 +8,7 @@
 
 import type { DescMessage } from '@bufbuild/protobuf';
 import type { IServiceDescriptor } from '../service/descriptors';
-import { ProgrammerError } from '../transport/shared/errors';
+import { ProgrammerError } from '../transport/errors';
 
 // types
 

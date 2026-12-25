@@ -2,9 +2,9 @@
 
 use super::client::Notified;
 use super::{Scripted, TIMEOUT, answered, notification_of, result_of};
-use crate::constants::EnvelopeKind;
-use crate::constants::ProtocolCode;
-use crate::errors::CallError;
+use crate::envelope::constants::EnvelopeKind;
+use crate::envelope::constants::ProtocolCode;
+use crate::failures::errors::CallError;
 use bytes::Bytes;
 
 #[tokio::test]

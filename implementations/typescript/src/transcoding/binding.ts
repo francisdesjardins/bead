@@ -15,7 +15,7 @@ import {
   ScalarType,
 } from '@bufbuild/protobuf';
 import { FieldMaskSchema } from '@bufbuild/protobuf/wkt';
-import { ProgrammerError } from '../transport/shared/errors';
+import { ProgrammerError } from '../transport/errors';
 import {
   cutOf,
   fieldNamed,

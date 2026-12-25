@@ -6,8 +6,8 @@
 
 // dependencies
 
-import { STRICT_UTF8 } from '../router/shared/payloads';
-import { ProgrammerError } from '../transport/shared/errors';
+import { STRICT_UTF8 } from '../envelope/payloads';
+import { ProgrammerError } from '../transport/errors';
 
 // types
 

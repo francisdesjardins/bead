@@ -1,7 +1,7 @@
 import { create, fromJsonString } from '@bufbuild/protobuf';
 import { AnySchema, FieldMaskSchema } from '@bufbuild/protobuf/wkt';
 import { expect, test } from '@playwright/test';
-import { ProgrammerError } from '../../transport/shared/errors';
+import { ProgrammerError } from '../../transport/errors';
 import { bindRequest, createHTTPBinding, type IBindingOptions } from '../binding';
 import { JsonFormError } from '../json-form';
 import {

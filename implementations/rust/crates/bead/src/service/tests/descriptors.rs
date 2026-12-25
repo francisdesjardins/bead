@@ -1,14 +1,14 @@
 //! A descriptor states its kind and requires a procedure and complete codecs.
 
-use crate::constants::ProcedureKind;
-use crate::payloads::TextCodec;
+use crate::envelope::constants::ProcedureKind;
+use crate::envelope::payloads::TextCodec;
 use crate::service::{AdmissionRule, DescriptorInit, command_of, notifying_of, request_of};
 use crate::testing::pair::echo;
 use crate::testing::surface::Consumer;
 
 fn init() -> DescriptorInit<TextCodec, TextCodec> {
     DescriptorInit {
-        procedure: crate::identity::Procedure {
+        procedure: crate::service::identity::Procedure {
             procedure_kind: None,
             ..echo()
         },
@@ -57,7 +57,7 @@ fn sets_a_requests_kind_a_notifying_requests_and_a_commands() {
             ]
         );
         assert_eq!(given.procedure_kind, None);
-        let stated = crate::identity::Procedure {
+        let stated = crate::service::identity::Procedure {
             procedure_kind: Some(ProcedureKind::Command),
             ..given
         };

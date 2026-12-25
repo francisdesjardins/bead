@@ -7,7 +7,7 @@
 
 // dependencies
 
-import { CredentialScheme, EnvelopeKind } from '../../src/router/shared/constants';
+import { CredentialScheme, EnvelopeKind } from '../../src/envelope/constants';
 import type { ICallRecord, IEnvelopeRecord } from '../messages';
 import type { PreviewNode } from '../preview';
 import type { ICall } from './calls';

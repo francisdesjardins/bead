@@ -7,15 +7,15 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
 use crate::credentials::Credentials;
-use crate::errors::{ProgrammerError, TransportError};
-use crate::life::ClientLife;
-use crate::managers::service::{ServiceManagerClient, ServiceManagerOptions};
-use crate::metrics::MetricsRegistry;
-use crate::platform;
+use crate::debug::metrics::MetricsRegistry;
+use crate::failures::errors::{ProgrammerError, TransportError};
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::types::{
     BoxFuture, IntakeLimitsOptions, RequestCredential, RouterError, RouterLimitsOptions,
 };
+use crate::runtime::platform;
+use crate::service::manager::{ServiceManagerClient, ServiceManagerOptions};
+use crate::transport::life::ClientLife;
 use crate::transport::{
     ClientTransport, TransportClientDisconnectOptions, TransportClientReconnectOptions, asked,
 };

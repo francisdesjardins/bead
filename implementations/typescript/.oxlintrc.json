@@ -247,7 +247,7 @@
     },
     {
       // the one declaration among the sources, which its JSDoc names as the exception
-      "files": ["src/transport/shared/thrown-message.ts"],
+      "files": ["src/runtime/thrown-message.ts"],
       "rules": {
         "func-style": "off"
       }

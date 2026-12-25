@@ -12,23 +12,24 @@ use bytes::Bytes;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
-use crate::call_session::{Carriage, connection_session_of, presented_credential_of, uncarried_of};
-use crate::clock::SharedClock;
-use crate::constants::{CredentialScheme, ProtocolCode, RouterSide, SERVER_CONNECTION_HANDLE};
+use crate::credentials::call_session::{
+    Carriage, connection_session_of, presented_credential_of, uncarried_of,
+};
+use crate::credentials::session_token::SessionToken;
 use crate::credentials::{
     CredentialRequest, CredentialResolver, Credentials, assert_limits_hold_jwt, takes_jwt,
 };
+use crate::debug::metrics::{MetricsRegistry, NotificationSeries, ProcedureSeries, RouterMetrics};
 use crate::debug::{DebugDirection, TracedEnvelope};
+use crate::envelope::constants::{
+    CredentialScheme, ProtocolCode, RouterSide, SERVER_CONNECTION_HANDLE,
+};
 use crate::envelope::{
     Credential, CreditHeader, Envelope, EnvelopeHeader, FailureHeader, FailureRecord,
     NotificationHeader,
 };
-use crate::errors::{CallError, ProgrammerError};
-use crate::failure::{Failure, FailureOrigin};
-use crate::identity::{DeclarationWay, Procedure, check_declaration, check_procedure_kind};
-use crate::lock::locked;
-use crate::metrics::{MetricsRegistry, NotificationSeries, ProcedureSeries, RouterMetrics};
-use crate::owner::{Owner, WeakOwner};
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::failures::failure::{Failure, FailureOrigin};
 use crate::router::core::{
     Core, Disposal, Handler, Resolution, Resolved, Resolvers, SessionRequest, Side,
 };
@@ -41,7 +42,12 @@ use crate::router::types::{
     RouterActivity, RouterError, RouterLimits, RouterLimitsOptions, RouterRequest, RouterResult,
     Signal, TransportMessage, intake_limits_of, limits_of,
 };
-use crate::session_token::SessionToken;
+use crate::runtime::clock::SharedClock;
+use crate::runtime::lock::locked;
+use crate::runtime::owner::{Owner, WeakOwner};
+use crate::service::identity::{
+    DeclarationWay, Procedure, check_declaration, check_procedure_kind,
+};
 use crate::transport::{
     ClientListener, Listened, ListenerId, Listeners, Panicked, RouterClientTransport, Sent,
     TransportClientDisconnectOptions, caught,
@@ -827,8 +833,8 @@ impl RouterClient {
             || Ok(crate::router::parts::PendingCalls::new(RouterSide::Client)),
             |last| crate::router::parts::PendingCalls::bounded(RouterSide::Client, last),
         )?;
-        let runtime = crate::platform::runtime_of(options.runtime.as_ref(), "a router")?;
-        let clock = crate::clock::clock_of(&crate::clock::LayeredClocks {
+        let runtime = crate::runtime::platform::runtime_of(options.runtime.as_ref(), "a router")?;
+        let clock = crate::runtime::clock::clock_of(&crate::runtime::clock::LayeredClocks {
             beneath: &transport.clock(),
             given: options.clock.as_ref(),
             layer: "a client's router",
@@ -1248,7 +1254,7 @@ impl RouterClient {
                 Err(error) => {
                     refusal = Some(error);
 
-                    crate::call_session::Presented::default()
+                    crate::credentials::call_session::Presented::default()
                 }
             };
         let address = procedure.address();
@@ -1444,7 +1450,7 @@ impl RouterClient {
         timeout: Option<Duration>,
     ) -> Result<BoxFuture<()>, ProgrammerError> {
         let timeout = timeout
-            .map(|timeout| crate::duration::hold("a call id's reservation", timeout))
+            .map(|timeout| crate::runtime::duration::hold("a call id's reservation", timeout))
             .transpose()?;
 
         let posted = self.shared.owner.run(move |state: &mut ClientState| {
@@ -1474,7 +1480,7 @@ impl RouterClient {
         timeout: Option<Duration>,
     ) -> Result<BoxFuture<()>, ProgrammerError> {
         let timeout = timeout
-            .map(|timeout| crate::duration::hold("a call id's reservation", timeout))
+            .map(|timeout| crate::runtime::duration::hold("a call id's reservation", timeout))
             .transpose()?;
 
         // ! its handle's mark, read as its job would be posted: once disposed, nothing goes

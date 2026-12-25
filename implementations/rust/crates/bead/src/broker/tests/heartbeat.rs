@@ -10,8 +10,8 @@ use std::time::SystemTime;
 
 use super::{locked, until};
 use crate::broker::heartbeat::{Heartbeat, HeartbeatHooks};
-use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
-use crate::duration::{LONGEST_TIMER, NEVER};
+use crate::runtime::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
+use crate::runtime::duration::{LONGEST_TIMER, NEVER};
 use crate::testing::{Instant, SteppingClock, platform_clock};
 
 fn platform() -> SharedClock {
@@ -191,7 +191,7 @@ impl Clock for DelayedClock {
         &self,
         schedule: Schedule,
         callback: TimerCallback,
-    ) -> Result<Arc<dyn Timer>, crate::errors::ProgrammerError> {
+    ) -> Result<Arc<dyn Timer>, crate::failures::errors::ProgrammerError> {
         let Schedule::Once(due) = schedule else {
             panic!("a heartbeat arms a timer once");
         };

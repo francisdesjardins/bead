@@ -169,7 +169,7 @@ connection resumes once both counts are at half or below, as `ResumeWriterThresh
   transport hands it, with less ahead of it.
 - **On one thread**, the TypeScript side's, the router takes each envelope within the task that
   hands it, so the count is what a connection handed within one task. A helper of its own,
-  `transport/shared/later-task.ts` — `setImmediate` under Node, a `MessageChannel`'s message in a
+  `runtime/later-task.ts` — `setImmediate` under Node, a `MessageChannel`'s message in a
   page — clears every count and resumes every connection paused, in the next task: never a
   microtask, which runs before the loop turns, and never a timer, which Node holds to 1 ms.
 

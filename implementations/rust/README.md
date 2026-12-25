@@ -542,10 +542,11 @@ read.
 the rules the code keeps, and [Building Bead](../../docs/building.md#rust) the commands, the interop and the
 broker's tests.
 
-In `crates/bead/src`, the core both routers share is in `router`, and `managers` holds the services, the
-notifications and the sessions above it. `client` and `server` put the layers together. Each transport has its
-module, and `net` and `judgement` hold what the sockets share. The comment at the head of each module says
-what it holds.
+`crates/bead/src` has one module for each subject, under the name every side gives it:
+[decision 0047](../../docs/decisions/0047-every-side-shows-one-public-surface.md) lists them. The core both
+routers share is in `router`, the typed services above it in `service`, and `client` and `server` put the
+layers together. Each transport has its module. `net` holds what the sockets share, and `screening` what a
+server reads of a request before it takes it. The comment at the head of each module says what it holds.
 
 A stack runs on one clock, a `Clock` given to the transport, which every other layer reads. A test steps one
 of its own. What bounds the platform's socket, a heartbeat or a close, stays on the real clock

@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 
 use super::result_of;
-use crate::constants::{EnvelopeKind, FailureScope, ProtocolCode, RouterSide};
+use crate::envelope::constants::{EnvelopeKind, FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::{
     ChunkHeader, CreditHeader, Envelope, FailureHeader, FailureRecord, RequestHeader, ResultHeader,
 };
-use crate::errors::CallError;
-use crate::failure::FailureOrigin;
+use crate::failures::errors::CallError;
+use crate::failures::failure::FailureOrigin;
 use crate::router::core as router_core;
 use crate::router::requester;
 use crate::router::types::{CallAddress, RouterActivity, RouterError, RouterLimitsOptions};

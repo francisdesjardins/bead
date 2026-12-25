@@ -10,11 +10,11 @@ use bytes::buf::BufMut;
 use bytes::{Bytes, BytesMut};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 
-use crate::judgement::security::is_secure;
 use crate::mqtt::websocket::{MqttFrameEvent, MqttFrameReader, binary_of, close_of, pong_of};
 use crate::net::dial::{ClientSocket, dial};
 use crate::net::racing::{RacingOptions, host_of};
 use crate::net::resettable::{ResetOnDrop, Resettable, Resetter};
+use crate::net::security::is_secure;
 use crate::net::tls::{ClientTls, config_of, http1_config_of};
 
 /// What a read takes from its socket at most at once.

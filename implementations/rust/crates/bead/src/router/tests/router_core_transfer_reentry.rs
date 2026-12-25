@@ -10,8 +10,8 @@ use super::router_core_sending_edges::asked;
 use super::router_core_sessions::receive;
 use super::router_core_transfer_edges::{limits, serving};
 use super::router_core_transfer_refusals::{pattern, reports};
-use crate::constants::EnvelopeKind;
 use crate::envelope::Envelope;
+use crate::envelope::constants::EnvelopeKind;
 use crate::router::types::RouterAnswer;
 use crate::testing::core_port::{State, completed, request_of};
 

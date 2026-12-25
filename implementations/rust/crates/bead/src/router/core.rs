@@ -18,21 +18,20 @@ use std::sync::{Arc, Mutex, OnceLock};
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
-use crate::clock::{SharedClock, Timer};
-use crate::constants::{
+use crate::credentials::session_token::SessionToken;
+use crate::debug::DebugDirection;
+use crate::debug::metrics::{CallEnding, ProcedureSeries, ResolverSeries, RouterMetrics};
+use crate::envelope::constants::{
     CredentialScheme, EnvelopeKind, EnvelopeLayout, FailureScope, ProtocolCode, RouterSide,
 };
-use crate::debug::DebugDirection;
 use crate::envelope::{
     CancelHeader, Credential, CreditHeader, Envelope, EnvelopeHeader, FailureHeader, FailureRecord,
     NotificationHeader, Prefix, ReadEnvelopeOptions, RequestHeader, ResultHeader, read_envelope,
     read_prefix, write_envelope,
 };
-use crate::errors::{CallError, CapacityError, ProgrammerError, ResolverError};
-use crate::failure::{Failure, ProcedureAddress, byte_count_of};
-use crate::lock::locked;
-use crate::metrics::{CallEnding, ProcedureSeries, ResolverSeries, RouterMetrics};
-use crate::owner::{Deferral, Job, Owned, WeakOwner};
+use crate::failures::errors::{CallError, CapacityError, ProgrammerError, ResolverError};
+use crate::failures::failure::{Failure, ProcedureAddress, byte_count_of};
+use crate::failures::violations::detail_bound_of;
 use crate::router::parts::{
     Admitted, Announcements, Answering, AnsweringCalls, OpeningOf, PendingCalls, Placed, Placement,
     ReceivingTransfers, RequestReceiving, ResolverRun, SendingFor, SendingTransfers,
@@ -44,9 +43,10 @@ use crate::router::types::{
     Gauges, PresentedSession, RouterActivity, RouterAnswer, RouterError, RouterLimits, Signal,
     SignalReason, TransportMessage,
 };
-use crate::session_token::SessionToken;
+use crate::runtime::clock::{SharedClock, Timer};
+use crate::runtime::lock::locked;
+use crate::runtime::owner::{Deferral, Job, Owned, WeakOwner};
 use crate::transport::{Panicked, Sent, caught, caught_future, panicked_of};
-use crate::violations::detail_bound_of;
 
 /// What a router's handlers are told the router was disposed with.
 pub(crate) const DISPOSED: &str = "the router was disposed";
@@ -3109,7 +3109,7 @@ mod answering_accounting_tests;
 pub(crate) fn register_resolver(
     resolvers: &Resolvers,
     (procedure, handler, (metrics, disposal)): (
-        &crate::identity::Procedure,
+        &crate::service::identity::Procedure,
         Handler,
         (Option<&RouterMetrics>, &Disposal),
     ),
@@ -3289,7 +3289,9 @@ impl<S: Side> Drop for Taken<S> {
 
         // * off the owner, on a thread that may block: a drop is the application's code
         self.owner
-            .cover(crate::platform::run_blocking(move || drop(dropping)));
+            .cover(crate::runtime::platform::run_blocking(move || {
+                drop(dropping);
+            }));
     }
 }
 
@@ -3328,7 +3330,7 @@ pub(crate) fn send_notification<S: Side>(
         (
             Bytes,
             CallAddress,
-            Option<crate::metrics::NotificationSeries>,
+            Option<crate::debug::metrics::NotificationSeries>,
         ),
         Option<Responded<S>>,
     ),

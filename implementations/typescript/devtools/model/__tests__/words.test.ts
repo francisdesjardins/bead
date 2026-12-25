@@ -1,10 +1,6 @@
 import { expect, test } from '@playwright/test';
-import {
-  CredentialScheme,
-  FailureScope,
-  ProtocolCode,
-} from '../../../src/router/client/router-client';
-import { EnvelopeKind } from '../../../src/router/shared/constants';
+import { CredentialScheme, FailureScope, ProtocolCode } from '../../../src/router/router-client';
+import { EnvelopeKind } from '../../../src/envelope/constants';
 import { INVALID_DETAILS, specDetailOf } from '../../__tests__/traffic';
 import {
   boundsWordsOf,

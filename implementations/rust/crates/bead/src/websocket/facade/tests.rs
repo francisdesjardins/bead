@@ -11,14 +11,14 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use sha2::{Digest, Sha256};
 
 use super::{WebSocketClient, WebSocketClientOptions, WebSocketServer, WebSocketServerOptions};
-use crate::constants::ProcedureKind;
-use crate::errors::CallError;
-use crate::identity::Procedure;
-use crate::managers::service::ServiceCall;
+use crate::envelope::constants::ProcedureKind;
+use crate::failures::errors::CallError;
 use crate::server::{HealthStatus, ServerOptions};
+use crate::service::identity::Procedure;
+use crate::service::manager::ServiceCall;
 use crate::testing::{patience, rest};
 use crate::transport::TransportServerStartOptions;
-use crate::websocket::client::WebSocketTransportClientConnectOptions;
+use crate::websocket::transport_client::WebSocketTransportClientConnectOptions;
 
 const PATIENCE: Duration = Duration::from_secs(10);
 

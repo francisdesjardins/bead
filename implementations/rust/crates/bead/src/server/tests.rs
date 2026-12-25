@@ -13,10 +13,10 @@ use super::{
 };
 use crate::broker::memory::{MemoryBroker, MemoryBrokerAdapterOptions, MemoryBrokerOptions};
 use crate::broker::participant::{BrokerParticipant, BrokerParticipantOptions};
-use crate::broker::server::BrokerTransportServerOptions;
-use crate::managers::sessions::SessionEvent;
+use crate::broker::transport_server::BrokerTransportServerOptions;
+use crate::credentials::session_manager::SessionEvent;
+use crate::credentials::session_token::SessionToken;
 use crate::router::types::{ConnectionHandle, Gauges};
-use crate::session_token::SessionToken;
 use crate::testing::acting::{ActingAdapter, settled};
 use crate::testing::pair::{Pair, PairOptions};
 use crate::transport::{ReadyState, ServerTransport};
@@ -500,13 +500,15 @@ async fn ends_its_transport_s_start_as_it_is_disposed() {
 #[cfg(feature = "websocket")]
 #[tokio::test]
 async fn disposes_its_transport_for_good_a_start_after_it_refused() {
-    use crate::errors::ProgrammerError;
+    use crate::failures::errors::ProgrammerError;
     use crate::router::types::RouterError;
     use crate::testing::acting::ActingServer;
     use crate::testing::scripted::ScriptedServer;
     use crate::testing::{SteppingClock, instants};
     use crate::transport::TransportServerStartOptions;
-    use crate::websocket::server::{WebSocketTransportServer, WebSocketTransportServerOptions};
+    use crate::websocket::transport_server::{
+        WebSocketTransportServer, WebSocketTransportServerOptions,
+    };
 
     let transport = WebSocketTransportServer::new(&WebSocketTransportServerOptions::default())
         .expect("a transport");

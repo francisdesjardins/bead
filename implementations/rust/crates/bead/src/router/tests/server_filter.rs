@@ -7,9 +7,9 @@ use bytes::Bytes;
 
 use super::locked;
 use super::server::{Served, first, news, second, subscribing_of};
-use crate::managers::service::NotifyOptions;
 use crate::router::server::RouterServerOptions;
 use crate::router::types::NotifyRequest;
+use crate::service::manager::NotifyOptions;
 
 // spec 11.7
 #[tokio::test]

@@ -37,7 +37,6 @@ use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerDown, BrokerError, BrokerListener,
     BrokerMessage, BrokerPublication, BrokerPublished, BrokerStart, BrokerSubscription,
 };
-use crate::broker::client::{BrokerTransportClient, BrokerTransportClientOptions};
 use crate::broker::heartbeat::{Heartbeat, HeartbeatHooks};
 use crate::broker::parcel::{
     LARGEST_BOUND, LARGEST_SEQUENCE, LAYOUT, LEAST_BOUND, Parcel, ParcelRead, codes, flags,
@@ -45,19 +44,20 @@ use crate::broker::parcel::{
     write_parcel,
 };
 use crate::broker::sequence::{Budget, PartTaking, Parts, PartsBounds, Sequence, Taking, cut};
-use crate::broker::server::{
+use crate::broker::transport_client::{BrokerTransportClient, BrokerTransportClientOptions};
+use crate::broker::transport_server::{
     BrokerTransportServer, BrokerTransportServerOptions, NameRecords, ServerInner, end_names,
     first_refused,
 };
-use crate::clock::{SharedClock, SystemClock};
 use crate::debug::DebugDirection;
 use crate::debug::participant::{ParcelVerdict, ParticipantDebugEvent, ParticipantDebugListener};
-use crate::duration::{NEVER, hold, hold_finite};
-use crate::errors::{ConnectError, ProgrammerError, TransportError};
-use crate::failure::byte_count_of;
-use crate::lock::locked;
-use crate::owner::{Owner, WeakOwner};
+use crate::failures::errors::{ConnectError, ProgrammerError, TransportError};
+use crate::failures::failure::byte_count_of;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
+use crate::runtime::clock::{SharedClock, SystemClock};
+use crate::runtime::duration::{NEVER, hold, hold_finite};
+use crate::runtime::lock::locked;
+use crate::runtime::owner::{Owner, WeakOwner};
 use crate::transport::{
     CONNECT_CANCELLED, ListenerId, Listeners, TransportClientReconnectOptions, attempting,
     hold_reconnection, joined,
@@ -942,7 +942,7 @@ impl Drop for Ended {
 
 // * a job of the participant's that panics, a listener's being guarded, ends it: what waits on it
 // hears it gone
-impl crate::owner::Owned for ParticipantState {}
+impl crate::runtime::owner::Owned for ParticipantState {}
 
 /// What a participant's owner holds: its connections, the connects awaiting their answer, the
 /// departures it subscribes. Touched in its turn alone.
@@ -2076,7 +2076,7 @@ impl ParticipantState {
                 if let ParcelRead::Parcel(open) = read
                     && open.kind == kinds::OPEN
                 {
-                    crate::broker::server::refuse_open(self, (&open, 503));
+                    crate::broker::transport_server::refuse_open(self, (&open, 503));
                 }
             }
         }
@@ -2883,8 +2883,10 @@ impl BrokerParticipant {
             )));
         }
 
-        let runtime =
-            crate::platform::runtime_of(options.runtime.as_ref(), "a broker's participant")?;
+        let runtime = crate::runtime::platform::runtime_of(
+            options.runtime.as_ref(),
+            "a broker's participant",
+        )?;
         #[expect(
             clippy::disallowed_methods,
             reason = "where a stack starts: its platform's clock"
@@ -3599,7 +3601,7 @@ impl BrokerParticipant {
     pub(crate) fn run<T: Send + 'static, J: FnOnce(&mut ParticipantState) -> T + Send + 'static>(
         &self,
         job: J,
-    ) -> crate::owner::Pending<T> {
+    ) -> crate::runtime::owner::Pending<T> {
         self.inner.owner.run(job)
     }
 

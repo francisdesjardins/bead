@@ -6,9 +6,9 @@ use bytes::Bytes;
 
 use super::router_core_sessions::handler;
 use super::{Handed, locked};
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::envelope::{Envelope, RequestHeader};
-use crate::failure::Failure;
+use crate::failures::failure::Failure;
 use crate::router::core::{self as router_core, AdmissionRefusal, Handled};
 use crate::router::types::{RouterAnswer, RouterLimitsOptions};
 use crate::testing::core_port::{Peer, scripted_header};

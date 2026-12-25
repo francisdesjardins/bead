@@ -12,7 +12,7 @@
 import { createInterface } from 'node:readline';
 
 import type { Validator } from '../../src/proto/proto.ts';
-import type { IViolation } from '../../src/router/shared/violations.ts';
+import type { IViolation } from '../../src/failures/violations.ts';
 import { ValidationsProcedures } from './generated/validations_bead.ts';
 
 // interfaces

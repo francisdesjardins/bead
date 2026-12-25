@@ -13,10 +13,10 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use super::{Activity, Instant, SteppingClock, patience, rest, spawn};
-use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
-use crate::errors::{ProgrammerError, TransportError};
-use crate::lock::locked;
+use crate::failures::errors::{ProgrammerError, TransportError};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
+use crate::runtime::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
+use crate::runtime::lock::locked;
 use crate::transport::{
     CONNECT_CANCELLED, CONNECT_DISPOSED, ClientListener, ClientTransport, Connect,
     RECONNECTION_CANCELLED, ReadyState, RouterClientTransport, TransportClientDisconnectOptions,

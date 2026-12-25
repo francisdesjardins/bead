@@ -4,15 +4,17 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use super::locked;
-use crate::constants::{FailureScope, ProcedureKind, ProtocolCode, RouterSide};
-use crate::errors::{CallError, ResolverError};
-use crate::failure::Failure;
-use crate::failure::FailureOrigin;
-use crate::managers::service::{
+use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
+use crate::envelope::constants::{FailureScope, ProcedureKind, ProtocolCode, RouterSide};
+use crate::envelope::payloads::TextCodec;
+use crate::failures::errors::{CallError, ResolverError};
+use crate::failures::failure::Failure;
+use crate::failures::failure::FailureOrigin;
+use crate::failures::violations::{Judged, ReadViolations, Violation, violations_of};
+use crate::service::manager::{
     CommandOptions, NotificationDependencies, NotifyOptions, RegistrationOptions,
     RequestDependencies, RequestOptions, RequestResolverDependencies, ResolverCallback, Validate,
 };
-use crate::payloads::TextCodec;
 use crate::service::{
     AdmissionHook, AdmissionRule, Descriptor, DescriptorInit, ListedFailure, NotifyingDescriptor,
     ServiceClient, ServiceClientOptions, ServiceProcedure, ServiceServer, ServiceServerOptions,
@@ -20,7 +22,6 @@ use crate::service::{
 };
 use crate::testing::pair::{Pair, PairOptions, echo};
 use crate::testing::surface::Consumer;
-use crate::violations::{Judged, ReadViolations, Violation, violations_of};
 
 pub(super) type TextDescriptor = Descriptor<TextCodec, TextCodec>;
 
@@ -72,7 +73,7 @@ pub(super) fn init(
     admission: AdmissionRule,
 ) -> DescriptorInit<TextCodec, TextCodec> {
     DescriptorInit {
-        procedure: crate::identity::Procedure {
+        procedure: crate::service::identity::Procedure {
             service_id: 7,
             procedure_id: id,
             service_revision: 1,
@@ -93,7 +94,7 @@ pub(super) fn at((service_id, id): (u16, u16), name: &str) -> DescriptorInit<Tex
     let init = init((id, name), AdmissionRule::None);
 
     DescriptorInit {
-        procedure: crate::identity::Procedure {
+        procedure: crate::service::identity::Procedure {
             service_id,
             ..init.procedure
         },
@@ -292,9 +293,7 @@ async fn accepts_a_cloned_descriptor_and_refuses_a_distinct_one_at_its_address_b
 
 #[tokio::test]
 async fn makes_each_command_s_requester_once_as_it_is_offered_and_refuses_one_called_before() {
-    let registry =
-        crate::metrics::MetricsRegistry::new(&crate::metrics::MetricsRegistryOptions::default())
-            .expect("a registry");
+    let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).expect("a registry");
     let pair = Pair::connected(
         crate::testing::instants::new_year(),
         &PairOptions {
@@ -311,7 +310,7 @@ async fn makes_each_command_s_requester_once_as_it_is_offered_and_refuses_one_ca
     let service = greeter.service(loud());
     let declared = Arc::new(Mutex::new(Vec::new()));
     let declaring = Arc::clone(&declared);
-    let clock_series = Arc::new(Mutex::new(None::<crate::metrics::ProcedureSeries>));
+    let clock_series = Arc::new(Mutex::new(None::<crate::debug::metrics::ProcedureSeries>));
     let declaring_series = Arc::clone(&clock_series);
     let called = Arc::new(Mutex::new(Vec::new()));
     let calling = Arc::clone(&called);
@@ -893,7 +892,7 @@ pub(super) fn not_empty() -> Validate<String> {
 
 fn checked(validate: Validate<String>, command: bool) -> TextDescriptor {
     let init = DescriptorInit {
-        procedure: crate::identity::Procedure {
+        procedure: crate::service::identity::Procedure {
             service_id: 8,
             ..init((if command { 3 } else { 1 }, "echo"), AdmissionRule::None).procedure
         },

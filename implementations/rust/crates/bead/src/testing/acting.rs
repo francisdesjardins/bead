@@ -16,18 +16,18 @@ use crate::broker::adapter::{
     BrokerPublication, BrokerPublished, BrokerStart, BrokerSubscription,
 };
 use crate::broker::memory::MemoryBrokerAdapter;
-use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
-use crate::constants::ProcedureKind;
+use crate::envelope::constants::ProcedureKind;
 use crate::envelope::{Envelope, RequestHeader, ResultHeader};
-use crate::errors::{ProgrammerError, TransportError};
-use crate::identity::Procedure;
-use crate::lock::locked;
+use crate::failures::errors::{ProgrammerError, TransportError};
 use crate::router::client::RouterClient;
 use crate::router::server::{Call, RouterServer};
 use crate::router::types::{
     BoxFuture, ConnectionHandle, IntakeLimitsOptions, ResolvedRequestOptions, RouterError,
     RouterRequest, TransportMessage,
 };
+use crate::runtime::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
+use crate::runtime::lock::locked;
+use crate::service::identity::Procedure;
 use crate::transport::{
     ClientListener, ClientTransport, ReadyState, RouterClientTransport, Sent, ServerListener,
     ServerTransport, TransportClientReconnectOptions,

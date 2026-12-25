@@ -18,7 +18,7 @@ import {
   type IJudged,
   type IValidateOptions,
   type IViolation,
-} from '../router/shared/violations';
+} from '../failures/violations';
 
 // interfaces
 

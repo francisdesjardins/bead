@@ -326,12 +326,11 @@ use tokio::sync::oneshot;
 
 use super::locked;
 use super::server::{Served, first, second};
-use crate::constants::{FailureScope, ProtocolCode, RouterSide};
-use crate::duration::NEVER;
+use crate::credentials::admissions::BeforeRequest;
+use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope, FailureRecord, RequestHeader, ResultHeader};
-use crate::errors::{CallError, ProgrammerError};
-use crate::failure::Failure;
-use crate::router::admissions::BeforeRequest;
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::failures::failure::Failure;
 use crate::router::core::{AdmissionRequest, Answerer, Handler, RequestResolverProps};
 use crate::router::relay::{
     self, Destination, DestinationOptions, DestinationRegistration, Relay, RelayLeg, RelayOptions,
@@ -341,6 +340,7 @@ use crate::router::server::{Call, RouterServerOptions};
 use crate::router::types::{
     BoxFuture, RouterAnswer, RouterLimits, RouterLimitsOptions, RouterResult, Signal, limits_of,
 };
+use crate::runtime::duration::NEVER;
 
 #[derive(Debug)]
 struct Target {
@@ -1598,13 +1598,13 @@ async fn takes_the_audience_each_destination_verifies_gives_the_set_of_them_and_
 fn jwt(audience: &serde_json::Value) -> Credential {
     Credential::Jwt(Bytes::from(format!(
         "{}.{}.{}",
-        crate::base64url::encode(br#"{"alg":"HS256"}"#),
-        crate::base64url::encode(
+        crate::runtime::base64url::encode(br#"{"alg":"HS256"}"#),
+        crate::runtime::base64url::encode(
             serde_json::json!({ "aud": audience })
                 .to_string()
                 .as_bytes()
         ),
-        crate::base64url::encode(b"signature")
+        crate::runtime::base64url::encode(b"signature")
     )))
 }
 
@@ -2035,7 +2035,7 @@ async fn holds_a_payload_to_what_one_envelope_holds_behind_leg_bs_header_with_it
 )]
 async fn passes_on_to_every_requester_the_capacity_exceeded_a_destination_answers_once_the_resolvers_one_requester_s_cancels_leave_running_fill_twice_its_maximum_answering_calls_on_leg_b()
  {
-    use crate::clock::SharedClock;
+    use crate::runtime::clock::SharedClock;
     use crate::server::ServerOptions;
     use crate::testing::pair::{Pair, PairOptions, echo};
 

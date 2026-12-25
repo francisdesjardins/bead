@@ -13,8 +13,8 @@ use super::{
     MqttFrameEvent, MqttFrameReader, MqttFrameRefusal, binary_of, close_of, echo_of, judged,
     normal_closure, pong_of, request_of,
 };
-use crate::judgement::head::{MAXIMUM_HEAD_BYTES, MAXIMUM_HEAD_FIELDS};
 use crate::mqtt::link::address_of;
+use crate::screening::head::{MAXIMUM_HEAD_BYTES, MAXIMUM_HEAD_FIELDS};
 
 const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
 

@@ -19,10 +19,10 @@ use tungstenite::handshake::derive_accept_key;
 use tungstenite::protocol::frame::coding::{Control, Data, OpCode};
 use tungstenite::protocol::frame::{Frame, FrameHeader};
 
-use crate::judgement::head::{MAXIMUM_HEAD_BYTES, MAXIMUM_HEAD_FIELDS};
 use crate::mqtt::link::{Address, READ_BYTES};
 use crate::net::dial::ClientSocket;
-use crate::websocket_frame::{LONGEST_CONTROL_PAYLOAD, OPCODE_MASK};
+use crate::screening::head::{MAXIMUM_HEAD_BYTES, MAXIMUM_HEAD_FIELDS};
+use crate::websocket::frame::{LONGEST_CONTROL_PAYLOAD, OPCODE_MASK};
 
 // the subprotocol MQTT names over a WebSocket (MQTT 5.0 §6)
 const SUBPROTOCOL: &str = "mqtt";

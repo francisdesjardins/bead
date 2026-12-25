@@ -25,22 +25,22 @@ use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerError, BrokerListener, BrokerMessage,
     BrokerPublication, BrokerPublished, BrokerStart, BrokerSubscription,
 };
-use crate::broker::client::{
-    BrokerTransportClient, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
-};
 use crate::broker::memory::{
     MemoryBroker, MemoryBrokerAdapter, MemoryBrokerAdapterOptions, MemoryBrokerFault,
     MemoryBrokerFaultOptions, MemoryBrokerOptions,
 };
 use crate::broker::parcel::{Parcel, encode_parcel, flags, kinds, write_parcel};
 use crate::broker::participant::{BrokerParticipant, BrokerParticipantOptions, ParticipantState};
-use crate::broker::server::{BrokerTransportServer, BrokerTransportServerOptions};
-use crate::clock::SharedClock;
+use crate::broker::transport_client::{
+    BrokerTransportClient, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
+};
+use crate::broker::transport_server::{BrokerTransportServer, BrokerTransportServerOptions};
 use crate::debug::DebugDirection;
 use crate::debug::participant::{ParcelVerdict, ParticipantDebugEvent};
-use crate::duration::{DurationRefusal, NEVER};
-use crate::errors::{ProgrammerError, Refusal, TransportError};
+use crate::failures::errors::{ProgrammerError, Refusal, TransportError};
 use crate::router::types::{ConnectionHandle, RouterError, TransportMessage};
+use crate::runtime::clock::SharedClock;
+use crate::runtime::duration::{DurationRefusal, NEVER};
 use crate::testing::SteppingClock;
 use crate::transport::{
     ClientListener, ClientTransport, ReadyState, RouterClientTransport, ServerListener,
@@ -6713,7 +6713,7 @@ async fn holds_an_open_its_broker_hands_it_as_its_participant_subscribes_its_nam
 
         // * past its accept timeout and a second: a held OPEN is never forgotten by time
         clock
-            .advance(crate::broker::server::ACCEPT_TIMEOUT + Duration::from_secs(1))
+            .advance(crate::broker::transport_server::ACCEPT_TIMEOUT + Duration::from_secs(1))
             .await;
         idle(&participant).await;
         assert_eq!(gauge_of(&server, "halfOpen"), Some(1), "d: held still");

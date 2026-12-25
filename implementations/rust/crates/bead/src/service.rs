@@ -10,21 +10,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::client::Client;
-use crate::constants::{ProcedureKind, ProtocolCode, RouterSide};
-use crate::errors::{CallError, ProgrammerError};
-use crate::failure::{Failure, ProcedureAddress};
-use crate::identity::Procedure;
-use crate::managers::service::{
+use crate::credentials::admissions::{BeforeRequest, CALL_IN_NO_SESSION, require_session};
+use crate::envelope::constants::{ProcedureKind, ProtocolCode, RouterSide};
+use crate::envelope::payloads::PayloadCodec;
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::failures::failure::{Failure, ProcedureAddress};
+use crate::router::core::AdmissionRequest;
+use crate::server::Server;
+use crate::service::identity::Procedure;
+use crate::service::manager::{
     CommandRequester, Lookup, Notification, NotificationDependencies,
     NotificationResolverDependencies, NotificationResolverOf, Notifier, Request,
     RequestDependencies, RequestResolverDependencies, ResolverCallback, ServiceManagerClient,
     Validate,
 };
-use crate::payloads::PayloadCodec;
-use crate::router::admissions::{BeforeRequest, CALL_IN_NO_SESSION, require_session};
-use crate::router::core::AdmissionRequest;
-use crate::server::Server;
 
+pub(crate) mod generated_code;
+pub(crate) mod identity;
+pub(crate) mod manager;
 #[cfg(test)]
 mod tests;
 

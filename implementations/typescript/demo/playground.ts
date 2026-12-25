@@ -47,7 +47,7 @@ const FONTS = new URL('../../../site/src/fonts/', DEMO);
 const SHEETS: readonly string[] = Object.freeze([
   'skin/tokens.system.css',
   'skin/tokens.skin.base.css',
-  'skin/tokens.system.overrides.css',
+  'skin/tokens.overrides.css',
   'skin/tokens.skin.css',
   'skin/chrome.css',
 ]);

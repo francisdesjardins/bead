@@ -319,22 +319,106 @@
   --app-lift: 0 1px 1px rgb(2 6 23 / 0.5), 0 18px 44px -28px rgb(2 6 23 / 0.9);
 }
 
-/* What the page, the demo and the not-found page add to the system half's scale; the DevTools
-   panel keeps the scale alone. The demo links it under the two base sheets, and Bead's page and
-   its not-found page inline it ahead of Bead's skin. */
+/* What Bead changes of the two base sheets, and what it adds to them: francisdesjardins.ca's violet
+   neutrals, what Bead's surfaces draw code and refusals on, and the colours of code. The demo links
+   it between the base sheets and `tokens.skin.css`, and Bead's page and its not-found page inline it
+   there; the DevTools panel takes the base sheets alone. A value that differs from the base's is
+   declared here, never in the skin. */
 
 :root {
   /* the least a control a finger reaches is, tall and wide, on a coarse pointer (WCAG 2.5.5) */
   --app-touch: 44px;
   /* a block of code, on the page and the demo alike; code inline in prose is 0.875em of its text */
   --app-text-code: var(--app-text-sm);
+
+  --app-bg: #f5f2f8;
+  --app-paper: #fdfcfe;
+  --app-text: #17111d;
+  --app-text-secondary: #4a4055;
+  --app-text-tertiary: #6d6278;
+  --app-divider: rgb(23 17 29 / 0.12);
+
+  /* the mark's disc, the mascot's own, so the bar's mark and the mascot are one Moon */
+  --mark-moon: #17111d;
+
+  /* the ground of what is code, an inset in a card; and a refusal's wash */
+  --raised: #f1ecf5;
+  --bad-soft: rgb(185 28 28 / 0.1);
+
+  /* what went well, in the green of code's strings, at 4.5:1 on its own wash over the page */
+  --app-ok: #04694c;
+  --app-ok-wash: rgb(4 105 76 / 0.1);
+
+  /* code's colours, a token's kind each, at 4.5:1 or more on a card and on an inset */
+  --tok-comment: #625770;
+  --tok-keyword: #a62b70;
+  --tok-string: #04694c;
+  --tok-number: #035f91;
 }
 
-/* Bead's skin over the two base sheets and Bead's overrides of them: francisdesjardins.ca's brand,
-   its faces and the violet neutrals it paints with, what Bead's surfaces draw code and refusals
-   on, and the colours of code. The page, the demo and the not-found page take this one copy; the
-   DevTools panel keeps its own, DevTools' look. The light scheme is the root's; the dark one
-   answers to `data-color-scheme`, or to the system where no script set it. */
+:root[data-color-scheme='dark'] {
+  --app-bg: #0c0910;
+  --app-paper: #15111c;
+  --app-text: #f2ecf5;
+  --app-text-secondary: #b2a7bf;
+  --app-text-tertiary: #8d8199;
+  --app-divider: rgb(242 236 245 / 0.14);
+  --mark-moon: #15111c;
+
+  --raised: #1c1625;
+  --bad-soft: rgb(248 113 113 / 0.12);
+
+  --tok-comment: #9d91a9;
+  --tok-keyword: #ff8bc4;
+  --tok-string: #34d399;
+  --tok-number: #38bdf8;
+}
+
+/* the system's dark, where no script chose: the not-found page runs none */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-color-scheme]) {
+    --app-bg: #0c0910;
+    --app-paper: #15111c;
+    --app-text: #f2ecf5;
+    --app-text-secondary: #b2a7bf;
+    --app-text-tertiary: #8d8199;
+    --app-divider: rgb(242 236 245 / 0.14);
+    --mark-moon: #15111c;
+
+    --raised: #1c1625;
+    --bad-soft: rgb(248 113 113 / 0.12);
+
+    --tok-comment: #9d91a9;
+    --tok-keyword: #ff8bc4;
+    --tok-string: #34d399;
+    --tok-number: #38bdf8;
+
+    /* ! base's dark values, which base keys on the attribute alone: each as its dark block has it,
+       which the DevTools panel's tests hold */
+    --app-body: #0b1120;
+    --app-body-edge: #334155;
+    --app-control-border: #7d8ba1;
+    --app-hover: rgb(238 242 248 / 0.07);
+    --app-selected: rgb(238 242 248 / 0.12);
+    --app-error: #f87171;
+    --app-error-ink: #0b1120;
+    --app-error-hover: #fca5a5;
+    --app-ok: #34d399;
+    --app-ok-wash: rgb(52 211 153 / 0.14);
+    --app-info: #38bdf8;
+    --app-info-wash: rgb(56 189 248 / 0.14);
+    --app-warn: #fbbf24;
+    --app-warn-wash: rgb(251 191 36 / 0.14);
+    --app-scrim: rgb(0 0 0 / 0.62);
+    --app-scrollbar-thumb: rgb(238 242 248 / 0.14);
+    --app-lift: 0 1px 1px rgb(2 6 23 / 0.5), 0 18px 44px -28px rgb(2 6 23 / 0.9);
+  }
+}
+
+/* Bead's skin: francisdesjardins.ca's faces and its brand, over the two base sheets and Bead's
+   overrides of them. The page, the demo and the not-found page take this one copy; the DevTools
+   panel keeps its own, DevTools' look. The light scheme is the root's; the dark one answers to
+   `data-color-scheme`, or to the system where no script set it. */
 
 /* the faces, at `/fonts/`, where beadproto.dev serves the page's: the demo's launcher and its
    static build serve the same files there */
@@ -377,30 +461,6 @@
   --app-flame-wash: rgb(193 53 132 / 0.1);
   --app-ring: #ff69b4;
   --app-glow: 0 0 0 1px rgb(255 105 180 / 0.55), 0 0 32px -10px rgb(255 105 180 / 0.4);
-
-  --app-bg: #f5f2f8;
-  --app-paper: #fdfcfe;
-  --app-text: #17111d;
-  --app-text-secondary: #4a4055;
-  --app-text-tertiary: #6d6278;
-  --app-divider: rgb(23 17 29 / 0.12);
-
-  /* the mark's disc, the mascot's own, so the bar's mark and the mascot are one Moon */
-  --mark-moon: #17111d;
-
-  /* the ground of what is code, an inset in a card; and a refusal's wash */
-  --raised: #f1ecf5;
-  --bad-soft: rgb(185 28 28 / 0.1);
-
-  /* what went well, in the green of code's strings, at 4.5:1 on its own wash over the page */
-  --app-ok: #04694c;
-  --app-ok-wash: rgb(4 105 76 / 0.1);
-
-  /* code's colours, a token's kind each, at 4.5:1 or more on a card and on an inset */
-  --tok-comment: #625770;
-  --tok-keyword: #a62b70;
-  --tok-string: #04694c;
-  --tok-number: #035f91;
 }
 
 /* the light fuchsia cannot carry white: its ink goes dark, its hover brightens */
@@ -414,22 +474,6 @@
   --app-flame-wash: rgb(255 139 196 / 0.14);
   --app-ring: #ffaed5;
   --app-glow: 0 0 0 1px rgb(255 174 213 / 0.5), 0 0 32px -8px rgb(255 174 213 / 0.35);
-
-  --app-bg: #0c0910;
-  --app-paper: #15111c;
-  --app-text: #f2ecf5;
-  --app-text-secondary: #b2a7bf;
-  --app-text-tertiary: #8d8199;
-  --app-divider: rgb(242 236 245 / 0.14);
-  --mark-moon: #15111c;
-
-  --raised: #1c1625;
-  --bad-soft: rgb(248 113 113 / 0.12);
-
-  --tok-comment: #9d91a9;
-  --tok-keyword: #ff8bc4;
-  --tok-string: #34d399;
-  --tok-number: #38bdf8;
 }
 
 /* the system's dark, where no script chose: the not-found page runs none */
@@ -444,42 +488,6 @@
     --app-flame-wash: rgb(255 139 196 / 0.14);
     --app-ring: #ffaed5;
     --app-glow: 0 0 0 1px rgb(255 174 213 / 0.5), 0 0 32px -8px rgb(255 174 213 / 0.35);
-
-    --app-bg: #0c0910;
-    --app-paper: #15111c;
-    --app-text: #f2ecf5;
-    --app-text-secondary: #b2a7bf;
-    --app-text-tertiary: #8d8199;
-    --app-divider: rgb(242 236 245 / 0.14);
-    --mark-moon: #15111c;
-
-    --raised: #1c1625;
-    --bad-soft: rgb(248 113 113 / 0.12);
-
-    --tok-comment: #9d91a9;
-    --tok-keyword: #ff8bc4;
-    --tok-string: #34d399;
-    --tok-number: #38bdf8;
-
-    /* ! base's dark values, which base keys on the attribute alone: each as its dark block has it,
-       which the DevTools panel's tests hold */
-    --app-body: #0b1120;
-    --app-body-edge: #334155;
-    --app-control-border: #7d8ba1;
-    --app-hover: rgb(238 242 248 / 0.07);
-    --app-selected: rgb(238 242 248 / 0.12);
-    --app-error: #f87171;
-    --app-error-ink: #0b1120;
-    --app-error-hover: #fca5a5;
-    --app-ok: #34d399;
-    --app-ok-wash: rgb(52 211 153 / 0.14);
-    --app-info: #38bdf8;
-    --app-info-wash: rgb(56 189 248 / 0.14);
-    --app-warn: #fbbf24;
-    --app-warn-wash: rgb(251 191 36 / 0.14);
-    --app-scrim: rgb(0 0 0 / 0.62);
-    --app-scrollbar-thumb: rgb(238 242 248 / 0.14);
-    --app-lift: 0 1px 1px rgb(2 6 23 / 0.5), 0 18px 44px -28px rgb(2 6 23 / 0.9);
   }
 }
 
@@ -2446,9 +2454,9 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
    * it had, and the <span class="tok-keyword">throw</span> reaches the caller or the <span class="tok-string">`error`</span> event.
    */
   setTimeout(callback: () =&gt; <span class="tok-keyword">void</span>, delay: number): TimeoutId;
-}</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/clock.ts"><code>implementations/typescript/src/transport/shared/clock.ts</code></a></figcaption></figure>
+}</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/runtime/clock.ts"><code>implementations/typescript/src/runtime/clock.ts</code></a></figcaption></figure>
     <p class="space">
-      On the Rust side, spawning and time go through one module, <code>crate::platform</code>, and
+      On the Rust side, spawning and time go through one module, <code>crate::runtime::platform</code>, and
       the clock alone. So the core also compiles for a browser's WebAssembly,
       <code>wasm32-unknown-unknown</code>, which CI checks. Running it in a page is ahead. Clippy's
       <code>disallowed-methods</code> and <code>disallowed-types</code> refuse every other path:
@@ -2459,9 +2467,9 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
 <span class="tok-comment"># with its reason, at its root; the platform's clock is built where a stack starts, and handed down</span>
 disallowed-methods = [
 …
-  { path = <span class="tok-string">"tokio::runtime::Handle::spawn"</span>, reason = <span class="tok-string">"spawn through crate::platform"</span> },
+  { path = <span class="tok-string">"tokio::runtime::Handle::spawn"</span>, reason = <span class="tok-string">"spawn through crate::runtime::platform"</span> },
 …
-  { path = <span class="tok-string">"tokio::task::spawn"</span>, reason = <span class="tok-string">"spawn through crate::platform"</span> },
+  { path = <span class="tok-string">"tokio::task::spawn"</span>, reason = <span class="tok-string">"spawn through crate::runtime::platform"</span> },
 …
   { path = <span class="tok-string">"tokio::time::sleep"</span>, reason = <span class="tok-string">"time through the clock"</span> },
 …
@@ -4164,7 +4172,7 @@ offerHello(server);
   }
 
   <span class="tok-keyword">return</span> { callId: view.getUint32(<span class="tok-number">4</span>), kind: view.getUint8(<span class="tok-number">1</span>), layout };
-};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/header.ts"><code>implementations/typescript/src/router/shared/header.ts</code></a></figcaption></figure>
+};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/header.ts"><code>implementations/typescript/src/envelope/header.ts</code></a></figcaption></figure>
   <p class="space">And a header is written field by field, each at its offset:</p>
   <figure class="excerpt"><pre class="snippet" tabindex="0"><code class="language-typescript"><span class="tok-keyword">export</span> <span class="tok-keyword">const</span> writeHeader = (header: EnvelopeHeader, bytes: Uint8Array): number =&gt; {
 …
@@ -4178,9 +4186,9 @@ offerHello(server);
   view.setUint32(<span class="tok-number">4</span>, header.callId);
 …
   <span class="tok-keyword">return</span> headerBytes;
-};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/header.ts"><code>implementations/typescript/src/router/shared/header.ts</code></a></figcaption></figure>
+};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/header.ts"><code>implementations/typescript/src/envelope/header.ts</code></a></figcaption></figure>
   <p class="space">Each of the ten, on GitHub:</p>
-  <ul class="files"><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/constants.ts"><code>constants.ts</code></a><span class="file-label">Layouts, kinds, flags, schemes, codes, limits</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/header.ts"><code>header.ts</code></a><span class="file-label">The header: written and read at fixed offsets</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/envelope.ts"><code>envelope.ts</code></a><span class="file-label">The whole envelope, and a failure's record</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/transfer.ts"><code>transfer.ts</code></a><span class="file-label">Transfers: the chunks sent, placed, and the credit</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/identifiers.ts"><code>identifiers.ts</code></a><span class="file-label">The callIds and the session tokens</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/errors.ts"><code>errors.ts</code></a><span class="file-label">FailureError: a failure received, readable</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/violations.ts"><code>violations.ts</code></a><span class="file-label">A PAYLOAD_INVALID's violations: written as lines of JSON, read back</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/broker-parcel.ts"><code>broker-parcel.ts</code></a><span class="file-label">A broker's parcel: written and read at fixed offsets</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/mqtt-packets.ts"><code>mqtt-packets.ts</code></a><span class="file-label">An MQTT 5 PUBLISH counted to the byte, its topics and its group</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/amqp-messages.ts"><code>amqp-messages.ts</code></a><span class="file-label">An AMQP 1.0 message counted to the byte, its profile, its topics and its addresses</span></li></ul>
+  <ul class="files"><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/constants.ts"><code>constants.ts</code></a><span class="file-label">Layouts, kinds, flags, schemes, codes, limits</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/header.ts"><code>header.ts</code></a><span class="file-label">The header: written and read at fixed offsets</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/envelope.ts"><code>envelope.ts</code></a><span class="file-label">The whole envelope, and a failure's record</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/transfer.ts"><code>transfer.ts</code></a><span class="file-label">Transfers: the chunks sent, placed, and the credit</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/identifiers.ts"><code>identifiers.ts</code></a><span class="file-label">The callIds and the session tokens</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/failures/errors.ts"><code>errors.ts</code></a><span class="file-label">FailureError: a failure received, readable</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/failures/violations.ts"><code>violations.ts</code></a><span class="file-label">A PAYLOAD_INVALID's violations: written as lines of JSON, read back</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/broker/parcel.ts"><code>parcel.ts</code></a><span class="file-label">A broker's parcel: written and read at fixed offsets</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/mqtt/packets.ts"><code>packets.ts</code></a><span class="file-label">An MQTT 5 PUBLISH counted to the byte, its topics and its group</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/amqp/messages.ts"><code>messages.ts</code></a><span class="file-label">An AMQP 1.0 message counted to the byte, its profile, its topics and its addresses</span></li></ul>
 </section>
 
 <section class="closing" aria-labelledby="essayer">
@@ -4873,10 +4881,10 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
    * it had, and the <span class="tok-keyword">throw</span> reaches the caller or the <span class="tok-string">`error`</span> event.
    */
   setTimeout(callback: () =&gt; <span class="tok-keyword">void</span>, delay: number): TimeoutId;
-}</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/clock.ts"><code>implementations/typescript/src/transport/shared/clock.ts</code></a></figcaption></figure>
+}</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/runtime/clock.ts"><code>implementations/typescript/src/runtime/clock.ts</code></a></figcaption></figure>
     <p class="space">
       Côté Rust, lancer une tâche et lire le temps passent par un seul module,
-      <code>crate::platform</code>, et par l'horloge seule. Le cœur se compile donc aussi pour le
+      <code>crate::runtime::platform</code>, et par l'horloge seule. Le cœur se compile donc aussi pour le
       WebAssembly d'un navigateur, <code>wasm32-unknown-unknown</code>, ce que la CI vérifie. Le
       faire tourner dans une page est à venir. Le <code>disallowed-methods</code> et le <code>disallowed-types</code> de Clippy refusent tout
       autre chemin :
@@ -4887,9 +4895,9 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
 <span class="tok-comment"># with its reason, at its root; the platform's clock is built where a stack starts, and handed down</span>
 disallowed-methods = [
 …
-  { path = <span class="tok-string">"tokio::runtime::Handle::spawn"</span>, reason = <span class="tok-string">"spawn through crate::platform"</span> },
+  { path = <span class="tok-string">"tokio::runtime::Handle::spawn"</span>, reason = <span class="tok-string">"spawn through crate::runtime::platform"</span> },
 …
-  { path = <span class="tok-string">"tokio::task::spawn"</span>, reason = <span class="tok-string">"spawn through crate::platform"</span> },
+  { path = <span class="tok-string">"tokio::task::spawn"</span>, reason = <span class="tok-string">"spawn through crate::runtime::platform"</span> },
 …
   { path = <span class="tok-string">"tokio::time::sleep"</span>, reason = <span class="tok-string">"time through the clock"</span> },
 …
@@ -6654,7 +6662,7 @@ offerHello(server);
   }
 
   <span class="tok-keyword">return</span> { callId: view.getUint32(<span class="tok-number">4</span>), kind: view.getUint8(<span class="tok-number">1</span>), layout };
-};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/header.ts"><code>implementations/typescript/src/router/shared/header.ts</code></a></figcaption></figure>
+};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/header.ts"><code>implementations/typescript/src/envelope/header.ts</code></a></figcaption></figure>
   <p class="space">Et un en-tête s'écrit champ par champ, chacun à sa position :</p>
   <figure class="excerpt"><pre class="snippet" tabindex="0"><code class="language-typescript"><span class="tok-keyword">export</span> <span class="tok-keyword">const</span> writeHeader = (header: EnvelopeHeader, bytes: Uint8Array): number =&gt; {
 …
@@ -6668,9 +6676,9 @@ offerHello(server);
   view.setUint32(<span class="tok-number">4</span>, header.callId);
 …
   <span class="tok-keyword">return</span> headerBytes;
-};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/header.ts"><code>implementations/typescript/src/router/shared/header.ts</code></a></figcaption></figure>
+};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/header.ts"><code>implementations/typescript/src/envelope/header.ts</code></a></figcaption></figure>
   <p class="space">Chacun des dix, sur GitHub :</p>
-  <ul class="files"><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/constants.ts"><code>constants.ts</code></a><span class="file-label">Dispositions, genres, drapeaux, schémas, codes, limites</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/header.ts"><code>header.ts</code></a><span class="file-label">L'en-tête : écrit et lu à positions fixes</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/envelope.ts"><code>envelope.ts</code></a><span class="file-label">L'enveloppe entière, et l'enregistrement d'un échec</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/transfer.ts"><code>transfer.ts</code></a><span class="file-label">Les transferts : les morceaux envoyés, placés, et le crédit</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/identifiers.ts"><code>identifiers.ts</code></a><span class="file-label">Les callId et les jetons de session</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/errors.ts"><code>errors.ts</code></a><span class="file-label">FailureError : un échec reçu, lisible</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/violations.ts"><code>violations.ts</code></a><span class="file-label">Les violations d'un PAYLOAD_INVALID : écrites en lignes de JSON, relues</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/broker-parcel.ts"><code>broker-parcel.ts</code></a><span class="file-label">La parcelle d'un courtier : écrite et lue à positions fixes</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/mqtt-packets.ts"><code>mqtt-packets.ts</code></a><span class="file-label">Une PUBLISH de MQTT 5 comptée à l'octet, ses sujets et son groupe</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/amqp-messages.ts"><code>amqp-messages.ts</code></a><span class="file-label">Un message d'AMQP 1.0 compté à l'octet, son profil, ses sujets et ses adresses</span></li></ul>
+  <ul class="files"><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/constants.ts"><code>constants.ts</code></a><span class="file-label">Dispositions, genres, drapeaux, schémas, codes, limites</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/header.ts"><code>header.ts</code></a><span class="file-label">L'en-tête : écrit et lu à positions fixes</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/envelope.ts"><code>envelope.ts</code></a><span class="file-label">L'enveloppe entière, et l'enregistrement d'un échec</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/transfer.ts"><code>transfer.ts</code></a><span class="file-label">Les transferts : les morceaux envoyés, placés, et le crédit</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/identifiers.ts"><code>identifiers.ts</code></a><span class="file-label">Les callId et les jetons de session</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/failures/errors.ts"><code>errors.ts</code></a><span class="file-label">FailureError : un échec reçu, lisible</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/failures/violations.ts"><code>violations.ts</code></a><span class="file-label">Les violations d'un PAYLOAD_INVALID : écrites en lignes de JSON, relues</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/broker/parcel.ts"><code>parcel.ts</code></a><span class="file-label">La parcelle d'un courtier : écrite et lue à positions fixes</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/mqtt/packets.ts"><code>packets.ts</code></a><span class="file-label">Une PUBLISH de MQTT 5 comptée à l'octet, ses sujets et son groupe</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/amqp/messages.ts"><code>messages.ts</code></a><span class="file-label">Un message d'AMQP 1.0 compté à l'octet, son profil, ses sujets et ses adresses</span></li></ul>
 </section>
 
 <section class="closing" aria-labelledby="essayer">

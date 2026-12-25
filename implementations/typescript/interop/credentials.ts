@@ -7,16 +7,16 @@
 // dependencies
 
 import { existsSync, readFileSync } from 'node:fs';
-import { LIMIT_DEFAULTS } from '../src/router/shared/constants';
-import { JWT_LIMIT_BYTES } from '../src/router/shared/credentials';
-import type { IJwtKey } from '../src/router/shared/jwt-verifier';
+import { LIMIT_DEFAULTS } from '../src/envelope/constants';
+import { JWT_LIMIT_BYTES } from '../src/credentials/credentials';
+import type { IJwtKey } from '../src/credentials/jwt-verifier';
 import type {
   ICredentials,
   IElsewhereSession,
   IJwtSetKey,
   RouterLimitsOptions,
-} from '../src/router/shared/types';
-import type { IClock } from '../src/transport/shared/clock';
+} from '../src/router/types';
+import type { IClock } from '../src/runtime/clock';
 
 // interfaces
 

@@ -6,9 +6,9 @@ use core::time::Duration;
 use bytes::Bytes;
 use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
 
-use crate::constants::RouterSide;
+use crate::envelope::constants::RouterSide;
 use crate::envelope::{ReadEnvelopeOptions, read_envelope, read_failure};
-use crate::failure::Failure;
+use crate::failures::failure::Failure;
 use crate::testing::{Instant, files, hexadecimal};
 
 const INTERESTING: [u8; 9] = [0, 1, 0x7f, 0x80, 0xff, 0x10, 0x11, 0x12, 0xa1];

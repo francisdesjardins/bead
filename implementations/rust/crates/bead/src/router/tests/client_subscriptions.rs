@@ -10,11 +10,11 @@ use super::{
     Scripted, TIMEOUT, answered, failure_of, locked, notification_of, request_of, result_of,
 };
 use crate::UnregisterNotificationOptions;
-use crate::constants::{EnvelopeKind, ProtocolCode};
-use crate::duration::NEVER;
 use crate::envelope::Envelope;
-use crate::errors::CallError;
+use crate::envelope::constants::{EnvelopeKind, ProtocolCode};
+use crate::failures::errors::CallError;
 use crate::router::types::RouterActivity;
+use crate::runtime::duration::NEVER;
 use crate::testing::surface::Consumer;
 
 async fn subscribed(scripted: &Scripted, (notification, call_id): (&Arc<Notified>, u32)) {

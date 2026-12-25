@@ -13,14 +13,14 @@ use super::{
     RequestResolverDependencies, RouterError, ServerListener, ServerOptions, ServerTransport,
     handle_of, is_empty, locked, procedure, settled, timed,
 };
-use crate::constants::EnvelopeKind;
 use crate::credentials::Credentials;
-use crate::duration::NEVER;
+use crate::credentials::session_manager::SessionEvent;
 use crate::envelope::RequestHeader;
-use crate::managers::service::{NotifyOptions, ServiceCall};
-use crate::managers::sessions::SessionEvent;
-use crate::payloads::TextCodec;
+use crate::envelope::constants::EnvelopeKind;
+use crate::envelope::payloads::TextCodec;
 use crate::router::types::{ConnectionHandle, Subscriber};
+use crate::runtime::duration::NEVER;
+use crate::service::manager::{NotifyOptions, ServiceCall};
 use crate::testing::acting::request_of;
 
 const fn name_of(event: &SessionEvent) -> &'static str {

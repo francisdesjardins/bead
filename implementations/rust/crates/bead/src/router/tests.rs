@@ -11,18 +11,18 @@ use std::time::SystemTime;
 use bytes::Bytes;
 
 use crate::RouterRequest;
-use crate::clock::SharedClock;
-use crate::constants::{FailureScope, ProcedureKind, ProtocolCode};
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::{FailureScope, ProcedureKind, ProtocolCode};
 use crate::envelope::{
     Credential, Envelope, EnvelopeHeader, FailureHeader, FailureRecord, NotificationHeader,
     RequestHeader, ResultHeader,
 };
-use crate::errors::CallError;
-use crate::identity::Procedure;
+use crate::failures::errors::CallError;
 use crate::router::client::{NotificationLike, RouterClient, RouterClientOptions};
 use crate::router::server::Call;
 use crate::router::types::{ResolvedRequestOptions, RouterError, RouterResult};
-use crate::session_token::SessionToken;
+use crate::runtime::clock::SharedClock;
+use crate::service::identity::Procedure;
 use crate::testing::SteppingClock;
 use crate::testing::pair::echo;
 use crate::testing::scripted::ScriptedClient;
@@ -399,7 +399,8 @@ async fn answers_a_failure_its_resolver_answers_as_it_is_and_any_error_it_fails_
         |props: crate::router::core::RequestResolverProps| {
             Box::pin(async move {
                 let code = core::num::NonZeroU16::new(21).expect("21 is no zero");
-                let failure = crate::failure::Failure::application(code, "nothing to echo");
+                let failure =
+                    crate::failures::failure::Failure::application(code, "nothing to echo");
 
                 match props.payload.as_ref() {
                     b"own" => {
@@ -409,14 +410,14 @@ async fn answers_a_failure_its_resolver_answers_as_it_is_and_any_error_it_fails_
                                 failure.record(),
                             ))
                             .await
-                            .map_err(crate::errors::ResolverError::other)?;
+                            .map_err(crate::failures::errors::ResolverError::other)?;
 
                         Ok(())
                     }
-                    b"thrown" => Err(crate::errors::ResolverError::other(failure)),
-                    _ => Err(crate::errors::ResolverError::other(std::io::Error::other(
-                        "internal: 10.0.0.5:8443",
-                    ))),
+                    b"thrown" => Err(crate::failures::errors::ResolverError::other(failure)),
+                    _ => Err(crate::failures::errors::ResolverError::other(
+                        std::io::Error::other("internal: 10.0.0.5:8443"),
+                    )),
                 }
             })
         },
@@ -498,7 +499,7 @@ fn keeping((handed, failure): (&Handed, Option<&'static str>)) -> crate::router:
             };
 
             match failure {
-                Some(failure) if count == 1 => Err(crate::errors::ResolverError::other(
+                Some(failure) if count == 1 => Err(crate::failures::errors::ResolverError::other(
                     std::io::Error::other(failure),
                 )),
                 Some(_) | None => Ok(()),
@@ -569,7 +570,7 @@ async fn answers_a_failed_resolver_s_call_procedure_failed_before_what_its_repor
     served.router.on_debug(Arc::new(
         move |direction: crate::debug::DebugDirection, traced: &crate::debug::TracedEnvelope| {
             if direction == crate::debug::DebugDirection::Rx
-                && traced.header.kind() == crate::constants::EnvelopeKind::Cancel
+                && traced.header.kind() == crate::envelope::constants::EnvelopeKind::Cancel
             {
                 locked(&hearing).push(format!(
                     "{} {}",
@@ -645,9 +646,9 @@ async fn answers_a_failed_admission_s_call_procedure_failed_before_what_its_repo
         admit: Some(Arc::new(
             move |_request: &crate::router::core::AdmissionRequest| {
                 if admitting.fetch_add(1, Ordering::SeqCst) == 0 {
-                    return Err(crate::errors::ResolverError::other(std::io::Error::other(
-                        "the admission failed",
-                    )));
+                    return Err(crate::failures::errors::ResolverError::other(
+                        std::io::Error::other("the admission failed"),
+                    ));
                 }
 
                 Ok(None)
@@ -862,7 +863,7 @@ async fn a_call_a_listener_makes_goes_among_what_its_turn_defers_in_the_order_de
     scripted.router.on_debug(Arc::new(
         move |direction: crate::debug::DebugDirection, traced: &crate::debug::TracedEnvelope| {
             if direction != crate::debug::DebugDirection::Rx
-                || traced.header.kind() != crate::constants::EnvelopeKind::Request
+                || traced.header.kind() != crate::envelope::constants::EnvelopeKind::Request
             {
                 return;
             }
@@ -1054,17 +1055,20 @@ async fn a_listener_s_panic_is_reported_and_the_transport_goes_on() {
         .services()
         .get_request_resolver(
             &echo(),
-            crate::managers::service::RequestResolverDependencies::new(
-                crate::payloads::TextCodec,
-                crate::payloads::TextCodec,
+            crate::service::manager::RequestResolverDependencies::new(
+                crate::envelope::payloads::TextCodec,
+                crate::envelope::payloads::TextCodec,
             ),
         )
         .expect("echo resolved")
-        .on(Arc::new(
-            |request, response: crate::managers::service::Response<crate::payloads::TextCodec>| {
-                response.answer(request.payload)
-            },
-        ))
+        .on(
+            Arc::new(
+                |request,
+                 response: crate::service::manager::Response<
+                    crate::envelope::payloads::TextCodec,
+                >| { response.answer(request.payload) },
+            ),
+        )
         .expect("echo registered");
     let reports: Arc<Mutex<Vec<String>>> = Arc::default();
 
@@ -1079,15 +1083,15 @@ async fn a_listener_s_panic_is_reported_and_the_transport_goes_on() {
         .services()
         .get_request(
             &echo(),
-            crate::managers::service::RequestDependencies::new(
-                crate::payloads::TextCodec,
-                crate::payloads::TextCodec,
+            crate::service::manager::RequestDependencies::new(
+                crate::envelope::payloads::TextCodec,
+                crate::envelope::payloads::TextCodec,
             ),
         )
         .expect("echo asked")
         .call(
             "hi".to_owned(),
-            &crate::managers::service::RequestOptions::default(),
+            &crate::service::manager::RequestOptions::default(),
         )
         .expect("echo called");
 
@@ -1135,24 +1139,24 @@ mod intake {
         router_core_rest, server,
     };
     use crate::client::ClientOptions;
-    use crate::clock::SharedClock;
-    use crate::constants::EnvelopeKind;
     use crate::debug::{DebugDirection, TracedEnvelope};
-    use crate::errors::CallError;
-    use crate::managers::service::{
-        RequestDependencies, RequestOptions, RequestResolverDependencies, Response,
-    };
+    use crate::envelope::constants::EnvelopeKind;
+    use crate::envelope::payloads::RawCodec;
+    use crate::failures::errors::CallError;
     use crate::memory::{
         MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
         MemoryTransportServer, MemoryTransportServerOptions,
     };
-    use crate::payloads::RawCodec;
     use crate::router::client::RouterClientOptions;
     use crate::router::server::{RouterServer, RouterServerOptions};
     use crate::router::types::{
         IntakeLimitsOptions, RouterLimitsOptions, RouterRequest, TransportMessage,
     };
+    use crate::runtime::clock::SharedClock;
     use crate::server::ServerOptions;
+    use crate::service::manager::{
+        RequestDependencies, RequestOptions, RequestResolverDependencies, Response,
+    };
     use crate::testing::SteppingClock;
     use crate::testing::pair::{Pair, PairOptions, echo};
     use crate::testing::scripted::bytes_of;

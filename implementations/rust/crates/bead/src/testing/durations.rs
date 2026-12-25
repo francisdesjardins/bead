@@ -8,7 +8,7 @@ use core::time::Duration;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::duration::NEVER;
+use crate::runtime::duration::NEVER;
 use crate::testing::{Difference, files, is_excused};
 
 #[cfg(test)]

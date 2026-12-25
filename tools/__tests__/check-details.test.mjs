@@ -345,15 +345,15 @@ describe('sourcesOf', () => {
       'implementations/typescript/src/transcoding/__tests__/http-gateway.test.ts',
       'implementations/dotnet/src/Bead.Transcoding.Http/HttpGateway.cs',
       'implementations/dotnet/tests/Bead.Transcoding.Tests/HttpGatewayTests.cs',
-      'implementations/rust/crates/bead/src/gateway/host.rs',
-      'implementations/rust/crates/bead/src/gateway/host/tests.rs',
+      'implementations/rust/crates/bead/src/transcoding/http_gateway.rs',
+      'implementations/rust/crates/bead/src/transcoding/http_gateway/tests.rs',
       'implementations/rust/crates/bead-interop/src/transcoding/generated/messages/transcoding.__view.rs',
     ];
 
     assert.deepEqual(sourcesOf(paths), [
       'implementations/typescript/src/transcoding/http-gateway.ts',
       'implementations/dotnet/src/Bead.Transcoding.Http/HttpGateway.cs',
-      'implementations/rust/crates/bead/src/gateway/host.rs',
+      'implementations/rust/crates/bead/src/transcoding/http_gateway.rs',
       'implementations/rust/crates/bead-interop/src/transcoding/generated/messages/transcoding.__view.rs',
     ]);
   });

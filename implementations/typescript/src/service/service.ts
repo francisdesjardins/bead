@@ -30,13 +30,9 @@ export {
   GENERATED_CODE_SUPPORTS_VERSION_8,
   GENERATED_CODE_SUPPORTS_VERSION_11,
 } from './generated-code';
-export { createServiceClient } from './service-client';
-export type {
-  IServiceClient,
-  IServiceClientOptions,
-  ServiceCommandResolvers,
-} from './service-client';
-export { createServiceServer } from './service-server';
+export { createServiceClient } from './client';
+export type { IServiceClient, IServiceClientOptions, ServiceCommandResolvers } from './client';
+export { createServiceServer } from './server';
 export type {
   IJudgingOptions,
   IServiceConnection,
@@ -49,24 +45,19 @@ export type {
   ServiceResolverCallback,
   ServiceResolvers,
   ServiceServerOptions,
-} from './service-server';
-export { PAYLOAD_CODECS, payloadCodecOf } from '../router/shared/payloads';
-export {
-  detailBoundOf,
-  violationsDetailOf,
-  violationsOf,
-  wordsOf,
-} from '../router/shared/violations';
+} from './server';
+export { PAYLOAD_CODECS, payloadCodecOf } from '../envelope/payloads';
+export { detailBoundOf, violationsDetailOf, violationsOf, wordsOf } from '../failures/violations';
 export type {
   IJudged,
   IReadViolations,
   IValidateOptions,
   IViolation,
-} from '../router/shared/violations';
-export type { IPayloadCodec, JsonValue } from '../router/shared/payloads';
-export { ProcedureKind } from '../router/shared/constants';
-export { escapedOf, FailureError } from '../router/shared/errors';
-export { ProgrammerError } from '../transport/shared/errors';
+} from '../failures/violations';
+export type { IPayloadCodec, JsonValue } from '../envelope/payloads';
+export { ProcedureKind } from '../envelope/constants';
+export { escapedOf, FailureError } from '../failures/errors';
+export { ProgrammerError } from '../transport/errors';
 export type {
   AdmissionFailure,
   IAdmissionRequest,
@@ -83,4 +74,4 @@ export type {
   IRequest,
   IRequestProps,
   ISubscriber,
-} from '../router/shared/types';
+} from '../router/types';

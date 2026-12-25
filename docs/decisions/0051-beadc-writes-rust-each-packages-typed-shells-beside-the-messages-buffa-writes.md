@@ -43,7 +43,7 @@ transport's key is `^[a-z][A-Za-z0-9]*$`, not folded.
 **What the Rust side holds to build on.** Its descriptors carry no service type, and `ServiceServer`
 refuses a descriptor that is not `Arc::ptr_eq` to its own (`crates/bead/src/service.rs`); a
 resolver is `ResolverCallback<Req, Res>`, an `Arc<dyn Fn(…) -> BoxFuture<…>>`
-(`managers/service.rs`). `bead-protobuf` holds the `proto` codec on Buffa 0.9.2, and
+(`service/manager.rs`). `bead-protobuf` holds the `proto` codec on Buffa 0.9.2, and
 `bead-protobuf-build`'s `config_of` sets Buffa's generator as the codec reads a message: views,
 vtable reflection, unknown fields, `MessageSet`, and each repeated or map field of a closed enum
 opened (`open_enums_in(opened_of(…))`).

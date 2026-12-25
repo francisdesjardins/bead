@@ -13,7 +13,7 @@
 
 import { create, equals } from '@bufbuild/protobuf';
 import { protoCodecOf } from '../../src/proto/codec';
-import { type Probe, ProbeSchema } from '../../src/router/shared/__tests__/codecs_pb';
+import { type Probe, ProbeSchema } from '../../src/envelope/__tests__/codecs_pb';
 import { hexadecimalOf, isRefused } from './refusal';
 
 // constants

@@ -5,7 +5,7 @@ use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
 use super::{Ends, OnConnection, OnMessage, OnReconnect, locked, message_of, never_started, taken};
-use crate::errors::TransportError;
+use crate::failures::errors::TransportError;
 use crate::memory::MemoryTransportClientConnectOptions;
 use crate::router::types::{ConnectionHandle, TransportMessage};
 use crate::transport::{
