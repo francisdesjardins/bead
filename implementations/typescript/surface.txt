@@ -1741,7 +1741,7 @@ src/router/shared/metrics-registry.ts IMetricsExposition
     readonly text: string
 src/router/shared/metrics-registry.ts IMetricsRegistry
   interface IMetricsRegistry
-    readonly [REGISTRY]: true
+    readonly [metricsRegistryBrand]: 'MetricsRegistry'
     exposition(): IMetricsExposition
 src/router/shared/metrics-registry.ts IMetricsRegistryOptions
   interface IMetricsRegistryOptions

@@ -56,11 +56,15 @@ test.describe('attachedTo', () => {
       },
     };
 
+    // as a copy of the module in another bundle makes it: its methods alone, no symbol of this one
+    const elsewhere = Object.fromEntries(Object.entries(made)) as unknown as IMetricsRegistry;
+
     for (const side of ['client', 'server'] as const) {
       expect(() => {
         attachedTo(wrapped, side);
       }).toThrow(new ProgrammerError('a metrics registry is what createMetricsRegistry makes'));
       expect(attachedTo(made, side)).toBeDefined();
+      expect(attachedTo(elsewhere, side)).toBeDefined();
       expect(attachedTo(undefined, side)).toBeUndefined();
     }
   });

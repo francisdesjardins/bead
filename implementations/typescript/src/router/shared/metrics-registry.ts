@@ -10,6 +10,7 @@ import type { IFailure, IProcedure, ProcedureId, RouterSide, ServiceId } from '.
 
 // brands
 
+declare const metricsRegistryBrand: unique symbol;
 declare const procedureSeriesBrand: unique symbol;
 
 // interfaces
@@ -87,7 +88,7 @@ export interface IRouterMetrics {
  */
 export interface IMetricsRegistry {
   /** Made by {@link createMetricsRegistry} alone. */
-  readonly [REGISTRY]: true;
+  readonly [metricsRegistryBrand]: 'MetricsRegistry';
 
   /** Every series it holds, written as Prometheus scrapes 0.0.4, with its media type. */
   exposition(): IMetricsExposition;
@@ -192,9 +193,6 @@ export type CallEnding = number;
 type CallType = 'command' | 'request';
 
 // constants
-
-/** What marks a registry made by {@link createMetricsRegistry}, never by hand. */
-const REGISTRY: unique symbol = Symbol('bead.metricsRegistry');
 
 /** What `exposition()` gives its text as. */
 export const METRICS_CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8';
@@ -914,9 +912,7 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
     });
   };
 
-  const registry: IMetricsRegistryInternal = { attach, exposition, [REGISTRY]: true };
-
-  return registry;
+  return { attach, exposition } as IMetricsRegistryInternal;
 };
 
 /**
@@ -931,9 +927,13 @@ export const attachedTo = (
     return undefined;
   }
 
-  if ((registry as Partial<IMetricsRegistry>)[REGISTRY] !== true) {
+  const made = registry as Partial<IMetricsRegistryInternal>;
+
+  // ! asked by its method, never by a symbol of this module: a page may hold two copies of it, one
+  // a bundle, and give the registry of one to a router of the other
+  if (typeof made.attach !== 'function') {
     throw new ProgrammerError('a metrics registry is what createMetricsRegistry makes');
   }
 
-  return (registry as IMetricsRegistryInternal).attach(side);
+  return made.attach(side);
 };
