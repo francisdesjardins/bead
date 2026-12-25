@@ -61,7 +61,7 @@ at its root, and its in-memory broker; every feature's item sits at its root (00
   any ATTACH goes, `DuplicatedLinkName`: its session keys its links by name alone
   (`session/mod.rs:686-688`), where AMQP 1.0 §2.6.1 names a link uniquely among the links of one
   direction; across two sessions RabbitMQ pairs nothing. So no inbox is declared, bound or deleted
-  (15.33). Its engines spawn past `crate::platform` (`connection/engine.rs:82`). Its encoder writes
+  (15.33). Its engines spawn past `crate::runtime::platform` (`connection/engine.rs:82`). Its encoder writes
   18 of `amqpMessages`' 24 rows to the byte, a 255-byte Data section as `vbin32` where Types §1.6.19
   gives `vbin8` (`serde_amqp-0.18.0/src/ser.rs:526`), and takes no message already written.
 - **fe2o3-amqp-types 0.18.0 and serde_amqp 0.18.0 as the codec alone**: none of fe2o3-amqp's three
@@ -131,12 +131,12 @@ at its root, and its in-memory broker; every feature's item sits at its root (00
   `panic!` outside its tests. But it has had 97 releases since 2025-08-04 and four breaking minors
   in October 2026 alone, 0.47 to 0.50, past what a minor's seven-day cooldown lets Bead follow. It
   spawns its own tokio tasks, 46 sites under `src/client` and `src/transport`, beside
-  `crate::platform`. It owns its sockets and its TLS, beside the core's socket layer and its
+  `crate::runtime::platform`. It owns its sockets and its TLS, beside the core's socket layer and its
   loopback and `secure` judgements. It answers a received packet past its bound with a DISCONNECT
   0x95 (`client/direct/reader.rs` 140), which every side of Bead levels down. And it brings
   persistent sessions, retry, replay and authentication handlers that Bead's own reconnection would
   turn off; ntex-mqtt, on ntex's runtime and
-  not on the application's tokio through `crate::platform`; paho-mqtt, a C library behind `unsafe`;
+  not on the application's tokio through `crate::runtime::platform`; paho-mqtt, a C library behind `unsafe`;
   mqttbytes 0.6.0, of 2021. No client and no codec holds the binding as 0041 has it, and eleven
   packets are small by hand.
 - **AMQP 1.0's libraries but the three branches weighed below**: ntex-amqp, on ntex's runtime where
@@ -157,7 +157,7 @@ at its root, and its in-memory broker; every feature's item sits at its root (00
 Each binding is **a feature of the core**, `mqtt`, and `amqp` with AMQP 1.0's client, ahead,
 additive and off by default, as `websocket` and `http` are: a transport that ships to applications
 and needs the core's inside (0044, 0049) takes one dependency line and one version,
-`crate::platform` its one spawn, one table of lints, and `internal` kept outside SemVer for the
+`crate::runtime::platform` its one spawn, one table of lints, and `internal` kept outside SemVer for the
 workspace's members alone. Every item of a binding is **at the crate's root**, each `pub use` under
 its feature's `cfg`, its module private; a user writes `bead = { package = "francisdesjardins-bead",
 features = ["mqtt"] }`, then `use bead::{MqttBrokerAdapter, MqttBrokerAdapterOptions};`.
@@ -200,7 +200,7 @@ holds user information, before its scheme is judged; a password and a provider b
 `tls` that names a `certificate`, and the ranges; and a password or a provider over `mqtt` or `ws`
 to a host off the loopback, unless `secured_elsewhere` is `Some(true)`. It takes no `ClientConfig`
 of the application's. The reading of a URL's user information is a function of
-`judgement::security`, built under every feature, so the AMQP 1.0 adapter, ahead, takes both
+`net::security`, built under every feature, so the AMQP 1.0 adapter, ahead, takes both
 refusals and `secured_elsewhere` too. Each adapter implements `BrokerAdapter`, with `is_linked()`
 and `unsettled()` its own.
 
@@ -239,7 +239,7 @@ time left for its DISCONNECT (15.26).
 
 A DISCONNECT of 0x8E is a takeover (15.21). Each UNSUBSCRIBE holds one filter. A request cannot
 be cancelled once its packet may have gone, and each callback is gated by its incarnation.
-**Its connection is one task's**, spawned through `crate::platform`, owning the socket, the
+**Its connection is one task's**, spawned through `crate::runtime::platform`, owning the socket, the
 quota, the filters and the PUBACK reasons. An operation takes effect as it is made and its future
 only waits (0044). **Its readers face
 a peer's bytes**, its packets' reader and its WebSocket's frames': each parses by checked
@@ -272,7 +272,7 @@ branches carry the rest:
   fifteen crates join the lock, `deny.toml` unchanged, no duplicate.
 - **fe2o3-amqp whole**, after its fixes upstream, its links keyed by name and role (§2.6.1) and its
   8-bit widths to 255 (Types §1.6.19-21): the least code in the repository, an engine beside the
-  core's owner, spawning past `crate::platform`.
+  core's owner, spawning past `crate::runtime::platform`.
 
 ### What the Rust side plays
 

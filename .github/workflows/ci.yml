@@ -617,7 +617,7 @@ jobs:
       # the core checked for the browser's WebAssembly, never run, the target rust-toolchain.toml's,
       # by its features, its transcoding among them, no socket, which mio refuses there, nor its
       # gateway, which listens on one: what it links builds there, its spawning and its time through
-      # crate::platform and the clock alone; getrandom's backend for the target is
+      # crate::runtime::platform and the clock alone; getrandom's backend for the target is
       # .cargo/config.toml's
       - run: cargo clippy -p francisdesjardins-bead --lib --features testing,transcoding --locked --target wasm32-unknown-unknown
       - run: cargo doc --workspace --no-deps --all-features --locked

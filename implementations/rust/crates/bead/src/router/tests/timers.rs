@@ -14,15 +14,15 @@ use bytes::Bytes;
 use super::locked;
 use super::server::{Served, first};
 use crate::RouterRequest;
-use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
-use crate::constants::ProcedureKind;
+use crate::envelope::constants::ProcedureKind;
+use crate::envelope::payloads::RawCodec;
 use crate::envelope::{CreditHeader, Envelope, ResultHeader};
-use crate::identity::Procedure;
-use crate::managers::service::{RequestResolverDependencies, Response};
-use crate::payloads::RawCodec;
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{RouterLimitsOptions, TransportMessage};
+use crate::runtime::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
+use crate::service::identity::Procedure;
+use crate::service::manager::{RequestResolverDependencies, Response};
 use crate::testing::SteppingClock;
 use crate::testing::hexadecimal;
 use crate::testing::scripted::ScriptedClient;
@@ -93,7 +93,7 @@ impl Clock for HandFired {
         &self,
         schedule: Schedule,
         callback: TimerCallback,
-    ) -> Result<Arc<dyn Timer>, crate::errors::ProgrammerError> {
+    ) -> Result<Arc<dyn Timer>, crate::failures::errors::ProgrammerError> {
         let cancelled = Arc::new(AtomicBool::new(false));
 
         locked(&self.armed).push(Armed {
@@ -354,8 +354,8 @@ async fn a_session_s_timer_that_fired_behind_the_touch_that_restarted_it_reaches
     let hearing = Arc::clone(&reached);
 
     sessions.on(Arc::new(
-        move |event: &crate::managers::sessions::SessionEvent| {
-            if let crate::managers::sessions::SessionEvent::SessionInactivityTimeoutReached(
+        move |event: &crate::credentials::session_manager::SessionEvent| {
+            if let crate::credentials::session_manager::SessionEvent::SessionInactivityTimeoutReached(
                 session,
             ) = event
             {
@@ -422,9 +422,11 @@ impl Clock for Refusing {
         &self,
         schedule: Schedule,
         callback: TimerCallback,
-    ) -> Result<Arc<dyn Timer>, crate::errors::ProgrammerError> {
+    ) -> Result<Arc<dyn Timer>, crate::failures::errors::ProgrammerError> {
         if schedule == self.refused {
-            return Err(crate::errors::ProgrammerError::new("the call timer broke"));
+            return Err(crate::failures::errors::ProgrammerError::new(
+                "the call timer broke",
+            ));
         }
 
         self.clock.arm(schedule, callback)

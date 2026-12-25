@@ -10,8 +10,8 @@ use std::error::Error;
 
 use bytes::Bytes;
 
-use crate::errors::ProgrammerError;
-use crate::payloads::CodecRefusal;
+use crate::envelope::payloads::CodecRefusal;
+use crate::failures::errors::ProgrammerError;
 use crate::transcoding::routes::HttpRouteTemplate;
 use crate::transcoding::templates::VariableValue;
 

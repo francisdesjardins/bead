@@ -14,11 +14,11 @@ use tokio_util::sync::CancellationToken;
 
 use super::server::{first, request_of};
 use super::{Handed, Scripted, answer, keeping, locked, request_of as call_of, result_of};
-use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
-use crate::constants::EnvelopeKind;
-use crate::errors::CallError;
+use crate::envelope::constants::EnvelopeKind;
+use crate::failures::errors::CallError;
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::types::{RouterAnswer, RouterError, RouterRequest};
+use crate::runtime::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
 use crate::testing::SteppingClock;
 use crate::testing::pair::echo;
 use crate::testing::scripted::{ScriptedClient, Sending};
@@ -354,7 +354,7 @@ impl Clock for Breaking {
         &self,
         schedule: Schedule,
         callback: TimerCallback,
-    ) -> Result<Arc<dyn Timer>, crate::errors::ProgrammerError> {
+    ) -> Result<Arc<dyn Timer>, crate::failures::errors::ProgrammerError> {
         // * once: the panic of one turn, what follows it arming its timers as ever
         assert!(
             !self.breaks.swap(false, Ordering::SeqCst),
@@ -496,17 +496,20 @@ async fn answers_a_verifier_that_throws_at_once_procedure_failed_and_reports_it_
         .services
         .get_request_resolver(
             &echo(),
-            crate::managers::service::RequestResolverDependencies::new(
-                crate::payloads::RawCodec,
-                crate::payloads::RawCodec,
+            crate::service::manager::RequestResolverDependencies::new(
+                crate::envelope::payloads::RawCodec,
+                crate::envelope::payloads::RawCodec,
             ),
         )
         .expect("echo resolved")
-        .on(Arc::new(
-            |request, response: crate::managers::service::Response<crate::payloads::RawCodec>| {
-                response.answer(request.payload)
-            },
-        ))
+        .on(
+            Arc::new(
+                |request,
+                 response: crate::service::manager::Response<
+                    crate::envelope::payloads::RawCodec,
+                >| { response.answer(request.payload) },
+            ),
+        )
         .expect("echo registered");
     served.transport.open(&first(), true);
 

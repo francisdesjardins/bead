@@ -10,15 +10,16 @@ use super::server::{
     Greeter, NOT_EMPTY_DETAIL, TextDescriptor, answer, at, init, loud, not_empty, pair,
     shared_addresses,
 };
-use crate::constants::{FailureScope, ProtocolCode, RouterSide};
 use crate::debug::DebugDirection;
-use crate::errors::{CallError, ProgrammerError, ResolverError};
-use crate::failure::{Failure, FailureOrigin, ProcedureAddress};
-use crate::managers::service::{
+use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
+use crate::envelope::payloads::TextCodec;
+use crate::failures::errors::{CallError, ProgrammerError, ResolverError};
+use crate::failures::failure::{Failure, FailureOrigin, ProcedureAddress};
+use crate::failures::violations::{ReadViolations, Violation, violations_of};
+use crate::router::types::RouterError;
+use crate::service::manager::{
     CommandOptions, DebugEvent, RegistrationOptions, RequestOptions, TracedError,
 };
-use crate::payloads::TextCodec;
-use crate::router::types::RouterError;
 use crate::service::{
     AdmissionRule, DescriptorInit, ListedFailure, NotifyingDescriptor, ServiceClient,
     ServiceClientOptions, ServiceProcedure, ServiceServer, ServiceServerOptions, command_of,
@@ -26,14 +27,13 @@ use crate::service::{
 };
 use crate::testing::pair::Pair;
 use crate::testing::scripted::RequesterProbe;
-use crate::violations::{ReadViolations, Violation, violations_of};
 
 // a procedure of service 8, judged by `not_empty`
 fn checked((id, name): (u16, &str)) -> DescriptorInit<TextCodec, TextCodec> {
     let init = init((id, name), AdmissionRule::None);
 
     DescriptorInit {
-        procedure: crate::identity::Procedure {
+        procedure: crate::service::identity::Procedure {
             service_id: 8,
             ..init.procedure
         },

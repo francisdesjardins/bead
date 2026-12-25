@@ -6,14 +6,14 @@ use core::num::NonZeroU16;
 
 use serde_json::{Map, Value};
 
-use crate::constants::{FailureScope, ProtocolCode, RouterSide};
-use crate::failure::Failure;
+use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
+use crate::failures::failure::Failure;
+use crate::failures::violations::{Violation, violations_of};
 use crate::json;
 use crate::service::ListedFailure;
 use crate::transcoding::form::{MessageForm, RequestPlace};
 use crate::transcoding::routes::HttpRouteTemplate;
 use crate::transcoding::templates::parse_template;
-use crate::violations::{Violation, violations_of};
 
 #[cfg(test)]
 mod tests;

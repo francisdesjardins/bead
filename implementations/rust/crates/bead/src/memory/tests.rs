@@ -13,19 +13,19 @@ use super::{
     MemoryTransportServer, MemoryTransportServerOptions, TRANSPORT_MEMORY,
 };
 use crate::client::ClientOptions;
-use crate::clock::SharedClock;
-use crate::duration::{DurationRefusal, NEVER};
-use crate::errors::{ProgrammerError, Refusal, TransportError};
-use crate::failure::ProcedureAddress;
-use crate::identity::IdentityRefusal;
-use crate::managers::service::{
-    RequestDependencies, RequestOptions, RequestResolverDependencies, Response,
-};
-use crate::payloads::RawCodec;
+use crate::envelope::payloads::RawCodec;
+use crate::failures::errors::{ProgrammerError, Refusal, TransportError};
+use crate::failures::failure::ProcedureAddress;
 use crate::router::types::{
     BoxFuture, ConnectionHandle, RouterError, RouterLimitsOptions, TransportMessage,
 };
+use crate::runtime::clock::SharedClock;
+use crate::runtime::duration::{DurationRefusal, NEVER};
 use crate::server::ServerOptions;
+use crate::service::identity::IdentityRefusal;
+use crate::service::manager::{
+    RequestDependencies, RequestOptions, RequestResolverDependencies, Response,
+};
 use crate::testing::SteppingClock;
 use crate::testing::hexadecimal;
 use crate::testing::pair::{Pair, PairOptions, echo};

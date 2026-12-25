@@ -7,7 +7,7 @@ use super::{
     ChunkHeader, Credential, CreditHeader, EnvelopeHeader, FailureHeader, FailureRecord,
     RequestHeader, ResultHeader, header_bytes_of, read_header, write_failure, write_header,
 };
-use crate::constants::{CredentialScheme, FailureScope, RouterSide};
+use crate::envelope::constants::{CredentialScheme, FailureScope, RouterSide};
 use crate::router::types::LIMIT_DEFAULTS;
 use crate::testing::hexadecimal;
 

@@ -20,8 +20,8 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
-use crate::errors::ProgrammerError;
-use crate::judgement::url_host::tls_server_name_of;
+use crate::failures::errors::ProgrammerError;
+use crate::net::url_host::tls_server_name_of;
 
 #[cfg(test)]
 mod tests;

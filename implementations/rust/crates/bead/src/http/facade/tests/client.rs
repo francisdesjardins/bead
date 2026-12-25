@@ -4,8 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::clock::SharedClock;
-use crate::errors::{ResolverError, TransportError};
+use crate::failures::errors::{ResolverError, TransportError};
+use crate::runtime::clock::SharedClock;
 use crate::testing::SteppingClock;
 use crate::testing::closed_port::closed_port;
 use crate::transport::{
@@ -115,7 +115,7 @@ async fn builds_on_an_http_transport_with_the_fetch_it_is_given_one_envelope_per
                 answer_of(
                     200,
                     (
-                        &[("content-type", crate::http::fields::BEAD_MEDIA_TYPE)],
+                        &[("content-type", crate::http::server_fields::BEAD_MEDIA_TYPE)],
                         &result_of(call_id, upper.as_bytes()),
                     ),
                 )
@@ -196,7 +196,7 @@ async fn reads_an_answer_no_larger_than_the_envelope_its_router_takes_and_closes
         answer_of(
             200,
             (
-                &[("content-type", crate::http::fields::BEAD_MEDIA_TYPE)],
+                &[("content-type", crate::http::server_fields::BEAD_MEDIA_TYPE)],
                 &[0; 1_025],
             ),
         )

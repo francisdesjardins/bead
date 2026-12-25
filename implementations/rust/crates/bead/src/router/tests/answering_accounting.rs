@@ -9,9 +9,9 @@ use super::{
     Dispatch, Handler, close_answering, end_answering, register_resolver, reject_pending,
     take_answering,
 };
-use crate::constants::RouterSide;
+use crate::debug::metrics::{CallEnding, MetricsRegistry, MetricsRegistryOptions};
 use crate::envelope::Envelope;
-use crate::metrics::{CallEnding, MetricsRegistry, MetricsRegistryOptions};
+use crate::envelope::constants::RouterSide;
 use crate::router::types::{CallAddress, RouterLimitsOptions};
 use crate::testing::core_port::{Peer, scripted_header};
 

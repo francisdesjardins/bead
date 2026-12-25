@@ -414,7 +414,7 @@ row of `docs/support.md`, or ahead.
 Judged: round 1's design and rationale; `spec/spec.md` (13.4, 15.2, 15.22, 15.26,
 15.33, 15.39); records 0009, 0032, 0040, 0047 and 0050; both adapters on the TypeScript and C#
 sides, `net/security.ts` and `BrokerPasswords.cs`; the Rust MQTT 5 adapter, `link.rs`,
-`judgement/security.rs`, `net/racing.rs` and `lib.rs`; `docs/support.md`; `tools/twins.tsv`,
+`net/security.rs`, `net/racing.rs` and `lib.rs`; `docs/support.md`; `tools/twins.tsv`,
 `tools/check-twins.mjs` and `tools/check-commits.mjs`; `CHANGELOG.md`.
 
 ### On one CONNECT, one Client Identifier, one order, and words that name nothing of a URL

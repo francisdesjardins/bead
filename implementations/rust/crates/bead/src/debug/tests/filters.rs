@@ -3,11 +3,11 @@
 use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use crate::constants::EnvelopeKind;
 use crate::debug::{
     CallAsked, DebugDirection, DebugFilter, DebugFilterSource, DebugType, EnvelopeAsked,
     FilterKeeper, GivenFilter, TracedEnvelope, filter_envelope_debug, parse_debug_filter,
 };
+use crate::envelope::constants::EnvelopeKind;
 use crate::envelope::{CancelHeader, EnvelopeHeader, FailureHeader, RequestHeader, ResultHeader};
 
 fn spec(value: &str) -> DebugFilterSource {
@@ -59,8 +59,8 @@ fn events() -> [CallAsked<'static>; 5] {
 
 #[test]
 fn passes_the_error_and_the_event_on_as_they_came() {
-    let failure: crate::managers::service::TracedError = Arc::new(std::io::Error::other("failed"));
-    let event = Arc::new(crate::managers::service::DebugEvent {
+    let failure: crate::service::manager::TracedError = Arc::new(std::io::Error::other("failed"));
+    let event = Arc::new(crate::service::manager::DebugEvent {
         call_id: Some(3),
         connection_handle: None,
         direction: DebugDirection::Tx,
@@ -94,7 +94,7 @@ fn passes_the_error_and_the_event_on_as_they_came() {
     listener(Some(&failure), &event);
     listener(
         Some(&failure),
-        &crate::managers::service::DebugEvent {
+        &crate::service::manager::DebugEvent {
             procedure_name: "another".to_owned(),
             ..(*event).clone()
         },

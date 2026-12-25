@@ -9,10 +9,10 @@ use bytes::Bytes;
 use super::locked;
 use super::router_core_sessions::{handler, receive, request};
 use super::router_core_transfer_edges::serving;
-use crate::constants::{FailureScope, ProtocolCode, RouterSide};
+use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
+use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::{Envelope, ResultHeader};
-use crate::errors::CallError;
-use crate::metrics::{MetricsRegistry, MetricsRegistryOptions};
+use crate::failures::errors::CallError;
 use crate::router::core as router_core;
 use crate::router::types::{RouterError, RouterLimitsOptions, TransportMessage};
 use crate::testing::core_port::{Peer, State, completed, request_of};
@@ -149,13 +149,13 @@ async fn uncounted_series() {
         };
         let mut counted_options = request_of("a");
         if dotnet {
-            counted_options.options.timeout = crate::duration::NEVER;
+            counted_options.options.timeout = crate::runtime::duration::NEVER;
         }
         let asking = counted.request((payload.clone(), counted_options));
         let mut options = request_of("a");
         options.series = Some(declared);
         if dotnet {
-            options.options.timeout = crate::duration::NEVER;
+            options.options.timeout = crate::runtime::duration::NEVER;
         }
         let uncounted_asking = uncounted.request((payload, options));
         counted.settle().await;
@@ -309,7 +309,7 @@ async fn holds_a_duration_in_whole_microseconds_its_fraction_dropped_a_time_span
     for (call_id, ticks) in [(1, 19), (3, 306_000)] {
         let mut options = request_of("a");
         options.series = Some(series.clone());
-        options.options.timeout = crate::duration::NEVER;
+        options.options.timeout = crate::runtime::duration::NEVER;
         let waiting = peer.request((Bytes::from_static(&[0]), options));
         peer.settle().await;
         // * each source tick is 100 ns: 1.9 us, then 30.6 ms

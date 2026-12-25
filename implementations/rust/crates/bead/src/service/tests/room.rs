@@ -8,15 +8,13 @@ use bytes::Bytes;
 
 use super::locked;
 use crate::credentials::{Credentials, ElsewhereSession};
+use crate::envelope::payloads::{CodecRefusal, PayloadCodec, TextCodec};
 use crate::envelope::{Credential, Envelope, RequestHeader, ResultHeader};
-use crate::errors::CallError;
-use crate::identity::Procedure;
-use crate::managers::service::{
-    Command, CommandOptions, CommandRequester, Notifier, NotifyOptions,
-};
-use crate::payloads::{CodecRefusal, PayloadCodec, TextCodec};
+use crate::failures::errors::CallError;
 use crate::router::types::{ConnectionHandle, Recipients, TransportMessage};
 use crate::server::{Server, ServerOptions};
+use crate::service::identity::Procedure;
+use crate::service::manager::{Command, CommandOptions, CommandRequester, Notifier, NotifyOptions};
 use crate::service::{
     AdmissionRule, Descriptor, DescriptorInit, NotifyingDescriptor, ServiceConnection,
     ServiceConnections, ServiceProcedure, ServiceServer, ServiceServerOptions, command_of,

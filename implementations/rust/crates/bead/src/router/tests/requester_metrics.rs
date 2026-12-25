@@ -7,11 +7,11 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use super::router_core_requester::{limits, pattern};
-use crate::call_session::{Carriage, presented_credential_of, uncarried_of};
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::credentials::call_session::{Carriage, presented_credential_of, uncarried_of};
+use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions, ProcedureSeries};
 use crate::envelope::Credential;
-use crate::errors::CallError;
-use crate::metrics::{MetricsRegistry, MetricsRegistryOptions, ProcedureSeries};
+use crate::envelope::constants::{ProtocolCode, RouterSide};
+use crate::failures::errors::CallError;
 use crate::router::core as router_core;
 use crate::router::requester::CoreRequest;
 use crate::router::types::RequestCredential;
@@ -173,7 +173,7 @@ struct ClientOptions {
 
 fn client_request(options: &ClientOptions) -> CoreRequest<State> {
     let mut request = request_of("a");
-    request.options.timeout = crate::duration::NEVER;
+    request.options.timeout = crate::runtime::duration::NEVER;
     request.maximum_payload_bytes = options.maximum;
     match presented_credential_of(options.credential.as_ref(), (RouterSide::Client, None)) {
         Err(error) => request.refusal = Some(error),

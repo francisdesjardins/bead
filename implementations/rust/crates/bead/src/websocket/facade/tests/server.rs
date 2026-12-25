@@ -11,31 +11,31 @@ use tokio_util::sync::CancellationToken;
 use tungstenite::protocol::Message;
 
 use super::*;
-use crate::clock::SharedClock;
-use crate::constants::{EnvelopeKind, FailureScope, ProtocolCode, RouterSide};
-use crate::debug::{DebugDirection, TracedEnvelope};
-use crate::errors::ResolverError;
-use crate::failure::FailureOrigin;
-use crate::managers::notification::PacingLimitsOptions;
-use crate::managers::service::{
-    CommandOptions, NotificationCallback, NotificationDependencies,
-    NotificationResolverDependencies, Notifier, NotifyOptions, RegistrationOptions,
-    RequestDependencies, RequestOptions, RequestResolverDependencies,
-};
-use crate::payloads::{RawCodec, TextCodec};
-use crate::router::admissions::{
+use crate::credentials::admissions::{
     BeforeRequest, require_credential, require_session, share_leg_b_session,
 };
+use crate::debug::{DebugDirection, TracedEnvelope};
+use crate::envelope::constants::{EnvelopeKind, FailureScope, ProtocolCode, RouterSide};
+use crate::envelope::payloads::{RawCodec, TextCodec};
+use crate::failures::errors::ResolverError;
+use crate::failures::failure::FailureOrigin;
+use crate::notifications::PacingLimitsOptions;
 use crate::router::core::AdmissionRequest;
 use crate::router::relay::{DestinationOptions, RelayOptions, RelayTarget};
 use crate::router::types::{
     CallAddress, ConnectionHandle, RouterError, RouterLimitsOptions, SignalReason, TransportMessage,
 };
+use crate::runtime::clock::SharedClock;
+use crate::service::manager::{
+    CommandOptions, NotificationCallback, NotificationDependencies,
+    NotificationResolverDependencies, Notifier, NotifyOptions, RegistrationOptions,
+    RequestDependencies, RequestOptions, RequestResolverDependencies,
+};
 use crate::testing::SteppingClock;
 use crate::transport::{
     ClientListener, ReadyState, RouterClientTransport, ServerListener, ServerTransport,
 };
-use crate::websocket::server::WebSocketTransportServerOptions;
+use crate::websocket::transport_server::WebSocketTransportServerOptions;
 
 fn small() -> RouterLimitsOptions {
     RouterLimitsOptions {
@@ -419,7 +419,7 @@ async fn websocket_server_builds_on_a_websocket_transport_server_not_yet_started
     );
     assert_eq!(
         server.router().transport().transport_type(),
-        Some(crate::websocket::server::TRANSPORT_WEBSOCKET),
+        Some(crate::websocket::transport_server::TRANSPORT_WEBSOCKET),
         "its router on its transport"
     );
     assert!(server.sessions().all().await.is_empty(), "no session");
@@ -952,7 +952,8 @@ async fn relay_a_call_to_the_device_once_a_session_admits_it_and_bring_back_the_
     let ends = connect_relayed(&Relayed::default()).await;
     let device = ends.device.as_ref().expect("a device");
     // the scheme of the credential each envelope the device took presented, none for none
-    let presented: Arc<Mutex<Vec<Option<crate::constants::CredentialScheme>>>> = Arc::default();
+    let presented: Arc<Mutex<Vec<Option<crate::envelope::constants::CredentialScheme>>>> =
+        Arc::default();
     let presenting = Arc::clone(&presented);
 
     device
@@ -1368,7 +1369,7 @@ async fn subscriptions_of(server: &WebSocketServer) -> u64 {
 // then fails
 fn stopped_on_cancel(
     reasons: &Arc<Mutex<Vec<Option<SignalReason>>>>,
-) -> crate::managers::service::ResolverCallback<TextCodec, TextCodec> {
+) -> crate::service::manager::ResolverCallback<TextCodec, TextCodec> {
     let reasons = Arc::clone(reasons);
 
     Arc::new(move |request, _| {

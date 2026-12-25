@@ -9,16 +9,16 @@ use bytes::Bytes;
 use super::server::{Served, first, news, second};
 use super::{answered, failure_of, locked, options_of, result_of};
 use crate::RouterRequest;
-use crate::constants::{EnvelopeKind, ProcedureKind, ProtocolCode, RouterSide};
 use crate::debug::{DebugDirection, DebugType};
+use crate::envelope::constants::{EnvelopeKind, ProcedureKind, ProtocolCode, RouterSide};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Envelope, RequestHeader, ResultHeader};
-use crate::errors::CallError;
-use crate::failure::FailureOrigin;
-use crate::identity::Procedure;
-use crate::managers::service::{CommandOptions, NotificationDependencies, RequestDependencies};
-use crate::payloads::TextCodec;
+use crate::failures::errors::CallError;
+use crate::failures::failure::FailureOrigin;
 use crate::router::server::{Call, RouterServerOptions};
 use crate::router::types::{ConnectionHandle, TransportMessage};
+use crate::service::identity::Procedure;
+use crate::service::manager::{CommandOptions, NotificationDependencies, RequestDependencies};
 use crate::testing::pair::echo;
 
 fn command() -> Procedure {

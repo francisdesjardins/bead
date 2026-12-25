@@ -13,10 +13,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::Notify;
 
-pub(crate) use crate::http::fields::{
+pub(crate) use crate::http::server_fields::{
     BEAD_MEDIA_TYPE, CANCEL, CONNECTION_TOKEN_HEADER, REFUSAL_HEADER, REQUEST, RESULT,
 };
-use crate::http::server::{HttpTransportServer, HttpTransportServerOptions};
+use crate::http::transport_server::{HttpTransportServer, HttpTransportServerOptions};
 use crate::router::types::{ConnectionHandle, RouterError, TransportMessage};
 use crate::testing::patience;
 use crate::testing::wire::{Exchange, ExchangeOptions, Response, ResponseHead, ResponseReader};

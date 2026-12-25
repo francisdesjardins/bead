@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio_util::sync::CancellationToken;
 
-use crate::clock::SharedClock;
-use crate::errors::{ConnectError, ProgrammerError, TransportError};
+use crate::failures::errors::{ConnectError, ProgrammerError, TransportError};
 use crate::router::types::BoxFuture;
+use crate::runtime::clock::SharedClock;
 use crate::testing::SteppingClock;
 use crate::transport::{
     RECONNECTION_CANCELLED, ReconnectionCourse, TransportClientReconnectDelay,
@@ -233,7 +233,7 @@ async fn ends_at_once_on_a_misuse_an_attempt_meets_a_functions_answer_out_of_bou
             &shared,
             &TransportClientReconnectOptions {
                 delay: Some(TransportClientReconnectDelay::Resolver(Arc::new(|_, _| {
-                    crate::duration::NEVER
+                    crate::runtime::duration::NEVER
                 }))),
                 maximum_attempts: Some(u32::MAX),
                 ..TransportClientReconnectOptions::default()

@@ -9,16 +9,16 @@ use tokio_util::sync::CancellationToken;
 use super::server::{Served, first, news, request_of, second, subscribing_of};
 use super::{cancel_of, locked};
 use crate::NotificationResolverDependencies;
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Envelope, RequestHeader};
-use crate::errors::{CallError, ResolverError};
-use crate::failure::Failure;
-use crate::managers::service::{
-    Notifier, NotifyOptions, RequestResolverDependencies, ResolverCallback, Response,
-};
-use crate::payloads::TextCodec;
+use crate::failures::errors::{CallError, ResolverError};
+use crate::failures::failure::Failure;
 use crate::router::core::{Dispatch, Handler, Side};
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{ConnectionHandle, Recipients, RouterActivity};
+use crate::service::manager::{
+    Notifier, NotifyOptions, RequestResolverDependencies, ResolverCallback, Response,
+};
 use crate::testing::scripted::handle_of;
 
 fn served() -> Served {

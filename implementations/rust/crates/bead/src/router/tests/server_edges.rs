@@ -8,14 +8,14 @@ use bytes::Bytes;
 
 use super::server::{Served, first, news, second, subscribing_of};
 use super::{answered, locked, options_of, token};
-use crate::constants::EnvelopeKind;
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::EnvelopeKind;
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Envelope, NotificationHeader};
-use crate::errors::{CallError, ResolverError};
-use crate::managers::service::{NotifyOptions, RequestResolverDependencies, Response};
-use crate::payloads::TextCodec;
+use crate::failures::errors::{CallError, ResolverError};
 use crate::router::server::{RouterServer, RouterServerOptions};
 use crate::router::types::RouterLimitsOptions;
-use crate::session_token::SessionToken;
+use crate::service::manager::{NotifyOptions, RequestResolverDependencies, Response};
 use crate::testing::pair::echo;
 use crate::{NotificationResolverDependencies, NotifyRequest, RouterRequest};
 

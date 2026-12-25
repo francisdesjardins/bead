@@ -13,7 +13,7 @@ use crate::broker::parcel::{Parcel, flags, kinds, write_parcel};
 use crate::broker::sequence::{
     Budget, PartTaking, Parts, PartsBounds, Sequence, Taking, cut, fits,
 };
-use crate::clock::SharedClock;
+use crate::runtime::clock::SharedClock;
 use crate::testing::SteppingClock;
 
 fn bounds_of((clock, budget): (&Arc<SteppingClock>, u64)) -> Arc<PartsBounds> {

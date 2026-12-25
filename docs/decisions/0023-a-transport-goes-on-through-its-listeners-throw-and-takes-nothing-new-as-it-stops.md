@@ -334,8 +334,8 @@ Judged: `spec/spec.md`, `spec/debugging.md`, records 0011, 0023 and 0045, `docs/
 `router-client.ts`, `router-server.ts`, `service-manager.ts`, `notification.ts`,
 `session-manager.ts`, `server.ts`, `ListenerGuard.cs`, `RouterClient.cs`, `RouterServer.cs`,
 `ServiceManager.cs`, `SessionManager.cs`, `Notification.cs`, `Server.cs`, `BrokerParticipant.cs`,
-`transport.rs`, `router/client.rs`, `router/server.rs`, `managers/service.rs`,
-`managers/service/notification.rs`, `managers/sessions.rs`, `server.rs` and their tests, on
+`transport.rs`, `router/client.rs`, `router/server.rs`, `service/manager.rs`,
+`service/manager/notification.rs`, `credentials/session_manager.rs`, `server.rs` and their tests, on
 `develop` at `67cb8c9d`, the probes run at `0cdfa172` and the lines read again at `3716de62`;
 dissent by claude-opus-5-6 at xhigh effort.
 
@@ -361,7 +361,7 @@ Judged: the first round's `design.md` and `rationale.md`, the change of the tran
 `server.ts`, `session-manager.ts`, `notification.ts`, `router-client.ts`, `router-server.ts`,
 `http-transport-server.ts`, `memory-transport-server.ts`, `worker-transport-server.ts`,
 `broker-transport-server.ts`, `Server.cs`, `SessionManager.cs`, `Notification.cs`,
-`RouterClient.cs`, `RouterServer.cs`, `HttpTransportServer.cs`, `server.rs`, `managers/sessions.rs`,
-`managers/service/notification.rs`, `router/client.rs`, `router/server.rs`, their tests, and the
+`RouterClient.cs`, `RouterServer.cs`, `HttpTransportServer.cs`, `server.rs`, `credentials/session_manager.rs`,
+`service/manager/notification.rs`, `router/client.rs`, `router/server.rs`, their tests, and the
 demo, the DevTools extension, `examples/hello`, beadc's wiring and the interop's servers, on
 `develop` at `3716de62`; dissent by claude-opus-5-6 at xhigh effort.

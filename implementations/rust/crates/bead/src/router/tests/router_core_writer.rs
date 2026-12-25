@@ -7,12 +7,12 @@ use bytes::Bytes;
 use tokio::sync::oneshot;
 
 use super::token;
-use crate::constants::{EnvelopeKind, FailureScope, ProtocolCode, RouterSide};
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::{EnvelopeKind, FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope, FailureRecord, NotificationHeader};
-use crate::errors::CallError;
+use crate::failures::errors::CallError;
 use crate::router::core as router_core;
 use crate::router::types::{CallAddress, RouterAnswer, RouterError, RouterLimitsOptions};
-use crate::session_token::SessionToken;
 use crate::testing::core_port::{Peer, completed, error_of, request_of, scripted_header};
 use crate::transport::Sent;
 
@@ -29,7 +29,11 @@ fn empty() -> RouterAnswer {
 
 fn denied() -> RouterAnswer {
     RouterAnswer::Failure(
-        crate::failure::Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Server).record(),
+        crate::failures::failure::Failure::protocol(
+            ProtocolCode::ACCESS_DENIED,
+            RouterSide::Server,
+        )
+        .record(),
     )
 }
 

@@ -511,7 +511,7 @@
     </p>
     {{excerpt path="implementations/typescript/src/runtime/clock.ts" lines="export interface IClock -> =}"}}
     <p class="space">
-      On the Rust side, spawning and time go through one module, <code>crate::platform</code>, and
+      On the Rust side, spawning and time go through one module, <code>crate::runtime::platform</code>, and
       the clock alone. So the core also compiles for a browser's WebAssembly,
       <code>wasm32-unknown-unknown</code>, which CI checks. Running it in a page is ahead. Clippy's
       <code>disallowed-methods</code> and <code>disallowed-types</code> refuse every other path:

@@ -2,9 +2,9 @@
 
 use bytes::Bytes;
 
-use crate::constants::CredentialScheme;
+use crate::credentials::session_token::SessionToken;
 use crate::envelope::Credential;
-use crate::session_token::SessionToken;
+use crate::envelope::constants::CredentialScheme;
 
 fn session_token(credential: &Credential) -> Option<SessionToken> {
     match credential {

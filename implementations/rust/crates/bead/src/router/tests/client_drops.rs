@@ -8,11 +8,11 @@ use bytes::Bytes;
 use super::client::Notified;
 use super::{Scripted, answered, failure_of, result_of};
 use crate::UnregisterNotificationOptions;
-use crate::constants::ProtocolCode;
-use crate::failure::Failure;
-use crate::identity::Procedure;
+use crate::envelope::constants::ProtocolCode;
+use crate::failures::failure::Failure;
 use crate::router::client::{NotificationLike, Settled};
 use crate::router::types::{BoxFuture, RouterError};
+use crate::service::identity::Procedure;
 
 struct Dropping {
     procedure: Procedure,

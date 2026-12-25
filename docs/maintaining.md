@@ -649,8 +649,8 @@ and
 with Node's head and socket bounds in
 [`server-bounds.ts`](../implementations/typescript/src/transport/server-bounds.ts). Rust's
 server settings live in
-[`http/server.rs`](../implementations/rust/crates/bead/src/http/server.rs) and
-[`websocket/server.rs`](../implementations/rust/crates/bead/src/websocket/server.rs), with hyper's
+[`http/transport_server.rs`](../implementations/rust/crates/bead/src/http/transport_server.rs) and
+[`websocket/transport_server.rs`](../implementations/rust/crates/bead/src/websocket/transport_server.rs), with hyper's
 HTTP/1.1 and HTTP/2 builders in
 [`http/wire.rs`](../implementations/rust/crates/bead/src/http/wire.rs).
 

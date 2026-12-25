@@ -8,22 +8,24 @@ use std::sync::Arc;
 
 use crate::client::{Client, ClientOptions};
 use crate::credentials::{assert_limits_hold_jwt, takes_jwt};
-use crate::errors::{ProgrammerError, TransportError};
-use crate::managers::service::{ServiceManagerClient, ServiceManagerServer};
-use crate::platform;
+use crate::failures::errors::{ProgrammerError, TransportError};
 use crate::router::client::RouterClient;
 use crate::router::server::RouterServer;
 use crate::router::types::RequestCredential;
 use crate::router::types::{BoxFuture, RouterError, RouterLimits, limits_of};
+use crate::runtime::platform;
 use crate::server::{Health, Server, ServerGauges, ServerOptions, SessionManager};
+use crate::service::manager::{ServiceManagerClient, ServiceManagerServer};
 use crate::transport::{
     Connect, TransportClientDisconnectOptions, TransportClientReconnectOptions,
 };
-use crate::websocket::client::{
+use crate::websocket::transport_client::{
     WebSocketTransportClient, WebSocketTransportClientConnectOptions,
     WebSocketTransportClientOptions,
 };
-use crate::websocket::server::{WebSocketTransportServer, WebSocketTransportServerOptions};
+use crate::websocket::transport_server::{
+    WebSocketTransportServer, WebSocketTransportServerOptions,
+};
 
 #[cfg(test)]
 mod tests;

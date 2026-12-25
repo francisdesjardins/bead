@@ -6,7 +6,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
-use crate::constants::{CredentialScheme, RouterSide};
+use crate::envelope::constants::{CredentialScheme, RouterSide};
 use crate::envelope::{Credential, Envelope};
 use crate::router::core::{self as router_core, Resolution, Resolved};
 use crate::router::types::RouterLimitsOptions;

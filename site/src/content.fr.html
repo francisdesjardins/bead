@@ -542,7 +542,7 @@
     {{excerpt path="implementations/typescript/src/runtime/clock.ts" lines="export interface IClock -> =}"}}
     <p class="space">
       Côté Rust, lancer une tâche et lire le temps passent par un seul module,
-      <code>crate::platform</code>, et par l'horloge seule. Le cœur se compile donc aussi pour le
+      <code>crate::runtime::platform</code>, et par l'horloge seule. Le cœur se compile donc aussi pour le
       WebAssembly d'un navigateur, <code>wasm32-unknown-unknown</code>, ce que la CI vérifie. Le
       faire tourner dans une page est à venir. Le <code>disallowed-methods</code> et le <code>disallowed-types</code> de Clippy refusent tout
       autre chemin :

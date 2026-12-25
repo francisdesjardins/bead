@@ -10,28 +10,28 @@ use std::time::SystemTime;
 
 use tokio::runtime::Handle;
 
-use crate::clock::{LayeredClocks, SharedClock, Timer, clock_of};
-use crate::constants::ProtocolCode;
 use crate::credentials::Credentials;
-use crate::duration::{NEVER, hold};
-use crate::errors::{CallError, ProgrammerError};
-use crate::life::KeptDispose;
-use crate::managers::notification::PacingLimitsOptions;
-use crate::managers::service::{RequestDefaults, ServiceManagerOptions, ServiceManagerServer};
-use crate::managers::sessions::{
+use crate::credentials::admissions::require_credential;
+use crate::credentials::session_manager::{
     Arming, Inactivity, Session, SessionEvent, SessionManagerOptions, SessionState,
 };
-use crate::metrics::MetricsRegistry;
-use crate::ordered::Ordered;
-use crate::owner::WeakOwner;
-use crate::router::admissions::require_credential;
+use crate::credentials::session_token::SessionToken;
+use crate::debug::metrics::MetricsRegistry;
+use crate::envelope::constants::ProtocolCode;
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::notifications::PacingLimitsOptions;
 use crate::router::core::{self as router_core, Side};
 use crate::router::relay::RelayOptions;
 use crate::router::server::{RouterServer, RouterServerOptions, ServerState, end_session};
 use crate::router::types::{
     BoxFuture, ConnectionHandle, Gauges, IntakeLimitsOptions, RouterError, RouterLimitsOptions,
 };
-use crate::session_token::SessionToken;
+use crate::runtime::clock::{LayeredClocks, SharedClock, Timer, clock_of};
+use crate::runtime::duration::{NEVER, hold};
+use crate::runtime::ordered::Ordered;
+use crate::runtime::owner::WeakOwner;
+use crate::service::manager::{RequestDefaults, ServiceManagerOptions, ServiceManagerServer};
+use crate::transport::life::KeptDispose;
 use crate::transport::{Listened, ListenerId, ServerTransport, asked};
 
 // the failure of a subscription its connection's session ends
@@ -148,7 +148,7 @@ fn arming_of(state: &ServerState) -> SessionArming {
 }
 
 fn wall_of(state: &ServerState) -> SystemTime {
-    crate::managers::sessions::wall_of(sessions_clock_of(state))
+    crate::credentials::session_manager::wall_of(sessions_clock_of(state))
 }
 
 // what happened to the sessions, told: the server's own reaction first, which may tell more, then
@@ -806,7 +806,7 @@ impl SessionManager {
     pub fn create(&self, connection_handle: ConnectionHandle) -> Session {
         Session::new(
             connection_handle,
-            crate::managers::sessions::wall_of(&self.router.clock()),
+            crate::credentials::session_manager::wall_of(&self.router.clock()),
         )
     }
 
@@ -1120,7 +1120,7 @@ impl Server {
         )?;
         // * one clock for every layer: the transport's, which the sessions and the router are
         // both handed
-        let runtime = crate::platform::runtime_of(options.runtime.as_ref(), "a router")?;
+        let runtime = crate::runtime::platform::runtime_of(options.runtime.as_ref(), "a router")?;
         let clock = clock_of(&LayeredClocks {
             beneath: &transport.clock(),
             given: options.clock.as_ref(),

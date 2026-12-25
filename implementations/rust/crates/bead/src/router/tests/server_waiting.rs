@@ -10,15 +10,15 @@ use tokio_util::sync::CancellationToken;
 use super::cancel_of;
 use super::server::{Served, first, news};
 use crate::NotificationResolverDependencies;
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::envelope::constants::{ProtocolCode, RouterSide};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Envelope, RequestHeader};
-use crate::errors::{CallError, ResolverError};
-use crate::failure::Failure;
-use crate::identity::Procedure;
-use crate::managers::service::{Notifier, NotifyOptions, RequestResolverDependencies, Response};
-use crate::payloads::TextCodec;
+use crate::failures::errors::{CallError, ResolverError};
+use crate::failures::failure::Failure;
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{CallAddress, ConnectionHandle};
+use crate::service::identity::Procedure;
+use crate::service::manager::{Notifier, NotifyOptions, RequestResolverDependencies, Response};
 use crate::testing::scripted::Sending;
 
 #[derive(Clone, Copy)]

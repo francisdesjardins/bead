@@ -4,7 +4,7 @@
 
 use core::cmp::Ordering;
 
-use crate::errors::ProgrammerError;
+use crate::failures::errors::ProgrammerError;
 
 #[cfg(test)]
 mod tests;

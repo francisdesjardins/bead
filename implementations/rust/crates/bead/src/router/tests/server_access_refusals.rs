@@ -8,19 +8,19 @@ use serde_json::{Map, Value};
 
 use super::server::{Served, first, header_of, request_of, second};
 use super::{locked, token};
-use crate::clock::SharedClock;
-use crate::constants::{CredentialScheme, ProtocolCode};
+use crate::credentials::admissions::{BeforeRequest, require_session};
+use crate::credentials::jwt_verifier::{JwtAlgorithm, JwtKey};
 use crate::credentials::{Credentials, ElsewhereSession};
+use crate::envelope::constants::{CredentialScheme, ProtocolCode};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Credential, Envelope, RequestHeader};
-use crate::failure::Failure;
-use crate::jwt_verifier::{JwtAlgorithm, JwtKey};
-use crate::managers::service::{RequestResolverDependencies, Response};
-use crate::payloads::TextCodec;
-use crate::router::admissions::{BeforeRequest, require_session};
+use crate::failures::failure::Failure;
 use crate::router::relay::{DestinationOptions, RelayOptions, RelayTarget};
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{AccessRefusal, AccessRefusalStage, RouterError, TransportMessage};
+use crate::runtime::clock::SharedClock;
 use crate::server::{Server, ServerOptions};
+use crate::service::manager::{RequestResolverDependencies, Response};
 use crate::testing::pair::echo;
 use crate::testing::scripted::{ScriptedServer, bytes_of};
 use crate::testing::{SteppingClock, instants, vectors};
@@ -96,7 +96,7 @@ async fn tells_the_admission_a_relay_or_a_procedure_refused_with_by_its_name_no_
         });
         served.transport.open(&first(), true);
         served.transport.open(&second(), true);
-        let guarded = crate::identity::Procedure {
+        let guarded = crate::service::identity::Procedure {
             procedure_id: 9,
             procedure_name: "guarded".to_owned(),
             ..echo()
@@ -298,7 +298,7 @@ async fn tells_each_access_it_refuses_its_stage_its_code_its_reason_and_what_was
             panic!("a refused request reaches no resolver")
         }))
         .expect("echo registered");
-    let guarded = crate::identity::Procedure {
+    let guarded = crate::service::identity::Procedure {
         procedure_id: 9,
         procedure_name: "guarded".to_owned(),
         ..echo()
@@ -691,7 +691,7 @@ async fn refuses_as_it_would_though_an_access_refused_listener_throws_the_throw_
     for in_admission in [true, false] {
         let served = Served::new(&RouterServerOptions::default());
         served.transport.open(&first(), true);
-        let guarded = crate::identity::Procedure {
+        let guarded = crate::service::identity::Procedure {
             procedure_id: 2,
             procedure_name: "guarded".to_owned(),
             ..echo()

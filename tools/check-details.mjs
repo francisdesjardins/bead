@@ -66,9 +66,9 @@ export const ALLOWED = Object.freeze({
   'implementations/dotnet/src/Bead.Core/Service/ServiceManager.Requester.cs': 1,
   'implementations/dotnet/src/Bead.Core/Service/ServiceManager.Resolver.cs': 1,
   'implementations/dotnet/src/Bead.Transcoding.Http/HttpGateway.cs': 2,
-  'implementations/rust/crates/bead/src/gateway/host.rs': 2,
-  'implementations/rust/crates/bead/src/managers/service.rs': 2,
-  'implementations/rust/crates/bead/src/managers/service/notification.rs': 1,
+  'implementations/rust/crates/bead/src/transcoding/http_gateway.rs': 2,
+  'implementations/rust/crates/bead/src/service/manager.rs': 2,
+  'implementations/rust/crates/bead/src/service/manager/notification.rs': 1,
   'implementations/rust/crates/bead/src/router/core.rs': 2,
 });
 

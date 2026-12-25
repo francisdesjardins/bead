@@ -9,7 +9,7 @@ use bytes::Bytes;
 use super::router_core_requester::{limits as envelope_limits, pattern};
 use super::router_core_sessions::{handler, receive};
 use super::{Handed, locked};
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::envelope::{CancelHeader, ChunkHeader, Envelope, RequestHeader};
 use crate::router::core as router_core;
 use crate::router::types::{RouterAnswer, RouterError, RouterLimitsOptions};

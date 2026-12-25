@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
+use crate::credentials::jwt_verifier::{JwtAlgorithm, JwtKey};
 use crate::credentials::{Credentials, JwtKeySet};
-use crate::jwt_verifier::{JwtAlgorithm, JwtKey};
 use crate::router::relay::RelayOptions;
 use crate::router::server::{RouterServer, RouterServerOptions};
 use crate::router::types::RouterLimitsOptions;
@@ -155,24 +155,29 @@ async fn requests_run_in_none_without_a_session_of_and_one_presenting_a_credenti
         .services
         .get_request_resolver(
             &crate::testing::pair::echo(),
-            crate::managers::service::RequestResolverDependencies::new(
-                crate::payloads::TextCodec,
-                crate::payloads::TextCodec,
+            crate::service::manager::RequestResolverDependencies::new(
+                crate::envelope::payloads::TextCodec,
+                crate::envelope::payloads::TextCodec,
             ),
         )
         .expect("echo resolved")
-        .on(Arc::new(
-            |request, response: crate::managers::service::Response<crate::payloads::TextCodec>| {
-                response.answer(
-                    if request.session.is_none() {
-                        "none"
-                    } else {
-                        "a session"
-                    }
-                    .to_owned(),
-                )
-            },
-        ))
+        .on(
+            Arc::new(
+                |request,
+                 response: crate::service::manager::Response<
+                    crate::envelope::payloads::TextCodec,
+                >| {
+                    response.answer(
+                        if request.session.is_none() {
+                            "none"
+                        } else {
+                            "a session"
+                        }
+                        .to_owned(),
+                    )
+                },
+            ),
+        )
         .expect("echo registered");
     for (call_id, credential) in [
         (1, None),

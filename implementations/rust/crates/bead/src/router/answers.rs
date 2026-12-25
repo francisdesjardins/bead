@@ -4,11 +4,11 @@
 
 use std::sync::Arc;
 
-use crate::constants::ProtocolCode;
+use crate::debug::metrics::CallEnding;
+use crate::envelope::constants::ProtocolCode;
 use crate::envelope::{Envelope, FailureHeader, ResultHeader};
-use crate::errors::CallError;
-use crate::failure::Failure;
-use crate::metrics::CallEnding;
+use crate::failures::errors::CallError;
+use crate::failures::failure::Failure;
 use crate::router::core::{
     Deliver, Dispatch, Responded, Side, Undo, close_answering, deliver, reported_call,
     send_reporting, signal_of,

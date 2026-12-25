@@ -11,7 +11,7 @@ use tokio_rustls::TlsConnector;
 
 use super::*;
 use crate::net::tls::serving_config_of;
-use crate::platform::{JoinHandle, runtime_of};
+use crate::runtime::platform::{JoinHandle, runtime_of};
 use crate::testing::{patience, platform_clock, rest};
 
 // how long a test waits for what it expects

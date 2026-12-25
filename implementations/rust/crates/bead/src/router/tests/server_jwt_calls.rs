@@ -13,12 +13,12 @@ use tokio_util::sync::CancellationToken;
 use super::server::{Served, first};
 use super::{answered, cancel_of, locked, request_header_of};
 use crate::NotificationResolverDependencies;
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::credentials::jwt_verifier::{JwtAlgorithm, JwtKey};
 use crate::credentials::{Credentials, JwtKeySet, JwtSetKey, KeySetAnswer};
+use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope, RequestHeader};
-use crate::errors::CallError;
-use crate::failure::Failure;
-use crate::jwt_verifier::{JwtAlgorithm, JwtKey};
+use crate::failures::errors::CallError;
+use crate::failures::failure::Failure;
 use crate::router::core::Handler;
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{RequestCredential, RouterAnswer};
@@ -37,10 +37,10 @@ const SECRET: [u8; 32] = [2; 32];
 async fn answers_an_admission_s_session_required_to_a_call_that_presented_a_credential_access_denied_and_to_one_that_presented_none_session_required()
  {
     use crate::credentials::ElsewhereSession;
-    use crate::managers::service::{RequestResolverDependencies, Response};
-    use crate::payloads::TextCodec;
-    use crate::router::admissions::BeforeRequest;
+    use crate::credentials::admissions::BeforeRequest;
+    use crate::envelope::payloads::TextCodec;
     use crate::router::types::TransportMessage;
+    use crate::service::manager::{RequestResolverDependencies, Response};
     use crate::testing::scripted::bytes_of;
 
     let clock = crate::testing::SteppingClock::new(super::january_first());
@@ -179,7 +179,7 @@ async fn answers_an_admission_s_session_required_to_a_call_that_presented_a_cred
 }
 
 pub(super) fn jwk() -> serde_json::Map<String, Value> {
-    json!({"kty": "oct", "k": crate::base64url::encode(&SECRET), "kid": "set-key"})
+    json!({"kty": "oct", "k": crate::runtime::base64url::encode(&SECRET), "kid": "set-key"})
         .as_object()
         .cloned()
         .expect("a JWK object")
@@ -194,7 +194,7 @@ fn jwt_of(extra: &Value) -> String {
 }
 
 pub(super) fn jwt_with_kid(extra: &Value, kid: &str) -> String {
-    let header = crate::base64url::encode(
+    let header = crate::runtime::base64url::encode(
         json!({"alg": "HS256", "typ": "at+jwt", "kid": kid})
             .to_string()
             .as_bytes(),
@@ -204,13 +204,13 @@ pub(super) fn jwt_with_kid(extra: &Value, kid: &str) -> String {
     for (key, value) in extra.as_object().expect("extra claims") {
         claims[key] = value.clone();
     }
-    let claims = crate::base64url::encode(claims.to_string().as_bytes());
+    let claims = crate::runtime::base64url::encode(claims.to_string().as_bytes());
     let signing = format!("{header}.{claims}");
     let mut mac = Hmac::<Sha256>::new_from_slice(&SECRET).expect("an HMAC key");
     mac.update(signing.as_bytes());
     format!(
         "{signing}.{}",
-        crate::base64url::encode(&mac.finalize().into_bytes())
+        crate::runtime::base64url::encode(&mac.finalize().into_bytes())
     )
 }
 
@@ -330,7 +330,7 @@ async fn answers_a_jwt_call_past_the_calls_its_key_set_lets_wait_for_an_issuers_
         .await
         .expect_err("one call is past the waiting bound");
     assert!(
-        matches!(failure, CallError::Failure(failure) if failure.code() == ProtocolCode::CAPACITY_EXCEEDED.get() && failure.origin() == crate::failure::FailureOrigin::Peer)
+        matches!(failure, CallError::Failure(failure) if failure.code() == ProtocolCode::CAPACITY_EXCEEDED.get() && failure.origin() == crate::failures::failure::FailureOrigin::Peer)
     );
     assert_eq!(
         locked(&asks).len(),
@@ -390,7 +390,7 @@ fn handler(ran: &Arc<AtomicUsize>) -> Handler {
                     .answerer
                     .respond(RouterAnswer::Result(Bytes::from(sub)))
                     .await
-                    .map_err(crate::errors::ResolverError::other)
+                    .map_err(crate::failures::errors::ResolverError::other)
             })
         }),
         admit: None,
@@ -438,10 +438,10 @@ async fn answers_a_subscribing_call_whose_jwts_end_passes_before_its_answer_with
 
     use super::client::Notified;
     use super::server::news;
-    use crate::constants::EnvelopeKind;
     use crate::debug::DebugDirection;
-    use crate::managers::service::{RequestResolverDependencies, Response};
-    use crate::payloads::TextCodec;
+    use crate::envelope::constants::EnvelopeKind;
+    use crate::envelope::payloads::TextCodec;
+    use crate::service::manager::{RequestResolverDependencies, Response};
 
     for (seconds, advance_clock) in [(120, false), (1, true)] {
         let credential = RequestCredential::Jwt(jwt_of(&json!({"exp": NOW + seconds - 60})));
@@ -470,7 +470,7 @@ async fn answers_a_subscribing_call_whose_jwts_end_passes_before_its_answer_with
         .expect("a connected pair");
         let released = CancellationToken::new();
         let entered = Arc::new(AtomicUsize::new(0));
-        let flash = crate::identity::Procedure {
+        let flash = crate::service::identity::Procedure {
             procedure_id: 7,
             procedure_name: "flash".to_owned(),
             ..news()
@@ -497,7 +497,7 @@ async fn answers_a_subscribing_call_whose_jwts_end_passes_before_its_answer_with
                             response
                                 .register_notification()
                                 .await
-                                .map_err(crate::errors::ResolverError::other)?;
+                                .map_err(crate::failures::errors::ResolverError::other)?;
                             crate::testing::rest(Duration::ZERO).await;
                         }
                         response.answer("subscribed".to_owned()).await
@@ -610,9 +610,9 @@ async fn tells_nothing_of_a_verifier_or_an_admission_that_fails_or_of_a_call_pas
         let mut resolver = handler(&ran);
         resolver.admit = Some(Arc::new(|request| {
             if request.header.call_id == 3 {
-                Err(crate::errors::ResolverError::other(std::io::Error::other(
-                    "the admission fails",
-                )))
+                Err(crate::failures::errors::ResolverError::other(
+                    std::io::Error::other("the admission fails"),
+                ))
             } else {
                 Ok(None)
             }
@@ -894,7 +894,7 @@ async fn ends_every_credentials_session_of_an_issuer_by_that_issuer_on_every_con
                             .answerer
                             .respond(RouterAnswer::Result(Bytes::from_static(b"subscribed")))
                             .await
-                            .map_err(crate::errors::ResolverError::other)
+                            .map_err(crate::failures::errors::ResolverError::other)
                     })
                 }),
                 admit: None,
@@ -1036,8 +1036,8 @@ async fn answers_a_call_under_an_es256_key_off_its_curve_procedure_failed_and_re
     let off = json!({
         "kty": "EC",
         "crv": "P-256",
-        "x": crate::base64url::encode(&[1_u8; 32]),
-        "y": crate::base64url::encode(&[1_u8; 32]),
+        "x": crate::runtime::base64url::encode(&[1_u8; 32]),
+        "y": crate::runtime::base64url::encode(&[1_u8; 32]),
     });
     let served = Served::new(&RouterServerOptions {
         credentials: Some(Credentials {
@@ -1056,28 +1056,31 @@ async fn answers_a_call_under_an_es256_key_off_its_curve_procedure_failed_and_re
         .services
         .get_request_resolver(
             &echo(),
-            crate::managers::service::RequestResolverDependencies::new(
-                crate::payloads::RawCodec,
-                crate::payloads::RawCodec,
+            crate::service::manager::RequestResolverDependencies::new(
+                crate::envelope::payloads::RawCodec,
+                crate::envelope::payloads::RawCodec,
             ),
         )
         .expect("echo resolved")
-        .on(Arc::new(
-            |request, response: crate::managers::service::Response<crate::payloads::RawCodec>| {
-                response.answer(request.payload)
-            },
-        ))
+        .on(
+            Arc::new(
+                |request,
+                 response: crate::service::manager::Response<
+                    crate::envelope::payloads::RawCodec,
+                >| { response.answer(request.payload) },
+            ),
+        )
         .expect("echo registered");
     served.transport.open(&first(), true);
 
-    let part_of = |value: &Value| crate::base64url::encode(value.to_string().as_bytes());
+    let part_of = |value: &Value| crate::runtime::base64url::encode(value.to_string().as_bytes());
     let token = format!(
         "{}.{}.{}",
         part_of(&json!({"alg": "ES256", "typ": "at+jwt"})),
         part_of(
             &json!({"iss": ISSUER, "aud": AUDIENCE, "sub": "grace", "exp": NOW.saturating_add(3_600)})
         ),
-        crate::base64url::encode(&[1_u8; 64])
+        crate::runtime::base64url::encode(&[1_u8; 64])
     );
 
     served.transport.deliver(

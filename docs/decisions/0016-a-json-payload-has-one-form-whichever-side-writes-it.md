@@ -257,15 +257,15 @@ refuses bytes that are not UTF-8, and a `text` writer a string holding a surroga
 **What does not read, or does not write, fails where it is**, the same on every side:
 
 - a request's payload that does not read is answered `PAYLOAD_UNDECODABLE`, before its resolver sees
-  it (`service/resolver.ts`; `ServiceManager.Resolver.cs`; `managers/service.rs`);
+  it (`service/resolver.ts`; `ServiceManager.Resolver.cs`; `service/manager.rs`);
 - a result's fails its call `PAYLOAD_UNDECODABLE` at the requester (`service/requester.ts`;
-  `ServiceManager.Requester.cs`; `managers/service.rs`);
+  `ServiceManager.Requester.cs`; `service/manager.rs`);
 - a notification's is reported `PAYLOAD_UNDECODABLE`, and no callback hears it (`notification.ts`,
-  `Notification.cs`, `managers/service/notification.rs`);
+  `Notification.cs`, `service/manager/notification.rs`);
 - a request's value that does not write fails its call before anything goes, written before its
   trace and its deprecation: no call is made, and nothing is traced;
 - an answer's, as a resolver that fails: `PROCEDURE_FAILED`, reported (`service/resolver.ts`;
-  `ServiceManager.Resolver.cs`; `managers/service.rs`);
+  `ServiceManager.Resolver.cs`; `service/manager.rs`);
 - a notification's goes to none of its subscriptions: reported, and counted `failed` for each.
 
 **Where Bead departs from the standards it names, it says so:**
@@ -334,7 +334,7 @@ another connection held.
 **Each runtime holds the codecs**, public under the names
 [0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)
 gives them: the TypeScript side's in `src/envelope/payloads.ts`, the C# side's in
-`Bead.Core/Envelope/Payloads.cs`, the Rust side's in `bead/src/payloads.rs`. The interop's serializers
+`Bead.Core/Envelope/Payloads.cs`, the Rust side's in `bead/src/envelope/payloads.rs`. The interop's serializers
 delegate to them.
 
 **The rule has its gate** ([0006](0006-a-rule-has-its-gate.md)): `spec/check.py` holds the file in

@@ -51,8 +51,8 @@ export const ALLOWED = Object.freeze({
     'SESSION_TOKEN_BYTES',
   ],
   // the helper itself
-  'implementations/rust/crates/bead/src/failure.rs': ['count'],
-  'implementations/rust/crates/bead/src/gateway/host.rs': ['JWT_BYTES'],
+  'implementations/rust/crates/bead/src/failures/failure.rs': ['count'],
+  'implementations/rust/crates/bead/src/transcoding/http_gateway.rs': ['JWT_BYTES'],
   // a WebSocket handshake's head, read by the MQTT adapter
   'implementations/rust/crates/bead/src/mqtt/websocket.rs': ['MAXIMUM_HEAD_BYTES'],
 });

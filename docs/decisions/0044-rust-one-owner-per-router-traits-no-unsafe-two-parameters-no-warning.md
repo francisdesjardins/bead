@@ -471,7 +471,7 @@ part of the core that takes a runtime calls with its own refusal;
 timers. Each of the two funnels sits under one `#[expect]`, and the public surface names tokio's
 `Handle`, the application's runtime being tokio's. The lists refuse every other path in every
 target clippy sees, as CI runs it: tokio's spawns, `try_current` and `current` ("spawn through
-`crate::platform`"); `tokio::net::lookup_host` ("resolve through `crate::platform`"); `block_on`, `block_in_place` and `std::thread::sleep` ("a turn awaits
+`crate::runtime::platform`"); `tokio::net::lookup_host` ("resolve through `crate::runtime::platform`"); `block_on`, `block_in_place` and `std::thread::sleep` ("a turn awaits
 nothing"); tokio's `sleep`, `sleep_until`, `interval`, `interval_at`, `timeout` and `timeout_at`,
 `SystemTime::now`, and the types `std::time::Instant` and `tokio::time::Instant`, so that every
 `elapsed()` is held too ("time through the clock"); `std::thread::spawn` ("no thread of Bead's

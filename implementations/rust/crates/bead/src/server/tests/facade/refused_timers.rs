@@ -5,13 +5,13 @@ use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
 use super::{Envelope, Fixture, HealthStatus, ServerOptions, locked, procedure};
-use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
-use crate::duration::NEVER;
-use crate::errors::{CallError, ProgrammerError};
-use crate::managers::service::RequestResolverDependencies;
-use crate::managers::sessions::Session;
-use crate::payloads::TextCodec;
+use crate::credentials::session_manager::Session;
+use crate::envelope::payloads::TextCodec;
+use crate::failures::errors::{CallError, ProgrammerError};
 use crate::router::types::ConnectionHandle;
+use crate::runtime::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
+use crate::runtime::duration::NEVER;
+use crate::service::manager::RequestResolverDependencies;
 use crate::testing::SteppingClock;
 use crate::testing::scripted::ClosingOptions;
 

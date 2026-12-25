@@ -11,8 +11,8 @@ use super::{
     Fixture, Outcome, SET_ISSUER, assert_refused, assert_session, assert_waiting, claims, done,
     key, token,
 };
-use crate::clock::{Clock, Schedule, Timer, TimerCallback};
 use crate::router::core::Unresolved;
+use crate::runtime::clock::{Clock, Schedule, Timer, TimerCallback};
 use crate::testing::SteppingClock;
 
 #[derive(Debug)]
@@ -40,7 +40,7 @@ impl Clock for LateClock {
         &self,
         schedule: Schedule,
         callback: TimerCallback,
-    ) -> Result<Arc<dyn Timer>, crate::errors::ProgrammerError> {
+    ) -> Result<Arc<dyn Timer>, crate::failures::errors::ProgrammerError> {
         self.base.arm(schedule, callback)
     }
 
@@ -251,9 +251,9 @@ impl Clock for RefusingClock {
         &self,
         schedule: Schedule,
         callback: TimerCallback,
-    ) -> Result<Arc<dyn Timer>, crate::errors::ProgrammerError> {
+    ) -> Result<Arc<dyn Timer>, crate::failures::errors::ProgrammerError> {
         if self.refusing.load(Ordering::SeqCst) {
-            return Err(crate::errors::ProgrammerError::new(
+            return Err(crate::failures::errors::ProgrammerError::new(
                 "the clock refuses this timer",
             ));
         }

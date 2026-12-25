@@ -9,17 +9,17 @@ use std::sync::{Arc, Mutex, Weak};
 use bytes::Bytes;
 
 use super::server::{Served, first, request_of};
-use crate::constants::ProcedureKind;
+use crate::envelope::constants::ProcedureKind;
+use crate::envelope::payloads::RawCodec;
 use crate::envelope::{Envelope, RequestHeader};
-use crate::errors::ResolverError;
-use crate::identity::Procedure;
-use crate::managers::service::{
-    RequestResolverDependencies, Response, ServiceManager, ServiceManagerOptions, ServiceRouter,
-};
-use crate::payloads::RawCodec;
+use crate::failures::errors::ResolverError;
 use crate::router::core::RequestResolverProps;
 use crate::router::server::{RouterServer, RouterServerOptions};
 use crate::router::types::{BoxFuture, RouterAnswer, RouterError, TransportMessage};
+use crate::service::identity::Procedure;
+use crate::service::manager::{
+    RequestResolverDependencies, Response, ServiceManager, ServiceManagerOptions, ServiceRouter,
+};
 use crate::testing::acting::{
     ActingServer, Breaking, Heard, ITS_OWN, RefusingClock, UNANSWERED, UNCLEARED, call_of_server,
     holding_one, settled,
@@ -31,7 +31,7 @@ use crate::transport::RouterClientTransport;
 // a counter of the times a resolver ran
 fn counting() -> (
     Arc<AtomicUsize>,
-    crate::managers::service::ResolverCallback<RawCodec, RawCodec>,
+    crate::service::manager::ResolverCallback<RawCodec, RawCodec>,
 ) {
     let resolved = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&resolved);
@@ -316,7 +316,8 @@ async fn a_router_its_transport_holds_answers_still_once_its_application_let_go_
 #[tokio::test]
 async fn routers_never_disposed_over_the_in_memory_transport_end_once_nothing_holds_them() {
     let clock = crate::testing::SteppingClock::new(super::january_first());
-    let shared: crate::clock::SharedClock = Arc::<crate::testing::SteppingClock>::clone(&clock);
+    let shared: crate::runtime::clock::SharedClock =
+        Arc::<crate::testing::SteppingClock>::clone(&clock);
     let (server_held, client_held) = (Arc::new(Held), Arc::new(Held));
     let kept = (Arc::downgrade(&server_held), Arc::downgrade(&client_held));
 

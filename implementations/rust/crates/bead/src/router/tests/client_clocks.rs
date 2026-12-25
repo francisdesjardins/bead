@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use crate::clock::{SharedClock, SystemClock, SystemClockOptions};
 use crate::router::client::{RouterClient, RouterClientOptions};
+use crate::runtime::clock::{SharedClock, SystemClock, SystemClockOptions};
 use crate::testing::SteppingClock;
 use crate::testing::scripted::ScriptedClient;
 

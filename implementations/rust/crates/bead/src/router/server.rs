@@ -15,28 +15,25 @@ use bytes::Bytes;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
-use crate::call_session::{Carriage, connection_session_of, presented_credential_of, uncarried_of};
-use crate::clock::{SharedClock, Timer};
-use crate::constants::{CredentialScheme, ProtocolCode, RouterSide, SESSION_TOKEN_BYTES};
+use crate::credentials::call_session::{
+    Carriage, connection_session_of, presented_credential_of, uncarried_of,
+};
+use crate::credentials::session_token::SessionToken;
 use crate::credentials::{
     CredentialRequest, CredentialResolver, Credentials, assert_limits_hold_jwt, takes_jwt,
 };
+use crate::debug::metrics::{MetricsRegistry, NotificationSeries, ProcedureSeries, RouterMetrics};
 use crate::debug::{DebugDirection, TracedEnvelope};
-use crate::duration::{LONGEST_TIMER, hold};
+use crate::envelope::constants::{CredentialScheme, ProtocolCode, RouterSide, SESSION_TOKEN_BYTES};
 use crate::envelope::{
     Credential, CreditHeader, Envelope, EnvelopeHeader, FailureHeader, FailureRecord, RequestHeader,
 };
-use crate::errors::{CallError, ProgrammerError};
-use crate::failure::{Failure, ProcedureAddress};
-use crate::identity::{DeclarationWay, Procedure, check_declaration, check_procedure_kind};
-use crate::lock::locked;
-use crate::managers::notification::{
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::failures::failure::{Failure, ProcedureAddress};
+use crate::notifications::{
     NotificationKey, NotificationManager, PacingLimitsOptions, PacingOutcome, SubscribingCall,
     Subscription, pacing_limits_of,
 };
-use crate::metrics::{MetricsRegistry, NotificationSeries, ProcedureSeries, RouterMetrics};
-use crate::ordered::Ordered;
-use crate::owner::{Owner, WeakOwner};
 use crate::router::core::{
     BeforeAnswer, CallAnswer, CallSignal, Core, Dispatch, Disposal, Handler, Resolution, Resolved,
     Resolvers, Responded, SessionRequest as CoreSessionRequest, Side, Undo, Unresolved,
@@ -51,7 +48,14 @@ use crate::router::types::{
     RouterResult, SessionIdentifier, Signal, Subscriber, SubscriberFilter, TransportMessage,
     intake_limits_of, limits_of, session_key_of,
 };
-use crate::session_token::SessionToken;
+use crate::runtime::clock::{SharedClock, Timer};
+use crate::runtime::duration::{LONGEST_TIMER, hold};
+use crate::runtime::lock::locked;
+use crate::runtime::ordered::Ordered;
+use crate::runtime::owner::{Owner, WeakOwner};
+use crate::service::identity::{
+    DeclarationWay, Procedure, check_declaration, check_procedure_kind,
+};
 use crate::transport::{
     Listened, ListenerId, Listeners, Panicked, Sent, ServerListener, ServerTransport, caught,
     caught_future,
@@ -683,7 +687,7 @@ fn later_of(first: Option<i64>, second: Option<i64>) -> Option<i64> {
 }
 
 fn wall_milliseconds(state: &ServerState) -> i64 {
-    crate::clock::milliseconds_since_epoch(state.core.clock.wall())
+    crate::runtime::clock::milliseconds_since_epoch(state.core.clock.wall())
 }
 
 // the session kept under `key`, while it is still the one timed as `timing` says
@@ -1958,8 +1962,8 @@ impl RouterServer {
             || Ok(crate::router::parts::PendingCalls::new(RouterSide::Server)),
             |last| crate::router::parts::PendingCalls::bounded(RouterSide::Server, last),
         )?;
-        let runtime = crate::platform::runtime_of(options.runtime.as_ref(), "a router")?;
-        let clock = crate::clock::clock_of(&crate::clock::LayeredClocks {
+        let runtime = crate::runtime::platform::runtime_of(options.runtime.as_ref(), "a router")?;
+        let clock = crate::runtime::clock::clock_of(&crate::runtime::clock::LayeredClocks {
             beneath: &transport.clock(),
             given: options.clock.as_ref(),
             layer: "a server's router",
