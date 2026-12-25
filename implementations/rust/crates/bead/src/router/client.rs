@@ -204,6 +204,12 @@ pub(crate) struct ClientState {
     listeners: Arc<ClientListeners>,
 }
 
+impl Drop for ClientState {
+    fn drop(&mut self) {
+        crate::router::core::gone(self);
+    }
+}
+
 impl fmt::Debug for ClientState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -549,6 +555,12 @@ impl Side for ClientState {
 
     fn report(&mut self, error: RouterError, _connection_handle: &ConnectionHandle) {
         self.report_error(&error);
+    }
+
+    fn reporter(&self) -> crate::router::core::Report {
+        let listeners = Arc::clone(&self.listeners);
+
+        Box::new(move |error| listeners.report(error))
     }
 
     // ! the application's transport, asked within the turn: what it panics is reported (spec 15.1)
@@ -1064,7 +1076,11 @@ impl RouterClient {
         check_procedure_kind(procedure, DeclarationWay::ClientResolver)?;
         crate::router::core::register_resolver(
             &self.shared.resolvers,
-            (procedure, handler, self.shared.metrics.as_ref()),
+            (
+                procedure,
+                handler,
+                (self.shared.metrics.as_ref(), &self.shared.disposal),
+            ),
         )
         .map(drop)
     }
@@ -1386,6 +1402,10 @@ impl RouterClient {
     /// Disposes of it: every call ends, and nothing more goes out. Disposed at once, a call made
     /// after it fails unsent; what it holds is let go in a later turn, behind what came before it,
     /// a call made before it among it, and a listener's dispose too (spec 9.0, 9.1).
+    ///
+    /// It lets go of its resolvers without waiting for what they hold to drop: a panic of a
+    /// destructor is reported on `error`, maybe after the dispose settled. Give what may fail or
+    /// wait as it closes a method of its own, and call it before you dispose.
     ///
     /// # Errors
     ///

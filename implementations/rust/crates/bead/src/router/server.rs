@@ -205,6 +205,12 @@ pub(crate) struct ServerState {
     session_token_of: Option<SessionTokenProvider>,
 }
 
+impl Drop for ServerState {
+    fn drop(&mut self) {
+        crate::router::core::gone(self);
+    }
+}
+
 impl fmt::Debug for ServerState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -411,6 +417,12 @@ impl Side for ServerState {
 
     fn report(&mut self, error: RouterError, connection_handle: &ConnectionHandle) {
         self.listeners.report(&error, Some(connection_handle));
+    }
+
+    fn reporter(&self) -> crate::router::core::Report {
+        let listeners = Arc::clone(&self.listeners);
+
+        Box::new(move |error| listeners.report(error, None))
     }
 
     // ! the application's transport, asked within the turn, its close waited on off the owner: what
@@ -2141,7 +2153,11 @@ impl RouterServer {
 
         let series = crate::router::core::register_resolver(
             &self.shared.resolvers,
-            (procedure, handler, self.shared.metrics.as_ref()),
+            (
+                procedure,
+                handler,
+                (self.shared.metrics.as_ref(), &self.shared.disposal),
+            ),
         )?;
 
         if let Some(notifying) = series.and_then(|series| series.notifying) {
@@ -2318,6 +2334,10 @@ impl RouterServer {
     /// A server's own part goes on until the server's dispose: it hears its transport, and closes a
     /// connection silent past its timeout. Dispose of the server, not of its router alone, before
     /// you drop it.
+    ///
+    /// It lets go of its resolvers without waiting for what they hold to drop: a panic of a
+    /// destructor is reported on `error`, maybe after the dispose settled. Give what may fail or
+    /// wait as it closes a method of its own, and call it before you dispose.
     ///
     /// # Errors
     ///

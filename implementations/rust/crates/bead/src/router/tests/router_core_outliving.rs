@@ -133,8 +133,11 @@ impl Holding {
 async fn registered(peer: &Peer, handler: Handler) {
     peer.owner
         .run(move |state| {
-            router_core::register_resolver(&state.core.resolvers, (&echo(), handler, None))
-                .expect("echo registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), handler, (None, &state.core.disposal)),
+            )
+            .expect("echo registered");
         })
         .await
         .expect("the port ready");
@@ -519,7 +522,7 @@ async fn holds_a_call_cancelled_while_its_credential_resolves_among_the_calls_it
 
                         Box::pin(async { Ok(()) })
                     })),
-                    None,
+                    (None, &state.core.disposal),
                 ),
             )
             .expect("echo registered");

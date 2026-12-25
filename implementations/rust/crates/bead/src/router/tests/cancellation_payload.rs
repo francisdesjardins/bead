@@ -70,7 +70,11 @@ async fn lets_go_of_a_cancelled_calls_payload_while_its_verifier_keeps_working()
             }));
             router_core::register_resolver(
                 &state.core.resolvers,
-                (&echo(), handler((&Arc::default(), &Arc::default())), None),
+                (
+                    &echo(),
+                    handler((&Arc::default(), &Arc::default())),
+                    (None, &state.core.disposal),
+                ),
             )
             .expect("the resolver registered");
         })

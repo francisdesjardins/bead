@@ -116,8 +116,11 @@ async fn reply(
     });
     peer.owner
         .run(move |state| {
-            router_core::register_resolver(&state.core.resolvers, (&procedure, handler, None))
-                .expect("the replying resolver registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&procedure, handler, (None, &state.core.disposal)),
+            )
+            .expect("the replying resolver registered");
         })
         .await
         .expect("the replying peer ready");

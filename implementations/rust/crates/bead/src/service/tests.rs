@@ -29,6 +29,7 @@ use crate::violations::{Judged, Violation};
 mod client;
 mod descriptors;
 mod failures;
+mod lets_go;
 mod room;
 mod server;
 

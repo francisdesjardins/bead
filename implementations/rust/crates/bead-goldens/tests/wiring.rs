@@ -4,11 +4,13 @@
 //! reach its server: a verifier and a registry, and limits raised with its transport's bound. Each
 //! service is asked what it offers once, given its server. These are the twins of the C# side's
 //! `WiringTests`, of the TypeScript target's `wiring.test.ts` and of the TypeScript side's
-//! `goldens/wiring.test.ts`.
+//! `goldens/wiring.test.ts`. That a stop lets go of what the resolvers hold is Rust's alone.
 
 use std::error::Error;
 use std::net::TcpListener;
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use bead::{
     AdmissionHook, BrokerParticipant, BrokerParticipantOptions,
@@ -61,6 +63,9 @@ const LOOPBACK: &str = "127.0.0.1";
 const CARRIED: &str = "Probe sub=ada";
 
 const MIB: u64 = 1_048_576;
+
+// the bound of every wait
+const FIVE_SECONDS: Duration = Duration::from_secs(5);
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -252,6 +257,29 @@ async fn sign_in(
         .map_err(ResolverError::other)?;
 
     response.answer(json!({ "as": session.data })).await
+}
+
+// what a side's resolver holds, beside what reaches its own service: told as it is let go of
+struct Held {
+    by: &'static str,
+    told: Sender<&'static str>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.told.send(self.by).ok();
+    }
+}
+
+// what no test calls, holding `given`
+fn holding<Codec, Given>(_: Codec, given: &Given) -> ResolverCallback<Codec, Codec>
+where
+    Codec: PayloadCodec,
+    Given: Clone + Send + Sync + 'static,
+{
+    resolver_of(given, |_given, _call: ResolverCall<Codec, Codec>| async {
+        Ok(())
+    })
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -553,6 +581,55 @@ async fn a_wiring_asks_each_service_what_it_offers_once_given_its_server_then_it
     assert_eq!(*locked(&asked), ["server", "resolvers"]);
 
     wiring.stop().await.expect("its stop");
+}
+
+// through a whole wiring: each side's resolvers hold what reaches their own service, and a stop lets
+// go of both, the wiring and its options still held
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_disposed_server_and_a_disposed_client_let_go_of_their_resolvers() {
+    let (told, let_go) = channel();
+    let mut options = keyword_options_of(port().expect("a port"), Given::default());
+    let by_client = told.clone();
+
+    options.services.to.server = Arc::new(move |server| {
+        let held = Arc::new(Held {
+            by: "server",
+            told: told.clone(),
+        });
+        let sessions = server.sessions().clone();
+
+        WiringToOffer {
+            options: ToServerOptions::default(),
+            resolvers: Box::new(move |to| ToResolvers {
+                to: holding(JsonCodec, &(held, sessions, to.clone())),
+            }),
+        }
+    });
+    options.services.to.commands = Arc::new(move |client| {
+        let held = Arc::new(Held {
+            by: "client",
+            told: by_client.clone(),
+        });
+
+        ToCommandResolvers {
+            notify: holding(TextCodec, &(held, client.clone())),
+        }
+    });
+
+    let wiring = KeywordWiring::new(&options).expect("its wiring");
+
+    wiring.start().await.expect("its start");
+    assert!(let_go.try_recv().is_err(), "held while the wiring runs");
+    wiring.stop().await.expect("its stop");
+
+    let mut sides = [
+        let_go.recv_timeout(FIVE_SECONDS).expect("a side let go"),
+        let_go.recv_timeout(FIVE_SECONDS).expect("the other side"),
+    ];
+
+    sides.sort_unstable();
+    assert_eq!(sides, ["client", "server"]);
+    drop((wiring, options));
 }
 
 // ── The server's options ──────────────────────────────────────────────────────

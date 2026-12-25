@@ -77,8 +77,11 @@ async fn immediate_credentials() {
                     };
                     Resolution::Now(Ok(result))
                 }));
-                router_core::register_resolver(&state.core.resolvers, (&echo(), handling, None))
-                    .expect("echo registered");
+                router_core::register_resolver(
+                    &state.core.resolvers,
+                    (&echo(), handling, (None, &state.core.disposal)),
+                )
+                .expect("echo registered");
                 receive(state, (request(1, None), "a", None));
                 receive(
                     state,

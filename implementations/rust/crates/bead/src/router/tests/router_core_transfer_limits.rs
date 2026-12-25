@@ -133,8 +133,11 @@ async fn ends_envelope_too_large_the_call_of_a_server_whose_chunk_bytes_is_large
         receiver
             .owner
             .run(move |state| {
-                router_core::register_resolver(&state.core.resolvers, (&echo(), handler, None))
-                    .expect("echo registered");
+                router_core::register_resolver(
+                    &state.core.resolvers,
+                    (&echo(), handler, (None, &state.core.disposal)),
+                )
+                .expect("echo registered");
             })
             .await
             .expect("the port ready");

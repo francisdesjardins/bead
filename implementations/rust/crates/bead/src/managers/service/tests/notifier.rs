@@ -118,8 +118,8 @@ async fn registers_its_resolver_with_its_notify_for_its_router_to_declare_it_as_
         .owner()
         .run(|state| {
             let resolvers = locked(&state.core.resolvers);
-            assert!(!resolvers[&(2, 1)].handler.notifies);
-            assert!(resolvers[&(2, 2)].handler.notifies);
+            assert!(!resolvers[&(2, 1)].handler.as_ref().expect("held").notifies);
+            assert!(resolvers[&(2, 2)].handler.as_ref().expect("held").notifies);
             drop(resolvers);
         })
         .await

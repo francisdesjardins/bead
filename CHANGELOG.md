@@ -291,6 +291,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in its WebSocket listener and a crash of its dynamic security plugin. In a service it has already
   written, set the image of `compose.yaml` to `eclipse-mosquitto:2.1.4-alpine`. RabbitMQ goes from
   4.4.0 to 4.4.2.
+- On the Rust side, a disposed server or client lets go of its resolvers, its services' admission hooks
+  and what they hold, a resolver still running as it ends. The dispose does not wait for them to drop.
+  A destructor that panics there is reported on `error`, maybe after the dispose settled: close what
+  may fail or wait by a method of its own, before you dispose.
 
 ## [0.19.0] - 2026-12-23
 

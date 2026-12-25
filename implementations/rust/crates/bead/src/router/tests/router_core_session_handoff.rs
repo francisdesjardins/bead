@@ -355,7 +355,11 @@ async fn deferred_transfer_opening() {
                 }));
                 router_core::register_resolver(
                     &state.core.resolvers,
-                    (&crate::testing::pair::echo(), handler, None),
+                    (
+                        &crate::testing::pair::echo(),
+                        handler,
+                        (None, &state.core.disposal),
+                    ),
                 )
                 .expect("echo registered");
                 receive(

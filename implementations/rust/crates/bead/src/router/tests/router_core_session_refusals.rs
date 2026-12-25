@@ -207,7 +207,7 @@ async fn answers_an_admissions_session_required_to_a_request_that_presented_a_cr
                         }));
                         router_core::register_resolver(
                             &state.core.resolvers,
-                            (&procedure, refusing, None),
+                            (&procedure, refusing, (None, &state.core.disposal)),
                         )
                         .expect("refusing procedure registered");
                     }

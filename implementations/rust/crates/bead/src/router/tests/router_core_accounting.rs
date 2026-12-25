@@ -133,7 +133,7 @@ async fn uncounted_series() {
                         (
                             &echo(),
                             handler((&Arc::default(), &Arc::default())),
-                            state.core.metrics.as_ref()
+                            (state.core.metrics.as_ref(), &state.core.disposal)
                         )
                     )
                     .expect("the resolver registered")

@@ -35,7 +35,7 @@ async fn serving(maximum_payload_bytes: Option<u64>) -> (Peer, Handed) {
                         forwards_credentials: false,
                         notifies: false,
                     },
-                    None,
+                    (None, &state.core.disposal),
                 ),
             )
             .expect("echo registered");

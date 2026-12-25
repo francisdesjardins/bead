@@ -114,7 +114,7 @@ async fn close_awaiting((forward, incoming): (bool, u32)) -> usize {
                         forwards_credentials: false,
                         notifies: false,
                     },
-                    Some(&metrics),
+                    (Some(&metrics), &state.core.disposal),
                 ),
             )
             .expect("echo registered");

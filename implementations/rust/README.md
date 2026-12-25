@@ -289,6 +289,12 @@ hello.on_say_hello(move |request, response| say_hello(request, response))?;
 `Dependencies` is a type of yours. A command's resolver is written the same way, with the service's client in
 place of its `HelloOutbound`. The wiring beadc writes takes what `resolver_of` returns as it is.
 
+A server and a client let go of their resolvers when you dispose them, so a resolver can hold the server
+itself. What a resolver holds is dropped on a thread that may block, and the dispose does not wait for it.
+Its destructor should neither fail nor wait: close a pool or join a worker by a method of its own, before you
+dispose. A destructor that panics is reported on the router's `error`, sometimes after the dispose has
+settled.
+
 On the server, `hello.notify()` reaches every subscriber. `hello.to(&handle)` narrows it to one connection,
 `to_each(&handles)` to each connection of a list, and `to_others(&handle)` to every connection but one. Each
 gives a `notify()` of its own, and the `filter` of `NotifyOptions` narrows it further. A notification to a

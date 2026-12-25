@@ -44,8 +44,11 @@ pub(super) async fn serving(unresolved: bool, options: &RouterLimitsOptions) -> 
     }
     peer.owner
         .run(move |state| {
-            router_core::register_resolver(&state.core.resolvers, (&echo(), handler, None))
-                .expect("echo registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), handler, (None, &state.core.disposal)),
+            )
+            .expect("echo registered");
         })
         .await
         .expect("the port ready");

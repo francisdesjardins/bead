@@ -1295,6 +1295,10 @@ impl Server {
     /// A step that fails keeps no other from its end, and the first failure is what it gives. A
     /// later dispose settles with the first and gives its outcome.
     ///
+    /// It lets go of its router's resolvers without waiting for what they hold to drop: a panic of
+    /// a destructor is reported on the router's `error`, maybe after the dispose settled. Give what
+    /// may fail or wait as it closes a method of its own, and call it before you dispose.
+    ///
     /// # Errors
     ///
     /// What its transport panicked with as it is let go of, or what its transport's own dispose
