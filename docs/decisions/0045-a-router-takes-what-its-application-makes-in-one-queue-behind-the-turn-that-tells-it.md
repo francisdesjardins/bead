@@ -121,22 +121,26 @@ under `listener` and the twins below hold it. Each side keeps four rules.
    `SerialScheduler`'s queue, which `Post`, a posted continuation and the deferral below all join;
    on the TypeScript side, the microtask queue, which its later turns, its in-memory transport's
    hand-offs and the deferral below all join.
-2. **From within a telling.** What the application makes from within a telling never runs within
-   the turn that tells. It joins the FIFO's tail when it is made: behind what that turn sends at
-   once, and in its place among what that turn and others defer. This is run to completion as
-   ECMA-262's jobs define it, and a self-send as the actor model defines it. The order is defined
-   by what each side takes, not by when the application asks. An envelope a transport hands within
-   a telling is deferred alike, and
-   [0046](0046-a-router-paces-each-connections-reads-by-what-it-has-not-taken.md)
-   counts it as it is handed and releases it by the deferred turn that takes it.
+2. **From within a telling.** What the application makes from within a telling never runs within the
+   turn that tells. It joins the FIFO's tail when it is made: behind what that turn sends at once,
+   and in its place among what that turn and others defer. This is run to completion as ECMA-262's
+   jobs define it, and a self-send as the actor model defines it. The order is defined by what each
+   side takes, not by when the application asks. A call the side makes to its application while a
+   turn runs counts as a telling for this rule, whether it is asked for its answer or told
+   something: an admission, a notification's filter, the session of a call or its token, a
+   credential's verifier, the hooks that hear a request's call id and that it went, a listener of a
+   call's signal. What it returns or throws is taken in that turn. A resolver is asked in a turn of
+   its own, which sends nothing after it, so the rule changes nothing there. An envelope a transport
+   hands within a telling is deferred alike, and
+   [0046](0046-a-router-paces-each-connections-reads-by-what-it-has-not-taken.md) counts it as it is
+   handed and releases it by the deferred turn that takes it.
 3. **From outside.** An operation made from outside any turn takes effect when it is made, as 0044
    has it: on the Rust and C# sides it is posted to the FIFO at the call; on the TypeScript side it
-   runs at once, since no turn runs then. What a transport hands its side enters where its platform
-   hands it over, paced by
-   [0046](0046-a-router-paces-each-connections-reads-by-what-it-has-not-taken.md):
-   on the TypeScript side a WebSocket's message and a timer are HTML tasks, and enter when their
-   task runs, those platform queues being outside the side as HTML's task queue is outside a
-   script.
+   runs at once, since no turn with anything left to send runs then. What a transport hands its side
+   enters where its platform hands it over, paced by
+   [0046](0046-a-router-paces-each-connections-reads-by-what-it-has-not-taken.md): on the TypeScript
+   side a WebSocket's message and a timer are HTML tasks, and enter when their task runs, those
+   platform queues being outside the side as HTML's task queue is outside a script.
 4. **A dispose, in two steps.** The handle's mark is set at once, so an operation made after it
    fails unsent — a `DisconnectError`, a `DisconnectException`, a `CallError::Disconnected` — "the
    router was disposed", a reason kept apart from "the router was disposed before the answer". A
@@ -176,15 +180,19 @@ deferral sits at the public surface the application calls, one hop:
   every emit to an application listener: each facade's emitter whole, so the core's callbacks, the
   facade's own events and what the service layer emits through it all run within it, as the Rust
   side's `Listened::each` and the C# side's `ListenerGuard` sit at the facade; `isTelling()` reads
-  it. The emitter a service manager has of its own is outside the scope. A server makes the scope
-  and gives it to its router among the options, so what its sessions tell of a message and of a
-  close runs within it. The facades' public operations — the server's `request`, `respond`,
-  `notify`, `dropSubscriptions`, `endSession` and `endSessionsOf`, the client's `request`,
-  `respond`, `registerNotification` and `unregisterNotification`, and each one's dispose — check
-  their arguments at once, then, within a telling, run the rest in a later microtask, a reaction job
-  at the queue's tail. That job runs outside any telling, so a public method it calls runs at once.
-  The service layer adds no deferral of its own: it reaches its router through those methods, one
-  hop. `subscribe`, `unsubscribe` and `gauges` stay at once.
+  it. The core and the server's router wrap what they ask in it too: `admit`, `sessionOf`,
+  `sessionTokenOf`, a `notify`'s `filter`, `onCallId`, `onSent` and the aborts of a call's signal.
+  The transport's members, the clock and a codec stay out: they are no place to use the side from,
+  and a credit sent as an opening goes would wait a turn. The emitter a service manager has of its
+  own is outside the scope. A server makes the scope and gives it to its router among the options,
+  so what its sessions tell of a message and of a close runs within it. The facades' public
+  operations — the server's `request`, `respond`, `notify`, `dropSubscriptions`, `endSession` and
+  `endSessionsOf`, the client's `request`, `respond`, `registerNotification` and
+  `unregisterNotification`, and each one's dispose — check their arguments at once, then, within a
+  telling, run the rest in a later microtask, a reaction job at the queue's tail. That job runs
+  outside any telling, so a public method it calls runs at once. The service layer adds no deferral
+  of its own: it reaches its router through those methods, one hop. `subscribe`, `unsubscribe` and
+  `gauges` stay at once.
 - **C#.** `SerialScheduler` holds `RunBehind<T>(Func<Task<T>>)` and `RunBehind(Func<Task>)`, which
   always queue and never run inline, the FIFO `Post` joins. The public operations of `RouterServer`
   — `Request`, `Respond`, `Notify`, `DropSubscriptions`, `EndSession` and `EndSessionsOf` — and of
@@ -314,7 +322,11 @@ threads, the dispose and the broker, each cited by a row of the matrix:
   its subscriptions;
 - a call a session listener makes as a resolver stores its session goes ahead of what that resolver
   answers;
-- a resolver reads its session's activity as of its own message.
+- a resolver reads its session's activity as of its own message;
+- the subscriber's own session a filter deletes ends behind the notification it lets go;
+- a call an admission makes goes behind the refusal it gives;
+- a dispose an admission or a session's provider makes lets the refusal it gives go;
+- a call made as a request hears its call id goes behind that request.
 
 ## Consequences
 
@@ -561,3 +573,19 @@ Judged: the commit `8fea22dd6` of the servers' stop and dispose, records 0003, 0
 `broker-participant.ts`, `Server.cs`, `RouterServer.cs`, `BrokerParticipant.cs`, `server.rs`,
 `router/server.rs`, `router/client.rs`, `broker/participant.rs`, and their tests; dissent by
 claude-opus-5-6 at xhigh effort.
+
+### On what a side asks its application, an eleventh round
+
+| Objection                                                                                                                                                                                      | Answer                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T3. The calls that run as tellings leave out two public options of the TypeScript router, `sessionOf` and `sessionTokenOf`, the first of which loses its call's answer as an admission does    | Accepted. Both run within the telling, and the credential's verifier with `sessionOf`, whose line asks it. The token is asked in two places, as a call is dispatched and as a command is made, and both follow. A twin has a session's provider dispose of its router                                                                                                                                                   |
+| T7. The twin on the session a filter deletes holds for the subscriber's own session alone: of another connection's, a TypeScript or C# filter reads no session where a Rust one still reads it | Accepted. The twin deletes the subscriber's own session, and its title says so. The open row on a session's listener that deletes the session now says what a filter reads and what each side sends. What closes it stays: TypeScript and C# take Rust's order                                                                                                                                                          |
+| T9. "A call asked for its return counts as a telling" contradicts the next paragraph of 9.0, by which a listener's throw changes no outcome                                                    | Accepted in part. The two do not contradict each other: that paragraph is about "each listener of an event it tells its application" (`spec/spec.md:416`), and an admission listens to no event. One word for both would mislead, though. The sentence sits in the deferral's paragraph, covers the deferral alone, and leaves what such a call returns or throws to its own section. Rule 3 above is corrected with it |
+| T10. Two calls that return nothing run outside the telling on TypeScript too: a request's `onCallId`, and the listeners of a call's signal                                                     | Accepted, with `onSent`. The search covered every call into the application while a turn runs, whatever it returns. A twin holds `onCallId`                                                                                                                                                                                                                                                                             |
+| T11. An admission that answers its own call and then refuses it sends a `RESULT` on TypeScript today, and a `FAILURE` after the change                                                         | Accepted. The refusal is what the admission returned, and what C# and Rust send. The CHANGELOG says so under Changed                                                                                                                                                                                                                                                                                                    |
+| T12. Spec 13.11 has the verifier asked in a later turn. TypeScript and C# ask it in the request's own                                                                                          | Accepted. What it does with the side is deferred, so nothing shows in which turn it is asked. The text changes: what the verifier settles with is taken in a later turn. On Rust, a probe shows the verifier of a request cancelled in its own turn still asked, its signal already aborted. TypeScript and C# ask it before that cancel comes                                                                          |
+
+Judged: `spec/spec.md` at 9.0, 13.10 and 13.11, this record, `docs/support.md`, `router-core.ts`,
+`router-server.ts`, `router-requester.ts`, `credentials.ts`, `server.ts`, `RouterCore.cs`,
+`RouterServer.cs`, `CredentialResolver.cs`, `router/core.rs`, `router/server.rs` and `server.rs`;
+dissent by claude-opus-5-6 at xhigh effort.

@@ -2,7 +2,7 @@
 
 - **Status**: accepted
 - **Scope**: every implementation, the timers the spec states and section 15.10's clock, what a
-  server does of a timer its clock refuses, section 13.7, the conformance files and their
+  side does of a timer its clock refuses, sections 10.3, 12.8, 12.9, 13.7 and 13.10, the conformance files and their
   harnesses. What a side holds of a duration an application gives it, spec 1.4, is
   [0014](0014-every-place-that-takes-a-duration-is-a-row-of-one-file.md)'s.
 
@@ -133,17 +133,30 @@ and that ceiling, is [0014](0014-every-place-that-takes-a-duration-is-a-row-of-o
 **A timer its clock refuses leaves the side as it was.** What arms a timer prepares it before it
 commits anything: a session manager stores a session, or changes a timeout, only once every timer it
 needs is armed, and a reset arms the successor before it stops the timer it replaces, so a refusal
-stores nothing and tells nothing. A wait the timer would bound fails at once, its cause the clock's
-error: a key set's deadline (spec 13.9.3). A timer an application asks for, of a session manager
-say, fails that call. One a server restarts of its own has no caller: the refusal is reported on the
-router's `error` with the connection, and the timer before it runs on. A connection left with no
-timer to bound its silence, as it opens or as its session or its last listen ends, is closed, in a
-later turn than the event that met the refusal: a transport may tell a close within the call, ahead
-of what its router has yet to hear. A session's own timer refused closes nothing, since its timeout
-ends the session alone (spec 13.7). A session's activity stamps before it restarts its timers, on
-every side alike. The round that settled the first of these rules is
-[0004](0004-one-behaviour-in-every-language.md)'s, on the converse twins' six divergences, and the
-one on a timer a server restarts is
+stores nothing and tells nothing. What the refusal then does depends on what goes without its timer:
+
+- **A wait with a caller fails**, its cause the clock's error: a key set's deadline (spec 13.9.3), a
+  timer an application asks for, of a session manager say, a call's wait for its answer, and a
+  result's wait for its credit. A call whose request went is cancelled, and the requester of a
+  result cut short is told `PROCEDURE_FAILED` (spec 12.8).
+- **A timer a side restarts of its own runs on**, the one before it kept, and the refusal is
+  reported on the router's `error` with the connection: an inactivity timer as a message comes, a
+  credential's session as its credential is renewed (spec 13.10), a request's transfer as a chunk
+  comes.
+- **What nothing bounds any more takes its safe side**, the refusal reported the same way. A
+  connection is closed (spec 13.7), and a credential's session ends (spec 13.10). A request's
+  transfer, as it opens or as the budget admits it, is answered `PROCEDURE_FAILED` and holds nothing
+  (spec 12.8). A call id stays reserved, and a call abandoned, until its connection closes (spec
+  10.3, 12.9).
+
+No refusal ends a router. A connection left with no timer to bound its silence, as it opens or as
+its session or its last listen ends, is closed in a later turn than the event that met the refusal:
+a transport may tell a close within the call, ahead of what its router has yet to hear. A
+credential's session ends in a turn of its own too, past the answer that kept it. A session's own
+timer refused closes nothing, since its timeout ends the session alone (spec 13.7). A session's
+activity stamps before it restarts its timers, on every side alike. The round that settled the first
+of these rules is [0004](0004-one-behaviour-in-every-language.md)'s, on the converse twins' six
+divergences, and the one on a timer a server restarts is
 [0023](0023-a-transport-goes-on-through-its-listeners-throw-and-takes-nothing-new-as-it-stops.md)'s.
 What a clock throws as a router, its server or its sessions clear a timer is reported on the
 router's `error`, and what cleared it carries on: a call settles, a connection that closed is
@@ -241,7 +254,21 @@ refuses. Twins hold it on each side:
 - `closes a connection whose timer its clock refuses as its last listen ends, the refusal reported with it`;
 - `keeps a connection whose timer its clock refuses as a message comes, the refusal reported with it, its call answered and the timer it had running on`;
 - `keeps a connection whose timer its clock refuses as a message comes during a listen, its call answered and no connection timer left running`;
-- `an update, a reset or a touch whose timer its clock refuses fails its caller, the timer before it running on, and nothing is reported`.
+- `an update, a reset or a touch whose timer its clock refuses fails its caller, the timer before it running on, and nothing is reported`;
+- `a credential's session no timer bounds as it is first kept ends behind the answer, the refusal reported with its connection`;
+- `a credential's session no timer bounds as a cancel hands its place over ends, the cancelled call's signal aborted`;
+- `a renewal whose timer its clock refuses is answered and leaves the session its end, its timer and a JWT's data`;
+- `a renewal whose timer its clock refuses ends the session at the end it had, and one whose next step it refuses ends then`;
+- `a request's transfer whose timer its clock refuses is answered PROCEDURE_FAILED and holds nothing`;
+- `a transfer whose timer its clock refuses as a chunk comes keeps the timer it had, the refusal reported`;
+- `a call id whose reservation's timer its clock refuses stays reserved until its connection closes, and its call ends`;
+- `a call abandoned whose timer its clock refuses stays abandoned until its connection closes, its transfer ended`;
+- `a call whose timer its clock refuses as its result comes fails with the clock's error and is cancelled`;
+- `a result whose timer its clock refuses is answered PROCEDURE_FAILED in its place, the refusal reported once`.
+
+What a transport throws in the turn a credential resolved in fails its call as a refused timer does,
+by the same guard: `what a transport throws once a credential resolved fails its call and is
+reported`.
 
 ## The Tenth Man
 
@@ -250,7 +277,7 @@ the round of the broker's core, which
 [0038](0038-over-a-broker-a-connection-is-placed-once-at-its-open-named-by-both-its-ends.md) keeps.
 
 The decision met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) in
-seven rounds here, and in two more on durations, which
+eight rounds here, and in two more on durations, which
 [0014](0014-every-place-that-takes-a-duration-is-a-row-of-one-file.md) holds. Its objections, each
 with the answer that holds:
 
@@ -349,3 +376,27 @@ each with the answer that holds:
 | The join's `transports[0].clock()` fails the workspace's `indexing_slicing` lint. No clippy run holds it. Four signature-only test implementors are missing from the inventory.                                                                                                                    | Accepted in part: the join reads `transports.first()` in place of its empty check, and the refusals keep their order. The four implementors are listed. Every clippy invocation CLAUDE.md lists holds the shape, as the Rust side's gates hold every change.                                                                                                                                                                                                                                                                                         |
 | RFC 1105 is cited by the wrong clause: the change adds no trait item. It changes an item's signature and drops its default.                                                                                                                                                                        | Accepted: the record cites "Major change: any non-trivial change to item signatures". The conclusion is the same.                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | The client twin's third check moves to a WebSocket transport, where C#'s runs over the test kit's scripted transport given no clock.                                                                                                                                                               | Accepted: `alone` is a router over the scripted transport given no clock, on the platform's, on the TypeScript side by its factory's default and on the Rust side by a `SystemClock` given to `ScriptedClient::new`. This is C#'s `told`.                                                                                                                                                                                                                                                                                                            |
+
+### On the timers a router arms
+
+What a router does of a timer its clock refuses met the Tenth Man in one round, with what it asks
+its application, whose objections
+[0045](0045-a-router-takes-what-its-application-makes-in-one-queue-behind-the-turn-that-tells-it.md)
+holds.
+
+| Objection                                                                                                                                                                                      | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T1. The rule covers a renewal and a first keep, and leaves out the timer's own due. With the dispose taken out of Rust's `timer_of`, all three sides then notify past a credential's end       | Accepted. A session no timer bounds ends in a turn of its own, as at _R_ ≤ 0, and its subscriptions fail `SESSION_REQUIRED`. The refusal is reported with its connection. Spec 13.10, step 3, says it                                                                                                                                                                                                                                                          |
+| T2. "Nothing stored, the call fails `PROCEDURE_FAILED`, no subscription stays" cannot hold where the answer has gone. One rule covers every first keep                                         | Accepted in part. T1's rule serves them all. A session is first kept at four moments and not three: as its resolver subscribes, as its answer goes, as that answer keeps anew a session ended meanwhile, and as a cancel hands its place over. A side does not have to undo a subscription in each case either: TypeScript marks its call "in flight before it is registered" (`router/server/subscription-places.ts:320`), so a call that fails takes it back |
+| T4. A command whose call id's reservation is refused never settles on TypeScript and C#, and a request whose transfer's timer is refused is never answered. No open row can hold a lost answer | Accepted in part. Both are in this change, with the abandoned call's timer and those of a result, and no open row is written. A transfer refused so is answered `PROCEDURE_FAILED`, where the objection would answer as for a silent one: the peer was not silent, and 9.0 gives that code to "a failure a side answers for an error of its own" (`spec/spec.md:400`)                                                                                          |
+| T5. On C#, a guard around `OnResolved` alone still loses what opening a transfer throws, in the same continuation                                                                              | Accepted. The guard is around the whole continuation, and around the same steps run at once or posted. What it catches fails the call and is reported with its connection. TypeScript guards the same steps, and Rust answers a transport's panic there alike                                                                                                                                                                                                  |
+| T6. "The session keeps the end and the timer it had" lets a refused renewal move a `JWT`'s data                                                                                                | Accepted. The data stays with the end, as 13.10 has it. An `ELSEWHERE`'s moves, since 13.10 ties it to the request taken last                                                                                                                                                                                                                                                                                                                                  |
+| T8. No port says that a clock may refuse a timer, and one rule, by what is left without its timer, serves better than one for each place that arms                                             | Accepted in part. The rule is written once, above, by what is left. "State it on the three ports" does not hold for C#, whose port is not Bead's to document: "On the C# side it is a `TimeProvider`" (this record, `:110`). The sentence is on the options of Bead's that take one, on `IClock.setTimeout` and on `Clock::arm`                                                                                                                                |
+| T13. On Rust, `timer_of` without its dispose leaves a transfer with no bound, and a call id and an abandoned call unknown                                                                      | Accepted, and confirmed by a run. The dispose goes in the same commit as each caller gets its own outcome                                                                                                                                                                                                                                                                                                                                                      |
+
+Judged: `spec/spec.md` at 9.0, 10.3, 11.7, 12.9, 13.7 and 13.10, this record, `docs/support.md`,
+`clock.ts`, `credential-sessions.ts`, `subscription-places.ts`, `router-core.ts`,
+`router-requester.ts`, `pending-calls.ts`, `answering-calls.ts`, `receiving-transfers.ts`,
+`RouterServer.cs`, `SubscriptionPlaces.cs`, `RouterCore.cs`, `PendingCalls.cs`, `AnsweringCalls.cs`,
+`ReceivingTransfers.cs`, `clock.rs`, `router/core.rs`, `router/requester.rs`, `router/answers.rs`
+and `router/server.rs`; dissent by claude-opus-5-6 at xhigh effort.
