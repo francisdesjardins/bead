@@ -1375,6 +1375,9 @@ test("writes a broker's compose.yaml, its scripts LF, .env drawing each password
   expect(compose).toContain('BEAD_BROKER_NAMES: ${BEAD_MQTT_NAME:-demo}');
   expect(compose).toContain('ports: ["127.0.0.1:1883:1883"]');
   expect(compose).toContain('ports: ["127.0.0.1:5672:5672"]');
+  // ! a RabbitMQ command run as root ahead of the server takes the Erlang cookie from it
+  expect(compose).toContain('test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/5672"]');
+  expect(compose).not.toContain('rabbitmq-diagnostics');
   expect(compose).toContain('entrypoint: ["sh", "/bead/start.sh"]');
 
   // * each password the service's sides need, 18 random bytes in base64url

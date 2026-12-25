@@ -75,6 +75,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   effect.
 - On the C# side, a gateway mapped with `MapBeadGateway` answers a path whose last segment has a dot, its
   document at `/openapi.json` among them. ASP.NET Core answered them with a bare 404.
+- The RabbitMQ of a project that `beadc init` wrote could exit as `docker compose up` started it: its
+  healthcheck, run as root, took the Erlang cookie before the server did. In a project you have, make
+  the healthcheck of `amqp` in `compose.yaml` `["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/5672"]`.
 - `beadc --help` lists `init`'s flag `--gateway` and the four kinds of transport `--server` and `--client`
   take.
 - On the C# side, a publication, a subscription or an unsubscription under way over MQTT as its broker
