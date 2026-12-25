@@ -304,11 +304,17 @@ export const createRouterRequester = <Handle extends string>(
           }, delay)
         : undefined;
     } catch (reason) {
-      if (pendingRequest.timer !== undefined) {
+      const { receiving } = pendingRequest;
+
+      // a result that waits for the budget bounds its call by its wait (spec 12.4)
+      if (
+        pendingRequest.timer !== undefined ||
+        (receiving !== undefined && receivings.isWaiting(receiving.transfer))
+      ) {
         return (port.report(toError(reason), call.connectionHandle), undefined);
       }
 
-      if (!pendingRequest.isSent && pendingRequest.receiving === undefined) {
+      if (!pendingRequest.isSent && receiving === undefined) {
         throw reason;
       }
 

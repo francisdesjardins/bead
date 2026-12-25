@@ -1728,6 +1728,63 @@ test.describe('createRouterClient', () => {
       ]);
       expect(router.credential).toEqual(JWT);
     });
+
+    // debugging 9.3, 9.6: the call started, so what refuses it ends it
+    test('fails a call with what its transport throws as it is asked what the call needs, nothing sent, and asks nothing of one that presents none', async () => {
+      const broken = (): never => {
+        throw new Error('the transport broke');
+      };
+      const none = { scheme: CredentialScheme.NONE } as const;
+
+      for (const { carries = true, credential, member, outcome } of [
+        { credential: none, member: 'carries' },
+        { credential: none, member: 'isSecure' },
+        { credential: JWT, member: 'carries' },
+        { credential: JWT, member: 'isSecure', outcome: { message: 'the transport broke' } },
+        { credential: ELSEWHERE, member: 'carries', outcome: { message: 'the transport broke' } },
+        { credential: ELSEWHERE, member: 'isSecure', outcome: { message: 'the transport broke' } },
+        // refused already, so asked no more
+        {
+          carries: false,
+          credential: ELSEWHERE,
+          member: 'isSecure',
+          outcome: { code: ProtocolCode.DESTINATION_UNREACHABLE },
+        },
+      ] as readonly {
+        carries?: boolean;
+        credential: RequestCredential;
+        member: 'carries' | 'isSecure';
+        outcome?: Record<string, unknown>;
+      }[]) {
+        const scripted = createScriptedTransport({
+          carries: () => {
+            return carries;
+          },
+        });
+        using router = createRouterClient(
+          // * isSecure throws as it is read, carries as it is called
+          Object.create(scripted.transport, {
+            [member]: member === 'isSecure' ? { get: broken } : { value: broken },
+          }) as typeof scripted.transport
+        );
+        const errors = recordErrors(router);
+        const call = router.request(new Uint8Array(0), {
+          options: { ...options, credential },
+          procedure: service,
+        });
+        const label = `${member}, scheme ${String(credential.scheme)}`;
+
+        if (outcome === undefined) {
+          scripted.deliver(resultOf(1));
+          await call;
+        } else {
+          await expect(call, label).rejects.toMatchObject(outcome);
+        }
+
+        expect(scripted.sent, label).toHaveLength(outcome === undefined ? 1 : 0);
+        expect(errors, label).toEqual([]);
+      }
+    });
   });
 
   test.describe('notifications', () => {

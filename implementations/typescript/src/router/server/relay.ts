@@ -275,7 +275,9 @@ export const createRelay = ({
       carries: (credential) => {
         return transport?.carries?.(credential) === true;
       },
-      isSecure: transport?.isSecure === true,
+      get isSecure() {
+        return transport?.isSecure === true;
+      },
     };
   };
 

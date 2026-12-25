@@ -6817,29 +6817,42 @@ test.describe('createRouterServer, its metrics', () => {
     expect(uncaught.thrown).toEqual([]);
   });
 
-  // debugging 9.7
+  // debugging 9.7: whatever it presents, which its transport carries nowhere
   test('counts a command to a connection not open as started and closed in the turn it started', async () => {
-    const metricsRegistry = createMetricsRegistry();
-    const clock = createTestClock();
-    const { transport } = createScriptedTransport({ clock });
-    using router = createRouterServer(transport, { clock, metricsRegistry });
-    const series = router.declareRequester(echo);
-    const asking = router.request(new Uint8Array(0), {
-      options: { ...options, connectionHandle: first },
-      procedure: echo,
-      series,
-    });
-    const made = lineOf('bead_client_call_', 'service="2",procedure="echo",type="command"');
+    for (const credential of [
+      undefined,
+      { scheme: CredentialScheme.OPAQUE },
+      { scheme: CredentialScheme.JWT, token: 'a.b.c' },
+      { carried: 'ada:61000', scheme: CredentialScheme.ELSEWHERE },
+    ] as const) {
+      const metricsRegistry = createMetricsRegistry();
+      const clock = createTestClock();
+      const { transport } = createScriptedTransport({ clock });
+      const uncarrying = () => {
+        return false;
+      };
+      using router = createRouterServer(
+        { ...transport, carriesCredential: uncarrying, isSecure: uncarrying },
+        { clock, metricsRegistry }
+      );
+      const series = router.declareRequester(echo);
+      const asking = router.request(new Uint8Array(0), {
+        options: { ...options, connectionHandle: first, credential },
+        procedure: echo,
+        series,
+      });
+      const made = lineOf('bead_client_call_', 'service="2",procedure="echo",type="command"');
 
-    expect(countedOf(metricsRegistry)).toEqual([
-      made('duration_seconds_count{} 1'),
-      made('handled_total{outcome="closed"} 1'),
-      made('started_total{} 1'),
-    ]);
-    expect(metricsRegistry.exposition().text).toContain(
-      'bead_client_call_duration_seconds_bucket{service="2",procedure="echo",type="command",le="0.0"} 1\n'
-    );
-    await expect(asking).rejects.toBeInstanceOf(DisconnectError);
+      expect(countedOf(metricsRegistry)).toEqual([
+        made('duration_seconds_count{} 1'),
+        made('handled_total{outcome="closed"} 1'),
+        made('started_total{} 1'),
+      ]);
+      expect(metricsRegistry.exposition().text).toContain(
+        'bead_client_call_duration_seconds_bucket{service="2",procedure="echo",type="command",le="0.0"} 1\n'
+      );
+      await expect(asking).rejects.toBeInstanceOf(DisconnectError);
+    }
   });
 
   // spec 9.1; debugging 9.6: what comes first ends the command, though the dispose lets go of it in a
@@ -8550,9 +8563,15 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
     return false;
   };
 
-  // spec 12.8: a call given no time, so no timer runs before its result's
+  // spec 12.8: a call given no time, so no timer runs before its result's; one given some still ends
+  // as its wait for the budget is refused
   test("a call whose timer its clock refuses as its result comes fails with the clock's error and is cancelled", async () => {
-    for (const moment of ['opening', 'waiting', 'admitted']) {
+    for (const { moment, refusals, timeout = Infinity } of [
+      { moment: 'opening', refusals: 1 },
+      { moment: 'waiting', refusals: 0 },
+      { moment: 'waiting', refusals: 0, timeout: 60_000 },
+      { moment: 'admitted', refusals: 2 },
+    ]) {
       const { control, deliver, errors, router, settle, went } = createRefusing({ limits: LIMITS });
       const isHeld = moment !== 'opening';
 
@@ -8566,7 +8585,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
 
       const outcome = router
         .request(text.encode('all'), {
-          options: { connectionHandle: first, timeout: Infinity },
+          options: { connectionHandle: first, timeout },
           procedure: echo,
         })
         .catch((reason: unknown) => {
@@ -8595,7 +8614,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
       // the call id is reserved for as long as a transfer's inactivity, whose timer is refused too,
       // as the call abandoned's is
       expect(reportedOf(errors), moment).toEqual(
-        Array.from({ length: { admitted: 2, opening: 1, waiting: 0 }[moment] ?? 0 }, () => {
+        Array.from({ length: refusals }, () => {
           return [REFUSAL, first];
         })
       );
@@ -8603,6 +8622,73 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
         pendingCalls: 0,
         receivingTransfers: moment === 'waiting' ? 1 : 0,
       });
+      router[Symbol.dispose]();
+    }
+  });
+
+  /** A credit of one chunk behind the opening of the request's transfer of TOTAL bytes on call id 2. */
+  const creditOfOneChunk = (): OutgoingEnvelope => {
+    const header = { ...(requestOf(2).header as IRequestHeader), total: TOTAL };
+    const creditEnd = placement.openingBytesOf(header) + LIMITS.chunkBytes - 16;
+
+    return {
+      header: { callId: 2, creditEnd, kind: EnvelopeKind.CREDIT },
+      kind: EnvelopeKind.CREDIT,
+    };
+  };
+
+  // spec 12.4, 12.8: its wait bounds it, half the inactivity
+  test('a call whose result waits for the budget ends with that wait, whether a credit of its request sets a timer going or its clock refuses it', async () => {
+    for (const { isCredited, refusals } of [
+      { isCredited: false, refusals: 0 },
+      { isCredited: true, refusals: 0 },
+      // the credit's, and that of the chunk it lets go
+      { isCredited: true, refusals: 2 },
+    ]) {
+      const { advance, control, deliver, errors, router, settle, went } = createRefusing({
+        limits: LIMITS,
+      });
+      const name = JSON.stringify({ isCredited, refusals });
+      let isSettled = false;
+
+      router.registerResolver(unreached());
+      deliver(first, openingOf(1));
+      await settle();
+
+      const outcome = router
+        .request(new Uint8Array(TOTAL), {
+          options: { connectionHandle: first, timeout: 60_000 },
+          procedure: echo,
+        })
+        .catch((reason: unknown) => {
+          return reason;
+        });
+
+      void outcome.then(() => {
+        isSettled = true;
+      });
+      await settle();
+      deliver(first, resultOpening());
+      await advance(10_000);
+      control.refuses = refusals === 0 ? never : always;
+
+      if (isCredited) {
+        deliver(first, creditOfOneChunk());
+        await settle();
+      }
+
+      control.refuses = never;
+      expect(reportedOf(errors), name).toEqual(
+        Array.from({ length: refusals }, () => {
+          return [REFUSAL, first];
+        })
+      );
+      await advance(4_999);
+      expect(isSettled, name).toBe(false);
+      await advance(1);
+      expect(isSettled, name).toBe(true);
+      expect(await outcome, name).toMatchObject({ code: ProtocolCode.CAPACITY_EXCEEDED });
+      expect(went().at(-1), name).toEqual([EnvelopeKind.CANCEL, 2, undefined]);
       router[Symbol.dispose]();
     }
   });
@@ -8615,11 +8701,21 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
       // its own timeout runs still, from its start
       { due: 60_000, moment: 'result opened', refusals: 1 },
       { due: 40_000, moment: 'result received', refusals: 1 },
+      // its request credited as the result waited; the call abandoned's timer is refused too
+      { due: 40_000, moment: 'result admitted', refusals: 2 },
     ]) {
       const { advance, control, deliver, errors, router, settle, went } = createRefusing({
         limits: LIMITS,
       });
-      const isSending = moment === 'request credited';
+      const isAdmitted = moment === 'result admitted';
+      const isSending = isAdmitted || moment === 'request credited';
+
+      if (isAdmitted) {
+        router.registerResolver(unreached());
+        deliver(first, openingOf(1));
+        await settle();
+      }
+
       const outcome = router
         .request(isSending ? new Uint8Array(TOTAL) : text.encode('all'), {
           options: { connectionHandle: first, timeout: 60_000 },
@@ -8633,11 +8729,22 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
       void outcome.then(() => {
         isSettled = true;
       });
-      await advance(10_000);
-
       const opening = resultOpening();
       const [chunk] = chunksFrom(opening.payload.length);
       let elapsed = 10_000;
+
+      await settle();
+
+      if (isAdmitted) {
+        deliver(first, opening);
+      }
+
+      await advance(10_000);
+
+      if (isAdmitted) {
+        deliver(first, creditOfOneChunk());
+        await settle();
+      }
 
       if (moment === 'result received') {
         deliver(first, opening);
@@ -8648,19 +8755,10 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
       went();
       control.refuses = always;
 
-      if (isSending) {
-        const creditEnd =
-          placement.openingBytesOf({
-            ...(requestOf(2).header as IRequestHeader),
-            total: TOTAL,
-          }) +
-          LIMITS.chunkBytes -
-          16;
-
-        deliver(first, {
-          header: { callId: 2, creditEnd, kind: EnvelopeKind.CREDIT },
-          kind: EnvelopeKind.CREDIT,
-        });
+      if (isAdmitted) {
+        deliver(first, cancelOf(1));
+      } else if (isSending) {
+        deliver(first, creditOfOneChunk());
       } else {
         deliver(first, moment === 'result opened' ? opening : (chunk as OutgoingEnvelope));
       }
@@ -8843,13 +8941,28 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
     router[Symbol.dispose]();
   });
 
+  const broken = (): never => {
+    throw new Error('the transport broke');
+  };
+
+  /** A client's router whose transport throws as it is asked `member`, and what it sent. */
+  const clientBroken = (member: string) => {
+    const { client, open, sent } = createPipedTransports({ connectionHandle: second });
+    const router = createRouterClient(
+      // * isSecure throws as it is read, carries as it is called
+      Object.create(client, {
+        [member]: member === 'isSecure' ? { get: broken } : { value: broken },
+      }) as typeof client
+    );
+
+    open();
+
+    return { router, sent: sent.client };
+  };
+
   // spec 9.0, 9.11, 14.3: asked before the call's resolver is known, and of a relay's leg B
   test("what a transport throws as it is asked of a procedure or of a relay's target fails its call and is reported", async () => {
-    const broken = (): never => {
-      throw new Error('the transport broke');
-    };
-
-    for (const { credential, isRelayed, member, procedure } of [
+    for (const { credential, isClient, isRelayed, member, procedure } of [
       { isRelayed: false, member: 'takesProcedure', procedure: echo },
       // a procedure none answers, its service's others asked of
       {
@@ -8860,9 +8973,24 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
       { isRelayed: true, member: 'isTwoWay', procedure: echo },
       { credential: ELSEWHERE, isRelayed: true, member: 'carriesCredential', procedure: echo },
       { credential: ELSEWHERE, isRelayed: true, member: 'isSecure', procedure: echo },
+      // the target a client's router
+      {
+        credential: ELSEWHERE,
+        isClient: true,
+        isRelayed: true,
+        member: 'carries',
+        procedure: echo,
+      },
+      {
+        credential: ELSEWHERE,
+        isClient: true,
+        isRelayed: true,
+        member: 'isSecure',
+        procedure: echo,
+      },
     ] as const) {
       const { carry, deliver, errors, open, router, settle, went } = createRefusing({
-        members: { [member]: broken },
+        members: isClient === true ? {} : { [member]: broken },
         relay: { beforeRoute: always },
       });
 
@@ -8870,7 +8998,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
       router.registerResolver(unreached());
 
       const { destinationId } = router.registerDestination(
-        { connectionHandle: second },
+        isClient === true ? clientBroken(member).router : { connectionHandle: second },
         { audience: AUDIENCE }
       );
 
@@ -8888,7 +9016,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
 
       await settle();
 
-      const label = `${member} of ${String(procedure.procedureId)}`;
+      const label = `${member} of ${String(procedure.procedureId)}, a client's ${String(isClient === true)}`;
 
       expect(went(), label).toEqual([['failure', 1, ProtocolCode.PROCEDURE_FAILED]]);
       expect(reportedOf(errors), label).toEqual([['the transport broke', first]]);
@@ -8899,24 +9027,24 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
 
   // spec 9.0, 14.3: step 5 judges a bearer credential alone, and what carries it an ELSEWHERE alone
   test("a relayed request crosses though its target's transport throws as it is asked what that request does not need", async () => {
-    for (const { isToken, member } of [
-      { isToken: false, member: 'carriesCredential' },
-      { isToken: false, member: 'isSecure' },
-      { isToken: true, member: 'carriesCredential' },
+    for (const { isClient, isToken, member } of [
+      { isClient: false, isToken: false, member: 'carriesCredential' },
+      { isClient: false, isToken: false, member: 'isSecure' },
+      { isClient: false, isToken: true, member: 'carriesCredential' },
+      { isClient: true, isToken: false, member: 'carries' },
+      { isClient: true, isToken: false, member: 'isSecure' },
+      { isClient: true, isToken: true, member: 'carries' },
     ] as const) {
       const { carry, clock, errors, open, router, sent, settle } = createRefusing({
-        members: {
-          [member]: (): never => {
-            throw new Error('the transport broke');
-          },
-        },
+        members: isClient ? {} : { [member]: broken },
         relay: { beforeRoute: always },
       });
+      const client = isClient ? clientBroken(member) : undefined;
 
       open(second);
 
       const { destinationId } = router.registerDestination(
-        { connectionHandle: second },
+        client?.router ?? { connectionHandle: second },
         { audience: AUDIENCE }
       );
       const token = jwtOf(clock.Date.now() / 1_000 + 60);
@@ -8929,12 +9057,92 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
           procedure: echo,
         }),
       });
+      // a token is verified off the event loop: what goes, or answers in its place, is waited for
+      await untilHolds(() => {
+        return sent.length + (client?.sent.length ?? 0) > 0;
+      });
       await settle();
 
       const label = `${member}, ${isToken ? 'a JWT' : 'no credential'}`;
 
-      expect(answersOf(sent), label).toEqual([[second, EnvelopeKind.REQUEST, 2, '']]);
+      expect(answersOf(sent), label).toEqual(
+        isClient ? [] : [[second, EnvelopeKind.REQUEST, 2, '']]
+      );
+      expect(client?.sent.length, label).toBe(isClient ? 1 : undefined);
       expect(reportedOf(errors), label).toEqual([]);
+      router[Symbol.dispose]();
+    }
+  });
+
+  // debugging 9.3, 9.6: the call started, so what refuses it ends it, and is counted
+  test("a server's own call whose transport throws as it is asked what the call needs fails with that throw, counted an error and reported nowhere", async () => {
+    const carried = { carried: 'ada:61000', scheme: CredentialScheme.ELSEWHERE } as const;
+    const token = { scheme: CredentialScheme.JWT, token: 'a.b.c' } as const;
+    const none = { scheme: CredentialScheme.NONE } as const;
+
+    for (const { carries = true, credential, ending, member } of [
+      { credential: none, member: 'carriesCredential' },
+      { credential: none, member: 'isSecure' },
+      { credential: token, member: 'carriesCredential' },
+      { credential: token, ending: 'error', member: 'isSecure' },
+      { credential: carried, ending: 'error', member: 'carriesCredential' },
+      { credential: carried, ending: 'error', member: 'isSecure' },
+      // refused already, so asked no more
+      { carries: false, credential: carried, ending: 'failure', member: 'isSecure' },
+    ] as readonly {
+      carries?: boolean;
+      credential: RequestCredential;
+      ending?: 'error' | 'failure';
+      member: 'carriesCredential' | 'isSecure';
+    }[]) {
+      const metricsRegistry = createMetricsRegistry();
+      const { errors, router, settle, went } = createRefusing({
+        members: {
+          carriesCredential: () => {
+            return carries;
+          },
+          isSecure: () => {
+            return true;
+          },
+          [member]: broken,
+        },
+        metricsRegistry,
+      });
+      const outcome = router
+        .request(text.encode('x'), {
+          options: { connectionHandle: first, credential, timeout: Infinity },
+          procedure: echo,
+          series: router.declareRequester(echo),
+        })
+        .catch((reason: unknown) => {
+          return reason;
+        });
+      const label = `${member}, scheme ${String(credential.scheme)}`;
+
+      await settle();
+      expect(went(), label).toEqual(ending === undefined ? [[EnvelopeKind.REQUEST, 2, 'x']] : []);
+      expect(reportedOf(errors), label).toEqual([]);
+      expect(
+        countedOf(metricsRegistry).filter((line) => {
+          return line.startsWith('bead_client_call_handled');
+        }),
+        label
+      ).toEqual(
+        ending === undefined
+          ? []
+          : [
+              `bead_client_call_handled_total{service="2",procedure="echo",type="command",outcome="${ending}"${ending === 'failure' ? ',code="DESTINATION_UNREACHABLE"' : ''}} 1`,
+            ]
+      );
+
+      if (ending !== undefined) {
+        expect(await outcome, label).toMatchObject(
+          ending === 'error'
+            ? { message: 'the transport broke' }
+            : { code: ProtocolCode.DESTINATION_UNREACHABLE }
+        );
+      }
+
       router[Symbol.dispose]();
     }
   });

@@ -621,14 +621,22 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
     }
 
     const { carried, credential } = presented;
+    let uncarried: ReturnType<typeof uncarriedOf>;
+
     // a credential its transport cannot carry fails the call before it goes: nothing was tried,
-    // and the default stays
-    const uncarried = uncarriedOf(credential, {
-      carried,
-      carries: transport.carries?.bind(transport),
-      failures: CLIENT_FAILURES,
-      isSecure: transport.isSecure === true,
-    });
+    // and the default stays. So does what the transport throws, asked only as each is read
+    try {
+      uncarried = uncarriedOf(credential, {
+        carried,
+        carries: transport.carries?.bind(transport),
+        failures: CLIENT_FAILURES,
+        get isSecure() {
+          return transport.isSecure === true;
+        },
+      });
+    } catch (reason) {
+      refusal ??= toError(reason);
+    }
 
     if (refusal === undefined && uncarried !== undefined) {
       const { destinationId } = options;

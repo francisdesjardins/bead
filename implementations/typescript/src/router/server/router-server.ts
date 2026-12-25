@@ -713,14 +713,21 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     }
 
     const { carried, credential } = presented;
-    // a credential its transport cannot carry fails the call before it goes: nothing was tried
-    const uncarried =
-      connectionHandle === undefined
-        ? undefined
-        : uncarriedOf(
-            credential,
-            Object.assign(carriageOf(connectionHandle), { carried, failures: SERVER_FAILURES })
-          );
+    let uncarried: IFailure | undefined;
+
+    // a credential its transport cannot carry fails the call before it goes: nothing was tried. So
+    // does what the transport throws as it is asked
+    try {
+      uncarried =
+        connectionHandle === undefined
+          ? undefined
+          : uncarriedOf(
+              credential,
+              Object.assign(carriageOf(connectionHandle), { carried, failures: SERVER_FAILURES })
+            );
+    } catch (reason) {
+      refusal ??= toError(reason);
+    }
 
     // a connection not open fails the call as one that closes does, once it started
     if (connectionHandle === undefined) {
