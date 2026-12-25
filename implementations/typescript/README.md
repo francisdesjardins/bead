@@ -848,7 +848,7 @@ broker. `demo/relay.ts` puts the page, the WebSocket server and the HTTP server 
 the health of both, `/metrics` what the demo's servers count, and `POST /api/SignUp/signUp` goes through a
 gateway.
 
-`demo/offer.ts` holds the procedures and `demo/token.ts` the identity provider, both on Web Crypto alone, so
+`demo/resolvers/` holds the procedures and `demo/token.ts` the identity provider, both on Web Crypto alone, so
 they also run in the worker. The page presents an access token as a `JWT`, and asks you to log in again when
 it is withdrawn. The signing key is drawn at each start, or read from `DEMO_KEY`, 32 bytes at least in
 base64url.
