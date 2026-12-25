@@ -35,7 +35,7 @@ export type WorkerClient = IClient<WorkerTransportClient>;
  *
  * const client = createWorkerClient({ transport: { worker } });
  *
- * void client.connect();
+ * await client.connect();
  */
 export const createWorkerClient = (options: IWorkerClientOptions): WorkerClient => {
   return createClient({ transport: createWorkerTransportClient(options.transport) }, options);

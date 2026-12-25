@@ -64,7 +64,9 @@ pub trait Clock: Any + Send + Sync + fmt::Debug {
     ///
     /// # Errors
     ///
-    /// A [`ProgrammerError`] for a zero period or a deadline outside the platform's range.
+    /// A [`ProgrammerError`] for a zero period or a deadline outside the platform's range, and for
+    /// any timer the clock cannot arm. Bead goes on without it: what the timer bounded ends, or keeps
+    /// the one it had, and the error reaches the caller or the router's `error`.
     fn arm(
         &self,
         schedule: Schedule,

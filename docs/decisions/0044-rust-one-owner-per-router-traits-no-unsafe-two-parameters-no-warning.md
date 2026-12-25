@@ -551,7 +551,10 @@ Guidelines (C-DTOR-FAIL), and two of one resolver's that both panic end the proc
 as it reads a request is its throw other than a refusal: answered `PROCEDURE_FAILED` with no detail
 and reported, as every side answers a codec that throws other than its refusal (spec 9.0, 17.2). Its
 panic as it reads a result fails the call here, undecodable; as it writes, the call fails with its
-throw and nothing goes. A rule's panic is its error: at a resolver, answered `PROCEDURE_FAILED` and
+throw and nothing goes. What its transport panics with as a call of its own asks it fails that call the
+same way, its caller alone told; as a request it relays asks it, that request is answered
+`PROCEDURE_FAILED` and the panic reported with the connection it came on. A rule's panic is its
+error: at a resolver, answered `PROCEDURE_FAILED` and
 reported `a rule panicked: …`; at a requester, its call failed before anything goes. A hook's panic
 fails its own call, and cancels it once its request went (spec 10.1), its hook told nothing more; a
 `send`'s is the transport's error, the send undone and reported, as the other sides' writers take a
@@ -606,7 +609,7 @@ name, and no builder type where the other sides take an options object. The four
 
 ```rust
 let two_seconds = Duration::from_secs(2);
-let answer = hello.request().say_hello.call(request, &RequestOptions::default().timeout(two_seconds)).await?;
+let answer = hello.request().say_hello.call(request, &RequestOptions::default().timeout(two_seconds))?.await?;
 ```
 
 The form is hyper's, whose `max_headers` takes a number where its field is an `Option`; its reasons

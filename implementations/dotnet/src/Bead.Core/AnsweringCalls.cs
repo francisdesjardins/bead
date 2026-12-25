@@ -128,6 +128,9 @@ internal sealed record AnsweringCallsOptions
     /// <summary>What its timers run on.</summary>
     public required TimeProvider Clock { get; init; }
 
+    /// <summary>Hears what the clock refused the timer of a call abandoned with, on its connection.</summary>
+    public Action<Exception, string>? OnUnarmed { get; init; }
+
     /// <summary>Hears what a call received of its payload as the call leaves, once.</summary>
     public Action<RequestReceiving>? OnRemove { get; init; }
 
@@ -539,17 +542,27 @@ internal sealed class AnsweringCalls(AnsweringCallsOptions options)
         _abandoned[call.ConnectionHandle] = calls;
 
         Abandoned? abandoned = null;
-        var timer = options.Clock.CreateTimer(
-            (_) =>
-            {
-                options.Post(() =>
+        ITimer? timer = null;
+
+        try
+        {
+            timer = options.Clock.CreateTimer(
+                (_) =>
                 {
-                    ForgetAbandoned(call, abandoned);
-                });
-            },
-            null,
-            options.Limits.TransferInactivityTimeout,
-            Timeout.InfiniteTimeSpan);
+                    options.Post(() =>
+                    {
+                        ForgetAbandoned(call, abandoned);
+                    });
+                },
+                null,
+                options.Limits.TransferInactivityTimeout,
+                Timeout.InfiniteTimeSpan);
+        }
+        catch (Exception reason)
+        {
+            // ! abandoned all the same, so what comes late on it is known for late (decision 0011)
+            options.OnUnarmed?.Invoke(reason, call.ConnectionHandle);
+        }
 
         abandoned = new Abandoned(creditEnd, timer);
         calls[call.CallId] = abandoned;
@@ -565,7 +578,7 @@ internal sealed class AnsweringCalls(AnsweringCallsOptions options)
             return;
         }
 
-        abandoned.Timer.Dispose();
+        abandoned.Timer?.Dispose();
         calls.Remove(call.CallId);
 
         if (calls.Count == 0)
@@ -575,5 +588,5 @@ internal sealed class AnsweringCalls(AnsweringCallsOptions options)
     }
 
     // a call whose transfer ended: the end its credit reached, and what forgets it
-    private sealed record Abandoned(long CreditEnd, ITimer Timer);
+    private sealed record Abandoned(long CreditEnd, ITimer? Timer);
 }

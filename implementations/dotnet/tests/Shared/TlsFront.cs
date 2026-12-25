@@ -249,16 +249,19 @@ internal sealed class TlsFront : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _stopped.CancelAsync();
-        _listener.Stop();
 
+        // ! its accept loop first: a listener stopped between two accepts fails the next with a
+        // NullReferenceException
         try
         {
             await _accepting;
         }
         catch (Exception)
         {
-            // its listener stopped under it
+            // asked to stop
         }
+
+        _listener.Stop();
 
         Task[] pipes;
 

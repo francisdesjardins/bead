@@ -320,17 +320,19 @@ internal sealed class HeadListener : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _stop.CancelAsync();
-        _listener.Stop();
 
+        // ! its accept loop first: a listener stopped between two accepts fails the next with a
+        // NullReferenceException
         try
         {
             await _accepting;
         }
         catch (Exception)
         {
-            // stopped
+            // asked to stop
         }
 
+        _listener.Stop();
         _stop.Dispose();
         _arrived.Dispose();
     }

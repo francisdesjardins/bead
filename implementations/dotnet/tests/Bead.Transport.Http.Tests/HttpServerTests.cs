@@ -1121,8 +1121,9 @@ public sealed class HttpServerTests
         public async ValueTask DisposeAsync()
         {
             await _stopping.CancelAsync();
-            _tcp.Stop();
 
+            // ! its accept loop first: a listener stopped between two accepts fails the next with a
+            // NullReferenceException
             try
             {
                 await _accepting;
@@ -1132,6 +1133,7 @@ public sealed class HttpServerTests
                 // stopped as it accepted
             }
 
+            _tcp.Stop();
             _stopping.Dispose();
         }
 

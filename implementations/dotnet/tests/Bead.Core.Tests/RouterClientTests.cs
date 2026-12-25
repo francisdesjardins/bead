@@ -2988,7 +2988,18 @@ public sealed partial class RouterClientTests
 
         public string? CarriedByUpgrade { get; set; }
 
-        public bool IsSecure { get; set; } = true;
+        public bool IsSecure
+        {
+            get
+            {
+                return AskErrors.TryGetValue(nameof(IsSecure), out var broken) ? throw broken : field;
+            }
+
+            set;
+        } = true;
+
+        // what each member its router asks of it throws, while set
+        public Dictionary<string, Exception> AskErrors { get; } = [];
 
         // what it carried beside each envelope sent, in order
         public List<string?> Carried
@@ -3189,6 +3200,11 @@ public sealed partial class RouterClientTests
 
         public bool Carries(string credential)
         {
+            if (AskErrors.TryGetValue(nameof(Carries), out var broken))
+            {
+                throw broken;
+            }
+
             return CarriesCredential && (CarriedByUpgrade is null || CarriedByUpgrade == credential);
         }
 

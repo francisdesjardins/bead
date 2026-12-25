@@ -42,6 +42,9 @@ const createSessions = () => {
 
       return Promise.resolve();
     },
+    onUnarmed: (reason) => {
+      throw reason;
+    },
   });
 
   return { clock, ended, sessions };

@@ -4,6 +4,7 @@
 
 import {
   CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT,
+  CONNECTION_SESSION_OF,
   CREATED_EVENT,
   DELETED_EVENT,
   DISPOSE_FAILURE,
@@ -161,7 +162,7 @@ const CONNECTION_SESSION_ENDED = "its connection's session ended";
  * server.router.on('error', (error, connectionHandle) => {
  *   console.error(connectionHandle, error);
  * });
- * void server.transport.start({ port });
+ * await server.transport.start({ port });
  */
 export const createServer = <Transport extends IServerTransportLike, Data = unknown>(
   layers: IServerLayers<Transport, Data>,
@@ -447,7 +448,7 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
           token: sessions.sessionTokenOf(connectionHandle),
         });
       },
-      connectionSessionOf: (connectionHandle) => {
+      [CONNECTION_SESSION_OF]: (connectionHandle) => {
         return connectionSessionOf(undefined, {
           dataOf: () => {
             return sessions[FILTERED_DATA_OF] === undefined

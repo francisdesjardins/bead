@@ -180,7 +180,7 @@ export const uncarriedOf = (
     isSecure: boolean;
   }
 ): IFailure | undefined => {
-  const { carried, carries, failures, isSecure } = options;
+  const { carried, carries, failures } = options;
   const scheme = credential?.scheme;
 
   if (scheme !== CredentialScheme.JWT && scheme !== CredentialScheme.ELSEWHERE) {
@@ -198,7 +198,7 @@ export const uncarriedOf = (
     };
   }
 
-  return isSecure
+  return options.isSecure
     ? undefined
     : {
         ...failures.destinationUnreachable,

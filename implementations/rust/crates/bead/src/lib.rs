@@ -225,13 +225,9 @@ pub use service::{
 };
 pub use session_token::{SessionToken, SessionTokenDrawError};
 #[cfg(feature = "transcoding")]
-pub use transcoding::events::ServerSentEvent;
-#[cfg(feature = "transcoding")]
 pub use transcoding::form::{
     BindingOptions, JsonFormError, MessageForm, MessageFormError, RequestPlace,
 };
-#[cfg(feature = "transcoding")]
-pub use transcoding::problems::OwnFailure;
 #[cfg(feature = "transcoding")]
 pub use transcoding::routes::{
     HttpMethod, HttpPayload, HttpRoute, HttpRouteInit, HttpRouteTemplate, route_of,
@@ -241,7 +237,7 @@ pub use transport::{
     ReadyState, RouterClientTransport, Sent, ServerListener, ServerTransport,
     TransportClientDisconnectOptions, TransportClientReconnectDelay,
     TransportClientReconnectDelayResolver, TransportClientReconnectOptions, TransportServerAddress,
-    TransportServerClient, TransportServerRefusal, TransportServerStartOptions, is_field_value,
+    TransportServerClient, TransportServerRefusal, TransportServerStartOptions,
 };
 pub use violations::{
     CLOSING_BYTES, Judged, ReadViolations, Violation, ViolationHolder, detail_bound_of,
@@ -302,10 +298,10 @@ pub mod internal {
     };
     #[cfg(feature = "transcoding")]
     pub use crate::transcoding::problems::{
-        Arose, CallFailure, DEFAULT_CHALLENGE, Encoding, PROBLEM_MEDIA_TYPE, PROTOCOL_TYPES,
-        Problem, ProblemField, ProblemOptions, ProblemRoute, RoutedFieldPath, fragment_of,
-        own_status_of, phrase_of, place_by, place_into, pointer_token_of, problem_of_failure,
-        problem_of_own, problem_of_refusal, text_of,
+        Arose, CallFailure, DEFAULT_CHALLENGE, Encoding, OwnFailure, PROBLEM_MEDIA_TYPE,
+        PROTOCOL_TYPES, Problem, ProblemField, ProblemOptions, ProblemRoute, RoutedFieldPath,
+        fragment_of, own_status_of, phrase_of, place_by, place_into, pointer_token_of,
+        problem_of_failure, problem_of_own, problem_of_refusal, text_of,
     };
     #[cfg(feature = "transcoding")]
     pub use crate::transcoding::templates::{

@@ -526,19 +526,28 @@ internal sealed class Relay
 
         // * an ELSEWHERE that leg A's transport carried nothing for crosses to no leg B, whichever
         // kind of target it is: nothing is presented for it
-        var (carries, isSecure) = target is IRouterTarget router
-            ? (carried is { } bytes && router.Carries(bytes), router.IsSecure)
-            : (carried is not null && _router.CarriesCredential(((ConnectionTarget)target).ConnectionHandle), _router.IsSecure(((ConnectionTarget)target).ConnectionHandle));
+        bool Carries()
+        {
+            return carried is { } bytes && (target is IRouterTarget router
+                ? router.Carries(bytes)
+                : _router.CarriesCredential(((ConnectionTarget)target).ConnectionHandle));
+        }
 
+        bool IsSecure()
+        {
+            return target is IRouterTarget router ? router.IsSecure : _router.IsSecure(((ConnectionTarget)target).ConnectionHandle);
+        }
+
+        // each asked of a request that needs it alone, since what a transport throws fails its call
         return header.Credential switch
         {
             { Scheme: CredentialScheme.Jwt, Token: { } token } when registration.Audience is not { } audience || !CredentialResolver.NamesAudience(token, audience)
                 => UnreachableOf(destinationId, "it verifies another audience than the one the token names, or none"),
             { Scheme: CredentialScheme.Elsewhere } when registration.Audience is null
                 => UnreachableOf(destinationId, "it was registered with no audience"),
-            { Scheme: CredentialScheme.Elsewhere } when !carries
+            { Scheme: CredentialScheme.Elsewhere } when !Carries()
                 => UnreachableOf(destinationId, "its transport does not carry the credential ELSEWHERE stands for beside an envelope: none, or another"),
-            { Scheme: CredentialScheme.Jwt or CredentialScheme.Elsewhere } when !isSecure
+            { Scheme: CredentialScheme.Jwt or CredentialScheme.Elsewhere } when !IsSecure()
                 => UnreachableOf(destinationId, "its transport leaves the machine in the clear, which a bearer credential never crosses"),
             _ => null,
         };

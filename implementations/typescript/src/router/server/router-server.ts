@@ -19,7 +19,7 @@ import { assertLimitsHoldJwt, createCredentialResolver, takesJwtOf } from '../sh
 import { DisconnectError, FailureError } from '../shared/errors';
 import { checkDeclaration, checkProcedureKind } from '../shared/identity';
 import { namesAudience } from '../shared/jwt-verifier';
-import type { IMetricsRegistryInternal, INotifyingSeries } from '../shared/metrics-registry';
+import { attachedTo, type INotifyingSeries } from '../shared/metrics-registry';
 import { createProcedureMap } from '../shared/procedure-map';
 import { createRouterCore } from '../shared/router-core';
 import { limitsOf } from '../shared/router-limits';
@@ -35,7 +35,7 @@ import type {
   RouterActivity,
   SessionOf,
 } from '../shared/types';
-import { DISPOSE_FAILURE, TELLING } from './constants';
+import { CONNECTION_SESSION_OF, DISPOSE_FAILURE, TELLING } from './constants';
 import { createCredentialSessions } from './credential-sessions';
 import { createNotificationManager } from './notification-manager';
 import { createRelay } from './relay';
@@ -201,7 +201,7 @@ const OPAQUE_REFUSED = Object.freeze({ refused: 'session' });
  * router.on('error', (error, connectionHandle) => {
  *   console.error(connectionHandle, error);
  * });
- * void router.transport.start({ port });
+ * await router.transport.start({ port });
  */
 export const createRouterServer = <Transport extends IRouterServerTransportLike>(
   transport: Transport,
@@ -225,9 +225,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   const telling = options?.[TELLING] ?? createTelling();
   const emitter = toldOf(createEmitter<RouterServerEventMap>(), telling);
   // what it counts its calls and notifications through, attached to the registry it was given
-  const metrics = (options?.metricsRegistry as IMetricsRegistryInternal | undefined)?.attach(
-    'server'
-  );
+  const metrics = attachedTo(options?.metricsRegistry, 'server');
   // the series of each notification's resolver, which its subscriptions count into
   const notifyings = createProcedureMap<INotifyingSeries>();
   // ! each of its timers is armed and cleared on this one, never on `clock`: one armed there would
@@ -247,6 +245,9 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         ...SERVER_FAILURES.sessionRequired,
         detail: CREDENTIAL_SESSION_ENDED,
       });
+    },
+    onUnarmed: (reason, connectionHandle) => {
+      report(toError(reason), connectionHandle);
     },
   });
   const { notifications } = credentialSessions;
@@ -319,16 +320,17 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     };
   };
 
-  // what a connection's transport carries beside an envelope the router sends: any credential, or
-  // none, and whether off the machine in the clear, each none when the transport does not say
+  // what a connection's transport carries beside an envelope the router sends: a credential, and off
+  // the machine in the clear, neither when it does not say. ! Asked only as it is read: what it throws
+  // fails the calls that need it alone (spec 9.0)
   const carriageOf = (connectionHandle: TransportServerConnectionHandle) => {
-    const carriesCredential = transport.carriesCredential?.(connectionHandle) ?? false;
-
     return {
       carries: () => {
-        return carriesCredential;
+        return transport.carriesCredential?.(connectionHandle) ?? false;
       },
-      isSecure: transport.isSecure?.(connectionHandle) ?? false,
+      get isSecure() {
+        return transport.isSecure?.(connectionHandle) ?? false;
+      },
     };
   };
 
@@ -698,7 +700,9 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
           ? {}
           : presentedCredentialOf(requestOptions.credential, {
               failures: SERVER_FAILURES,
-              token: options?.sessionTokenOf?.(named),
+              token: telling.heard(() => {
+                return options?.sessionTokenOf?.(named);
+              }),
             });
     } catch (reason) {
       if (!(reason instanceof FailureError)) {
@@ -709,15 +713,21 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     }
 
     const { carried, credential } = presented;
-    // a credential its transport cannot carry fails the call before it goes: nothing was tried
-    const uncarried =
-      connectionHandle === undefined
-        ? undefined
-        : uncarriedOf(credential, {
-            ...carriageOf(connectionHandle),
-            carried,
-            failures: SERVER_FAILURES,
-          });
+    let uncarried: IFailure | undefined;
+
+    // a credential its transport cannot carry fails the call before it goes: nothing was tried. So
+    // does what the transport throws as it is asked
+    try {
+      uncarried =
+        connectionHandle === undefined
+          ? undefined
+          : uncarriedOf(
+              credential,
+              Object.assign(carriageOf(connectionHandle), { carried, failures: SERVER_FAILURES })
+            );
+    } catch (reason) {
+      refusal ??= toError(reason);
+    }
 
     // a connection not open fails the call as one that closes does, once it started
     if (connectionHandle === undefined) {
@@ -780,14 +790,17 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         // * its subscriber alone, as the filter's type has it: the subscription's call stays here
         return (
           filter === undefined ||
-          filter({
-            connectionHandle,
-            // read as the filter asks it: one that never does copies nothing
-            get session() {
-              return identifier === undefined
-                ? options?.connectionSessionOf?.(connectionHandle)
-                : credentialSessions.readBy(subscription);
-            },
+          // ! within the telling: a session it ends here ends behind the notification (spec 9.0)
+          telling.heard(() => {
+            return filter({
+              connectionHandle,
+              // read as the filter asks it: one that never does copies nothing
+              get session() {
+                return identifier === undefined
+                  ? options?.[CONNECTION_SESSION_OF]?.(connectionHandle)
+                  : credentialSessions.readBy(subscription);
+              },
+            });
           })
         );
       });

@@ -99,6 +99,7 @@ internal sealed partial class RouterCore
                     },
                     Post = _port.Post,
                     Clock = _clock,
+                    OnUnarmed = _port.Report,
                 });
         }
 
@@ -215,7 +216,9 @@ internal sealed partial class RouterCore
 
         // sets a waiting call's timer going again, which its caller waits on too: past `delay`, a
         // TimeoutException; none for no positive delay, nor for a call ended already. A timer that fired
-        // as it was set going again — its end on its way to the scheduler — ends nothing
+        // as it was set going again — its end on its way to the scheduler — ends nothing. One the clock
+        // refuses leaves the one before it running, reported; with none before, it fails the call,
+        // thrown before its request goes, cancelled once it went (decision 0011)
         private void Wait(TimeSpan delay, (CallAddress Call, PendingRequest PendingRequest) waiting)
         {
             var (call, pendingRequest) = waiting;
@@ -225,31 +228,50 @@ internal sealed partial class RouterCore
                 return;
             }
 
-            pendingRequest.Timer?.Dispose();
-            pendingRequest.TimerGeneration += 1;
+            var generation = pendingRequest.TimerGeneration + 1;
+            ITimer? timer;
 
-            var generation = pendingRequest.TimerGeneration;
-
-            pendingRequest.Timer = IsTimeout(delay)
-                ? _clock.CreateTimer(
-                    (_) =>
-                    {
-                        _port.Post(() =>
+            try
+            {
+                timer = IsTimeout(delay)
+                    ? _clock.CreateTimer(
+                        (_) =>
                         {
-                            if (pendingRequest.TimerGeneration != generation)
+                            _port.Post(() =>
                             {
-                                return;
-                            }
+                                if (pendingRequest.TimerGeneration != generation)
+                                {
+                                    return;
+                                }
 
-                            EndPending(
-                                new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"no answer came in {delay.TotalMilliseconds} milliseconds")),
-                                (call, pendingRequest));
-                        });
-                    },
-                    null,
-                    delay,
-                    Timeout.InfiniteTimeSpan)
-                : null;
+                                EndPending(
+                                    new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"no answer came in {delay.TotalMilliseconds} milliseconds")),
+                                    (call, pendingRequest));
+                            });
+                        },
+                        null,
+                        delay,
+                        Timeout.InfiniteTimeSpan)
+                    : null;
+            }
+            catch (Exception reason) when (pendingRequest.Timer is not null
+                || (pendingRequest.Receiving is { } receiving && _receivings.IsWaiting(receiving.Transfer)))
+            {
+                // a result that waits for the budget bounds its call by its wait (spec 12.4)
+                _port.Report(reason, call.ConnectionHandle);
+
+                return;
+            }
+            catch (Exception reason) when (pendingRequest.IsSent)
+            {
+                EndPending(reason, (call, pendingRequest));
+
+                return;
+            }
+
+            pendingRequest.Timer?.Dispose();
+            pendingRequest.TimerGeneration = generation;
+            pendingRequest.Timer = timer;
         }
 
         // the credential a call of this side's own presents, as its options ask, and what its transport
@@ -268,7 +290,11 @@ internal sealed partial class RouterCore
             // its upgrade carried alone (spec 13.4)
             var carries = carried is { } bytes && _port.Carries(bytes, connectionHandle);
 
-            refusal ??= CallSession.UncarriedOf(presented, (carries, _port.IsSecure(connectionHandle)));
+            // asked of a JWT, and of an ELSEWHERE that is carried, alone: what its transport throws
+            // fails the call
+            var isSecure = (carries || presented is { Scheme: CredentialScheme.Jwt }) && _port.IsSecure(connectionHandle);
+
+            refusal ??= CallSession.UncarriedOf(presented, (carries, isSecure));
 
             if (refusal is not null)
             {
@@ -293,8 +319,8 @@ internal sealed partial class RouterCore
             var options = request.Options;
             var procedure = request.Procedure;
 
-            // * a refusal its router judged before the call came, then its credential's, come before the
-            // connection's state, as on the TypeScript side, whose router judges both before its core
+            // * a refusal its router judged before the call came goes first, then the connection's state,
+            // then the credential's, whose transport is asked of no connection that is gone
             if (request.Refusal is { } judged)
             {
                 throw new FailureException(judged, new FailureException.Raised(FailureOrigin.Local, _side))
@@ -304,13 +330,13 @@ internal sealed partial class RouterCore
                 };
             }
 
-            var (credential, carried) = PresentedOf(request);
-
             // a call to a connection not open fails as one whose connection closes: one race with a close
             if (!_port.IsOpen(request.ConnectionHandle))
             {
                 throw new DisconnectException($"{request.ConnectionHandle} is not an open connection");
             }
+
+            var (credential, carried) = PresentedOf(request);
 
             // ! as many calls waiting as its peer answers at once: one more would be refused, so it
             // fails before it goes, drawing no call id, as an HTTP/2 endpoint never passes the streams
@@ -451,21 +477,19 @@ internal sealed partial class RouterCore
             try
             {
                 request.OnCallId?.Invoke(callId);
+
+                // a request that goes whole waits on its timeout; one that goes as a transfer, on its
+                // inactivity while it goes
+                Wait(outgoing is null ? timeout : _limits.TransferInactivityTimeout, (call, pendingRequest));
             }
             catch (Exception reason)
             {
-                // a hook that throws fails its own call: nothing of it went, and nothing of it is kept
+                // a hook that throws, or a clock that refuses its timer, fails its own call: nothing of
+                // it went, and nothing of it is kept
                 _pendingCalls.Forget(call, pendingRequest);
                 counted?.End(StartedCall.EndingOf(reason));
 
                 throw;
-            }
-
-            // a request that goes whole waits on its timeout; one that goes as a transfer, on its
-            // inactivity while it goes, which sending it arms
-            if (outgoing is null)
-            {
-                Wait(timeout, (call, pendingRequest));
             }
 
             // its token ends it: rejected here, on the core's scheduler
@@ -606,8 +630,6 @@ internal sealed partial class RouterCore
             {
                 _ = SendChunk(chunk);
             }
-
-            Progress();
 
             // kept before its opening goes, so a credit that comes back as it goes finds it
             pendingRequest.Sending = _sendings.Open(outgoing, (call, Progress, Send));
@@ -784,22 +806,35 @@ internal sealed partial class RouterCore
                 };
             }
 
-            var (receiving, refusal) = total > pendingRequest.MaximumPayloadBytes
-                ? (null, PayloadPlacement.TooLargeOf(total, pendingRequest.MaximumPayloadBytes))
-                : _receivings.Open(envelope.Payload, new TransferOpening
-                {
-                    Call = call,
-                    Total = total,
-                    OpeningBytes = _placement.OpeningBytesOf(result),
-                    OnRefused = (failure) =>
+            Receiving? receiving;
+            Failure? refusal;
+
+            try
+            {
+                (receiving, refusal) = total > pendingRequest.MaximumPayloadBytes
+                    ? (null, PayloadPlacement.TooLargeOf(total, pendingRequest.MaximumPayloadBytes))
+                    : _receivings.Open(envelope.Payload, new TransferOpening
                     {
-                        EndPending(RefusedOf(failure), (call, pendingRequest));
-                    },
-                    OnAdmitted = () =>
-                    {
-                        Wait(_limits.TransferInactivityTimeout, (call, pendingRequest));
-                    },
-                });
+                        Call = call,
+                        Total = total,
+                        OpeningBytes = _placement.OpeningBytesOf(result),
+                        OnRefused = (failure) =>
+                        {
+                            EndPending(RefusedOf(failure), (call, pendingRequest));
+                        },
+                        OnAdmitted = () =>
+                        {
+                            Wait(_limits.TransferInactivityTimeout, (call, pendingRequest));
+                        },
+                    });
+            }
+            catch (Exception reason)
+            {
+                // a timer its clock refused: nothing would bound its wait for the budget (decision 0011)
+                EndPending(reason, (call, pendingRequest));
+
+                return;
+            }
 
             if (receiving is null)
             {
@@ -808,12 +843,13 @@ internal sealed partial class RouterCore
                 return;
             }
 
+            // kept before its first credit goes, so a chunk that credit brings at once finds it, and
+            // before its call waits, which ends it should its clock refuse
+            pendingRequest.Receiving = new ResultReceiving(result, receiving);
+
             // * one that waits for the budget holds its call by its wait alone, and its admission sets
             // the call's inactivity going (spec 12.8)
             Wait(_receivings.IsWaiting(receiving) ? Timeout.InfiniteTimeSpan : _limits.TransferInactivityTimeout, (call, pendingRequest));
-
-            // kept before its first credit goes, so a chunk that credit brings at once finds it
-            pendingRequest.Receiving = new ResultReceiving(result, receiving);
             _receivings.Grant(receiving);
         }
 

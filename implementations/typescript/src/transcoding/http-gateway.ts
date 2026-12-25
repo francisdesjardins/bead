@@ -566,9 +566,8 @@ const decodedOf = <T>(read: () => T): T => {
  *   transport: memory,
  * });
  *
- * void memory.start().then(() => {
- *   return gateway.start({ port: 8080 });
- * });
+ * await memory.start();
+ * await gateway.start({ port: 8080 });
  */
 export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
   // * its limits first, as a router judges them, and under `bearer-jwt` the floor of the JWT it

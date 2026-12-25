@@ -1,4 +1,9 @@
 #nullable enable
+*REMOVED*Bead.Transcoding.FailureArising
+*REMOVED*Bead.Transcoding.FailureArising.Answer = 2 -> Bead.Transcoding.FailureArising
+*REMOVED*Bead.Transcoding.FailureArising.Client = 1 -> Bead.Transcoding.FailureArising
+*REMOVED*Bead.Transcoding.FailureArising.Gateway = 3 -> Bead.Transcoding.FailureArising
+*REMOVED*Bead.Transcoding.FailureArising.Server = 0 -> Bead.Transcoding.FailureArising
 *REMOVED*Bead.Transcoding.HttpEvents
 *REMOVED*Bead.Transcoding.HttpEvents.Failure(System.ReadOnlyMemory<byte> problem, out System.Threading.Tasks.Task! written) -> bool
 *REMOVED*Bead.Transcoding.HttpEvents.Heartbeat() -> System.Threading.Tasks.Task!
@@ -58,6 +63,12 @@
 *REMOVED*Bead.Transcoding.HttpVariable.HttpVariable(string! FieldPath, int Start, int End) -> void
 *REMOVED*Bead.Transcoding.HttpVariable.Start.get -> int
 *REMOVED*Bead.Transcoding.HttpVariable.Start.init -> void
+*REMOVED*Bead.Transcoding.OwnFailure
+*REMOVED*Bead.Transcoding.OwnFailure.Closed = 1 -> Bead.Transcoding.OwnFailure
+*REMOVED*Bead.Transcoding.OwnFailure.Failed = 4 -> Bead.Transcoding.OwnFailure
+*REMOVED*Bead.Transcoding.OwnFailure.Jwt = 3 -> Bead.Transcoding.OwnFailure
+*REMOVED*Bead.Transcoding.OwnFailure.Timeout = 0 -> Bead.Transcoding.OwnFailure
+*REMOVED*Bead.Transcoding.OwnFailure.Unwritable = 2 -> Bead.Transcoding.OwnFailure
 *REMOVED*Bead.Transcoding.ProblemContext
 *REMOVED*Bead.Transcoding.ProblemContext.<Clone>$() -> Bead.Transcoding.ProblemContext!
 *REMOVED*Bead.Transcoding.ProblemContext.Arose.get -> Bead.Transcoding.FailureArising
@@ -80,6 +91,16 @@
 *REMOVED*Bead.Transcoding.ProblemContext.Request.init -> void
 *REMOVED*Bead.Transcoding.ProblemContext.Rule.get -> Bead.Transcoding.HttpRouteTemplate?
 *REMOVED*Bead.Transcoding.ProblemContext.Rule.init -> void
+*REMOVED*Bead.Transcoding.ServerSentEvent
+*REMOVED*Bead.Transcoding.ServerSentEvent.<Clone>$() -> Bead.Transcoding.ServerSentEvent!
+*REMOVED*Bead.Transcoding.ServerSentEvent.Data.get -> System.ReadOnlyMemory<byte>
+*REMOVED*Bead.Transcoding.ServerSentEvent.Data.init -> void
+*REMOVED*Bead.Transcoding.ServerSentEvent.Equals(Bead.Transcoding.ServerSentEvent? other) -> bool
+*REMOVED*Bead.Transcoding.ServerSentEvent.Id.get -> long
+*REMOVED*Bead.Transcoding.ServerSentEvent.Id.init -> void
+*REMOVED*Bead.Transcoding.ServerSentEvent.Name.get -> string?
+*REMOVED*Bead.Transcoding.ServerSentEvent.Name.init -> void
+*REMOVED*Bead.Transcoding.ServerSentEvent.ServerSentEvent() -> void
 *REMOVED*const Bead.Transcoding.HttpProblems.MediaType = "application/problem+json" -> string!
 *REMOVED*const Bead.Transcoding.HttpProblems.Tag = "tag:francisdesjardins.ca,2026:bead/" -> string!
 *REMOVED*override Bead.Transcoding.HttpPath.Equals(object? obj) -> bool
@@ -95,6 +116,9 @@
 *REMOVED*override Bead.Transcoding.ProblemContext.Equals(object? obj) -> bool
 *REMOVED*override Bead.Transcoding.ProblemContext.GetHashCode() -> int
 *REMOVED*override Bead.Transcoding.ProblemContext.ToString() -> string!
+*REMOVED*override Bead.Transcoding.ServerSentEvent.Equals(object? obj) -> bool
+*REMOVED*override Bead.Transcoding.ServerSentEvent.GetHashCode() -> int
+*REMOVED*override Bead.Transcoding.ServerSentEvent.ToString() -> string!
 *REMOVED*static Bead.Transcoding.HttpEvents.EventOf(Bead.Transcoding.ServerSentEvent! sent) -> byte[]!
 *REMOVED*static Bead.Transcoding.HttpPath.Of(string! path) -> Bead.Transcoding.HttpPath?
 *REMOVED*static Bead.Transcoding.HttpPath.operator !=(Bead.Transcoding.HttpPath? left, Bead.Transcoding.HttpPath? right) -> bool
@@ -114,5 +138,7 @@
 *REMOVED*static Bead.Transcoding.HttpVariable.operator ==(Bead.Transcoding.HttpVariable? left, Bead.Transcoding.HttpVariable? right) -> bool
 *REMOVED*static Bead.Transcoding.ProblemContext.operator !=(Bead.Transcoding.ProblemContext? left, Bead.Transcoding.ProblemContext? right) -> bool
 *REMOVED*static Bead.Transcoding.ProblemContext.operator ==(Bead.Transcoding.ProblemContext? left, Bead.Transcoding.ProblemContext? right) -> bool
+*REMOVED*static Bead.Transcoding.ServerSentEvent.operator !=(Bead.Transcoding.ServerSentEvent? left, Bead.Transcoding.ServerSentEvent? right) -> bool
+*REMOVED*static Bead.Transcoding.ServerSentEvent.operator ==(Bead.Transcoding.ServerSentEvent? left, Bead.Transcoding.ServerSentEvent? right) -> bool
 *REMOVED*~override Bead.Transcoding.HttpSegment.Equals(object obj) -> bool
 *REMOVED*~override Bead.Transcoding.HttpSegment.ToString() -> string

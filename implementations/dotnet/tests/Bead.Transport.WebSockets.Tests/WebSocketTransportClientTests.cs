@@ -3166,6 +3166,25 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         });
         Assert.False(listener.IsPending);
 
+        // a provider that gives none against its type, refused too: it never connects as nobody
+        await using var unprovided = new WebSocketTransportClient();
+
+        Assert.Equal(
+            "a credential holds visible ASCII, spaces and tabs alone, none first or last (Parameter 'credential')",
+            (await Assert.ThrowsAsync<ArgumentException>(() =>
+            {
+                return unprovided.Connect(
+                    target with
+                    {
+                        Credential = new((_) =>
+                        {
+                            return ValueTask.FromResult<string>(null!);
+                        }),
+                        CancellationToken = Cancelled,
+                    });
+            })).Message);
+        Assert.False(listener.IsPending);
+
         // a provider's value, held alike once handed: the connect fails, and a reconnection does not
         // try again what no attempt would mend
         await using var client = new WebSocketTransportClient();
@@ -5686,6 +5705,12 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                     return client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = ends.Port, Timeout = call.Timeout, CancellationToken = call.Token });
                 },
                 DisposedAs = typeof(WebSocketException),
+                Holding = ends.Server is { } server
+                    ? () =>
+                    {
+                        return new HeldServer(server);
+                    }
+                : null,
                 Server = ends.Server,
                 Reached = ends.Reached,
                 Quiet = Quiet,
@@ -5823,8 +5848,14 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         // ! an authority of its own: an empty TlsOptions counts as none, and its client then shares
         // the invoker every client has, which no dispose lets go of
         var tls = new TlsOptions { Authorities = Pki.Read("root.pem") };
+        const int Rounds = 1_000;
 
-        for (var round = 0; round < 1_000; round += 1)
+        // ! a place for each round: a server that lets go of them late refuses the next 503, its
+        // address's bound met, and that refusal then comes before the dispose
+        await using var server = new WebSocketTransportServer(new WebSocketTransportServerOptions { MaximumConnectionsPerAddress = Rounds });
+        var target = Target with { Port = (await server.Start(new TransportServerStartOptions { Address = Host, FindOpenPort = true, CancellationToken = Cancelled })).Port, CancellationToken = Cancelled };
+
+        for (var round = 0; round < Rounds; round += 1)
         {
             await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Tls = tls });
             using var ready = new Barrier(2);
@@ -5834,7 +5865,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                 {
                     ready.SignalAndWait(Cancelled);
 
-                    return client.Connect(Target with { CancellationToken = Cancelled });
+                    return client.Connect(target);
                 },
                 Cancelled);
             var disposing = Task.Run(

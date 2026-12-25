@@ -2440,7 +2440,11 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   clearInterval(timer: TimeoutId | <span class="tok-keyword">undefined</span>): <span class="tok-keyword">void</span>;
   clearTimeout(timer: TimeoutId | <span class="tok-keyword">undefined</span>): <span class="tok-keyword">void</span>;
   setInterval(callback: () =&gt; <span class="tok-keyword">void</span>, delay: number): TimeoutId;
-  /** Calls <span class="tok-string">`callback`</span> once, <span class="tok-string">`delay`</span> milliseconds later, never within <span class="tok-keyword">this</span> call. */
+  /**
+   * Calls <span class="tok-string">`callback`</span> once, <span class="tok-string">`delay`</span> milliseconds later, never within <span class="tok-keyword">this</span> call. A clock that cannot
+   * arm a timer throws, and Bead goes on without it: what the timer bounded ends, or keeps the one
+   * it had, and the <span class="tok-keyword">throw</span> reaches the caller or the <span class="tok-string">`error`</span> event.
+   */
   setTimeout(callback: () =&gt; <span class="tok-keyword">void</span>, delay: number): TimeoutId;
 }</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/clock.ts"><code>implementations/typescript/src/transport/shared/clock.ts</code></a></figcaption></figure>
     <p class="space">
@@ -4863,7 +4867,11 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   clearInterval(timer: TimeoutId | <span class="tok-keyword">undefined</span>): <span class="tok-keyword">void</span>;
   clearTimeout(timer: TimeoutId | <span class="tok-keyword">undefined</span>): <span class="tok-keyword">void</span>;
   setInterval(callback: () =&gt; <span class="tok-keyword">void</span>, delay: number): TimeoutId;
-  /** Calls <span class="tok-string">`callback`</span> once, <span class="tok-string">`delay`</span> milliseconds later, never within <span class="tok-keyword">this</span> call. */
+  /**
+   * Calls <span class="tok-string">`callback`</span> once, <span class="tok-string">`delay`</span> milliseconds later, never within <span class="tok-keyword">this</span> call. A clock that cannot
+   * arm a timer throws, and Bead goes on without it: what the timer bounded ends, or keeps the one
+   * it had, and the <span class="tok-keyword">throw</span> reaches the caller or the <span class="tok-string">`error`</span> event.
+   */
   setTimeout(callback: () =&gt; <span class="tok-keyword">void</span>, delay: number): TimeoutId;
 }</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/clock.ts"><code>implementations/typescript/src/transport/shared/clock.ts</code></a></figcaption></figure>
     <p class="space">

@@ -23,7 +23,9 @@ use crate::payloads::{CodecRefusal, PayloadCodec, TextCodec};
 use crate::router::admissions::BeforeRequest;
 use crate::router::relay::{DestinationOptions, RelayOptions};
 use crate::router::server::{RouterServer, RouterServerOptions};
-use crate::router::types::{ConnectionHandle, RouterActivity, RouterError, RouterLimitsOptions};
+use crate::router::types::{
+    ConnectionHandle, RequestCredential, RouterActivity, RouterError, RouterLimitsOptions,
+};
 use crate::testing::SteppingClock;
 use crate::testing::pair::{Pair, PairOptions, echo};
 use crate::testing::scripted::{ScriptedServer, Sending, handle_of};
@@ -132,7 +134,13 @@ impl Served {
         (shared, clock): (SharedClock, Arc<SteppingClock>),
         options: &RouterServerOptions,
     ) -> Self {
-        let transport = ScriptedServer::new(shared);
+        Self::over((ScriptedServer::new(shared), clock), options)
+    }
+
+    pub(super) fn over(
+        (transport, clock): (Arc<ScriptedServer>, Arc<SteppingClock>),
+        options: &RouterServerOptions,
+    ) -> Self {
         let carried: Arc<dyn crate::transport::ServerTransport> =
             Arc::<ScriptedServer>::clone(&transport);
         let router = RouterServer::new(carried, options).expect("a router built");
@@ -647,9 +655,20 @@ async fn counts_a_request_whose_rule_panics_as_failure_procedure_failed_reported
     assert_counted_procedure_failed(&counted);
 }
 
-// debugging 9.7
+// debugging 9.7: whatever it presents, which its transport carries nowhere
 #[tokio::test]
 async fn counts_a_command_to_a_connection_not_open_as_started_and_closed_in_the_turn_it_started() {
+    for credential in [
+        RequestCredential::None,
+        RequestCredential::Opaque,
+        RequestCredential::Jwt("a.b.c".to_owned()),
+        RequestCredential::Elsewhere("ada:61000".to_owned()),
+    ] {
+        count_a_command_to_a_connection_not_open(credential).await;
+    }
+}
+
+async fn count_a_command_to_a_connection_not_open(credential: RequestCredential) {
     let registry = registry();
     let served = Served::new(&counted_options(&registry));
     let command = Procedure {
@@ -663,6 +682,7 @@ async fn counts_a_command_to_a_connection_not_open_as_started_and_closed_in_the_
     let mut options = options_of(Duration::from_secs(1));
 
     options.connection_handle = Some(second());
+    options.credential = Some(credential);
 
     let call = served
         .router

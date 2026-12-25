@@ -7,7 +7,7 @@ using Google.Protobuf.Reflection;
 namespace Bead.Transcoding;
 
 /// <summary>Where a call's failure arose, which its status is keyed by (transcoding 7.5).</summary>
-public enum FailureArising
+internal enum FailureArising
 {
     /// <summary>Its server answered it, of the request.</summary>
     Server,
@@ -23,7 +23,7 @@ public enum FailureArising
 }
 
 /// <summary>What a failure of the gateway's own is (transcoding 7.6's last rows).</summary>
-public enum OwnFailure
+internal enum OwnFailure
 {
     /// <summary>Its call's timeout passed, 504.</summary>
     Timeout,

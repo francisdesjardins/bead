@@ -57,7 +57,7 @@ export type WebSocketServer<Data = unknown> = IServer<WebSocketTransportServer, 
  *
  * const server = createWebSocketServer({ closeOnCommandTimeout: true });
  *
- * void server.transport.start({ port });
+ * await server.transport.start({ port });
  */
 export const createWebSocketServer = <Data = unknown>(
   options: IWebSocketServerOptions<Data> = {}

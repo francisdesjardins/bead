@@ -1476,7 +1476,8 @@ public sealed class BrokerTransportServerTests
         foreach (var isLinkedBefore in new[] { false, true })
         {
             var holding = new HoldingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
-            var participant = new BrokerParticipant(holding);
+            var scheduler = new SerialScheduler();
+            var participant = new BrokerParticipant(holding, new BrokerParticipantOptions { Scheduler = scheduler });
             var orders = participant.Server(new BrokerTransportServerOptions { Names = ["orders"] });
             var admin = participant.Server(new BrokerTransportServerOptions { Names = ["admin"] });
 
@@ -1485,8 +1486,12 @@ public sealed class BrokerTransportServerTests
                 await participant.Start();
             }
 
-            var first = orders.Start();
-            var second = admin.Start();
+            // ! both begun from one turn: begun from here, the first could ask its name, its attempt
+            // made without the second's, which is then asked once that one is answered
+            var (first, second) = await scheduler.Run(() =>
+            {
+                return Task.FromResult((orders.Start(), admin.Start()));
+            });
 
             // * both asked before any answer
             await Held((holding.Subscribing, 2));

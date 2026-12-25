@@ -30,7 +30,7 @@ use crate::router::types::{
     BoxFuture, ConnectionHandle, Gauges, RequestCredential, ResolvedRequestOptions, RouterAnswer,
     RouterError, RouterLimits, RouterRequest,
 };
-use crate::transport::ServerTransport;
+use crate::transport::{Panicked, ServerTransport, caught};
 
 /// How a server's router relays the requests that name a destination.
 #[derive(Debug, Clone, Default)]
@@ -534,55 +534,51 @@ struct Route {
 }
 
 // what leg B's transport carries beside a request: a connection's, as the relay's transport says
-// as the request came; a router's, as the transport it calls through says
+// as the request came, or what it panicked with, which fails the calls that need its answer alone
+// (spec 9.0); a router's, as the transport it calls through says
 #[derive(Debug, Clone)]
 enum Carriage {
     Connection {
-        carries_credential: bool,
-        is_secure: bool,
-        is_two_way: bool,
+        carries_credential: Result<bool, Panicked>,
+        is_secure: Result<bool, Panicked>,
+        is_two_way: Result<bool, Panicked>,
     },
     Router(Arc<dyn RelayRouter>),
 }
 
 impl Carriage {
-    fn carries(&self, credential: &str) -> bool {
+    fn carries(&self, credential: &str) -> Result<bool, Panicked> {
         match self {
             Self::Connection {
                 carries_credential, ..
-            } => *carries_credential,
-            Self::Router(router) => router.carries(credential),
+            } => carries_credential.clone(),
+            Self::Router(router) => caught(("a transport", || router.carries(credential))),
         }
     }
 
-    fn is_secure(&self) -> bool {
+    fn is_secure(&self) -> Result<bool, Panicked> {
         match self {
-            Self::Connection { is_secure, .. } => *is_secure,
-            Self::Router(router) => router.is_secure(),
+            Self::Connection { is_secure, .. } => is_secure.clone(),
+            Self::Router(router) => caught(("a transport", || router.is_secure())),
         }
     }
 
-    const fn is_two_way(&self) -> bool {
+    fn is_two_way(&self) -> Result<bool, Panicked> {
         match self {
-            Self::Connection { is_two_way, .. } => *is_two_way,
-            Self::Router(_) => true,
+            Self::Connection { is_two_way, .. } => is_two_way.clone(),
+            Self::Router(_) => Ok(true),
         }
     }
 }
 
 fn carriage_of(state: &ServerState, target: &RelayTarget) -> Carriage {
     match target {
-        // a transport gone, or one that panics as it is asked, carries nothing
+        // a transport gone carries nothing
         RelayTarget::Connection(handle) => Carriage::Connection {
-            carries_credential: state.asked((handle, |transport: &dyn ServerTransport| {
-                transport.carries_credential(handle)
-            })),
-            is_secure: state.asked((handle, |transport: &dyn ServerTransport| {
-                transport.is_secure(handle)
-            })),
-            is_two_way: state.asked((handle, |transport: &dyn ServerTransport| {
-                transport.is_two_way(handle)
-            })),
+            carries_credential: state
+                .says(|transport: &dyn ServerTransport| transport.carries_credential(handle)),
+            is_secure: state.says(|transport: &dyn ServerTransport| transport.is_secure(handle)),
+            is_two_way: state.says(|transport: &dyn ServerTransport| transport.is_two_way(handle)),
         },
         RelayTarget::Router(router) => Carriage::Router(Arc::clone(router)),
     }
@@ -630,7 +626,7 @@ impl Route {
 
     // a call leg B cannot carry, as section 14.3's step 5 lists them: ! an ELSEWHERE goes only
     // where leg B carries the very bytes leg A's transport carried
-    fn uncarried_of(&self, request: &AdmissionRequest) -> Option<Failure> {
+    fn uncarried_of(&self, request: &AdmissionRequest) -> Result<Option<Failure>, Panicked> {
         let credential = request.header.credential.as_ref();
         let transport_credential = request
             .carried
@@ -646,57 +642,67 @@ impl Route {
 
                 if audience.is_none_or(|audience| !audiences.iter().any(|named| named == audience))
                 {
-                    return Some(self.unreachable_of(
+                    return Ok(Some(self.unreachable_of(
                         "it verifies another audience than the one the token names, or none",
-                    ));
+                    )));
                 }
             }
             Some(Credential::Elsewhere) => {
                 if audience.is_none() {
-                    return Some(self.unreachable_of("it was registered with no audience"));
-                }
-
-                if transport_credential.is_none_or(|carried| !self.carriage.carries(carried)) {
-                    return Some(self.unreachable_of(
-                        "its transport does not carry the credential ELSEWHERE stands for beside an envelope: none, or another",
+                    return Ok(Some(
+                        self.unreachable_of("it was registered with no audience"),
                     ));
                 }
+
+                let is_carried = match transport_credential {
+                    Some(carried) => self.carriage.carries(carried)?,
+                    None => false,
+                };
+
+                if !is_carried {
+                    return Ok(Some(self.unreachable_of(
+                        "its transport does not carry the credential ELSEWHERE stands for beside an envelope: none, or another",
+                    )));
+                }
             }
-            _ => return None,
+            _ => return Ok(None),
         }
 
-        (!self.carriage.is_secure()).then(|| {
+        Ok((!self.carriage.is_secure()?).then(|| {
             self.unreachable_of(
                 "its transport leaves the machine in the clear, which a bearer credential never crosses",
             )
-        })
+        }))
     }
 
-    // what refuses an admitted request to this destination: nothing, for one that goes on
-    fn refusal_of_route(&self, request: &AdmissionRequest) -> Option<Failure> {
+    // what refuses an admitted request to this destination: nothing, for one that goes on; or what
+    // its transport panicked with as it was asked what this request needs of it
+    fn refusal_of_route(&self, request: &AdmissionRequest) -> Result<Option<Failure>, Panicked> {
         let header = &request.header;
 
         if header.opens_subscription {
-            return Some(
+            return Ok(Some(
                 Failure::protocol(ProtocolCode::SUBSCRIPTION_UNSUPPORTED, self.relay.side)
                     .saying("this relay carries no subscription"),
-            );
+            ));
         }
 
         if self.registration.is_closed() {
-            return Some(self.unreachable_of("its connection closed"));
+            return Ok(Some(self.unreachable_of("its connection closed")));
         }
 
-        if !self.carriage.is_two_way() {
-            return Some(self.unreachable_of("its connection carries no request"));
+        if !self.carriage.is_two_way()? {
+            return Ok(Some(
+                self.unreachable_of("its connection carries no request"),
+            ));
         }
 
         // a transfer's total is held before any credit; a payload that came whole, as it comes
-        self.uncarried_of(request).or_else(|| {
+        Ok(self.uncarried_of(request)?.or_else(|| {
             header
                 .total
                 .and_then(|total| self.too_large_of((total, header.credential.as_ref())))
-        })
+        }))
     }
 }
 
@@ -953,6 +959,7 @@ pub(crate) fn handler_of(state: &ServerState, destination_id: u32) -> Option<Arc
 
             Ok(route
                 .refusal_of_route(request)
+                .map_err(ResolverError::other)?
                 .map(|failure| AdmissionRefusal { failure, by: None }))
         })
     };

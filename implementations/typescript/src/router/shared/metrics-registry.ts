@@ -8,13 +8,25 @@ import { FailureScope, ProtocolCode } from './constants';
 import { areOneName } from './identity';
 import type { IFailure, IProcedure, ProcedureId, RouterSide, ServiceId } from './types';
 
+// brands
+
+declare const metricsRegistryBrand: unique symbol;
+declare const procedureSeriesBrand: unique symbol;
+
 // interfaces
 
 /**
  * A procedure's series in the call families of one role — the calls a side makes, or those it
- * answers — under one `type`: what a router counts a call into, as it starts and as it ends.
+ * answers — under one `type`: what a router counts a call into, as it starts and as it ends. An
+ * application hands back the one it was given, and reads nothing of it.
  */
 export interface IProcedureSeries {
+  /** A router's declaration gives it, never an application. */
+  readonly [procedureSeriesBrand]: 'ProcedureSeries';
+}
+
+/** A procedure's series as a router counts into it. */
+export interface IProcedureSeriesInternal extends IProcedureSeries {
   /**
    * Counts a call ended, as `ending` says, after `microseconds`, whole: its handled count, and its
    * duration in every bucket whose bound is it or more, its sum and its count.
@@ -44,7 +56,7 @@ export interface IHearingSeries {
 
 /** What a resolver declared counts into: its calls, and its notifications when its procedure notifies. */
 export interface IResolverSeries {
-  readonly calls: IProcedureSeries;
+  readonly calls: IProcedureSeriesInternal;
   readonly notifying: INotifyingSeries | undefined;
 }
 
@@ -54,14 +66,14 @@ export interface IResolverSeries {
  */
 export interface IRouterMetrics {
   /** `_OTHER`'s series among the calls its side makes. */
-  readonly otherClient: IProcedureSeries;
+  readonly otherClient: IProcedureSeriesInternal;
   /** `_OTHER`'s series among the calls its side answers. */
-  readonly otherServer: IProcedureSeries;
+  readonly otherServer: IProcedureSeriesInternal;
 
   /** A notification registered, on the side that hears. */
   declareNotification(procedure: DeclaredProcedure): IHearingSeries;
   /** A requester made, its series in the families of the calls its side makes. */
-  declareRequester(procedure: DeclaredProcedure): IProcedureSeries;
+  declareRequester(procedure: DeclaredProcedure): IProcedureSeriesInternal;
   /**
    * A resolver registered, its series in the families of the calls its side answers; and, when its
    * procedure `notifies`, in those of the side that notifies.
@@ -75,6 +87,9 @@ export interface IRouterMetrics {
  * given none counts nothing.
  */
 export interface IMetricsRegistry {
+  /** Made by {@link createMetricsRegistry} alone. */
+  readonly [metricsRegistryBrand]: 'MetricsRegistry';
+
   /** Every series it holds, written as Prometheus scrapes 0.0.4, with its media type. */
   exposition(): IMetricsExposition;
 }
@@ -113,7 +128,7 @@ interface ICallData {
   count: number;
   readonly handled: Float64Array;
   readonly layout: ILayout;
-  readonly series: IProcedureSeries;
+  readonly series: IProcedureSeriesInternal;
   started: number;
   /** Its `_sum`, held exactly: whole microseconds under one second, and whole seconds. */
   sumMicroseconds: number;
@@ -472,7 +487,7 @@ const createCallData = (layout: ILayout): ICallData => {
       start: () => {
         data.started += 1;
       },
-    },
+    } as IProcedureSeriesInternal,
     started: 0,
     sumMicroseconds: 0,
     sumSeconds: 0,
@@ -897,7 +912,28 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
     });
   };
 
-  const registry: IMetricsRegistryInternal = { attach, exposition };
+  return { attach, exposition } as IMetricsRegistryInternal;
+};
 
-  return registry;
+/**
+ * What a router of `side` counts through in the registry it was given; `undefined` when it was
+ * given none. One that {@link createMetricsRegistry} did not make is a {@link ProgrammerError}.
+ */
+export const attachedTo = (
+  registry: IMetricsRegistry | undefined,
+  side: RouterSide
+): IRouterMetrics | undefined => {
+  if (!registry) {
+    return undefined;
+  }
+
+  const made = registry as Partial<IMetricsRegistryInternal>;
+
+  // ! asked by its method, never by a symbol of this module: a page may hold two copies of it, one
+  // a bundle, and give the registry of one to a router of the other
+  if (typeof made.attach !== 'function') {
+    throw new ProgrammerError('a metrics registry is what createMetricsRegistry makes');
+  }
+
+  return made.attach(side);
 };

@@ -871,7 +871,8 @@ impl core::fmt::Debug for PendingRequest {
     }
 }
 
-/// A call id reserved: when it is free again, on the monotonic reading, its id, and its timer.
+/// A call id reserved: when it is free again, on the monotonic reading, its id, and its timer, none
+/// for one its clock refused.
 #[derive(Debug)]
 pub(crate) struct Reservation {
     pub(crate) ends: Duration,
@@ -1177,7 +1178,8 @@ impl Answering {
     }
 }
 
-/// A call whose transfer ended: the end its credit reached, and what forgets it.
+/// A call whose transfer ended: the end its credit reached, and what forgets it, none for one whose
+/// timer its clock refused.
 #[derive(Debug)]
 pub(crate) struct Abandoned {
     pub(crate) credit_end: u64,

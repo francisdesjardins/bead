@@ -7,7 +7,7 @@
   messages, through the pinned `protoc-gen-buffa` (`messages: generate`) or an application's build
   script through `bead_protobuf_build::config_of` (`messages: external`), and the pin of the plugin
   beside Buffa's crates required exactly; the validators' runtime in `bead-protobuf`; the Rust
-  side's counter of the contract with generated code, 7, 8, 9 and 10; `ProtoCodec::new`'s refusal of a
+  side's counter of the contract with generated code, 5, 8 and 11; `ProtoCodec::new`'s refusal of a
   message whose generator left a repeated closed enum closed; the crate `bead-goldens` and the gates
   of the Rust goldens; `examples/hello`'s Rust half; and the Rust interop's descriptors, generated.
   The builder, its blueprint, its outputs and its other targets stay

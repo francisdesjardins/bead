@@ -62,7 +62,7 @@ import type { ITlsOptions, ITransportMessage } from '../shared/types';
 import { assertCount } from '../server/server-bounds';
 import { dispose } from './symbols';
 import { createTransportClient } from './create-transport-client';
-import { DEFAULTS, DISCONNECT_DEFAULTS, isFieldValue } from './transport-client';
+import { DEFAULTS, DISCONNECT_DEFAULTS } from './transport-client';
 import type {
   FetchLike,
   IFetchInit,
@@ -84,6 +84,7 @@ export {
   SEQUENCE_HEADER,
   WAIT_HEADER,
 } from '../shared/constants';
+import { isFieldValue } from '../shared/field-value';
 export type { ITlsOptions } from '../shared/types';
 export type {
   FetchLike,

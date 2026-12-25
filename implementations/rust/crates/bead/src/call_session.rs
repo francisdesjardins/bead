@@ -131,7 +131,7 @@ pub(crate) struct Carriage<'carriage> {
     /// The side that refuses it.
     pub side: RouterSide,
     /// Whether its transport stays off the machine's clear.
-    pub is_secure: bool,
+    pub is_secure: &'carriage dyn Fn() -> bool,
 }
 
 impl fmt::Debug for Carriage<'_> {
@@ -139,7 +139,6 @@ impl fmt::Debug for Carriage<'_> {
         formatter
             .debug_struct("Carriage")
             .field("side", &self.side)
-            .field("is_secure", &self.is_secure)
             .finish_non_exhaustive()
     }
 }
@@ -175,7 +174,7 @@ pub(crate) fn uncarried_of(
         ));
     }
 
-    (!is_secure).then(|| {
+    (!is_secure()).then(|| {
         unreachable("its transport leaves the machine in the clear, which a bearer credential never crosses")
     })
 }

@@ -23,32 +23,24 @@ export {
   ReconnectError,
   TimeoutError,
 } from '../shared/errors';
-export {
-  isReadyStateUninitialized,
-  ReadyState,
-  setReadyStateUninitialized,
-} from '../shared/ready-state';
+export { ReadyState } from '../shared/ready-state';
 export type { Data, IEventIteratorOptions, IGauges, ITransportMessage } from '../shared/types';
 export type {
   ITransportServer,
   ITransportServerAddress,
   ITransportServerClient,
-  ITransportServerClientAware,
   ITransportServerConnection,
   ITransportServerOptions,
   ITransportServerRefusal,
   ITransportServerStartOptions,
   TRANSPORT_SERVER_EVENTS,
   TransportServerConnectionHandle,
-  TransportServerConnections,
   TransportServerEventMap,
   TransportServerOnCloseCallback,
   TransportServerOnConnectionCallback,
   TransportServerOnErrorCallback,
   TransportServerOnMessageCallback,
   TransportServerOnRefusalCallback,
-  TransportServerResolvedStartOptions,
-  TransportServerToldEvent,
 } from './types';
 
 // constants

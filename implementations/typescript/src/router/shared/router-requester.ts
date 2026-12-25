@@ -2,7 +2,7 @@
 
 // dependencies
 
-import { assertHeld, type IClock } from '../../transport/shared/clock';
+import { assertHeld, type IClock, type TimeoutId } from '../../transport/shared/clock';
 import { createPromise } from '../../transport/shared/create-promise';
 import { CancelError, ProgrammerError, TimeoutError, toError } from '../../transport/shared/errors';
 import type { IGauges } from '../../transport/shared/types';
@@ -10,7 +10,12 @@ import { writtenOf } from '../../transport/shared/written-of';
 import { CredentialScheme, EnvelopeKind } from './constants';
 import { DisconnectError, FailureError, failureErrorOf } from './errors';
 import { headerBytesOf } from './header';
-import { CallEnding, endingOf, microsecondsOf } from './metrics-registry';
+import {
+  CallEnding,
+  endingOf,
+  type IProcedureSeriesInternal,
+  microsecondsOf,
+} from './metrics-registry';
 import { type ChunkEnvelope, type IPayloadPlacement, isPayloadLimit } from './payload-placement';
 import {
   assertReservation,
@@ -47,6 +52,8 @@ export interface IRouterRequesterPort<Handle extends string> extends Pick<
   IRouterCorePort<Handle>,
   'activity' | 'failures' | 'isCallIdInUse' | 'onAnswerReceived' | 'onUnpairedFailure' | 'report'
 > {
+  /** Runs a hook of the call's within the telling its core shares with its router. */
+  heard: <Value>(listener: () => Value) => Value;
   /** Whether the core is disposed, read at each call. */
   isDisposed: () => boolean;
   /** A chunk no transfer takes, on a call open or on none, as the core reads one. */
@@ -226,6 +233,9 @@ export const createRouterRequester = <Handle extends string>(
         sendings.close(sending);
       }
     },
+    onUnarmed: (reason, connectionHandle) => {
+      port.report(toError(reason), connectionHandle);
+    },
   });
 
   // how long a call id stays reserved once its call ends: as its timeout says — and, once its result
@@ -272,8 +282,9 @@ export const createRouterRequester = <Handle extends string>(
     pendingRequest.reject(reason);
   };
 
-  // sets a waiting call's timer going again, which its caller waits on too: past `delay`, a
-  // TimeoutError; none for no positive delay, nor for a call ended already, as a send went
+  // sets a waiting call's timer going again: past `delay`, a TimeoutError; none for no positive
+  // delay, nor for a call ended already. One the clock refuses leaves the one before it running; with
+  // none before, it fails the call, thrown while nothing of it went (decision 0011)
   const wait = (delay: number | undefined, waiting: IWaitingCall<Handle>): void => {
     const { call, pendingRequest } = waiting;
 
@@ -281,15 +292,37 @@ export const createRouterRequester = <Handle extends string>(
       return;
     }
 
+    let timer: TimeoutId | undefined;
+
+    try {
+      timer = isTimeout(delay)
+        ? clock.setTimeout(() => {
+            endPending(
+              new TimeoutError(delay, `no answer came in ${String(delay)} milliseconds`),
+              waiting
+            );
+          }, delay)
+        : undefined;
+    } catch (reason) {
+      const { receiving } = pendingRequest;
+
+      // a result that waits for the budget bounds its call by its wait (spec 12.4)
+      if (
+        pendingRequest.timer !== undefined ||
+        (receiving !== undefined && receivings.isWaiting(receiving.transfer))
+      ) {
+        return (port.report(toError(reason), call.connectionHandle), undefined);
+      }
+
+      if (!pendingRequest.isSent && receiving === undefined) {
+        throw reason;
+      }
+
+      return (endPending(toError(reason), waiting), undefined);
+    }
+
     clock.clearTimeout(pendingRequest.timer);
-    pendingRequest.timer = isTimeout(delay)
-      ? clock.setTimeout(() => {
-          endPending(
-            new TimeoutError(delay, `no answer came in ${String(delay)} milliseconds`),
-            waiting
-          );
-        }, delay)
-      : undefined;
+    pendingRequest.timer = timer;
   };
 
   // a request the transport has: its hook told so; one that throws ends the call as its timer would,
@@ -298,7 +331,9 @@ export const createRouterRequester = <Handle extends string>(
     waiting.pendingRequest.isSent = true;
 
     try {
-      waiting.pendingRequest.onSent?.(true);
+      port.heard(() => {
+        waiting.pendingRequest.onSent?.(true);
+      });
     } catch (thrown) {
       endPending(toError(thrown), waiting);
     }
@@ -310,7 +345,9 @@ export const createRouterRequester = <Handle extends string>(
     // handed over, then refused by the transport: nothing of it went out
     if (pendingRequest.isSent && pendingCalls.get(call) === pendingRequest) {
       try {
-        pendingRequest.onSent?.(false);
+        port.heard(() => {
+          pendingRequest.onSent?.(false);
+        });
       } catch (thrown) {
         return toError(thrown);
       }
@@ -549,31 +586,39 @@ export const createRouterRequester = <Handle extends string>(
 
       endPending(reason, { call, pendingRequest });
     };
-    const transfer =
-      total > maximumPayloadBytes
-        ? tooLargeOf(total, maximumPayloadBytes)
-        : receivings.open(envelope.payload, {
-            call,
-            onAdmitted: () => {
-              wait(limits.transferInactivityTimeout, { call, pendingRequest });
-            },
-            onRefused: refuse,
-            openingBytes: openingBytesOf({ ...envelope.header, total }),
-            total,
-          });
+    let transfer: ReturnType<typeof receivings.open>;
+
+    try {
+      transfer =
+        total > maximumPayloadBytes
+          ? tooLargeOf(total, maximumPayloadBytes)
+          : receivings.open(envelope.payload, {
+              call,
+              onAdmitted: () => {
+                wait(limits.transferInactivityTimeout, { call, pendingRequest });
+              },
+              onRefused: refuse,
+              openingBytes: openingBytesOf({ ...envelope.header, total }),
+              total,
+            });
+    } catch (reason) {
+      // a timer its clock refused: nothing would bound its wait for the budget (decision 0011)
+      return (endPending(toError(reason), { call, pendingRequest }), undefined);
+    }
 
     if ('code' in transfer) {
       return (refuse(transfer), undefined);
     }
 
+    // kept before its first credit goes, so a chunk that credit brings at once finds it, and before
+    // its call waits, which ends it should its clock refuse
+    pendingRequest.receiving = { header: envelope.header, transfer };
     // * one that waits for the budget holds its call by its wait alone, and its admission sets the
     // call's inactivity going (spec 12.8)
     wait(receivings.isWaiting(transfer) ? undefined : limits.transferInactivityTimeout, {
       call,
       pendingRequest,
     });
-    // kept before its first credit goes, so a chunk that credit brings at once finds it
-    pendingRequest.receiving = { header: envelope.header, transfer };
     receivings.grant(transfer);
   };
 
@@ -599,7 +644,10 @@ export const createRouterRequester = <Handle extends string>(
       serviceId: procedure.serviceId,
     };
     // the series it counts into, a requester's or _OTHER's; none while the router counts nothing
-    const series = metrics === undefined ? undefined : (given ?? metrics.otherClient);
+    const series =
+      metrics === undefined
+        ? undefined
+        : ((given as IProcedureSeriesInternal | undefined) ?? metrics.otherClient);
     // the call once drawn: where it waits, and its entry there
     let waiting: IWaitingCall<Handle> | undefined;
     // counted, the monotonic reading it started at, and whether it ended
@@ -732,7 +780,10 @@ export const createRouterRequester = <Handle extends string>(
 
         waiting = { call, pendingRequest };
         pendingCalls.add(call, pendingRequest);
-        onCallId?.(callId);
+        // ! within the telling: a call made from it goes behind this one (spec 9.0)
+        port.heard(() => {
+          onCallId?.(callId);
+        });
 
         if (outgoing !== undefined) {
           return (sendRequest(outgoing, { header, transportCredential, waiting }), undefined);

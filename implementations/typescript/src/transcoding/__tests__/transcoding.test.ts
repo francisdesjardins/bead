@@ -17,7 +17,7 @@ import { protoCodecOf } from '../../proto/codec';
 import { fromHexadecimal } from '../../router/shared/__tests__/vectors';
 import { createTestClock } from '../../transport/shared/__tests__/fixtures';
 import { createEventStream, EVENT_STREAM_MEDIA_TYPE, HEARTBEAT } from '../events';
-import { type Arose, problemOfFailure, problemOfOwn } from '../problems';
+import { type Arose, type OwnFailure, problemOfFailure, problemOfOwn } from '../problems';
 import {
   isTie,
   parseTemplate,
@@ -31,7 +31,6 @@ import {
   createJsonForm,
   type Encoding,
   JsonFormError,
-  type OwnFailure,
   type RequestPlace,
 } from '../transcoding';
 import { HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';

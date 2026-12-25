@@ -2328,6 +2328,25 @@ public sealed class MemoryTransportClientTests
 
     // its benches for what every client does alike: its ends on one scheduler, its server's connects
     // held while it is silent
+    // a scheduler that runs nothing until it is disposed
+    private sealed class HeldScheduler : IDisposable
+    {
+        private readonly TaskCompletionSource _released = new();
+
+        public HeldScheduler(SerialScheduler scheduler)
+        {
+            scheduler.Post(() =>
+            {
+                _released.Task.Wait(Patience, Cancelled);
+            });
+        }
+
+        public void Dispose()
+        {
+            _released.TrySetResult();
+        }
+    }
+
     private sealed class Benches : IClientBenches
     {
         public Task<ClientBench> Live(TimeProvider clock)
@@ -2369,6 +2388,10 @@ public sealed class MemoryTransportClientTests
                 Connect = (call) =>
                 {
                     return client.Connect(new MemoryTransportClientConnectOptions { Server = server, Timeout = call.Timeout, CancellationToken = call.Token });
+                },
+                Holding = () =>
+                {
+                    return new HeldScheduler(scheduler);
                 },
                 DisposedAs = typeof(ConnectException),
                 Server = isSilent ? null : server,

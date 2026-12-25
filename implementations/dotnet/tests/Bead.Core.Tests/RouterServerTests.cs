@@ -3149,8 +3149,13 @@ public sealed partial class RouterServerTests : IDisposable
         // what its admission refuses every request with; none admits each
         public Failure? Refusal { get; init; }
 
+        // what its admission does before it answers
+        public Action? OnAdmit { get; init; }
+
         public Failure? Admit(AdmissionRequest request)
         {
+            OnAdmit?.Invoke();
+
             return Refusal;
         }
 
@@ -3322,6 +3327,13 @@ public sealed partial class RouterServerTests : IDisposable
         // the connections that carry no request of the server's, while listed
         public HashSet<string> OneWay { get; } = [];
 
+        // what each member that says something of a connection throws as it is asked, while set: an
+        // application's transport that breaks
+        public Dictionary<string, Exception> AskErrors { get; } = [];
+
+        // whether it names the procedures its connections take, read as its router is built
+        public bool IsNaming { get; set; }
+
         // the connections whose transport carries no credential beside an envelope, and those not
         // secure, while listed: in process, every other does, and is
         public HashSet<string> Uncarrying { get; } = [];
@@ -3478,16 +3490,42 @@ public sealed partial class RouterServerTests : IDisposable
 
         public bool IsTwoWay(string connectionHandle)
         {
+            Asked(nameof(IsTwoWay));
+
             return !OneWay.Contains(connectionHandle);
+        }
+
+        public bool NamesProcedures()
+        {
+            return IsNaming;
+        }
+
+        public bool TakesProcedure(string connectionHandle, ProcedureAddress address)
+        {
+            Asked(nameof(TakesProcedure));
+
+            return true;
+        }
+
+        private void Asked(string member)
+        {
+            if (AskErrors.TryGetValue(member, out var broken))
+            {
+                throw broken;
+            }
         }
 
         public bool CarriesCredential(string connectionHandle)
         {
+            Asked(nameof(CarriesCredential));
+
             return !Uncarrying.Contains(connectionHandle);
         }
 
         public bool IsSecure(string connectionHandle)
         {
+            Asked(nameof(IsSecure));
+
             return !InTheClear.Contains(connectionHandle);
         }
 

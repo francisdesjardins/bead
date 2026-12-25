@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Reflection;
 
 namespace Bead.Tests;
 
@@ -11,6 +12,9 @@ internal sealed record ClientBenchOptions
 
     /// <summary>Connects the client to the bench's server, with this timeout and this token.</summary>
     public required Func<(TimeSpan Timeout, CancellationToken Token), Task> Connect { get; init; }
+
+    /// <summary>Holds its server's answer until what it gives is disposed; none where a connect's call never waits for it.</summary>
+    public Func<IDisposable>? Holding { get; init; }
 
     /// <summary>What a connect its client's dispose ended is an exception of.</summary>
     public required Type DisposedAs { get; init; }
@@ -26,6 +30,26 @@ internal sealed record ClientBenchOptions
 
     /// <summary>Lets go of the server's end.</summary>
     public required Func<Task> Release { get; init; }
+}
+
+/// <summary>
+/// A server that answers no connect until this is disposed, by the thread that made it: the lock it
+/// takes to judge one is held.
+/// </summary>
+internal sealed class HeldServer : IDisposable
+{
+    private readonly Lock _gate;
+
+    public HeldServer(IServerTransport server)
+    {
+        _gate = Assert.IsType<Lock>(server.GetType().GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(server));
+        _gate.Enter();
+    }
+
+    public void Dispose()
+    {
+        _gate.Exit();
+    }
 }
 
 /// <summary>
@@ -110,6 +134,12 @@ internal sealed class ClientBench : IAsyncDisposable
     public Task Connect(CancellationToken token)
     {
         return _options.Connect((Opening, token));
+    }
+
+    /// <summary>Holds its server's answer until what it gives is disposed, so that a connect is always under way as its call returns.</summary>
+    public IDisposable? Hold()
+    {
+        return _options.Holding?.Invoke();
     }
 
     /// <summary>Waits past what could still tell something once both ends told all they had to.</summary>

@@ -70,7 +70,7 @@ export type {
  * client.services.on('debug', (error, info) => {
  *   console.log(info.direction, info.procedureName, error);
  * });
- * void client.connect({ host, port });
+ * await client.connect({ host, port });
  */
 export const createClient = <Transport extends IClientTransportLike>(
   layers: Pick<IClient<Transport>, 'transport'>,

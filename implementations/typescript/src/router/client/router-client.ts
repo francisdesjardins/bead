@@ -24,7 +24,7 @@ import {
 } from '../shared/credentials';
 import { DisconnectError, FailureError } from '../shared/errors';
 import { checkDeclaration, checkProcedureKind } from '../shared/identity';
-import type { IHearingSeries, IMetricsRegistryInternal } from '../shared/metrics-registry';
+import { attachedTo, type IHearingSeries } from '../shared/metrics-registry';
 import { createProcedureMap } from '../shared/procedure-map';
 import { createRouterCore } from '../shared/router-core';
 import { limitsOf } from '../shared/router-limits';
@@ -218,7 +218,7 @@ const isSameCredential = (first: DefaultCredential, second: DefaultCredential): 
  * router.on('error', (error) => {
  *   console.error(error);
  * });
- * void router.transport.connect({ host, port });
+ * await router.transport.connect({ host, port });
  */
 export const createRouterClient = <Transport extends IRouterClientTransportLike>(
   transport: Transport,
@@ -241,9 +241,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
   const telling = createTelling();
   const emitter = toldOf(createEmitter<RouterClientEventMap>(), telling);
   // what it counts its calls and notifications through, attached to the registry it was given
-  const metrics = (options?.metricsRegistry as IMetricsRegistryInternal | undefined)?.attach(
-    'client'
-  );
+  const metrics = attachedTo(options?.metricsRegistry, 'client');
   // the notification registered for each procedure, until it is unregistered or dropped
   const notifications = createProcedureMap<INotificationLike>();
   // the series each notification registered counts into, declared as it was registered
@@ -623,14 +621,22 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
     }
 
     const { carried, credential } = presented;
+    let uncarried: ReturnType<typeof uncarriedOf>;
+
     // a credential its transport cannot carry fails the call before it goes: nothing was tried,
-    // and the default stays
-    const uncarried = uncarriedOf(credential, {
-      carried,
-      carries: transport.carries?.bind(transport),
-      failures: CLIENT_FAILURES,
-      isSecure: transport.isSecure === true,
-    });
+    // and the default stays. So does what the transport throws, asked only as each is read
+    try {
+      uncarried = uncarriedOf(credential, {
+        carried,
+        carries: transport.carries?.bind(transport),
+        failures: CLIENT_FAILURES,
+        get isSecure() {
+          return transport.isSecure === true;
+        },
+      });
+    } catch (reason) {
+      refusal ??= toError(reason);
+    }
 
     if (refusal === undefined && uncarried !== undefined) {
       const { destinationId } = options;

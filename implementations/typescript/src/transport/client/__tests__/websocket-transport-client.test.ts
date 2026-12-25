@@ -132,6 +132,7 @@ test('sends the path its pathname writes, octet for octet, in its upgrade', asyn
           resolve();
         });
       });
+      await allClosed();
     }
   }
 });
@@ -804,13 +805,14 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
       });
 
       test('rejects a second connect while the first is connecting, opening one socket only', async () => {
+        const before = sockets.size;
         const first = client.connect({ host, port });
 
         await expect(client.connect({ host, port })).rejects.toBeInstanceOf(ProgrammerError);
         await first;
 
         expect(client.isOpen()).toBe(true);
-        expect(sockets.size).toBe(1);
+        expect(sockets.size - before).toBe(1);
       });
 
       test('rejects a connect while reconnecting', async () => {
@@ -3161,6 +3163,24 @@ test.describe('WebSocketTransportClient, what it carries', () => {
     // nothing moved: no state, no target a reconnection replays, no upgrade sent
     expect([called, client.isUninitialized(), heard]).toEqual([0, true, []]);
     await expect(client.reconnect()).rejects.toThrow('the transport client was never connected');
+
+    // a provider that gives none against its type, refused too: it never connects as nobody
+    for (const none of [null, undefined]) {
+      await expect(
+        createWebSocketTransportClient({ WebSocket: Ws }).connect({
+          ...target,
+          credential: () => {
+            return none as unknown as string;
+          },
+        })
+      ).rejects.toThrow(
+        new ProgrammerError(
+          'a credential holds visible ASCII, spaces and tabs alone, none first or last'
+        )
+      );
+    }
+
+    expect(heard).toEqual([]);
 
     // a provider's value, held alike once handed: the connect fails, and a reconnection does not
     // try again what no attempt would mend

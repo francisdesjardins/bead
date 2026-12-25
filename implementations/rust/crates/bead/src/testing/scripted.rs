@@ -17,6 +17,7 @@ use crate::clock::SharedClock;
 use crate::constants::{EnvelopeKind, RouterSide};
 use crate::envelope::{Envelope, ReadEnvelopeOptions, read_envelope, write_envelope};
 use crate::errors::TransportError;
+use crate::failure::ProcedureAddress;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 use crate::transport::{
     ClientListener, ClientTransport, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport,
@@ -99,6 +100,13 @@ impl TokenFills {
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+// a transport that breaks, on purpose, as it is asked `question`, as an application's might
+fn assert_whole(broken: &Mutex<Option<&'static str>>, question: &str) {
+    let is_broken = *locked(broken) == Some(question);
+
+    assert!(!is_broken, "the transport broke");
 }
 
 // one connection's pause as its router set it, what it holds meanwhile, in order, and whether a
@@ -259,6 +267,7 @@ pub struct ScriptedClient {
     disconnections: Mutex<Vec<TransportClientDisconnectOptions>>,
     reconnections: Mutex<Vec<TransportClientReconnectOptions>>,
     holds_reconnections: AtomicBool,
+    broken: Mutex<Option<&'static str>>,
     // the listeners still holding it as each dispose was called
     disposes: Mutex<Vec<usize>>,
     disposing: Mutex<Disposing>,
@@ -303,6 +312,7 @@ impl ScriptedClient {
             disconnections: Mutex::default(),
             reconnections: Mutex::default(),
             holds_reconnections: AtomicBool::new(false),
+            broken: Mutex::default(),
             disposes: Mutex::default(),
             disposing: Mutex::default(),
         })
@@ -329,6 +339,11 @@ impl ScriptedClient {
     /// Reports whether this connection protects the credentials it carries.
     pub fn secure(&self, secure: bool) {
         self.secure.store(secure, Ordering::SeqCst);
+    }
+
+    /// The question that panics as its router asks it, `is_secure` or `carries`, none by default.
+    pub fn set_broken(&self, question: Option<&'static str>) {
+        *locked(&self.broken) = question;
     }
 
     /// Holds its ready state at `ready` from now on: unless open, each send is refused as every
@@ -554,10 +569,14 @@ impl RouterClientTransport for ScriptedClient {
     }
 
     fn is_secure(&self) -> bool {
+        assert_whole(&self.broken, "is_secure");
+
         self.secure.load(Ordering::SeqCst)
     }
 
     fn carries(&self, _credential: &str) -> bool {
+        assert_whole(&self.broken, "carries");
+
         self.carrying.load(Ordering::SeqCst)
     }
 
@@ -628,6 +647,7 @@ pub struct ScriptedServer {
     paced: Mutex<HashMap<ConnectionHandle, Paced>>,
     pauses: Mutex<Vec<(bool, ConnectionHandle)>>,
     is_pacing_broken: AtomicBool,
+    broken: Mutex<Option<&'static str>>,
     closing: Mutex<ClosingOptions>,
     closed: Mutex<Vec<ConnectionHandle>>,
     closed_after: Mutex<Vec<usize>>,
@@ -683,6 +703,7 @@ impl ScriptedServer {
             paced: Mutex::default(),
             pauses: Mutex::default(),
             is_pacing_broken: AtomicBool::new(false),
+            broken: Mutex::default(),
             closing: Mutex::default(),
             closed: Mutex::default(),
             closed_after: Mutex::default(),
@@ -840,6 +861,16 @@ impl ScriptedServer {
         self.is_pacing_broken.store(is_broken, Ordering::SeqCst);
     }
 
+    /// The question that panics as its router asks it of a connection, `is_two_way` say, none by
+    /// default. It names procedures, as its router is built, when that is `takes_procedure`.
+    pub fn set_broken(&self, question: Option<&'static str>) {
+        *locked(&self.broken) = question;
+    }
+
+    fn asked(&self, question: &str) {
+        assert_whole(&self.broken, question);
+    }
+
     /// Whether its router holds `connection_handle` paused.
     #[must_use]
     pub fn is_paused(&self, connection_handle: &ConnectionHandle) -> bool {
@@ -995,14 +1026,30 @@ impl ServerTransport for ScriptedServer {
     }
 
     fn is_two_way(&self, connection_handle: &ConnectionHandle) -> bool {
+        self.asked("is_two_way");
         !locked(&self.one_way).contains(connection_handle)
     }
 
+    fn names_procedures(&self) -> bool {
+        *locked(&self.broken) == Some("takes_procedure")
+    }
+
+    fn takes_procedure(
+        &self,
+        _connection_handle: &ConnectionHandle,
+        _address: ProcedureAddress,
+    ) -> bool {
+        self.asked("takes_procedure");
+        true
+    }
+
     fn is_secure(&self, connection_handle: &ConnectionHandle) -> bool {
+        self.asked("is_secure");
         locked(&self.secure).contains(connection_handle)
     }
 
     fn carries_credential(&self, connection_handle: &ConnectionHandle) -> bool {
+        self.asked("carries_credential");
         locked(&self.carrying).contains(connection_handle)
     }
 

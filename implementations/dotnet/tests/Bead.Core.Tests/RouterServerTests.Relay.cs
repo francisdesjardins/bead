@@ -883,6 +883,12 @@ public sealed partial class RouterServerTests
         // whether its client end is secure, as a transport that never leaves the machine may say
         public bool IsSecure { get; init; }
 
+        // whether its client end carries a credential beside an envelope
+        public bool CarriesCredential { get; set; }
+
+        // what each member its client's router asks of it throws, while set
+        public Dictionary<string, Exception> AskErrors { get; } = [];
+
         public PipeClient Client { get; }
 
         public PipeServer Server { get; }
@@ -985,7 +991,24 @@ public sealed partial class RouterServerTests
         {
             get
             {
+                Asked(nameof(IsSecure));
+
                 return pipe.IsSecure;
+            }
+        }
+
+        public bool Carries(string credential)
+        {
+            Asked(nameof(Carries));
+
+            return pipe.CarriesCredential;
+        }
+
+        private void Asked(string member)
+        {
+            if (pipe.AskErrors.TryGetValue(member, out var broken))
+            {
+                throw broken;
             }
         }
 

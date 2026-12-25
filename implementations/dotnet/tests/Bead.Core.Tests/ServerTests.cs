@@ -2644,6 +2644,49 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.False(sessions.Has(Handle));
     }
 
+    // spec 9.0; docs/support.md, the row on a session a listener deletes
+    [Fact]
+    public async Task A_filter_asked_after_one_that_deletes_its_connection_s_session_reads_that_session_or_none_as_this_side_has_it()
+    {
+        const string second = "type=WS;ip=127.0.0.1;port=50002;ordinal=2";
+        var ticks = RequestOf(1, ("ticks", true));
+        var named = (RequestHeader)ticks.Header;
+
+        Start(Timeout.InfiniteTimeSpan);
+
+        foreach (var handle in new[] { Handle, second })
+        {
+            _transport.Open(handle);
+            Server.Sessions.Set(Server.Sessions.Create(handle));
+            _transport.Deliver(EnvelopeCodec.WriteEnvelope(ticks), handle);
+            await Settle();
+        }
+
+        var answered = _transport.Sent.Count;
+        var read = new List<bool>();
+
+        await Server.Router.Notify(Encoding.UTF8.GetBytes("1"), new NotifyRequest
+        {
+            Procedure = new ProcedureAddress(named.ServiceId, named.ProcedureId),
+            Filter = (subscriber) =>
+            {
+                read.Add(subscriber.Session is not null);
+
+                if (subscriber.ConnectionHandle == Handle)
+                {
+                    Server.Sessions.Delete(second);
+                }
+
+                return subscriber.Session is not null;
+            },
+        });
+        await Settle();
+
+        Assert.Equal([true, false], read);
+        Assert.Equal([Handle, second], _transport.SentTo.Skip(answered).Order(StringComparer.Ordinal));
+        Assert.Equal(["FAILURE SessionRequired", "NOTIFICATION"], ReadByClient().Skip(answered).Order(StringComparer.Ordinal));
+    }
+
     // spec 9.0
     [Fact]
     public async Task A_call_a_session_listener_makes_as_a_message_comes_and_what_that_message_s_turn_answers_go_in_this_side_s_order()
@@ -3104,9 +3147,9 @@ public sealed class ServerTests : IAsyncLifetime
             Refusal?.Invoke(refusal);
         }
 
-        public void Deliver(byte[] bytes)
+        public void Deliver(byte[] bytes, string connectionHandle = Handle)
         {
-            Message?.Invoke(new TransportMessage(bytes, false), Handle);
+            Message?.Invoke(new TransportMessage(bytes, false), connectionHandle);
         }
 
         public void CloseFromPeer(string connectionHandle)

@@ -24,7 +24,11 @@ export interface IClock {
   clearInterval(timer: TimeoutId | undefined): void;
   clearTimeout(timer: TimeoutId | undefined): void;
   setInterval(callback: () => void, delay: number): TimeoutId;
-  /** Calls `callback` once, `delay` milliseconds later, never within this call. */
+  /**
+   * Calls `callback` once, `delay` milliseconds later, never within this call. A clock that cannot
+   * arm a timer throws, and Bead goes on without it: what the timer bounded ends, or keeps the one
+   * it had, and the throw reaches the caller or the `error` event.
+   */
   setTimeout(callback: () => void, delay: number): TimeoutId;
 }
 

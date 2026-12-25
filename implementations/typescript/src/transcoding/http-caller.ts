@@ -9,7 +9,7 @@ import { FailureScope, LIMIT_DEFAULTS, ProtocolCode } from '../router/shared/con
 import { FailureError } from '../router/shared/errors';
 import { PAYLOAD_CODECS } from '../router/shared/payloads';
 import { credentialRefusal, ProgrammerError } from '../transport/shared/errors';
-import { isFieldValue } from '../transport/client/transport-client';
+import { isFieldValue } from '../transport/shared/field-value';
 import { PLATFORM_CLOCK } from '../transport/shared/clock';
 import { createUndiciDialer, loopbackFailureOf } from '../transport/shared/loopback';
 import { isHostName, isLoopbackUrl, isSecureUrl } from '../transport/shared/secure';
