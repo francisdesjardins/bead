@@ -2785,12 +2785,15 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
         using (client)
         {
-            var answering = AnswerClose(client);
             var first = _server.Stop();
             var second = _server.Stop();
 
             Assert.Same(first, second);
             Assert.Equal(ReadyState.Closing, _server.ReadyState);
+
+            // ! its peer answers only now: an answer before could end the first stop ahead of the second
+            var answering = AnswerClose(client);
+
             await first.WaitAsync(Patience, Cancelled);
             await answering.WaitAsync(Patience, Cancelled);
             Assert.Equal(ReadyState.Closed, _server.ReadyState);
