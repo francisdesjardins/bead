@@ -13,6 +13,7 @@ import type {
 } from '../../transport/shared/types';
 import type { IRouterClient } from '../client/types';
 import type { IMetricsRegistry, INotifyingSeries } from '../shared/metrics-registry';
+import type { ITelling } from '../shared/telling';
 import type {
   CallId,
   DebugDirection,
@@ -46,6 +47,7 @@ import type {
   DELETED_EVENT,
   REPORT_TO,
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
+  TELLING,
   UPDATED_EVENT,
 } from './constants';
 
@@ -426,7 +428,15 @@ export type SessionManagerEventMap<Data = unknown> = {
   connectionInactivityTimeoutReached: [session: ISession<Data>];
   created: [session: ISession<Data>];
   dataChanged: [change: ISessionChange<Data, Data | undefined>];
+  /**
+   * As a message or a close comes, it is told ahead of the turn's own work, and a call a listener
+   * makes then goes with that turn.
+   */
   deleted: [session: ISession<Data>];
+  /**
+   * As a message or a close comes, it is told ahead of the turn's own work, and a call a listener
+   * makes then goes with that turn.
+   */
   lastActivityChanged: [change: ISessionChange<Data, number>];
   sessionInactivityTimeoutChanged: [change: ISessionChange<Data, number>];
   /** The session as it is when its timer fires. */
@@ -592,6 +602,12 @@ export interface IRouterServerDebugInfo {
 
 /** What a server's router is built with. */
 export interface IRouterServerOptions {
+  /**
+   * The telling its server shares with it: one of its own when not given.
+   *
+   * @internal
+   */
+  [TELLING]?: ITelling | undefined;
   /** The clock it runs on: its transport's, which one given must be. */
   clock?: IClock | undefined;
   /**

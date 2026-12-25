@@ -91,6 +91,11 @@ impl Session {
 }
 
 /// What happened to a session, as its manager tells it.
+///
+/// As a message or a close comes, it is told ahead of the turn's own work, and a call a listener
+/// makes then goes with that turn. Its listener runs in the server's own job: one that blocks its
+/// thread holds every connection of the server, and one that waits there for a call of the server
+/// never returns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SessionEvent {

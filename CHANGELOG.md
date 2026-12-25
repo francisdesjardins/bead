@@ -256,6 +256,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A call made from a `deprecated` listener goes behind the deprecated call it was told of. It went
   ahead of it. A `deprecated` listener that disposes of its router lets that call go, where the call
   failed unsent (spec 9.1).
+- On the TypeScript side, a call made from a session's listener as a message comes is sent behind
+  what that message is answered with, and one made as the connection closes fails unsent, as on the
+  Rust side. A listener that deletes the session as a message comes has the failures of its
+  subscriptions sent behind that answer too. Over HTTP, an answer and a push go by two exchanges,
+  and a client may read either first.
 - A gateway's stop and its dispose end every exchange under way, its own listener's and those its
   application routes to it, as the Rust side did. Over HTTP/1.1 the client's connection is closed,
   and over HTTP/2 its stream is reset with `INTERNAL_ERROR`. On the TypeScript side, a mounted

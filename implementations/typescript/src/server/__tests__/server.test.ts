@@ -2885,3 +2885,289 @@ test.describe("a server's dispose", () => {
     expect(await outcomeOf(failing[Symbol.asyncDispose]())).toBe('asked');
   });
 });
+
+test.describe("the calls a session's listener makes", () => {
+  const refresh: IProcedure = {
+    procedureId: 9,
+    procedureKind: 'command',
+    procedureName: 'refresh',
+    serviceId: 1,
+    serviceRevision: 1,
+  };
+  /** A procedure of a service nobody offers, refused in the turn that reads its request. */
+  const lost: IProcedure = { ...echo, procedureName: 'lost', serviceId: 8 };
+
+  /** What the client reads, in order: a request by its procedure, a failure by its code. */
+  const readOf = ({ sent }: Pick<ReturnType<typeof createScriptedTransport>, 'sent'>) => {
+    return sent.map(({ envelope }) => {
+      if (envelope?.kind === EnvelopeKind.REQUEST) {
+        return ['REQUEST', envelope.header.procedureId];
+      }
+
+      if (envelope?.kind === EnvelopeKind.FAILURE) {
+        return ['FAILURE', envelope.failure.code];
+      }
+
+      return [envelope?.kind === EnvelopeKind.RESULT ? 'RESULT' : 'OTHER'];
+    });
+  };
+
+  /**
+   * Has a listener of `event` ask `refresh` of its session's connection, the first time alone, and
+   * gives how each call it made settled.
+   */
+  const askAt = (
+    server: IServer,
+    event: 'created' | 'deleted' | 'lastActivityChanged' | 'sessionInactivityTimeoutReached'
+  ) => {
+    const made: Promise<string>[] = [];
+
+    server.sessions.on(event, () => {
+      if (made.length === 0) {
+        made.push(
+          outcomeOf(server.services.getCommand(refresh, { serializer: text }).to(first)('now'))
+        );
+      }
+    });
+
+    return made;
+  };
+
+  // spec 9.0
+  test("a call a session listener makes as a message comes, and what that message's turn answers, go in this side's order", async () => {
+    const clock = createTestClock();
+    const { ask, open, sent, server: built } = createSessionServer(forever, { clock });
+
+    await using server = built;
+
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+
+    const made = askAt(server, 'lastActivityChanged');
+
+    // * its activity is told once the millisecond changed
+    await clock.tickAsync(1);
+    ask(first, { procedure: lost });
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([
+        ['FAILURE', ProtocolCode.SERVICE_UNKNOWN],
+        ['REQUEST', refresh.procedureId],
+      ]);
+    expect(made).toHaveLength(1);
+  });
+
+  // spec 9.0
+  test("a call a session listener makes as a message comes goes among what that message's turn defers, in the order deferred", async () => {
+    const clock = createTestClock();
+    const {
+      ask,
+      open,
+      sent,
+      server: built,
+    } = createSessionServer(forever, {
+      clock,
+      credentials: {
+        verify: () => {
+          return Promise.resolve(undefined);
+        },
+      },
+    });
+
+    await using server = built;
+
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+
+    const made = askAt(server, 'lastActivityChanged');
+
+    await clock.tickAsync(1);
+    // * its transport carried nothing beside it: the refusal is deferred
+    ask(first, { credential: { scheme: CredentialScheme.ELSEWHERE }, procedure: greet });
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([
+        ['REQUEST', refresh.procedureId],
+        ['FAILURE', ProtocolCode.SESSION_REQUIRED],
+      ]);
+    expect(made).toHaveLength(1);
+  });
+
+  // spec 9.0
+  test('a call a session listener makes as its connection closes fails, sent or unsent as this side has it', async () => {
+    const { emitter, open, sent, server: built } = createSessionServer(forever);
+
+    await using server = built;
+    const traced: string[] = [];
+
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+    server.router.on('debug', ({ direction }) => {
+      traced.push(direction);
+    });
+
+    const made = askAt(server, 'deleted');
+
+    emitter.emit('close', true, first);
+
+    expect(await Promise.all(made)).toEqual([`${first} is not an open connection`]);
+    expect(traced).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  // spec 13.7
+  test('a call a session listener makes as a session timeout ends its session goes behind the failures of its subscriptions', async () => {
+    const news: IProcedure = {
+      procedureId: 5,
+      procedureKind: 'notifies',
+      procedureName: 'news',
+      serviceId: 1,
+      serviceRevision: 1,
+    };
+    const clock = createTestClock();
+    const { ask, open, sent, server: built } = createSessionServer(forever, { clock });
+
+    await using server = built;
+
+    server.services.getNotificationResolver(news, {
+      serializer: { ...text, encodeNotification: text.encode },
+    })((_, response) => {
+      return response('');
+    });
+    open(first);
+    server.sessions.set({ ...server.sessions.create(first), sessionInactivityTimeout: 1_000 });
+    ask(first, { opensSubscription: true, procedure: news });
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([['RESULT']]);
+
+    const made = askAt(server, 'sessionInactivityTimeoutReached');
+
+    await clock.tickAsync(1_000);
+    await expect
+      .poll(() => {
+        return readOf({ sent }).slice(1);
+      })
+      .toEqual([
+        ['FAILURE', ProtocolCode.SESSION_REQUIRED],
+        ['REQUEST', refresh.procedureId],
+      ]);
+    expect(made).toHaveLength(1);
+  });
+
+  // spec 9.0
+  test('a call a session listener makes as a resolver stores its session goes ahead of what that resolver answers', async () => {
+    const { ask, open, sent, server: built } = createSessionServer(forever);
+
+    await using server = built;
+
+    open(first);
+
+    const made = askAt(server, 'created');
+
+    ask(first, { procedure: openSession });
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([['REQUEST', refresh.procedureId], ['RESULT']]);
+    expect(made).toHaveLength(1);
+  });
+
+  // spec 13.7
+  test("a resolver reads its session's activity as of its own message", async () => {
+    const whoami: IProcedure = { ...echo, procedureId: 4, procedureName: 'whoami' };
+    const clock = createTestClock();
+    const { ask, open, sent, server: built } = createSessionServer(forever, { clock });
+
+    await using server = built;
+    const read: (number | undefined)[] = [];
+
+    server.services.getRequestResolver(whoami, { serializer: text })((request, response) => {
+      read.push(server.sessions.get(request.connectionHandle)?.lastActivity);
+
+      return response('');
+    });
+    open(first);
+
+    const stored = server.sessions.set(server.sessions.create(first));
+
+    await clock.tickAsync(60);
+    ask(first, { procedure: whoami });
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([['RESULT']]);
+    expect(read).toEqual([stored.lastActivity + 60]);
+  });
+
+  test("a router built without its server's options tells a session's event outside its telling", async () => {
+    const outside = [
+      ['REQUEST', refresh.procedureId],
+      ['FAILURE', ProtocolCode.SERVICE_UNKNOWN],
+    ];
+    const builders: [
+      how: string,
+      given: (options?: IRouterServerOptions) => IRouterServerOptions | undefined,
+      read: (number | string)[][],
+    ][] = [
+      [
+        'drops them',
+        () => {
+          return undefined;
+        },
+        outside,
+      ],
+      [
+        'copies them by name',
+        (options) => {
+          return Object.fromEntries(Object.entries(options ?? {}));
+        },
+        outside,
+      ],
+      [
+        'copies them by a spread',
+        (options) => {
+          return { ...options };
+        },
+        outside.toReversed(),
+      ],
+    ];
+
+    for (const [how, given, read] of builders) {
+      const clock = createTestClock();
+      const { ask, open, sent, transport } = createScriptedTransport({ clock });
+
+      await using server = createServer({
+        router: (beneath, options) => {
+          return createRouterServer(beneath, given(options));
+        },
+        transport,
+      });
+
+      open(first);
+      server.sessions.set(server.sessions.create(first));
+
+      const made = askAt(server, 'lastActivityChanged');
+
+      await clock.tickAsync(1);
+      ask(first, { procedure: lost });
+      await expect
+        .poll(
+          () => {
+            return readOf({ sent });
+          },
+          { message: how }
+        )
+        .toEqual(read);
+      expect(made, how).toHaveLength(1);
+    }
+  });
+});
