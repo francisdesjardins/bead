@@ -17,7 +17,7 @@ import {
   type IMetricsRegistryInternal,
   type IHearingSeries,
   type INotifyingSeries,
-  type IProcedureSeries,
+  type IProcedureSeriesInternal,
   type IRouterMetrics,
 } from '../../shared/metrics-registry';
 import type { RouterSide } from '../../shared/types';
@@ -70,8 +70,8 @@ interface IExposition {
 /** What one router's declarations gave, by what was declared and its address. */
 interface IDeclared {
   hearing: Map<string, IHearingSeries>;
-  made: Map<string, IProcedureSeries>;
-  answered: Map<string, IProcedureSeries>;
+  made: Map<string, IProcedureSeriesInternal>;
+  answered: Map<string, IProcedureSeriesInternal>;
   notifying: Map<string, INotifyingSeries>;
 }
 
@@ -188,7 +188,7 @@ const countOn = (
         ? call === 'answered'
           ? router.otherServer
           : router.otherClient
-        : (own[call].get(at) as IProcedureSeries);
+        : (own[call].get(at) as IProcedureSeriesInternal);
 
     series.start();
 

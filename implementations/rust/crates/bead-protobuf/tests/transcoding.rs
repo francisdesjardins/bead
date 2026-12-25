@@ -28,9 +28,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bead::internal::{
     Arose, CallFailure, EVENT_STREAM_MEDIA_TYPE, Encoding, EventHeartbeat, EventSink, EventStream,
-    PROBLEM_MEDIA_TYPE, Problem, ProblemOptions, ProblemRoute, Taken, Template, VariableValue,
-    is_tie, parse_template, problem_of_failure, problem_of_own, raw_data_of, raw_path_of,
-    route_index_of, template_of, text_data_of, variables_of,
+    OwnFailure, PROBLEM_MEDIA_TYPE, Problem, ProblemOptions, ProblemRoute, Taken, Template,
+    VariableValue, is_tie, parse_template, problem_of_failure, problem_of_own, raw_data_of,
+    raw_path_of, route_index_of, template_of, text_data_of, variables_of,
 };
 use bead::testing::wire::latin1_of;
 use bead::testing::{
@@ -38,8 +38,7 @@ use bead::testing::{
 };
 use bead::{
     BindingOptions, FailureScope, GatewayAuthorization, HttpGatewayOptions, HttpMethod, HttpRoute,
-    HttpRouteTemplate, JsonFormError, MessageForm, MessageFormError, OwnFailure, RequestPlace,
-    SharedClock,
+    HttpRouteTemplate, JsonFormError, MessageForm, MessageFormError, RequestPlace, SharedClock,
 };
 use bead_interop::transcoding::generated::bead_http::{HttpRoutes, OPENAPI_DOCUMENT};
 use bead_interop::transcoding::generated::messages::bead::transcoding::v1::Everything;

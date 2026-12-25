@@ -873,10 +873,8 @@
   IJsonForm	src/transcoding/json-form.ts
   IJsonPlace	src/transcoding/json-form.ts
   IJsonToken	src/transcoding/json-form.ts
-  IServerSentEvent	src/transcoding/events.ts
   JsonFormError	src/transcoding/json-form.ts
   MAXIMUM_DEPTH	src/transcoding/json-form.ts
-  OwnFailure	src/transcoding/problems.ts
   PROTOCOL_TYPES	src/transcoding/problems.ts
   RequestPlace	src/transcoding/json-form.ts
   createHTTPBinding	src/transcoding/binding.ts
@@ -923,10 +921,6 @@
   TransportClientReconnectDelay	src/transport/client/types.ts
   TransportClientReconnectDelayResolver	src/transport/client/types.ts
   TransportClientReconnectTapCallback	src/transport/client/types.ts
-  TransportClientToldEvent	src/transport/client/types.ts
-  isFieldValue	src/transport/client/transport-client.ts
-  isReadyStateUninitialized	src/transport/shared/ready-state.ts
-  setReadyStateUninitialized	src/transport/shared/ready-state.ts
 ./transport-server
   CLOSE_EVENT	src/transport/shared/constants.ts
   CONNECTION_EVENT	src/transport/shared/constants.ts
@@ -943,7 +937,6 @@
   ITransportServer	src/transport/server/types.ts
   ITransportServerAddress	src/transport/server/types.ts
   ITransportServerClient	src/transport/server/types.ts
-  ITransportServerClientAware	src/transport/server/types.ts
   ITransportServerConnection	src/transport/server/types.ts
   ITransportServerOptions	src/transport/server/types.ts
   ITransportServerRefusal	src/transport/server/types.ts
@@ -965,17 +958,12 @@
   TimeoutError	src/transport/shared/errors.ts
   TimeoutId	src/transport/shared/clock.ts
   TransportServerConnectionHandle	src/transport/server/types.ts
-  TransportServerConnections	src/transport/server/types.ts
   TransportServerEventMap	src/transport/server/types.ts
   TransportServerOnCloseCallback	src/transport/server/types.ts
   TransportServerOnConnectionCallback	src/transport/server/types.ts
   TransportServerOnErrorCallback	src/transport/server/types.ts
   TransportServerOnMessageCallback	src/transport/server/types.ts
   TransportServerOnRefusalCallback	src/transport/server/types.ts
-  TransportServerResolvedStartOptions	src/transport/server/types.ts
-  TransportServerToldEvent	src/transport/server/types.ts
-  isReadyStateUninitialized	src/transport/shared/ready-state.ts
-  setReadyStateUninitialized	src/transport/shared/ready-state.ts
 ./websocket-client
   CLIENT_FAILURES	src/router/shared/constants.ts
   CancelError	src/transport/shared/errors.ts
@@ -1604,7 +1592,7 @@ src/router/server/types.ts IRouterServerOptions
     pacing?: PacingLimitsOptions | undefined
     relay?: IRelayOptions | undefined
     sessionOf?: SessionOf<TransportServerConnectionHandle> | undefined
-    connectionSessionOf?: | ((connectionHandle: TransportServerConnectionHandle) => ICallSession | undefined) | undefined
+    [CONNECTION_SESSION_OF]?: | ((connectionHandle: TransportServerConnectionHandle) => ICallSession | undefined) | undefined
     sessionTokenOf?: | ((connectionHandle: TransportServerConnectionHandle) => SessionToken | undefined) | undefined
 src/router/server/types.ts IRouterServerTransportLike
   interface IRouterServerTransportLike
@@ -1753,14 +1741,14 @@ src/router/shared/metrics-registry.ts IMetricsExposition
     readonly text: string
 src/router/shared/metrics-registry.ts IMetricsRegistry
   interface IMetricsRegistry
+    readonly [REGISTRY]: true
     exposition(): IMetricsExposition
 src/router/shared/metrics-registry.ts IMetricsRegistryOptions
   interface IMetricsRegistryOptions
     maximumProcedures?: number | undefined
 src/router/shared/metrics-registry.ts IProcedureSeries
   interface IProcedureSeries
-    end(ending: CallEnding, microseconds: number): void
-    start(): void
+    readonly [procedureSeriesBrand]: 'ProcedureSeries'
 src/router/shared/metrics-registry.ts METRICS_CONTENT_TYPE
   const METRICS_CONTENT_TYPE: "text/plain; version=0.0.4; charset=utf-8"
 src/router/shared/metrics-registry.ts METRICS_REGISTRY_DEFAULTS
@@ -2625,11 +2613,6 @@ src/transcoding/binding.ts IHTTPBinding
     readonly bind: <Desc extends DescMessage>(schema: Desc, options: IBindingOptions) => MessageShape<Desc>
 src/transcoding/binding.ts createHTTPBinding
   const createHTTPBinding(schemas: readonly DescMessage[]): IHTTPBinding
-src/transcoding/events.ts IServerSentEvent
-  interface IServerSentEvent
-    readonly data: string
-    readonly id: number
-    readonly name?: 'failure' | 'result' | undefined
 src/transcoding/http-caller.ts HTTPEvent
   type HTTPEvent<Result, Notification> = | {readonly kind: 'result'; readonly value: Result} | {readonly kind: 'notification'; readonly value: Notification}
 src/transcoding/http-caller.ts IHTTPCallOptions
@@ -2744,8 +2727,6 @@ src/transcoding/problems.ts DEFAULT_CHALLENGE
   const DEFAULT_CHALLENGE: "Bearer"
 src/transcoding/problems.ts Encoding
   type Encoding = 'json' | 'proto' | 'raw' | 'text'
-src/transcoding/problems.ts OwnFailure
-  type OwnFailure = 'closed' | 'failed' | 'jwt' | 'timeout' | 'unwritable'
 src/transcoding/problems.ts PROTOCOL_TYPES
   const PROTOCOL_TYPES: "tag:francisdesjardins.ca,2026:bead/"
 src/transcoding/routes.ts GENERATED_CODE_SUPPORTS_VERSION_5
@@ -2817,8 +2798,6 @@ src/transport/client/transport-client.ts DISCONNECT_DEFAULTS
   type DISCONNECT_DEFAULTS = typeof DISCONNECT_DEFAULTS
 src/transport/client/transport-client.ts RECONNECT_DEFAULTS
   type RECONNECT_DEFAULTS = typeof RECONNECT_DEFAULTS
-src/transport/client/transport-client.ts isFieldValue
-  const isFieldValue(value: string): boolean
 src/transport/client/types.ts BrokerTransportClient
   type BrokerTransportClient = ITransportClient<object, IBrokerTransportClientConnectOptions>
 src/transport/client/types.ts ConnectParameters
@@ -3035,8 +3014,6 @@ src/transport/client/types.ts TransportClientReconnectDelayResolver
   type TransportClientReconnectDelayResolver = (previousDelay: number | undefined, attempt: number) => number
 src/transport/client/types.ts TransportClientReconnectTapCallback
   type TransportClientReconnectTapCallback = (nextDelay: number, attempt: number) => void
-src/transport/client/types.ts TransportClientToldEvent
-  type TransportClientToldEvent = CLOSE_EVENT | MESSAGE_EVENT
 src/transport/client/types.ts WebSocketTransportClient
   type WebSocketTransportClient = ITransportClient<IWebSocketLike, IWebSocketTransportClientConnectOptions>
 src/transport/client/types.ts WorkerTransportClient
@@ -3359,14 +3336,6 @@ src/transport/server/types.ts ITransportServerClient
     lastActivity: number | undefined
     port: number
     type: TRANSPORTS
-src/transport/server/types.ts ITransportServerClientAware
-  interface ITransportServerClientAware<Socket> extends ITransportServerClient
-    socket: Socket
-    address: string
-    connectionHandle: TransportServerConnectionHandle
-    lastActivity: number | undefined
-    port: number
-    type: TRANSPORTS
 src/transport/server/types.ts ITransportServerConnection
   interface ITransportServerConnection<Socket = unknown, Request = unknown>
     readonly request: Request
@@ -3447,8 +3416,6 @@ src/transport/server/types.ts TRANSPORT_SERVER_EVENTS
   type TRANSPORT_SERVER_EVENTS = keyof TransportServerEventMap
 src/transport/server/types.ts TransportServerConnectionHandle
   type TransportServerConnectionHandle = | `type=${TRANSPORTS};ip=${string};ordinal=${number}` | `type=${TRANSPORTS};ip=${string};port=${number};ordinal=${number}` | `type=${TRANSPORTS};participant=${string};ordinal=${number}`
-src/transport/server/types.ts TransportServerConnections
-  type TransportServerConnections<Socket> = Map<TransportServerConnectionHandle, ITransportServerClientAware<Socket>>
 src/transport/server/types.ts TransportServerEventMap
   type TransportServerEventMap<Socket = unknown, Request = unknown> = {close: [wasClean: boolean, connectionHandle: TransportServerConnectionHandle]; connection: [connection: ITransportServerConnection<Socket, Request>, connectionHandle: TransportServerConnectionHandle]; error: [error: Error, connectionHandle: TransportServerConnectionHandle | undefined]; listen: [isHeld: boolean, connectionHandle: TransportServerConnectionHandle]; message: [message: ITransportMessage, connectionHandle: TransportServerConnectionHandle]; refusal: [refusal: ITransportServerRefusal]}
 src/transport/server/types.ts TransportServerOnCloseCallback
@@ -3461,10 +3428,6 @@ src/transport/server/types.ts TransportServerOnMessageCallback
   type TransportServerOnMessageCallback = EmitterListener<TransportServerEventMap[MESSAGE_EVENT]>
 src/transport/server/types.ts TransportServerOnRefusalCallback
   type TransportServerOnRefusalCallback = EmitterListener<TransportServerEventMap[REFUSAL_EVENT]>
-src/transport/server/types.ts TransportServerResolvedStartOptions
-  type TransportServerResolvedStartOptions = Readonly<{address: string; findOpenPort: boolean; port: number}>
-src/transport/server/types.ts TransportServerToldEvent
-  type TransportServerToldEvent = Exclude<TRANSPORT_SERVER_EVENTS, ERROR_EVENT>
 src/transport/server/types.ts WebSocketTransportServer
   type WebSocketTransportServer = ITransportServer<IServerSocketLike, IDrawingRequest>
 src/transport/server/types.ts WorkerTransportServer
@@ -3799,10 +3762,6 @@ src/transport/shared/participant-debug.ts ParcelVerdict
   type ParcelVerdict = (typeof PARCEL_VERDICTS)[keyof typeof PARCEL_VERDICTS]
 src/transport/shared/ready-state.ts ReadyState
   const ReadyState: Readonly<{readonly CONNECTING: 0; readonly OPEN: 1; readonly CLOSING: 2; readonly CLOSED: 3; readonly UNINITIALIZED: 4; readonly RECONNECTING: 5}>
-src/transport/shared/ready-state.ts isReadyStateUninitialized
-  const isReadyStateUninitialized(end: IReadyStateMethods): boolean
-src/transport/shared/ready-state.ts setReadyStateUninitialized
-  const setReadyStateUninitialized(end: IReadyStateMethods): void
 src/transport/shared/types.ts BrokerDelivery
   type BrokerDelivery = (typeof BROKER_DELIVERIES)[keyof typeof BROKER_DELIVERIES]
 src/transport/shared/types.ts BrokerPublished

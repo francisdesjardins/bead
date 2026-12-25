@@ -44,6 +44,7 @@ import type {
 } from '../shared/types';
 import type {
   CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT,
+  CONNECTION_SESSION_OF,
   CREATED_EVENT,
   DELETED_EVENT,
   DISPOSE_FAILURE,
@@ -716,7 +717,7 @@ export interface IRouterServerOptions {
    *
    * @internal
    */
-  connectionSessionOf?:
+  [CONNECTION_SESSION_OF]?:
     | ((connectionHandle: TransportServerConnectionHandle) => ICallSession | undefined)
     | undefined;
   /**

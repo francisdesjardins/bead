@@ -42,6 +42,14 @@ export const FILTERED_DATA_OF: unique symbol = Symbol('bead.filtered-data-of');
  */
 export const TELLING: unique symbol = Symbol('bead.telling');
 
+/**
+ * The key of the option by which a server gives its router a connection's own session, for its
+ * notifications' filters. No entry of the package exports it.
+ *
+ * @internal
+ */
+export const CONNECTION_SESSION_OF: unique symbol = Symbol('bead.connection-session-of');
+
 // types
 
 export type CONNECTION_INACTIVITY_TIMEOUT_CHANGED_EVENT =

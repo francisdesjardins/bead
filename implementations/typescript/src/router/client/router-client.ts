@@ -24,7 +24,7 @@ import {
 } from '../shared/credentials';
 import { DisconnectError, FailureError } from '../shared/errors';
 import { checkDeclaration, checkProcedureKind } from '../shared/identity';
-import type { IHearingSeries, IMetricsRegistryInternal } from '../shared/metrics-registry';
+import { attachedTo, type IHearingSeries } from '../shared/metrics-registry';
 import { createProcedureMap } from '../shared/procedure-map';
 import { createRouterCore } from '../shared/router-core';
 import { limitsOf } from '../shared/router-limits';
@@ -241,9 +241,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
   const telling = createTelling();
   const emitter = toldOf(createEmitter<RouterClientEventMap>(), telling);
   // what it counts its calls and notifications through, attached to the registry it was given
-  const metrics = (options?.metricsRegistry as IMetricsRegistryInternal | undefined)?.attach(
-    'client'
-  );
+  const metrics = attachedTo(options?.metricsRegistry, 'client');
   // the notification registered for each procedure, until it is unregistered or dropped
   const notifications = createProcedureMap<INotificationLike>();
   // the series each notification registered counts into, declared as it was registered

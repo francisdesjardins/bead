@@ -33,6 +33,7 @@ import { bytesOf, createSendQueue, type ISendQueue } from '../shared/send-queue'
 import { createHold } from '../shared/hold';
 import { noop } from '../shared/noop';
 import { connectTargetOf, type IConnectTarget } from '../shared/connect-target';
+import { isFieldValue } from '../shared/field-value';
 import {
   createUndiciDialer,
   isConnectFailure,
@@ -57,7 +58,7 @@ import { assertCount, assertMessageBytes, MAXIMUM_MESSAGE_FRAMES } from '../serv
 import { NORMAL_CLOSURE, POLICY_VIOLATION } from '../shared/websocket-frame';
 import { dispose } from './symbols';
 import { createTransportClient } from './create-transport-client';
-import { DEFAULTS, DISCONNECT_DEFAULTS, isFieldValue } from './transport-client';
+import { DEFAULTS, DISCONNECT_DEFAULTS } from './transport-client';
 import type {
   CredentialSource,
   IRawSocketLike,

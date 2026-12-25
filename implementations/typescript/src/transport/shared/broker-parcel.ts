@@ -4,7 +4,7 @@
 
 import { byteCountOf, ProgrammerError } from './errors';
 import { GOING_AWAY, MESSAGE_TOO_BIG, NORMAL_CLOSURE, PROTOCOL_ERROR } from './websocket-frame';
-import { isFieldValue } from '../client/transport-client';
+import { isFieldValue } from './field-value';
 
 // interfaces
 

@@ -616,6 +616,8 @@ fn locked(state: &Mutex<State>) -> MutexGuard<'_, State> {
 
 /// A procedure's series in the call families of one role, under one type: what a router counts a
 /// call into, as it starts and as it ends.
+///
+/// An application hands back the one it was given, and reads nothing of it.
 #[derive(Clone)]
 pub struct ProcedureSeries {
     state: Arc<Mutex<State>>,
@@ -637,14 +639,17 @@ impl ProcedureSeries {
         self.at == other.at && Arc::ptr_eq(&self.state, &other.state)
     }
 
-    /// Counts a call started.
+    /// Counts a call started: a router's, or the conformance player's.
+    #[doc(hidden)]
     pub fn start(&self) {
         if let Some(data) = locked(&self.state).calls.get_mut(self.at) {
             data.started = data.started.saturating_add(1);
         }
     }
 
-    /// Counts a call ended, as `ending` says, after `microseconds`, whole.
+    /// Counts a call ended, as `ending` says, after `microseconds`, whole: a router's, or the
+    /// conformance player's.
+    #[doc(hidden)]
     pub fn end(&self, ending: CallEnding, microseconds: u64) {
         if let Some(data) = locked(&self.state).calls.get_mut(self.at) {
             data.end(ending, microseconds);

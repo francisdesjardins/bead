@@ -1,4 +1,4 @@
-# alone: typescript 198, csharp 33, rust 64
+# alone: typescript 191, csharp 32, rust 64
 # concept	typescript	csharp	rust	class
 ACCEPT_TIMEOUT	ACCEPT_TIMEOUT [constant]	-	ACCEPT_TIMEOUT [constant]	same
 AccessRefusal	IAccessRefusal [record]	AccessRefusal [record]	AccessRefusal [record]	same
@@ -147,7 +147,6 @@ IdentityRefusal	-	-	IdentityRefusal [choice]	own: a Result's error, where the ot
 INTAKE_DEFAULTS	INTAKE_DEFAULTS [constant]	-	INTAKE_DEFAULTS [constant]	same
 IntakeLimits	IIntakeLimits [record]	IntakeLimits [record]	IntakeLimits [record]	same
 IntakeLimitsOptions	IntakeLimitsOptions [record]	-	IntakeLimitsOptions [record]	same
-isFieldValue	isFieldValue [function]	-	is_field_value [function]	same
 isUnique	isUnique [function]	Validators.IsUnique [function]	is_unique [function]	rendered: of (0007, 0044)
 JoinedTransportServer	IJoinedTransportServer [record]	JoinedTransportServer [record]	JoinedTransportServer [record]	same
 JsonForm	IJsonForm [record], createJsonForm [function]	JsonForm [record]	JsonForm [record]	same
@@ -210,7 +209,6 @@ NotificationSerializerServer	INotificationSerializerServer [record]	INotificatio
 Notifier	INotifier [function type]	Notifier [function type]	Notifier [record]	rendered: callable (0044)
 NotifyOptions	INotifyOptions [record]	NotifyOptions [record]	NotifyOptions [record]	same
 NotifyRequest	INotifyRequest [record]	NotifyRequest [record]	NotifyRequest [record]	same
-OwnFailure	OwnFailure [choice]	OwnFailure [choice]	OwnFailure [choice]	same
 PACING_DEFAULTS	PACING_DEFAULTS [constant]	-	PACING_DEFAULTS [constant]	same
 PacingLimits	IPacingLimits [record]	PacingLimits [record]	PacingLimits [record]	same
 PacingLimitsOptions	PacingLimitsOptions [record]	-	PacingLimitsOptions [record]	same
@@ -289,7 +287,6 @@ ServerGauges	ServerGauges [record]	ServerGauges [record]	ServerGauges [record]	s
 ServerLayers	IServerLayers [record]	-	-	differs: The sessions' defaults through the wiring's server options
 ServerListener	-	-	ServerListener [record]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ServerOptions	IServerOptions [record]	ServerOptions [record]	ServerOptions [record]	same
-ServerSentEvent	IServerSentEvent [record]	ServerSentEvent [record]	ServerSentEvent [record]	same
 ServerTransportLike	IServerTransportLike [record]	IServerTransport [record]	ServerTransport [record]	rendered: like (0007)
 ServiceClient	IServiceClient [record], createServiceClient [function]	ServiceClient [record]	ServiceClient [record]	same
 ServiceClientOptions	IServiceClientOptions [record]	ServiceClientOptions [record]	ServiceClientOptions [record]	same
@@ -445,7 +442,6 @@ ENVELOPE_PREFIX	ENVELOPE_PREFIX [constant]	-	-	alone
 ERROR_EVENT	ERROR_EVENT [constant]	-	-	alone
 EventIteratorOptions	IEventIteratorOptions [record]	-	-	alone
 EXCHANGE_TIMEOUT	EXCHANGE_TIMEOUT [constant]	-	EXCHANGE_TIMEOUT [constant]	same
-FailureArising	-	FailureArising [choice]	-	alone
 FailureException.Raised	-	FailureException.Raised [record]	-	alone
 FailureExceptionOptions	-	FailureExceptionOptions [record]	-	alone
 FailureNameOf	FailureNameOf [choice]	-	-	alone
@@ -481,7 +477,6 @@ HttpTransport	-	HttpTransport [constant]	-	alone
 IDLE_TIMEOUT	IDLE_TIMEOUT [constant]	-	-	alone
 INACTIVITY_TIMEOUT	INACTIVITY_TIMEOUT [constant]	-	INACTIVITY_TIMEOUT [constant]	same
 IncomingMessageLike	IIncomingMessageLike [record]	-	-	alone
-isReadyStateUninitialized	isReadyStateUninitialized [function]	-	-	alone
 JoinableTransportServer	IJoinableTransportServer [record]	-	-	alone
 joinTransports	joinTransports [function]	-	-	alone
 json::DEPTH	-	-	json::DEPTH [constant]	alone
@@ -616,7 +611,6 @@ SessionManagerOnInactivityTimeoutCallback	SessionManagerOnInactivityTimeoutCallb
 SessionManagerOnSessionCallback	SessionManagerOnSessionCallback [record]	-	-	alone
 SessionOf	SessionOf [function type]	-	SessionOf [function type]	same
 SessionTokenProvider	-	-	SessionTokenProvider [function type]	alone
-setReadyStateUninitialized	setReadyStateUninitialized [function]	-	-	alone
 Settle	-	-	Settle [function type]	alone
 Settled	-	-	Settled [record]	alone
 Signal	-	-	Signal [record]	alone
@@ -644,12 +638,9 @@ TransportClientOnErrorCallback	TransportClientOnErrorCallback [record]	-	-	alone
 TransportClientOnMessageCallback	TransportClientOnMessageCallback [record]	-	-	alone
 TransportClientOptions	ITransportClientOptions [record]	-	-	alone
 TransportClientReconnectTapCallback	TransportClientReconnectTapCallback [function type]	-	-	alone
-TransportClientToldEvent	TransportClientToldEvent [choice]	-	-	alone
 TRANSPORTS	TRANSPORTS [choice]	-	-	alone
 TransportServer	ITransportServer [record]	-	-	alone
-TransportServerClientAware	ITransportServerClientAware [record]	-	-	alone
 TransportServerConnectionHandle	TransportServerConnectionHandle [choice]	-	-	alone
-TransportServerConnections	TransportServerConnections [record]	-	-	alone
 TransportServerEventMap	TransportServerEventMap [record]	-	-	alone
 TransportServerOnCloseCallback	TransportServerOnCloseCallback [record]	-	-	alone
 TransportServerOnConnectionCallback	TransportServerOnConnectionCallback [record]	-	-	alone
@@ -657,8 +648,6 @@ TransportServerOnErrorCallback	TransportServerOnErrorCallback [record]	-	-	alone
 TransportServerOnMessageCallback	TransportServerOnMessageCallback [record]	-	-	alone
 TransportServerOnRefusalCallback	TransportServerOnRefusalCallback [record]	-	-	alone
 TransportServerOptions	ITransportServerOptions [record]	-	-	alone
-TransportServerResolvedStartOptions	TransportServerResolvedStartOptions [record]	-	-	alone
-TransportServerToldEvent	TransportServerToldEvent [record]	-	-	alone
 TransportTypes	-	TransportTypes [constant]	-	alone
 Unsubscribe	-	-	Unsubscribe [function type]	alone
 UPDATED_EVENT	UPDATED_EVENT [constant]	-	-	alone

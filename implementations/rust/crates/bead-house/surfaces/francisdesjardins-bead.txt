@@ -338,13 +338,11 @@ crate
   use service::request_of
   use session_token::SessionToken
   use session_token::SessionTokenDrawError
-  use transcoding::events::ServerSentEvent #[cfg(feature = "transcoding")]
   use transcoding::form::BindingOptions #[cfg(feature = "transcoding")]
   use transcoding::form::JsonFormError #[cfg(feature = "transcoding")]
   use transcoding::form::MessageForm #[cfg(feature = "transcoding")]
   use transcoding::form::MessageFormError #[cfg(feature = "transcoding")]
   use transcoding::form::RequestPlace #[cfg(feature = "transcoding")]
-  use transcoding::problems::OwnFailure #[cfg(feature = "transcoding")]
   use transcoding::routes::HttpMethod #[cfg(feature = "transcoding")]
   use transcoding::routes::HttpPayload #[cfg(feature = "transcoding")]
   use transcoding::routes::HttpRoute #[cfg(feature = "transcoding")]
@@ -370,7 +368,6 @@ crate
   use transport::TransportServerClient
   use transport::TransportServerRefusal
   use transport::TransportServerStartOptions
-  use transport::is_field_value
   use violations::CLOSING_BYTES
   use violations::Judged
   use violations::ReadViolations
@@ -2636,13 +2633,6 @@ crate::session_token
 crate::transcoding::events
   const EVENT_STREAM_MEDIA_TYPE: &str #[cfg(feature = "transcoding")]
   const HEARTBEAT_COMMENT: &str #[cfg(feature = "transcoding")]
-  struct ServerSentEvent #[non_exhaustive] #[cfg(feature = "transcoding")]
-    pub name: Option<&'static str> #[cfg(feature = "transcoding")]
-    pub id: u64 #[cfg(feature = "transcoding")]
-    pub data: String #[cfg(feature = "transcoding")]
-    const fn new(id: u64, data: String) -> Self
-    fn text(&self) -> String
-    derives Clone, Debug, Eq, PartialEq #[cfg(feature = "transcoding")]
   type Taken = BoxFuture<bool> #[cfg(feature = "transcoding")]
   trait EventSink: Send + 'static #[cfg(feature = "transcoding")]
     fn answer(&mut self, problem: Problem) #[cfg(feature = "transcoding")]
@@ -2950,7 +2940,6 @@ crate::transport
     pub tap: Option<Arc<dyn Fn(Duration, u32) + Send + Sync>>
     implements Debug
     derives Clone, Default
-  fn is_field_value(value: &str) -> bool
   struct ListenerId(u64);
     derives Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
   struct Connect
@@ -3158,6 +3147,7 @@ crate::internal
   use crate::transcoding::problems::CallFailure #[cfg(feature = "transcoding")]
   use crate::transcoding::problems::DEFAULT_CHALLENGE #[cfg(feature = "transcoding")]
   use crate::transcoding::problems::Encoding #[cfg(feature = "transcoding")]
+  use crate::transcoding::problems::OwnFailure #[cfg(feature = "transcoding")]
   use crate::transcoding::problems::PROBLEM_MEDIA_TYPE #[cfg(feature = "transcoding")]
   use crate::transcoding::problems::PROTOCOL_TYPES #[cfg(feature = "transcoding")]
   use crate::transcoding::problems::Problem #[cfg(feature = "transcoding")]

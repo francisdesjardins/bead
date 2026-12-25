@@ -4,7 +4,7 @@ import { createTestClock, hasRef } from '../../../transport/shared/__tests__/fix
 import { gaugesOf } from '../../../transport/shared/gauges';
 import { createAnsweringCalls } from '../answering-calls';
 import { EnvelopeKind } from '../constants';
-import { CallEnding, type IProcedureSeries } from '../metrics-registry';
+import { CallEnding, type IProcedureSeriesInternal } from '../metrics-registry';
 import type { IRequestHeader } from '../types';
 
 // helpers
@@ -31,14 +31,14 @@ test.describe('createAnsweringCalls', () => {
   test('counts no ending for an absent call or a stale header on a replacement call', () => {
     const calls = createAnsweringCalls<Handle>({ clock: createTestClock() });
     const counted: string[] = [];
-    const series: IProcedureSeries = {
+    const series = {
       end: (ending, microseconds) => {
         counted.push(`end ${String(ending)} ${String(microseconds)}`);
       },
       start: () => {
         counted.push('start');
       },
-    };
+    } as IProcedureSeriesInternal;
     const first = headerOf(1);
 
     calls.end({ connectionHandle: 'a', header: first }, CallEnding.RESULT);
@@ -82,14 +82,14 @@ test.describe('createAnsweringCalls', () => {
     const clock = createTestClock();
     const calls = createAnsweringCalls<Handle>({ clock });
     const counted: string[] = [];
-    const series: IProcedureSeries = {
+    const series = {
       end: (ending, microseconds) => {
         counted.push(`end ${String(ending)} ${String(microseconds)}`);
       },
       start: () => {
         counted.push('start');
       },
-    };
+    } as IProcedureSeriesInternal;
     const [ended, taken, closed, unanswered] = [headerOf(1), headerOf(3), headerOf(5), headerOf(7)];
 
     for (const header of [ended, taken, closed, unanswered]) {

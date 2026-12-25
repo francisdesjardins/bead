@@ -167,7 +167,7 @@ Under `transcoding`: `HttpMethod`; `HttpRouteInit`, a record of public fields a 
 struct literal, as `DescriptorInit` is, and `route_of(init)`, which gives `Result<HttpRoute,
 ProgrammerError>`; `HttpRoute`, read by accessors; `HttpRouteTemplate`; `HttpPayload`, `Message`,
 `Json`, `Text` and `Raw`; `BindingOptions`; `JsonFormError`, its `reason()` and its `place()`;
-`RequestPlace`, `Pointer` or `Parameter`; `ServerSentEvent`; `OwnFailure`;
+`RequestPlace`, `Pointer` or `Parameter`;
 and the Rust side's own `MessageForm` and `MessageFormError`. Under `gateway`: `HttpGateway`, `new`,
 `start`, `stop`, `dispose`, `answer`, `on_error` and `off`, `Clone`, its state one task's;
 `HttpGatewayOptions::new(transport, routes)`, its two required members, `#[non_exhaustive]`, not

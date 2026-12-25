@@ -11,10 +11,10 @@ import {
   ProgrammerError,
   type ICommandOptions,
   type IProcedure,
-  type IProcedureSeries,
   type IRequestOptions,
   type IRouterLike,
 } from '../service-manager';
+import type { IProcedureSeriesInternal } from '../metrics-registry';
 import { REQUEST_DEFAULTS, resolveRequestOptions } from '../service-requester';
 import {
   connectionHandle,
@@ -299,14 +299,14 @@ test.describe('createServiceManager', () => {
 
     test('declares its requester to its router as it is made, and hands each of its calls the series it gave', async () => {
       const { calls, control, router } = createFakeRouter('client');
-      const series: IProcedureSeries = {
+      const series = {
         end: () => {
           return undefined;
         },
         start: () => {
           return undefined;
         },
-      };
+      } as Partial<IProcedureSeriesInternal> as IProcedureSeriesInternal;
 
       control.series = series;
 

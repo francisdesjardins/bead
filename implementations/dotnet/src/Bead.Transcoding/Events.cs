@@ -219,7 +219,7 @@ internal sealed class HttpEvents
 }
 
 /// <summary>An event as a stream writes it (8.5): its data, its id, and its name where it has one.</summary>
-public sealed record ServerSentEvent
+internal sealed record ServerSentEvent
 {
     /// <summary>One JSON text.</summary>
     public required ReadOnlyMemory<byte> Data { get; init; }

@@ -563,7 +563,7 @@ impl fmt::Debug for TransportClientReconnectOptions {
 /// Whether `value` is a field's value, and so a credential a transport carries (RFC 9110 §5.5):
 /// visible ASCII, spaces and tabs alone, none first or last.
 #[must_use]
-pub fn is_field_value(value: &str) -> bool {
+pub(crate) fn is_field_value(value: &str) -> bool {
     let bytes = value.as_bytes();
     let is_visible = |byte: &u8| (b'!'..=b'~').contains(byte);
 

@@ -332,13 +332,7 @@ test.describe('@francisdesjardins/bead/transport-server', () => {
     ] as const) {
       expect(entry[name]).toBe(errors[name]);
     }
-    for (const name of [
-      'isReadyStateUninitialized',
-      'ReadyState',
-      'setReadyStateUninitialized',
-    ] as const) {
-      expect(entry[name]).toBe(readyState[name]);
-    }
+    expect(entry.ReadyState).toBe(readyState.ReadyState);
     expect([entry.LONGEST_TIMER, entry.PLATFORM_CLOCK]).toEqual([
       clocks.LONGEST_TIMER,
       clocks.PLATFORM_CLOCK,

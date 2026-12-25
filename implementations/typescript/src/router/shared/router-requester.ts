@@ -10,7 +10,12 @@ import { writtenOf } from '../../transport/shared/written-of';
 import { CredentialScheme, EnvelopeKind } from './constants';
 import { DisconnectError, FailureError, failureErrorOf } from './errors';
 import { headerBytesOf } from './header';
-import { CallEnding, endingOf, microsecondsOf } from './metrics-registry';
+import {
+  CallEnding,
+  endingOf,
+  type IProcedureSeriesInternal,
+  microsecondsOf,
+} from './metrics-registry';
 import { type ChunkEnvelope, type IPayloadPlacement, isPayloadLimit } from './payload-placement';
 import {
   assertReservation,
@@ -599,7 +604,10 @@ export const createRouterRequester = <Handle extends string>(
       serviceId: procedure.serviceId,
     };
     // the series it counts into, a requester's or _OTHER's; none while the router counts nothing
-    const series = metrics === undefined ? undefined : (given ?? metrics.otherClient);
+    const series =
+      metrics === undefined
+        ? undefined
+        : ((given as IProcedureSeriesInternal | undefined) ?? metrics.otherClient);
     // the call once drawn: where it waits, and its entry there
     let waiting: IWaitingCall<Handle> | undefined;
     // counted, the monotonic reading it started at, and whether it ended

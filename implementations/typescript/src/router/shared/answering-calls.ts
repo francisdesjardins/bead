@@ -6,7 +6,7 @@ import type { IClock, TimeoutId } from '../../transport/shared/clock';
 import { entriesOf, gaugesOf } from '../../transport/shared/gauges';
 import type { IGauges } from '../../transport/shared/types';
 import { LIMIT_DEFAULTS } from './constants';
-import { CallEnding, type IProcedureSeries, microsecondsOf } from './metrics-registry';
+import { CallEnding, type IProcedureSeriesInternal, microsecondsOf } from './metrics-registry';
 import type { CallId, ICallAddress, IHandedRequestHeader, IRouterLimits } from './types';
 
 // interfaces
@@ -27,7 +27,7 @@ interface IAnswering<Receiving> {
   isAnswered: boolean;
   isEnded: boolean;
   receiving: Receiving | undefined;
-  series: IProcedureSeries | undefined;
+  series: IProcedureSeriesInternal | undefined;
   startedAt: number;
 }
 
@@ -97,7 +97,7 @@ export interface IAnsweringCalls<
    * and ends there once: as `end` says, else cancelled as it is taken, closed as every call is, and
    * an error as it is closed unanswered.
    */
-  open(request: IDispatchedRequest<Handle>, series?: IProcedureSeries): AbortController;
+  open(request: IDispatchedRequest<Handle>, series?: IProcedureSeriesInternal): AbortController;
   /** What a call receives of its payload; `undefined` for a call that receives none. */
   receivingOf(call: ICallAddress<Handle>): Receiving | undefined;
   /**

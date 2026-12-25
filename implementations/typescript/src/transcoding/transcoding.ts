@@ -10,8 +10,7 @@ export type { IBindingOptions, IHTTPBinding } from './binding';
 export { createJsonForm, JsonFormError, MAXIMUM_DEPTH } from './json-form';
 export type { IJsonForm, IJsonPlace, IJsonToken, RequestPlace } from './json-form';
 export { DEFAULT_CHALLENGE, PROTOCOL_TYPES } from './problems';
-export type { Encoding, OwnFailure } from './problems';
-export type { IServerSentEvent } from './events';
+export type { Encoding } from './problems';
 export { createHTTPCaller, httpRequesterOf, httpSubscriberOf } from './http-caller';
 export type {
   HTTPEvent,

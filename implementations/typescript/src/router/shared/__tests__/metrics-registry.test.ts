@@ -2,8 +2,10 @@ import { ProtocolCode } from '../constants';
 import { expect, test } from '@playwright/test';
 import { ProgrammerError } from '../../../transport/shared/errors';
 import {
+  attachedTo,
   CallEnding,
   createMetricsRegistry,
+  type IMetricsRegistry,
   type IMetricsRegistryInternal,
   METRICS_REGISTRY_DEFAULTS,
   microsecondsOf,
@@ -43,6 +45,26 @@ const answeredOf = (
 };
 
 // definition
+
+test.describe('attachedTo', () => {
+  test('refuses a registry that createMetricsRegistry did not make, and takes none', () => {
+    const made = createMetricsRegistry();
+    // @ts-expect-error -- its mark is missing, so a registry written by hand does not compile
+    const wrapped: IMetricsRegistry = {
+      exposition: () => {
+        return made.exposition();
+      },
+    };
+
+    for (const side of ['client', 'server'] as const) {
+      expect(() => {
+        attachedTo(wrapped, side);
+      }).toThrow(new ProgrammerError('a metrics registry is what createMetricsRegistry makes'));
+      expect(attachedTo(made, side)).toBeDefined();
+      expect(attachedTo(undefined, side)).toBeUndefined();
+    }
+  });
+});
 
 test.describe('createMetricsRegistry', () => {
   test('shares notification counts across repeated declarations and keeps another procedure separate', () => {

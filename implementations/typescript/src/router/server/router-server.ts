@@ -19,7 +19,7 @@ import { assertLimitsHoldJwt, createCredentialResolver, takesJwtOf } from '../sh
 import { DisconnectError, FailureError } from '../shared/errors';
 import { checkDeclaration, checkProcedureKind } from '../shared/identity';
 import { namesAudience } from '../shared/jwt-verifier';
-import type { IMetricsRegistryInternal, INotifyingSeries } from '../shared/metrics-registry';
+import { attachedTo, type INotifyingSeries } from '../shared/metrics-registry';
 import { createProcedureMap } from '../shared/procedure-map';
 import { createRouterCore } from '../shared/router-core';
 import { limitsOf } from '../shared/router-limits';
@@ -35,7 +35,7 @@ import type {
   RouterActivity,
   SessionOf,
 } from '../shared/types';
-import { DISPOSE_FAILURE, TELLING } from './constants';
+import { CONNECTION_SESSION_OF, DISPOSE_FAILURE, TELLING } from './constants';
 import { createCredentialSessions } from './credential-sessions';
 import { createNotificationManager } from './notification-manager';
 import { createRelay } from './relay';
@@ -225,9 +225,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   const telling = options?.[TELLING] ?? createTelling();
   const emitter = toldOf(createEmitter<RouterServerEventMap>(), telling);
   // what it counts its calls and notifications through, attached to the registry it was given
-  const metrics = (options?.metricsRegistry as IMetricsRegistryInternal | undefined)?.attach(
-    'server'
-  );
+  const metrics = attachedTo(options?.metricsRegistry, 'server');
   // the series of each notification's resolver, which its subscriptions count into
   const notifyings = createProcedureMap<INotifyingSeries>();
   // ! each of its timers is armed and cleared on this one, never on `clock`: one armed there would
@@ -785,7 +783,7 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
             // read as the filter asks it: one that never does copies nothing
             get session() {
               return identifier === undefined
-                ? options?.connectionSessionOf?.(connectionHandle)
+                ? options?.[CONNECTION_SESSION_OF]?.(connectionHandle)
                 : credentialSessions.readBy(subscription);
             },
           })
