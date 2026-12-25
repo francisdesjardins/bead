@@ -153,7 +153,8 @@ fn reserved_for(request: &PendingRequest, transfer_inactivity: Duration) -> Opti
 }
 
 /// Reserves this side's `call_id` on its connection for `timeout`, or the default time for none
-/// or never: reserved twice, the later end stands.
+/// or never: reserved twice, the later end stands. One whose timer the clock refuses lasts until its
+/// connection closes: ! never free before its later end (spec 10.3; decision 0011).
 pub(crate) fn reserve<S: Side>(state: &mut S, (call, timeout): (&CallAddress, Option<Duration>)) {
     let core = state.core();
     let lasts = reservation_of(timeout);
@@ -184,23 +185,15 @@ pub(crate) fn reserve<S: Side>(state: &mut S, (call, timeout): (&CallAddress, Op
         state.core().pending.forget_reservation(&forgotten, id);
     });
 
-    let Some(timer) = super::core::timer_of(state, (timer, &call.connection_handle)) else {
-        return;
-    };
+    let timer = super::core::timer_of(state, (timer, &call.connection_handle));
+
     state
         .core()
         .pending
         .reservations
         .entry(Arc::clone(&call.connection_handle))
         .or_default()
-        .insert(
-            call.call_id,
-            Reservation {
-                ends,
-                id,
-                timer: Some(timer),
-            },
-        );
+        .insert(call.call_id, Reservation { ends, id, timer });
 }
 
 // tells the peer a call this side opened is cancelled, once, and reserves its call id in the same

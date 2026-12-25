@@ -127,12 +127,12 @@ impl Side for State {
         self.held.contains(&call_id)
     }
 
-    fn is_two_way(&self, handle: &ConnectionHandle) -> bool {
+    fn is_two_way(&self, handle: &ConnectionHandle) -> Option<bool> {
         self.two_way_asked
             .lock()
             .expect("two-way questions")
             .push(Arc::clone(handle));
-        self.two_way && !self.one_way.contains(handle)
+        Some(self.two_way && !self.one_way.contains(handle))
     }
 
     fn before_answer(&mut self, answer: BeforeAnswer) -> Option<Undo<Self>> {

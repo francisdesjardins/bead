@@ -287,8 +287,8 @@ impl Side for ServerState {
         crate::router::relay::handler_of(self, destination_id)
     }
 
-    fn is_two_way(&self, connection_handle: &ConnectionHandle) -> bool {
-        self.asked((connection_handle, |transport: &dyn ServerTransport| {
+    fn is_two_way(&self, connection_handle: &ConnectionHandle) -> Option<bool> {
+        self.said((connection_handle, |transport: &dyn ServerTransport| {
             transport.is_two_way(connection_handle)
         }))
     }
@@ -597,16 +597,26 @@ impl ServerState {
     /// transport, whose panic is reported with the connection and answers no, as one gone does.
     pub(crate) fn asked<A: FnOnce(&dyn ServerTransport) -> bool>(
         &self,
-        (connection_handle, ask): (&ConnectionHandle, A),
+        asking: (&ConnectionHandle, A),
     ) -> bool {
-        self.transport().is_some_and(|transport| {
-            caught(("a transport", || ask(&*transport))).unwrap_or_else(|panicked| {
+        self.said(asking).unwrap_or(false)
+    }
+
+    // what its transport says, false for one gone; none for one that panics, reported
+    fn said<A: FnOnce(&dyn ServerTransport) -> bool>(
+        &self,
+        (connection_handle, ask): (&ConnectionHandle, A),
+    ) -> Option<bool> {
+        let Some(transport) = self.transport() else {
+            return Some(false);
+        };
+
+        caught(("a transport", || ask(&*transport)))
+            .map_err(|panicked| {
                 self.listeners
                     .report(&panicked.into(), Some(connection_handle));
-
-                false
             })
-        })
+            .ok()
     }
 
     // the series a subscription of `procedure` counts into, as it subscribes
@@ -674,79 +684,85 @@ fn wall_milliseconds(state: &ServerState) -> i64 {
     crate::clock::milliseconds_since_epoch(state.core.clock.wall())
 }
 
-// * the wall clock read again, never counted down: the time left ends the session, or arms the
-// timer toward its end in place of the one before
-fn time(state: &mut ServerState, (handle, key): (&ConnectionHandle, &str)) {
-    // * read only for a session that ends (spec/debugging.md 3.1)
-    let now = state
+// the session kept under `key`, while it is still the one timed as `timing` says
+fn timed_as<'state>(
+    state: &'state ServerState,
+    ((handle, key), (id, timing)): ((&ConnectionHandle, &String), (u64, u64)),
+) -> Option<&'state Kept> {
+    state
         .kept
         .get(handle)
-        .and_then(|sessions| sessions.get(&key.to_owned()))
-        .and_then(Kept::end)
-        .map(|_end| wall_milliseconds(state));
-    let Some(session) = state
+        .and_then(|sessions| sessions.get(key))
+        .filter(|session| session.id == id && session.timing == timing)
+}
+
+// * the wall clock read again, never counted down: the time left to `next` ends the session, or arms
+// the timer toward it. Gives whether the session took that end: a renewal whose timer the clock
+// refuses does not
+fn time(
+    state: &mut ServerState,
+    ((handle, key), next): ((&ConnectionHandle, &String), Option<i64>),
+) -> bool {
+    let Some((held, id, timing)) = state
         .kept
-        .get_mut(handle)
-        .and_then(|sessions| sessions.get_mut(&key.to_owned()))
+        .get(handle)
+        .and_then(|sessions| sessions.get(key))
+        .map(|session| (session.end(), session.id, session.timing.saturating_add(1)))
     else {
-        return;
+        return false;
     };
+    // * read only for a session that ends (spec/debugging.md 3.1)
+    let remaining = next
+        .map(|end| end.saturating_sub(wall_milliseconds(state)))
+        .and_then(|remaining| u64::try_from(remaining).ok())
+        .filter(|&remaining| remaining > 0);
+    let (timed_handle, timed_key) = (Arc::clone(handle), key.clone());
+    let mut timer = None;
 
-    if let Some(timer) = session.timer.take() {
-        timer.cancel();
+    // ! armed before the one it replaces is let go of (decision 0011)
+    if let Some(remaining) = remaining {
+        let delay = Duration::from_millis(remaining).min(LONGEST_TIMER);
+        let (timed_handle, timed_key) = (Arc::clone(handle), key.clone());
+        let armed = state.core.after(delay, move |state: &mut ServerState| {
+            if let Some(session) = timed_as(state, ((&timed_handle, &timed_key), (id, timing))) {
+                let end = session.end();
+
+                time(state, ((&timed_handle, &timed_key), end));
+            }
+        });
+
+        timer = super::core::timer_of(state, (armed, handle));
+
+        if timer.is_none() && next != held {
+            return false;
+        }
     }
-
-    session.timing = session.timing.saturating_add(1);
-
-    let (Some(end), Some(now)) = (session.end(), now) else {
-        return;
-    };
-    let remaining = end.saturating_sub(now);
-    let (id, timing) = (session.id, session.timing);
-    let (handle, key) = (Arc::clone(handle), key.to_owned());
 
     // ! ended in a turn of its own, no timer armed: a session kept by a subscribing call ends past
     // that answer; one timed again or forgotten meanwhile ends nothing
-    if remaining <= 0 {
-        return state.core.later(move |state: &mut ServerState| {
-            let is_same = state
-                .kept
-                .get(&handle)
-                .and_then(|sessions| sessions.get(&key))
-                .is_some_and(|session| session.id == id && session.timing == timing);
-
-            if is_same {
-                end_kept(state, (&handle, &key));
+    if next.is_some() && timer.is_none() {
+        state.core.later(move |state: &mut ServerState| {
+            if timed_as(state, ((&timed_handle, &timed_key), (id, timing))).is_some() {
+                end_kept(state, (&timed_handle, &timed_key));
             }
         });
     }
 
-    let delay =
-        Duration::from_millis(u64::try_from(remaining).unwrap_or(u64::MAX)).min(LONGEST_TIMER);
-    let (timed_handle, timed_key) = (Arc::clone(&handle), key.clone());
-    let timer = state.core.after(delay, move |state: &mut ServerState| {
-        let is_same = state
-            .kept
-            .get(&timed_handle)
-            .and_then(|sessions| sessions.get(&timed_key))
-            .is_some_and(|session| session.id == id && session.timing == timing);
-
-        if is_same {
-            time(state, (&timed_handle, &timed_key));
-        }
-    });
-
-    let Some(timer) = super::core::timer_of(state, (timer, &handle)) else {
-        return;
-    };
-    match state
+    if let Some(session) = state
         .kept
-        .get_mut(&handle)
-        .and_then(|sessions| sessions.get_mut(&key))
+        .get_mut(handle)
+        .and_then(|sessions| sessions.get_mut(key))
     {
-        Some(session) => session.timer = Some(timer),
-        None => timer.cancel(),
+        if let Some(before) = session.timer.take() {
+            before.cancel();
+        }
+
+        session.timer = timer;
+        session.timing = timing;
+        session.presented.session = ending_at(&session.presented.session, next);
     }
+
+    true
 }
 
 fn forget_kept(state: &mut ServerState, (handle, key): (&ConnectionHandle, &str)) -> Option<Kept> {
@@ -816,6 +832,16 @@ fn ending_at(session: &Arc<CallSession>, end: Option<i64>) -> Arc<CallSession> {
 // end the later of the two, timed anew when it moves, and its data one of the two's
 fn bring(state: &mut ServerState, (handle, presented): (&ConnectionHandle, &PresentedSession)) {
     let key = session_key_of(presented.session.identifier.as_ref());
+    let Some(held) = state
+        .kept
+        .get(handle)
+        .and_then(|sessions| sessions.get(&key))
+        .map(Kept::end)
+    else {
+        return;
+    };
+    let moved = later_of(held, presented.own_end);
+    let is_taken = moved == held || time(state, ((handle, &key), moved));
     let Some(kept) = state
         .kept
         .get_mut(handle)
@@ -823,17 +849,13 @@ fn bring(state: &mut ServerState, (handle, presented): (&ConnectionHandle, &Pres
     else {
         return;
     };
-    let held = kept.end();
-    let end = later_of(held, presented.own_end);
+    let end = kept.end();
 
-    if gives_data(presented, &kept.presented) {
+    // ! a `JWT`'s data is that of the token whose end the session keeps (spec 13.10): one whose end
+    // it did not take gives it none
+    if gives_data(presented, &kept.presented) && (is_taken || !is_jwts(&presented.session)) {
         kept.presented = presented.clone();
-    }
-
-    kept.presented.session = ending_at(&kept.presented.session, end);
-
-    if end != held {
-        time(state, (handle, &key));
+        kept.presented.session = ending_at(&kept.presented.session, end);
     }
 }
 
@@ -881,7 +903,7 @@ fn keep(
         );
     }
 
-    time(state, (handle, &key));
+    time(state, ((handle, &key), presented.own_end));
 }
 
 // a subscription gone: its session, once it holds none, is kept no more
@@ -947,15 +969,17 @@ fn resolved_session(
     let Some(identifier) = presented.session.identifier.as_ref() else {
         return (presented.session, None);
     };
-    let own_end = presented.own_end;
+    let key = identifier.key();
+
+    bring(state, (handle, &presented));
+
     let end = state
         .kept
         .get(handle)
-        .and_then(|sessions| sessions.get(&identifier.key()))
-        .map_or(own_end, |kept| later_of(kept.end(), own_end));
+        .and_then(|sessions| sessions.get(&key))
+        .map_or(presented.own_end, Kept::end);
 
     Arc::make_mut(&mut presented.session).end = end;
-    bring(state, (handle, &presented));
 
     (Arc::clone(&presented.session), Some(presented))
 }

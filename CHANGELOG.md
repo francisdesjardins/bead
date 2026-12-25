@@ -163,6 +163,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   second dispose settles with the first.
 - On the TypeScript side, an admission that answers its own call and then refuses it now sends the
   refusal, as the other sides do. It sent the answer.
+- On the Rust side, a clock that refuses one of a router's timers no longer ends the whole router. What
+  that timer bounded ends alone, or keeps the timer it had, and the refusal is told on `error`. A
+  transport that panics as it is asked whether a connection carries both ways has its call refused
+  `PROCEDURE_FAILED`, where it was `SUBSCRIPTION_UNSUPPORTED`.
 
 ### Added
 
@@ -220,6 +224,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   call's signal goes behind what the router is sending, as on the other sides. A router disposed there
   lost the answer to that call, and a session deleted in a `filter` had its subscriber told
   `SESSION_REQUIRED` ahead of the notification.
+- A credential's session whose timer the clock refuses no longer notifies past its end. A renewal is
+  answered, and the session keeps the end it had. A session left with no timer ends at once, its
+  subscriptions with `SESSION_REQUIRED`. On the TypeScript side, the refusal could end the process.
 - On the TypeScript and C# sides, a request that comes as a transfer is answered `PROCEDURE_FAILED`
   when the clock refuses its timer, and gives back what it held. It was never answered. A call whose
   call id cannot be timed as it is reserved now settles too.

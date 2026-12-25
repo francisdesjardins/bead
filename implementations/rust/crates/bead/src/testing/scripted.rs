@@ -628,6 +628,7 @@ pub struct ScriptedServer {
     paced: Mutex<HashMap<ConnectionHandle, Paced>>,
     pauses: Mutex<Vec<(bool, ConnectionHandle)>>,
     is_pacing_broken: AtomicBool,
+    is_way_back_broken: AtomicBool,
     closing: Mutex<ClosingOptions>,
     closed: Mutex<Vec<ConnectionHandle>>,
     closed_after: Mutex<Vec<usize>>,
@@ -683,6 +684,7 @@ impl ScriptedServer {
             paced: Mutex::default(),
             pauses: Mutex::default(),
             is_pacing_broken: AtomicBool::new(false),
+            is_way_back_broken: AtomicBool::new(false),
             closing: Mutex::default(),
             closed: Mutex::default(),
             closed_after: Mutex::default(),
@@ -840,6 +842,11 @@ impl ScriptedServer {
         self.is_pacing_broken.store(is_broken, Ordering::SeqCst);
     }
 
+    /// Whether it panics as its router asks whether a connection carries both ways.
+    pub fn set_way_back_broken(&self, is_broken: bool) {
+        self.is_way_back_broken.store(is_broken, Ordering::SeqCst);
+    }
+
     /// Whether its router holds `connection_handle` paused.
     #[must_use]
     pub fn is_paused(&self, connection_handle: &ConnectionHandle) -> bool {
@@ -995,6 +1002,12 @@ impl ServerTransport for ScriptedServer {
     }
 
     fn is_two_way(&self, connection_handle: &ConnectionHandle) -> bool {
+        // a transport that breaks, on purpose, as an application's might
+        assert!(
+            !self.is_way_back_broken.load(Ordering::SeqCst),
+            "no way back"
+        );
+
         !locked(&self.one_way).contains(connection_handle)
     }
 

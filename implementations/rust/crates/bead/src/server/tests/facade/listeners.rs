@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+use bytes::Bytes;
 use serde_json::json;
 
 use super::{
@@ -12,13 +13,14 @@ use super::{
     RequestResolverDependencies, RouterError, ServerListener, ServerOptions, ServerTransport,
     handle_of, is_empty, locked, procedure, settled, timed,
 };
+use crate::constants::EnvelopeKind;
 use crate::credentials::Credentials;
 use crate::duration::NEVER;
 use crate::envelope::RequestHeader;
-use crate::managers::service::ServiceCall;
+use crate::managers::service::{NotifyOptions, ServiceCall};
 use crate::managers::sessions::SessionEvent;
 use crate::payloads::TextCodec;
-use crate::router::types::ConnectionHandle;
+use crate::router::types::{ConnectionHandle, Subscriber};
 use crate::testing::acting::request_of;
 
 const fn name_of(event: &SessionEvent) -> &'static str {
@@ -266,6 +268,81 @@ async fn the_listeners_left_hear_a_session_deleted_by_the_listener_before_them_i
     assert!(asked.remove(0).await, "deleted");
     assert_eq!(taken(&heard), ["created", "deleted"]);
     assert!(!sessions.has(Arc::clone(&fixture.first)).await, "gone");
+    fixture.server.dispose().await.expect("disposed");
+}
+
+// spec 9.0; docs/support.md, the row on a session a listener deletes
+#[tokio::test]
+async fn a_filter_asked_after_one_that_deletes_its_connection_s_session_reads_that_session_or_none_as_this_side_has_it()
+ {
+    let fixture = Fixture::new(&ServerOptions::default());
+    let news = fixture.news();
+    let sessions = fixture.server.sessions().clone();
+    let (first, second) = (Arc::clone(&fixture.first), handle_of(2));
+
+    for handle in [&first, &second] {
+        fixture.transport.open(handle, true);
+        fixture.clock.settle().await;
+        sessions
+            .set(sessions.create(Arc::clone(handle)))
+            .expect("held")
+            .await
+            .expect("stored");
+        fixture.transport.deliver(
+            &Envelope::Request {
+                header: RequestHeader {
+                    call_id: 1,
+                    service_id: 1,
+                    procedure_id: 5,
+                    credential: None,
+                    destination_id: None,
+                    opens_subscription: true,
+                    paced: false,
+                    total: None,
+                },
+                payload: Bytes::from_static(b"hi"),
+            },
+            handle,
+        );
+        fixture.clock.settle().await;
+    }
+
+    fixture.transport.take();
+
+    let read = Arc::new(Mutex::new(Vec::new()));
+    let (reading, asked, ended) = (Arc::clone(&read), Arc::clone(&first), Arc::clone(&second));
+
+    news.notify(
+        "x".to_owned(),
+        &NotifyOptions::default().filter(Arc::new(move |subscriber: &Subscriber| {
+            locked(&reading).push(subscriber.session.is_some());
+
+            if subscriber.connection_handle == asked {
+                drop(sessions.delete(Arc::clone(&ended)));
+            }
+
+            subscriber.session.is_some()
+        })),
+    )
+    .await;
+    fixture.clock.settle().await;
+
+    let sent: Vec<_> = fixture
+        .transport
+        .take()
+        .into_iter()
+        .map(|(handle, envelope)| (handle, envelope.kind()))
+        .collect();
+
+    assert_eq!(taken(&read), [true, true]);
+    assert_eq!(
+        sent,
+        [
+            (first, EnvelopeKind::Notification),
+            (Arc::clone(&second), EnvelopeKind::Notification),
+            (second, EnvelopeKind::Failure)
+        ]
+    );
     fixture.server.dispose().await.expect("disposed");
 }
 

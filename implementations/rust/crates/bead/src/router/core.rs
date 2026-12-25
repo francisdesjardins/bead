@@ -388,9 +388,10 @@ pub(crate) trait Side: Sized + Send + 'static {
         None
     }
 
-    /// Whether a connection carries both ways.
-    fn is_two_way(&self, _connection_handle: &ConnectionHandle) -> bool {
-        true
+    /// Whether a connection carries both ways, none where its transport panics as it is asked,
+    /// reported: the call that asks is refused `PROCEDURE_FAILED` (spec 9.0).
+    fn is_two_way(&self, _connection_handle: &ConnectionHandle) -> Option<bool> {
+        Some(true)
     }
 
     /// Whether a connection's transport takes the procedure at `address` (spec 9.11), asked of a
@@ -1504,7 +1505,8 @@ fn end_answering<S: Side>(state: &mut S, (dispatch, ending): (&Dispatch, CallEnd
     }
 }
 
-// keeps a call abandoned until its timer fires, the oldest of its connection's yielding
+// keeps a call abandoned until its timer fires, the oldest of its connection's yielding. ! One whose
+// timer the clock refuses is abandoned all the same, so what comes late on it is known for late
 fn abandon<S: Side>(state: &mut S, (call, credit_end): (&CallAddress, u64)) {
     let core = state.core();
     let maximum = core.limits.maximum_transfers;
@@ -1546,9 +1548,8 @@ fn abandon<S: Side>(state: &mut S, (call, credit_end): (&CallAddress, u64)) {
             .forget_abandoned(&forgotten, Some(id));
     });
 
-    let Some(timer) = timer_of(state, (timer, &call.connection_handle)) else {
-        return;
-    };
+    let timer = timer_of(state, (timer, &call.connection_handle));
+
     state
         .core()
         .answering
@@ -1560,7 +1561,7 @@ fn abandon<S: Side>(state: &mut S, (call, credit_end): (&CallAddress, u64)) {
             crate::router::parts::Abandoned {
                 credit_end,
                 id,
-                timer: Some(timer),
+                timer,
             },
         );
 }
@@ -1628,8 +1629,13 @@ pub(crate) fn admit<S: Side>(state: &mut S, admitted: Vec<Admitted>) {
             continue;
         }
 
-        if core.receiving_requests.contains_key(&id) {
-            touch_request_transfer(state, (id, timeout));
+        if let Some((dispatch, _)) = core.receiving_requests.get(&id).cloned() {
+            // nothing would bound it once admitted: it is refused in its place
+            if !touch_request_transfer(state, (id, timeout)) {
+                let failure = state.core().failure(ProtocolCode::PROCEDURE_FAILED);
+
+                refuse(state, (failure, &dispatch));
+            }
         } else if let Some(request) = core.pending.get(&call).filter(|request| {
             request
                 .receiving
@@ -2286,13 +2292,21 @@ fn admit_routed<S: Side>(
 
     // admitted, one that opens a subscription where nothing this side sends of its own goes is
     // refused: no notification could reach it
-    if header.opens_subscription && !state.is_two_way(&handle) {
-        let failure = state
-            .core()
-            .failure(ProtocolCode::SUBSCRIPTION_UNSUPPORTED)
-            .saying("this connection carries no notification back");
+    if header.opens_subscription {
+        let is_two_way = state.is_two_way(&handle);
+        let core = state.core();
+        let refusal = match is_two_way {
+            Some(true) => None,
+            Some(false) => Some(
+                core.failure(ProtocolCode::SUBSCRIPTION_UNSUPPORTED)
+                    .saying("this connection carries no notification back"),
+            ),
+            None => Some(core.failure(ProtocolCode::PROCEDURE_FAILED)),
+        };
 
-        return refuse(state, (failure, &dispatch));
+        if let Some(failure) = refusal {
+            return refuse(state, (failure, &dispatch));
+        }
     }
 
     let core = state.core();
@@ -2333,22 +2347,39 @@ fn admit_routed<S: Side>(
     core.receiving_requests
         .insert(transfer, (Arc::clone(&dispatch), Arc::clone(&handler)));
 
+    let is_timed = if admitted {
+        touch_request_transfer(state, (transfer, timeout))
+    } else {
+        wait_for_budget(state, (transfer, total))
+    };
+    let core = state.core();
+
+    // ! a transfer nothing bounds is not received: its call is refused, and it goes before its call
+    // has it, which leaves none abandoned (decision 0011)
+    if !is_timed {
+        core.receiving_requests.remove(&transfer);
+
+        let admitted = core.receivings.close(transfer);
+        let failure = core.failure(ProtocolCode::PROCEDURE_FAILED);
+
+        refuse(state, (failure, &dispatch));
+
+        return admit(state, admitted);
+    }
+
     // kept before its first credit goes, so a chunk that credit brings at once finds it; kept as
     // well while it waits, so a cancel or a close ends it as it ends one admitted
     core.answering.attach(&call, RequestReceiving { transfer });
 
-    if !admitted {
-        return wait_for_budget(state, (transfer, total));
+    if admitted {
+        grant_credit(state, transfer);
     }
-
-    touch_request_transfer(state, (transfer, timeout));
-
-    grant_credit(state, transfer);
 }
 
 // arms the wait of a request's opening the budget does not admit yet, in its transfer's timer:
-// still waiting once it passes, it is refused, and the budget walks the openings behind it
-fn wait_for_budget<S: Side>(state: &mut S, (transfer, total): (u64, u64)) {
+// still waiting once it passes, it is refused, and the budget walks the openings behind it. Gives
+// whether it is armed
+fn wait_for_budget<S: Side>(state: &mut S, (transfer, total): (u64, u64)) -> bool {
     let core = state.core();
     let wait = budget_wait_of(&core.limits);
     let timer = core.after(wait, move |state: &mut S| {
@@ -2378,23 +2409,24 @@ fn wait_for_budget<S: Side>(state: &mut S, (transfer, total): (u64, u64)) {
         admit(state, admitted);
     });
 
-    hold_request_timer(state, (transfer, timer));
+    hold_request_timer(state, (transfer, timer))
 }
 
 // keeps the timer armed for a request's transfer in its slot, in place of the one before; none
-// for a transfer ended meanwhile
+// for a transfer ended meanwhile. Gives whether it is armed: one the clock refuses leaves the one
+// before running
 fn hold_request_timer<S: Side>(
     state: &mut S,
     (transfer, timer): (u64, Result<Arc<dyn Timer>, ProgrammerError>),
-) {
+) -> bool {
     let Some((dispatch, _)) = state.core().receiving_requests.get(&transfer).cloned() else {
         if let Ok(timer) = timer {
             timer.cancel();
         }
-        return;
+        return true;
     };
     let Some(timer) = timer_of(state, (timer, &dispatch.connection_handle)) else {
-        return;
+        return false;
     };
     if let Some(receiving) = state.core().receivings.get_mut(transfer) {
         cancel_timer(&mut receiving.timer);
@@ -2402,10 +2434,13 @@ fn hold_request_timer<S: Side>(
     } else {
         timer.cancel();
     }
+
+    true
 }
 
-// sets a request's transfer's timer going again: silent too long, it is refused
-fn touch_request_transfer<S: Side>(state: &mut S, (transfer, timeout): (u64, Duration)) {
+// sets a request's transfer's timer going again: silent too long, it is refused. Gives whether it
+// is armed
+fn touch_request_transfer<S: Side>(state: &mut S, (transfer, timeout): (u64, Duration)) -> bool {
     let core = state.core();
     let timer = core.after(timeout, move |state: &mut S| {
         let core = state.core();
@@ -2420,7 +2455,7 @@ fn touch_request_transfer<S: Side>(state: &mut S, (transfer, timeout): (u64, Dur
         refuse(state, (failure, &dispatch));
     });
 
-    hold_request_timer(state, (transfer, timer));
+    hold_request_timer(state, (transfer, timer))
 }
 
 // the call's session, from what its request came with, then its admission on it; while it
@@ -3259,19 +3294,15 @@ impl Drop for Dropping {
     }
 }
 
-// a clock that refuses a deadline cannot keep this router's calls bounded
+// a timer armed, or none for one its clock refuses, reported with its connection: what it was to
+// bound is its caller's to end (decision 0011)
 pub(crate) fn timer_of<S: Side>(
     state: &mut S,
     (armed, connection): (Result<Arc<dyn Timer>, ProgrammerError>, &ConnectionHandle),
 ) -> Option<Arc<dyn Timer>> {
-    match armed {
-        Ok(timer) => Some(timer),
-        Err(error) => {
-            state.report(reported_call(CallError::Refused(error)), connection);
-            dispose(state);
-            None
-        }
-    }
+    armed
+        .map_err(|error| state.report(reported_call(CallError::Refused(error)), connection))
+        .ok()
 }
 
 /// Sends a notification to one subscription, counted: sent once its transport has it, whatever the
