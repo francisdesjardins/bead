@@ -293,8 +293,12 @@ by its path from the shell's module to `messages`
 Renderings, each in 0022's list of a language's classes, not differences of behaviour: `request()`
 and `HelloRequesters`, the same requesters through a record whose fields are a namespace of their
 own; `on_<name>`, one registration typed by its procedure, 0044's "an overload a second name";
-`get()`, a lazily made static, Rust's form of a static object; no `<Name>Resolvers`, TypeScript's
-alone. The server's data type is a difference, a row of the matrix.
+`get()`, a lazily made static, Rust's form of a static object. `HelloResolvers` and
+`HelloCommandResolvers`, the records of a service's resolvers, are
+[0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)'s.
+The definers, `helloResolvers<Dependencies>()`, are TypeScript's alone: a Rust resolver states its
+parameters, and the core's `resolver_of` makes its callback
+([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
 
 ### The server, the client, the catalogue
 

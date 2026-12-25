@@ -32,7 +32,7 @@ async fn counted() -> (Peer, MetricsRegistry) {
                         forwards_credentials: false,
                         notifies: false,
                     },
-                    None,
+                    (None, &state.core.disposal),
                 ),
             )
             .expect("echo registered");

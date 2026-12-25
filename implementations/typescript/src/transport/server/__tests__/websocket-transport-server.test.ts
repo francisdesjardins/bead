@@ -51,6 +51,7 @@ import {
   type IWebSocketTransportServerOptions,
   type WebSocketTransportServer,
 } from '../websocket-transport-server';
+import { WS_IMPORT } from '../ws-import';
 import {
   bindError,
   drawnNonEphemeral,
@@ -537,6 +538,122 @@ test('stops as it starts, its start failed and its port free once the stop settl
     // * past the 2 s of spec 15.12 and Node's one-second check: a listener that came back is seen
     await sleep(2_500);
     expect(await isFree(), `${how}, later`).toEqual(everyOne);
+  }
+});
+
+test('starts a WebSocket server on the ws it finds', async () => {
+  let imports = 0;
+
+  for (const given of [
+    undefined,
+    {
+      [WS_IMPORT]: () => {
+        imports += 1;
+
+        return import('ws');
+      },
+    },
+  ]) {
+    await using server = createWebSocketTransportServer(given);
+
+    // * twice: what its first start imported is kept for its life
+    for (const _start of ['first', 'second']) {
+      const { port } = await server.start({ address: host, findOpenPort: true });
+      const client = createWebSocketTransportClient({ WebSocket: IMPLEMENTATIONS[1][1] });
+      const heard = nextServerEvent(server, 'message');
+
+      await client.connect({ host, port });
+      await client.send({ data: Uint8Array.of(1, 2) });
+      expect((await heard)[0].data).toEqual(Uint8Array.of(1, 2).buffer);
+      await client.disconnect();
+      await server.stop();
+    }
+  }
+
+  expect(imports).toBe(1);
+});
+
+test('refuses to start with no ws to be found, naming the package and the option', async () => {
+  const missing = 'a-package-nobody-installs';
+  let isInstalled = false;
+  let imports = 0;
+  await using server = createWebSocketTransportServer({
+    [WS_IMPORT]: () => {
+      imports += 1;
+
+      return import(isInstalled ? 'ws' : missing) as Promise<unknown>;
+    },
+  });
+
+  // * its address is judged first: ws is not asked for
+  await expect(server.start({ address: 'example.com' })).rejects.toThrow(/address/u);
+  expect(imports).toBe(0);
+
+  const refusal: unknown = await server.start({ address: host, findOpenPort: true }).then(
+    () => {
+      return undefined;
+    },
+    (reason: unknown) => {
+      return reason;
+    }
+  );
+
+  expect(refusal).toBeInstanceOf(ProgrammerError);
+  expect(refusal).toHaveProperty(
+    'message',
+    'a WebSocket server needs the package ws: install it, or give the option WebSocketServer'
+  );
+  expect(refusal).toHaveProperty('cause.code', 'ERR_MODULE_NOT_FOUND');
+  expect(server.isClosed()).toBe(true);
+
+  // the failure is not kept: a start finds it once it is there
+  isInstalled = true;
+  await server.start({ address: host, findOpenPort: true });
+  expect(server.isOpen()).toBe(true);
+});
+
+test('starts nothing once stopped while it loads ws', async () => {
+  for (const how of ['stop', 'dispose', 'cancel'] as const) {
+    const asked = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    const server = createWebSocketTransportServer({
+      [WS_IMPORT]: async () => {
+        asked.resolve();
+        await held.promise;
+
+        return import('ws');
+      },
+    });
+    const cancelling = new AbortController();
+    const port = await drawnNonEphemeral();
+    const starting = server.start({ address: host, port, signal: cancelling.signal }).then(
+      () => {
+        return undefined;
+      },
+      (reason: unknown) => {
+        return reason;
+      }
+    );
+
+    await asked.promise;
+    expect(server.isConnecting(), how).toBe(true);
+
+    // * neither waits for the import, which holds nothing to let go of
+    if (how === 'cancel') {
+      cancelling.abort();
+    } else {
+      await (how === 'stop' ? server.stop() : server[Symbol.asyncDispose]());
+    }
+
+    const reason = await starting;
+
+    expect(reason, how).toBeInstanceOf(how === 'cancel' ? CancelError : GenericError);
+    expect(server.isClosed(), how).toBe(true);
+    held.resolve();
+    // * past the 2 s of spec 15.12 and Node's one-second check: a listener that came late is seen
+    await sleep(2_500);
+    expect(await isFreeOn(host, port), how).toBe(true);
+    expect(server.isClosed(), how).toBe(true);
   }
 });
 

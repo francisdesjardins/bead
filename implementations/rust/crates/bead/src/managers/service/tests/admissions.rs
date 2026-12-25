@@ -47,10 +47,12 @@ pub(super) async fn handler(fixture: &Fixture, procedure_id: u16) -> Arc<Handler
         .owner()
         .run(move |state| {
             Arc::clone(
-                &locked(&state.core.resolvers)
+                locked(&state.core.resolvers)
                     .get(&(2, procedure_id))
                     .expect("registered")
-                    .handler,
+                    .handler
+                    .as_ref()
+                    .expect("held"),
             )
         })
         .await

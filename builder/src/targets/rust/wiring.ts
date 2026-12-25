@@ -6,9 +6,10 @@
 // procedures `SERVED_PROCEDURES` gives its key; each broker kind's links, one participant a side,
 // and one server transport a kind, each of its keys one of its names; joins them, with the
 // in-memory transport a gateway takes (spec 15.14); makes the server, with the options `server`
-// gives or the defaults, and each service's server, registers each resolver of the service's
-// record, one line a procedure, and offers it; makes the gateway over the in-memory transport;
-// then makes one client a client key, each service's client over it, its command resolvers
+// gives or the defaults, asks each service what it offers by its function of that server, makes its
+// server of the options given, registers each resolver of the record made over what it sends, one
+// line a procedure, and offers it; makes the gateway over the in-memory transport; then makes one
+// client a client key, each service's client over it, its command resolvers
 // registered from its record. `start` starts each part in that order; `stop` disposes each part,
 // whatever an earlier one did, then gives the first error of each client's dispose, the gateway's
 // stop and the server's, in that order. A shaping function a broker kind's transport or the
@@ -116,13 +117,17 @@ const wiredOf = (options: IRustWiringOptions): readonly IWired[] => {
 
 // a struct of `fields`, after its summary and its derives
 const structOf = (
-  head: { readonly name: string; readonly summary: string; readonly derives: string },
+  head: {
+    readonly name: string;
+    readonly summary: string;
+    readonly derives: string | undefined;
+  },
   fields: readonly IField[]
 ): string[] => {
   return [
     '',
     `/// ${head.summary}`,
-    head.derives,
+    ...(head.derives === undefined ? [] : [head.derives]),
     `pub struct ${head.name} {`,
     ...fields.flatMap((field) => {
       return [`${INDENT}/// ${field.summary}`, `${INDENT}${field.declaration}`];
@@ -181,8 +186,8 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
 
   // * the options: required services and transports, and the server's optional native options
   lines.push(
-    `/// What the wiring of ${names} is given: each service's options and resolvers, and each`,
-    "/// transport's options (decision 0058).",
+    `/// What the wiring of ${names} is given: what each service offers, and each transport's`,
+    '/// options (decision 0058).',
     DEBUG,
     '#[non_exhaustive]',
     'pub struct WiringOptions {',
@@ -239,17 +244,10 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       ...(server !== undefined
         ? [
             {
-              summary: "Its server's options, its hooks among them.",
-              declaration: `pub server: ${path('ServerOptions')},`,
+              summary:
+                'What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.',
+              declaration: `pub server: ${ARC}<dyn Fn(&::bead::Server) -> Wiring${name}Offer + Send + Sync>,`,
             },
-            ...(server.answered.length === 0
-              ? []
-              : [
-                  {
-                    summary: 'Its resolvers, made over its server.',
-                    declaration: `pub resolvers: ${ARC}<dyn Fn(&${path('Server')}) -> ${path('Resolvers')} + Send + Sync>,`,
-                  },
-                ]),
           ]
         : []),
       ...(client !== undefined
@@ -277,7 +275,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       ...structOf(
         {
           name: `Wiring${name}Service`,
-          summary: `What the wiring takes of \`${name}\`: its options and its resolvers.`,
+          summary: `What the wiring takes of \`${name}\`, by its sides.`,
           derives: factories.length === 0 ? DEBUG : '#[derive(Clone)]',
         },
         fields
@@ -297,6 +295,36 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
               return field.declaration.slice('pub '.length, field.declaration.indexOf(':'));
             })
         )
+      );
+    }
+
+    if (server !== undefined) {
+      const offer = `Wiring${name}Offer`;
+      const answers = server.answered.length > 0;
+
+      lines.push(
+        ...structOf(
+          {
+            name: offer,
+            summary: `What \`${name}\` offers on the server: its options${answers ? ' and its resolvers' : ''}.`,
+            derives: answers ? undefined : '#[derive(Debug)]',
+          },
+          [
+            {
+              summary: "Its server's options, its hooks among them.",
+              declaration: `pub options: ${path('ServerOptions')},`,
+            },
+            ...(answers
+              ? [
+                  {
+                    summary: 'Its resolvers, made over what it sends.',
+                    declaration: `pub resolvers: ::std::boxed::Box<dyn FnOnce(&${path('Outbound')}) -> ${path('Resolvers')}>,`,
+                  },
+                ]
+              : []),
+          ]
+        ),
+        ...(answers ? debugOf(offer, ['options']) : [])
       );
     }
   }
@@ -895,21 +923,18 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
         continue;
       }
 
-      made.push(`let ${local} = ${path('Server')}::new(&options.services.${field}.server)?;`);
+      made.push(
+        `let ${local}_offer = (options.services.${field}.server)(&server);`,
+        `let ${local} = ${path('Server')}::new(&${local}_offer.options)?;`
+      );
 
       if (server.answered.length > 0) {
         made.push(
-          `let ${local}_resolvers = (options.services.${field}.resolvers)(&${local});`,
+          `let ${local}_resolvers = (${local}_offer.resolvers)(&${local}.outbound());`,
           '',
-          '// * one line a procedure: the compiler holds the record whole',
+          '// * one line a procedure, each closure taking its own field of the record',
           ...server.answered.map(({ procedureName }) => {
-            return `let ${local}_${toSnakeCase(procedureName)} = ${local}_resolvers.${snakeIdentifierOf(procedureName)};`;
-          }),
-          '',
-          ...server.answered.map(({ procedureName }) => {
-            const resolver = `${local}_${toSnakeCase(procedureName)}`;
-
-            return `${local}.on_${toSnakeCase(procedureName)}(move |request, response| ${resolver}(request, response))?;`;
+            return `${local}.on_${toSnakeCase(procedureName)}(move |request, response| (${local}_resolvers.${snakeIdentifierOf(procedureName)})(request, response))?;`;
           })
         );
       }
@@ -979,13 +1004,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
         made.push(
           `let ${held}_commands = (options.services.${field}.commands)(&${held});`,
           ...client.commands.map(({ procedureName }) => {
-            return `let ${held}_${toSnakeCase(procedureName)} = ${held}_commands.${snakeIdentifierOf(procedureName)};`;
-          }),
-          '',
-          ...client.commands.map(({ procedureName }) => {
-            const resolver = `${held}_${toSnakeCase(procedureName)}`;
-
-            return `${held}.on_${toSnakeCase(procedureName)}(move |request, response| ${resolver}(request, response))?;`;
+            return `${held}.on_${toSnakeCase(procedureName)}(move |request, response| (${held}_commands.${snakeIdentifierOf(procedureName)})(request, response))?;`;
           })
         );
       }

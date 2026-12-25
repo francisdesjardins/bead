@@ -39,7 +39,7 @@ export interface IHTTPServerOptions<Data = unknown>
    * unless given (spec 15.12), and the clock is every layer's. The limits are judged first, as a
    * router judges them, then these (spec 12.2).
    */
-  transport: Omit<IHTTPTransportServerOptions, 'maximumBodyBytes'>;
+  transport?: Omit<IHTTPTransportServerOptions, 'maximumBodyBytes'> | undefined;
 }
 
 // constants
@@ -66,14 +66,12 @@ export type HTTPServer<Data = unknown> = IServer<HTTPTransportServer, Data>;
  * @example
  * import { createHTTPServer } from '@francisdesjardins/bead/http-server';
  *
- * const server = createHTTPServer({
- *   transport: { createServer: (listener) => createServer(listener) },
- * });
+ * const server = createHTTPServer();
  *
  * void server.transport.start({ port });
  */
 export const createHTTPServer = <Data = unknown>(
-  options: IHTTPServerOptions<Data>
+  options: IHTTPServerOptions<Data> = {}
 ): HTTPServer<Data> => {
   // * its limits first, as its router judges them, the floor of a JWT it takes among them: no option
   // of its transport is derived from a limit not judged yet (spec 12.2)
@@ -92,11 +90,12 @@ export const createHTTPServer = <Data = unknown>(
         ...options.transport,
         maximumBodyBytes: limits.maximumEnvelopeBytes,
         // spec 15.12's default, twice the envelope, over the limits rather than the defaults
-        maximumOutboxBytes: options.transport.maximumOutboxBytes ?? 2 * limits.maximumEnvelopeBytes,
+        maximumOutboxBytes:
+          options.transport?.maximumOutboxBytes ?? 2 * limits.maximumEnvelopeBytes,
         // * one number for one thing: an honest client, holding itself to the calls its server
         // answers at once, never meets the transport's 429
         maximumWaitingExchanges:
-          options.transport.maximumWaitingExchanges ?? limits.maximumAnsweringCalls,
+          options.transport?.maximumWaitingExchanges ?? limits.maximumAnsweringCalls,
       }),
     },
     {

@@ -22,8 +22,11 @@ async fn serving(maximum: Option<u64>, options: &RouterLimitsOptions) -> (Peer, 
     handler.maximum_payload_bytes = maximum;
     peer.owner
         .run(move |state| {
-            router_core::register_resolver(&state.core.resolvers, (&echo(), handler, None))
-                .expect("echo registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), handler, (None, &state.core.disposal)),
+            )
+            .expect("echo registered");
         })
         .await
         .expect("the port ready");
@@ -76,9 +79,11 @@ async fn refuses_a_procedures_limit_that_is_not_a_whole_number_above_0_drawing_n
         .run(|state| {
             let mut invalid = handler((&Handed::default(), &Arc::default()));
             invalid.maximum_payload_bytes = Some(0);
-            let error =
-                router_core::register_resolver(&state.core.resolvers, (&echo(), invalid, None))
-                    .expect_err("zero is no payload limit");
+            let error = router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), invalid, (None, &state.core.disposal)),
+            )
+            .expect_err("zero is no payload limit");
             assert_eq!(
                 error.message(),
                 "echo's payload limit is a whole number above 0, not 0"
@@ -99,8 +104,11 @@ async fn refuses_a_procedures_limit_that_is_not_a_whole_number_above_0_drawing_n
         .run(|state| {
             let mut edge = handler((&Handed::default(), &Arc::default()));
             edge.maximum_payload_bytes = Some(1);
-            router_core::register_resolver(&state.core.resolvers, (&echo(), edge, None))
-                .expect("one is a payload limit");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), edge, (None, &state.core.disposal)),
+            )
+            .expect("one is a payload limit");
         })
         .await
         .expect("the lower edge registered");

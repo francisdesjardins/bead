@@ -3,21 +3,23 @@
 
 import type { IServer, IServerOptions } from "@francisdesjardins/bead/server";
 import { createServer } from "@francisdesjardins/bead/server";
-import type { ClassClientOptions, ClassResolvers, ClassServerOptions } from "./class_bead.ts";
+import type { IJoinedTransportServer } from "@francisdesjardins/bead/joined-transport-server";
+import { joinTransports } from "@francisdesjardins/bead/joined-transport-server";
+import type { ClassClientOptions, ClassOutbound, ClassResolvers, ClassServerOptions } from "./class_bead.ts";
 import { ClassClient, ClassServer } from "./class_bead.ts";
-import type { ClientClientOptions, ClientResolvers, ClientServerOptions } from "./client_bead.ts";
+import type { ClientClientOptions, ClientOutbound, ClientResolvers, ClientServerOptions } from "./client_bead.ts";
 import { ClientClient, ClientServer } from "./client_bead.ts";
-import type { OptionsClientOptions, OptionsResolvers, OptionsServerOptions } from "./options_bead.ts";
+import type { OptionsClientOptions, OptionsOutbound, OptionsResolvers, OptionsServerOptions } from "./options_bead.ts";
 import { OptionsClient, OptionsServer } from "./options_bead.ts";
-import type { AsyncClientOptions, AsyncResolvers, AsyncServerOptions } from "./async_bead.ts";
+import type { AsyncClientOptions, AsyncOutbound, AsyncResolvers, AsyncServerOptions } from "./async_bead.ts";
 import { AsyncClient, AsyncServer } from "./async_bead.ts";
-import type { ObjectClientOptions, ObjectResolvers, ObjectServerOptions } from "./object_bead.ts";
+import type { ObjectClientOptions, ObjectOutbound, ObjectResolvers, ObjectServerOptions } from "./object_bead.ts";
 import { ObjectClient, ObjectServer } from "./object_bead.ts";
-import type { ServerClientOptions, ServerResolvers, ServerServerOptions } from "./server_bead.ts";
+import type { ServerClientOptions, ServerOutbound, ServerResolvers, ServerServerOptions } from "./server_bead.ts";
 import { ServerClient, ServerServer } from "./server_bead.ts";
-import type { ToClientOptions, ToCommandResolvers, ToResolvers, ToServerOptions } from "./to_bead.ts";
+import type { ToClientOptions, ToCommandResolvers, ToOutbound, ToResolvers, ToServerOptions } from "./to_bead.ts";
 import { ToClient, ToServer } from "./to_bead.ts";
-import type { MqttClientOptions, MqttCommandResolvers, MqttResolvers, MqttServerOptions } from "./mqtt_bead.ts";
+import type { MqttClientOptions, MqttCommandResolvers, MqttOutbound, MqttResolvers, MqttServerOptions } from "./mqtt_bead.ts";
 import { MqttClient, MqttServer } from "./mqtt_bead.ts";
 import type { IWebSocketTransportServerOptions } from "@francisdesjardins/bead/websocket-transport-server";
 import { createWebSocketTransportServer } from "@francisdesjardins/bead/websocket-transport-server";
@@ -25,15 +27,13 @@ import type { ITransportServerAddress, ITransportServerStartOptions } from "@fra
 import type { IWebSocketClientOptions, WebSocketClient } from "@francisdesjardins/bead/websocket-client";
 import { createWebSocketClient } from "@francisdesjardins/bead/websocket-client";
 import type { IWebSocketTransportClientConnectOptions } from "@francisdesjardins/bead/websocket-transport-client";
-import type { IJoinedTransportServer } from "@francisdesjardins/bead/joined-transport-server";
-import { joinTransports } from "@francisdesjardins/bead/joined-transport-server";
 import { SERVED_PROCEDURES } from "./bead_served.ts";
 import { GENERATED_CODE_SUPPORTS_VERSION_11 } from "@francisdesjardins/bead/service";
 
 /**
- * What the wiring of Class, Client, Options, Async, Object, Server, To, Mqtt is given: each service's options and resolvers, and each transport's options (decision 0058).
+ * What the wiring of Class, Client, Options, Async, Object, Server, To, Mqtt is given: what each service offers, and each transport's options (decision 0058).
  */
-export interface IWiringOptions {
+export interface IWiringOptions<Data = unknown> {
   /**
    * The server's options: its credentials, its limits, its registry and its timeouts among them.
    * Its limits bound its router alone. Each socket transport's message, body, outbox and unsent bounds,
@@ -50,13 +50,18 @@ export interface IWiringOptions {
      */
     readonly class_: {
       /**
-       * Its server class's options, its hooks among them.
+       * What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.
        */
-      readonly server: ClassServerOptions;
-      /**
-       * Its resolvers, made over its server class.
-       */
-      readonly resolvers: (class_: ClassServer) => ClassResolvers;
+      readonly server: (server: IServer<IJoinedTransportServer, Data>) => {
+        /**
+         * Its server class's options, its hooks among them.
+         */
+        readonly options: ClassServerOptions;
+        /**
+         * Its resolvers, made over what it sends.
+         */
+        readonly resolvers: (class_: ClassOutbound) => ClassResolvers;
+      };
       /**
        * Its client class's options: the windows of its notifications.
        */
@@ -67,13 +72,18 @@ export interface IWiringOptions {
      */
     readonly client_: {
       /**
-       * Its server class's options, its hooks among them.
+       * What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.
        */
-      readonly server: ClientServerOptions;
-      /**
-       * Its resolvers, made over its server class.
-       */
-      readonly resolvers: (client_: ClientServer) => ClientResolvers;
+      readonly server: (server: IServer<IJoinedTransportServer, Data>) => {
+        /**
+         * Its server class's options, its hooks among them.
+         */
+        readonly options: ClientServerOptions;
+        /**
+         * Its resolvers, made over what it sends.
+         */
+        readonly resolvers: (client_: ClientOutbound) => ClientResolvers;
+      };
       /**
        * Its client class's options: the windows of its notifications.
        */
@@ -84,13 +94,18 @@ export interface IWiringOptions {
      */
     readonly options: {
       /**
-       * Its server class's options, its hooks among them.
+       * What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.
        */
-      readonly server: OptionsServerOptions;
-      /**
-       * Its resolvers, made over its server class.
-       */
-      readonly resolvers: (options: OptionsServer) => OptionsResolvers;
+      readonly server: (server: IServer<IJoinedTransportServer, Data>) => {
+        /**
+         * Its server class's options, its hooks among them.
+         */
+        readonly options: OptionsServerOptions;
+        /**
+         * Its resolvers, made over what it sends.
+         */
+        readonly resolvers: (options: OptionsOutbound) => OptionsResolvers;
+      };
       /**
        * Its client class's options: the windows of its notifications.
        */
@@ -101,13 +116,18 @@ export interface IWiringOptions {
      */
     readonly async_: {
       /**
-       * Its server class's options, its hooks among them.
+       * What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.
        */
-      readonly server: AsyncServerOptions;
-      /**
-       * Its resolvers, made over its server class.
-       */
-      readonly resolvers: (async_: AsyncServer) => AsyncResolvers;
+      readonly server: (server: IServer<IJoinedTransportServer, Data>) => {
+        /**
+         * Its server class's options, its hooks among them.
+         */
+        readonly options: AsyncServerOptions;
+        /**
+         * Its resolvers, made over what it sends.
+         */
+        readonly resolvers: (async_: AsyncOutbound) => AsyncResolvers;
+      };
       /**
        * Its client class's options: the windows of its notifications.
        */
@@ -118,13 +138,18 @@ export interface IWiringOptions {
      */
     readonly object_: {
       /**
-       * Its server class's options, its hooks among them.
+       * What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.
        */
-      readonly server: ObjectServerOptions;
-      /**
-       * Its resolvers, made over its server class.
-       */
-      readonly resolvers: (object_: ObjectServer) => ObjectResolvers;
+      readonly server: (server: IServer<IJoinedTransportServer, Data>) => {
+        /**
+         * Its server class's options, its hooks among them.
+         */
+        readonly options: ObjectServerOptions;
+        /**
+         * Its resolvers, made over what it sends.
+         */
+        readonly resolvers: (object_: ObjectOutbound) => ObjectResolvers;
+      };
       /**
        * Its client class's options: the windows of its notifications.
        */
@@ -135,13 +160,18 @@ export interface IWiringOptions {
      */
     readonly server: {
       /**
-       * Its server class's options, its hooks among them.
+       * What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.
        */
-      readonly server: ServerServerOptions;
-      /**
-       * Its resolvers, made over its server class.
-       */
-      readonly resolvers: (server: ServerServer) => ServerResolvers;
+      readonly server: (server: IServer<IJoinedTransportServer, Data>) => {
+        /**
+         * Its server class's options, its hooks among them.
+         */
+        readonly options: ServerServerOptions;
+        /**
+         * Its resolvers, made over what it sends.
+         */
+        readonly resolvers: (server: ServerOutbound) => ServerResolvers;
+      };
       /**
        * Its client class's options: the windows of its notifications.
        */
@@ -152,13 +182,18 @@ export interface IWiringOptions {
      */
     readonly to: {
       /**
-       * Its server class's options, its hooks among them.
+       * What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.
        */
-      readonly server: ToServerOptions;
-      /**
-       * Its resolvers, made over its server class.
-       */
-      readonly resolvers: (to: ToServer) => ToResolvers;
+      readonly server: (server: IServer<IJoinedTransportServer, Data>) => {
+        /**
+         * Its server class's options, its hooks among them.
+         */
+        readonly options: ToServerOptions;
+        /**
+         * Its resolvers, made over what it sends.
+         */
+        readonly resolvers: (to: ToOutbound) => ToResolvers;
+      };
       /**
        * Its commands' resolvers, made over each client class.
        */
@@ -173,13 +208,18 @@ export interface IWiringOptions {
      */
     readonly mqtt: {
       /**
-       * Its server class's options, its hooks among them.
+       * What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.
        */
-      readonly server: MqttServerOptions;
-      /**
-       * Its resolvers, made over its server class.
-       */
-      readonly resolvers: (mqtt: MqttServer) => MqttResolvers;
+      readonly server: (server: IServer<IJoinedTransportServer, Data>) => {
+        /**
+         * Its server class's options, its hooks among them.
+         */
+        readonly options: MqttServerOptions;
+        /**
+         * Its resolvers, made over what it sends.
+         */
+        readonly resolvers: (mqtt: MqttOutbound) => MqttResolvers;
+      };
       /**
        * Its commands' resolvers, made over each client class.
        */
@@ -205,7 +245,7 @@ export interface IWiringOptions {
         /**
          * Its options, but its procedures, which beadc.yaml gives.
          */
-        readonly transport: Omit<IWebSocketTransportServerOptions, 'procedures'>;
+        readonly transport?: Omit<IWebSocketTransportServerOptions, 'procedures'>;
         /**
          * Where it listens.
          */
@@ -295,7 +335,7 @@ export interface IWiring<Data> extends AsyncDisposable {
 /**
  * Makes the wiring of Class, Client, Options, Async, Object, Server, To, Mqtt: each transport by its kind's factory, one a broker kind, the server and each service offered with its resolvers, the gateway, and each client with its services.
  */
-export const createWiring = <Data = unknown>(options: IWiringOptions): IWiring<Data> => {
+export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWiring<Data> => {
   const { services, transports } = options;
   const webSocketTransport = createWebSocketTransportServer({
     ...transports.server.webSocket.transport,
@@ -305,57 +345,65 @@ export const createWiring = <Data = unknown>(options: IWiringOptions): IWiring<D
     transport: joinTransports([webSocketTransport]),
   }, options.server);
 
-  const class_Service = new ClassServer(services.class_.server);
-  const class_Resolvers = services.class_.resolvers(class_Service);
+  const class_Offer = services.class_.server(server);
+  const class_Service = new ClassServer(class_Offer.options);
+  const class_Resolvers = class_Offer.resolvers(class_Service);
 
   // * one line a procedure: the compiler holds the record whole
   class_Service.on('report', class_Resolvers.report);
   class_Service.offer(server);
 
-  const client_Service = new ClientServer(services.client_.server);
-  const client_Resolvers = services.client_.resolvers(client_Service);
+  const client_Offer = services.client_.server(server);
+  const client_Service = new ClientServer(client_Offer.options);
+  const client_Resolvers = client_Offer.resolvers(client_Service);
 
   // * one line a procedure: the compiler holds the record whole
   client_Service.on('report', client_Resolvers.report);
   client_Service.offer(server);
 
-  const optionsService = new OptionsServer(services.options.server);
-  const optionsResolvers = services.options.resolvers(optionsService);
+  const optionsOffer = services.options.server(server);
+  const optionsService = new OptionsServer(optionsOffer.options);
+  const optionsResolvers = optionsOffer.resolvers(optionsService);
 
   // * one line a procedure: the compiler holds the record whole
   optionsService.on('report', optionsResolvers.report);
   optionsService.offer(server);
 
-  const async_Service = new AsyncServer(services.async_.server);
-  const async_Resolvers = services.async_.resolvers(async_Service);
+  const async_Offer = services.async_.server(server);
+  const async_Service = new AsyncServer(async_Offer.options);
+  const async_Resolvers = async_Offer.resolvers(async_Service);
 
   // * one line a procedure: the compiler holds the record whole
   async_Service.on('report', async_Resolvers.report);
   async_Service.offer(server);
 
-  const object_Service = new ObjectServer(services.object_.server);
-  const object_Resolvers = services.object_.resolvers(object_Service);
+  const object_Offer = services.object_.server(server);
+  const object_Service = new ObjectServer(object_Offer.options);
+  const object_Resolvers = object_Offer.resolvers(object_Service);
 
   // * one line a procedure: the compiler holds the record whole
   object_Service.on('report', object_Resolvers.report);
   object_Service.offer(server);
 
-  const serverService = new ServerServer(services.server.server);
-  const serverResolvers = services.server.resolvers(serverService);
+  const serverOffer = services.server.server(server);
+  const serverService = new ServerServer(serverOffer.options);
+  const serverResolvers = serverOffer.resolvers(serverService);
 
   // * one line a procedure: the compiler holds the record whole
   serverService.on('report', serverResolvers.report);
   serverService.offer(server);
 
-  const toService = new ToServer(services.to.server);
-  const toResolvers = services.to.resolvers(toService);
+  const toOffer = services.to.server(server);
+  const toService = new ToServer(toOffer.options);
+  const toResolvers = toOffer.resolvers(toService);
 
   // * one line a procedure: the compiler holds the record whole
   toService.on('to', toResolvers.to);
   toService.offer(server);
 
-  const mqttService = new MqttServer(services.mqtt.server);
-  const mqttResolvers = services.mqtt.resolvers(mqttService);
+  const mqttOffer = services.mqtt.server(server);
+  const mqttService = new MqttServer(mqttOffer.options);
+  const mqttResolvers = mqttOffer.resolvers(mqttService);
 
   // * one line a procedure: the compiler holds the record whole
   mqttService.on('offer', mqttResolvers.offer);

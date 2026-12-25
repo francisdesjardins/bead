@@ -1,5 +1,6 @@
 //! A resolver's decoded request, application answers, failures and trace.
 
+use core::sync::atomic::{AtomicUsize, Ordering};
 use core::task::{Context, Waker};
 use core::time::Duration;
 use std::sync::Arc;
@@ -12,7 +13,9 @@ use crate::debug::{DebugDirection, DebugType};
 use crate::envelope::{Envelope, FailureRecord};
 use crate::errors::{CallError, ResolverError};
 use crate::failure::Failure;
-use crate::managers::service::{RequestResolverDependencies, ResolverCallback, Resolving};
+use crate::managers::service::{
+    RequestResolverDependencies, ResolverCall, ResolverCallback, Resolving, resolver_of,
+};
 use crate::payloads::{CodecRefusal, JsonCodec, PayloadCodec, TextCodec};
 use crate::router::types::{RouterAnswer, SignalReason};
 use crate::testing::pair::echo;
@@ -153,6 +156,64 @@ async fn hands_the_callback_a_decoded_request_and_sends_its_answer_back() {
         recording.answers(),
         [RouterAnswer::Result(Bytes::from_static(b"hi!"))]
     );
+}
+
+// what a resolver of a file of its own is given: `is_clone` says it came by a clone
+#[derive(Debug)]
+struct Given {
+    asked: Arc<AtomicUsize>,
+    is_clone: bool,
+}
+
+impl Clone for Given {
+    fn clone(&self) -> Self {
+        Self {
+            asked: Arc::clone(&self.asked),
+            is_clone: true,
+        }
+    }
+}
+
+async fn counted(
+    given: Given,
+    call: ResolverCall<TextCodec, TextCodec>,
+) -> Result<(), ResolverError> {
+    assert!(given.is_clone, "a clone of what it was given");
+
+    let asked = given.asked.fetch_add(1, Ordering::SeqCst);
+
+    call.response
+        .answer(format!("{} {asked}", call.request.payload))
+        .await
+}
+
+#[tokio::test]
+async fn resolver_of_hands_each_call_a_clone_of_what_it_was_given() {
+    let fixture = Fixture::new();
+    let recording = Arc::new(Recording::default());
+    let given = Given {
+        asked: Arc::default(),
+        is_clone: false,
+    };
+    let resolver = resolving(&fixture, resolver_of(&given, counted));
+
+    for payload in [b"ada", b"bob"] {
+        resolver
+            .resolve(props(&recording, payload))
+            .await
+            .expect("resolved");
+    }
+
+    assert_eq!(
+        recording.answers(),
+        [
+            RouterAnswer::Result(Bytes::from_static(b"ada 0")),
+            RouterAnswer::Result(Bytes::from_static(b"bob 1"))
+        ],
+        "each call handed the request, what answers it and what the application gave"
+    );
+    assert_eq!(given.asked.load(Ordering::SeqCst), 2, "the one it holds");
+    assert!(!given.is_clone, "never moved");
 }
 
 #[tokio::test]

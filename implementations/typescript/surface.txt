@@ -655,6 +655,7 @@
   RequestDescriptor	src/service/descriptors.ts
   ServiceCommandResolvers	src/service/service-client.ts
   ServiceCommands	src/service/service-server.ts
+  ServiceDefiners	src/service/definers.ts
   ServiceNotifiers	src/service/service-server.ts
   ServiceProcedures	src/service/descriptors.ts
   ServiceResolverCallback	src/service/service-server.ts
@@ -669,6 +670,7 @@
   failuresOf	src/service/failures.ts
   payloadCodecOf	src/router/shared/payloads.ts
   requestOf	src/service/descriptors.ts
+  resolversOf	src/service/definers.ts
   violationsDetailOf	src/router/shared/violations.ts
   violationsOf	src/router/shared/violations.ts
   wordsOf	src/router/shared/violations.ts
@@ -2550,7 +2552,7 @@ src/server/http-server.ts HTTPServer
   type HTTPServer<Data = unknown> = IServer<HTTPTransportServer, Data>
 src/server/http-server.ts IHTTPServerOptions
   interface IHTTPServerOptions<Data = unknown> extends Omit<IServerLayers<HTTPTransportServer, Data>, 'transport'>, Omit<IServerOptions, 'clock'>
-    transport: Omit<IHTTPTransportServerOptions, 'maximumBodyBytes'>
+    transport?: Omit<IHTTPTransportServerOptions, 'maximumBodyBytes'> | undefined
     router?: | ((transport: Transport, options: IRouterServerOptions) => IRouterServer<Transport>) | undefined
     services?: | ((router: IRouterServer<Transport>, options: IServiceManagerOptions<TransportServerConnectionHandle>) => IServiceManagerServer<TransportServerConnectionHandle>) | undefined
     sessions?: ((options: {clock: IClock}) => ISessionManager<Data>) | undefined
@@ -2563,7 +2565,7 @@ src/server/http-server.ts IHTTPServerOptions
     pacing?: PacingLimitsOptions | undefined
     relay?: IRelayOptions | undefined
 src/server/http-server.ts createHTTPServer
-  const createHTTPServer<Data = unknown>(options: IHTTPServerOptions<Data>): HTTPServer<Data>
+  const createHTTPServer<Data = unknown>(options: IHTTPServerOptions<Data> = {}): HTTPServer<Data>
 src/server/server.ts createServer
   const createServer<Transport extends IServerTransportLike, Data = unknown>({router: createRouter = createRouterServer, services: createServices = createServiceManager, sessions: createSessions = createSessionManager<Data>, transport}: IServerLayers<Transport, Data>, options?: IServerOptions): IServer<Transport, Data>
 src/server/types.ts IServer
@@ -2622,7 +2624,7 @@ src/server/types.ts IServerTransportLike
     send(message: ITransportMessage, connectionHandle: TransportServerConnectionHandle): Promise<void>
 src/server/websocket-server.ts IWebSocketServerOptions
   interface IWebSocketServerOptions<Data = unknown> extends Omit<IServerLayers<WebSocketTransportServer, Data>, 'transport'>, Omit<IServerOptions, 'clock'>
-    transport: Omit<IWebSocketTransportServerOptions, 'binaryType'> & {binaryType?: 'arraybuffer' | 'nodebuffer' | undefined}
+    transport?: | (Omit<IWebSocketTransportServerOptions, 'binaryType'> & {binaryType?: 'arraybuffer' | 'nodebuffer' | undefined}) | undefined
     router?: | ((transport: Transport, options: IRouterServerOptions) => IRouterServer<Transport>) | undefined
     services?: | ((router: IRouterServer<Transport>, options: IServiceManagerOptions<TransportServerConnectionHandle>) => IServiceManagerServer<TransportServerConnectionHandle>) | undefined
     sessions?: ((options: {clock: IClock}) => ISessionManager<Data>) | undefined
@@ -2637,7 +2639,7 @@ src/server/websocket-server.ts IWebSocketServerOptions
 src/server/websocket-server.ts WebSocketServer
   type WebSocketServer<Data = unknown> = IServer<WebSocketTransportServer, Data>
 src/server/websocket-server.ts createWebSocketServer
-  const createWebSocketServer<Data = unknown>(options: IWebSocketServerOptions<Data>): WebSocketServer<Data>
+  const createWebSocketServer<Data = unknown>(options: IWebSocketServerOptions<Data> = {}): WebSocketServer<Data>
 src/server/worker-server.ts IWorkerServerOptions
   interface IWorkerServerOptions<Data = unknown> extends Omit<IServerLayers<WorkerTransportServer, Data>, 'transport'>, Omit<IServerOptions, 'clock'>
     transport: IWorkerTransportServerOptions
@@ -2656,6 +2658,10 @@ src/server/worker-server.ts WorkerServer
   type WorkerServer<Data = unknown> = IServer<WorkerTransportServer, Data>
 src/server/worker-server.ts createWorkerServer
   const createWorkerServer<Data = unknown>(options: IWorkerServerOptions<Data>): WorkerServer<Data>
+src/service/definers.ts ServiceDefiners
+  type ServiceDefiners<S extends ServiceProcedures, Dependencies, Client = IServiceClient<S>> = {readonly [Name in keyof ServiceResolvers<S>]: Definer<ServiceResolvers<S>[Name], Dependencies, IServiceOutbound<S>>} & {readonly [Name in keyof ServiceCommandResolvers<S>]: Definer<ServiceCommandResolvers<S>[Name], Dependencies, Client>}
+src/service/definers.ts resolversOf
+  const resolversOf<Dependencies extends object = object, Client = never>(): <const S extends ServiceProcedures>(procedures: S) => ServiceDefiners<S, Dependencies, [Client] extends [never] ? IServiceClient<S> : Client>
 src/service/descriptors.ts AdmissionRule
   type AdmissionRule<Hook extends string = string> = | 'none' | 'session' | {readonly hook: Hook}
 src/service/descriptors.ts AnsweredName
@@ -3443,7 +3449,7 @@ src/transport/server/http-transport-server.ts PATHNAME
 src/transport/server/http-transport-server.ts START_DEFAULTS
   const START_DEFAULTS: Readonly<{address: string; findOpenPort: false; port: number}>
 src/transport/server/http-transport-server.ts createHTTPTransportServer
-  const createHTTPTransportServer(given: IHTTPTransportServerOptions): HTTPTransportServer
+  const createHTTPTransportServer(given: IHTTPTransportServerOptions = {}): HTTPTransportServer
 src/transport/server/joined-transport-server.ts joinTransports
   const joinTransports<const Transports extends readonly IJoinableTransportServer[]>(transports: Transports): IJoinedTransportServer<Transports>
 src/transport/server/memory-transport-server.ts START_DEFAULTS
@@ -3562,7 +3568,7 @@ src/transport/server/types.ts IHTTPTransportServerOptions
     readonly [PLATFORM]?: IClock | undefined
     bodyBytesBudget?: number | undefined
     bodyGracePeriod?: number | undefined
-    createServer: (listener: HTTPRequestListener, options: {address: string}) => IHTTPServerLike
+    createServer?: | ((listener: HTTPRequestListener, options: {address: string}) => IHTTPServerLike) | undefined
     exchangeTimeout?: number | undefined
     hosts?: readonly string[] | undefined
     headersTimeout?: number | undefined
@@ -3765,6 +3771,7 @@ src/transport/server/types.ts IWebSocketServerLike
 src/transport/server/types.ts IWebSocketTransportServerOptions
   interface IWebSocketTransportServerOptions extends ITransportServerOptions
     readonly [PLATFORM]?: IClock | undefined
+    readonly [WS_IMPORT]?: (() => Promise<unknown>) | undefined
     binaryType?: 'arraybuffer' | 'blob' | 'nodebuffer' | undefined
     bodyGracePeriod?: number | undefined
     closeTimeout?: number | undefined
@@ -3784,7 +3791,7 @@ src/transport/server/types.ts IWebSocketTransportServerOptions
     sendGracePeriod?: number | undefined
     trustedProxies?: readonly string[] | undefined
     unnamedProxies?: number | undefined
-    WebSocketServer: IWebSocketServerConstructor
+    WebSocketServer?: IWebSocketServerConstructor | undefined
     clock?: IClock | undefined
     procedures?: readonly IProcedureAddress[] | undefined
 src/transport/server/types.ts IWorkerScopeLike
@@ -3833,7 +3840,7 @@ src/transport/server/websocket-transport-server.ts MAXIMUM_UNSENT_BYTES
 src/transport/server/websocket-transport-server.ts START_DEFAULTS
   const START_DEFAULTS: Readonly<{address: string; findOpenPort: false; port: number}>
 src/transport/server/websocket-transport-server.ts createWebSocketTransportServer
-  const createWebSocketTransportServer(options: IWebSocketTransportServerOptions): WebSocketTransportServer
+  const createWebSocketTransportServer(options: IWebSocketTransportServerOptions = {}): WebSocketTransportServer
 src/transport/server/worker-transport-server.ts START_DEFAULTS
   const START_DEFAULTS: Readonly<{address: string; findOpenPort: false; port: number}>
 src/transport/server/worker-transport-server.ts createWorkerTransportServer

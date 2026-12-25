@@ -9,7 +9,7 @@ import type { IMetricsRegistry } from '../src/router/shared/metrics-registry';
 import type { IAdmissionRequest, IBeforeRequest } from '../src/router/shared/types';
 import type { IServer, IServerTransportLike } from '../src/server/types';
 import type { TransportServerConnectionHandle } from '../src/transport/server/types';
-import { SignUpServer } from './gen/typescript/demo/v1/sign_up_bead';
+import { signUpResolvers, SignUpServer } from './gen/typescript/demo/v1/sign_up_bead';
 import { answererOf, askerOf, BURST_CHANGES, CALLS, NOTIFICATIONS, type Role } from './procedures';
 import { drawGlyph } from './glyph';
 import { issueToken } from './token';
@@ -47,6 +47,18 @@ const digestOf = async (bytes: Uint8Array): Promise<string> => {
     })
     .join('');
 };
+
+// the sign-up's resolver, which needs nothing of the application's
+const welcome = signUpResolvers().signUp(() => {
+  return ({ payload }, response) => {
+    const { email, name, phone, seats } = payload;
+    const held = `${String(seats)} seat${seats === 1 ? '' : 's'}`;
+
+    return response({
+      welcome: `welcome, ${name}: ${held} held, confirmed by ${email === '' ? `text to ${phone}` : `email to ${email}`}`,
+    });
+  };
+});
 
 // definition
 
@@ -250,14 +262,7 @@ export const offer = <Transport extends IServerTransportLike>(
   // its violations in its detail, without reaching it (spec 18)
   const signUp = new SignUpServer();
 
-  signUp.on('signUp', (request, response) => {
-    const { email, name, phone, seats } = request.payload;
-    const held = `${String(seats)} seat${seats === 1 ? '' : 's'}`;
-
-    return response({
-      welcome: `welcome, ${name}: ${held} held, confirmed by ${email === '' ? `text to ${phone}` : `email to ${email}`}`,
-    });
-  });
+  signUp.on('signUp', welcome({}, signUp));
   signUp.offer(server);
 };
 

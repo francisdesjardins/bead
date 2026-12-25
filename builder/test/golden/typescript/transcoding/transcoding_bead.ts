@@ -6,8 +6,8 @@ import type { IViolationRule, IViolationSink } from "@francisdesjardins/bead/pro
 import { codePointLength, protoCodecOf, validatorOf } from "@francisdesjardins/bead/proto";
 import type { Ruled } from "./transcoding_pb.ts";
 import { AskResponseSchema, BookSchema, CancelsRequestSchema, CancelsResponseSchema, EdgesSchema, EverythingSchema, FailRequestSchema, GetBookRequestSchema, GetOperationRequestSchema, ListBooksRequestSchema, ListBooksResponseSchema, ListOperationsRequestSchema, ListOperationsResponseSchema, OperationSchema, RequiringSchema, RuledSchema, TickSchema, TicksRequestSchema, TicksResponseSchema, UpdateBookRequestSchema, WhoAmIResponseSchema } from "./transcoding_pb.ts";
-import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
+import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
+import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf, resolversOf } from "@francisdesjardins/bead/service";
 import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { NeedsSchema, NeedsUpdateSchema } from "./transcoding-required_pb.ts";
 
@@ -503,6 +503,13 @@ export class TranscodingClient {
     this.on = service.on;
   }
 }
+
+/**
+ * A definer per procedure of `bead.transcoding.v1.TranscodingService`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.
+ */
+export const transcodingResolvers = <Dependencies extends object = object>(): ServiceDefiners<typeof TranscodingProcedures, Dependencies, TranscodingClient> => {
+  return resolversOf<Dependencies, TranscodingClient>()(TranscodingProcedures);
+};
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator

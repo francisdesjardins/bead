@@ -35,8 +35,10 @@ public static class GeneratedCode
     /// session type, which names its connections by <see cref="Recipients"/>,
     /// <see cref="ServiceConnection{TCommands, TNotifiers}"/> and
     /// <see cref="ServiceConnections{TNotifiers}"/>; and, for a wiring, the transports,
-    /// <see cref="JoinedTransportServer"/> among them, their options, and a client whose dispose
-    /// disposes its transport once its router's own dispose ran.
+    /// <see cref="JoinedTransportServer"/> among them, their options, a client whose dispose
+    /// disposes its transport once its router's own dispose ran, and
+    /// <see cref="IBeadServer{TData}"/>, which each service of the wiring is given to make its
+    /// resolvers' dependencies of.
     /// </summary>
     public const bool SupportsVersion11 = true;
 }

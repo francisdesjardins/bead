@@ -343,8 +343,9 @@ does between two awaits is one job.
 **Beside the owner, a few states are shared under std's `Mutex`**, each held the length of a copy or
 a write, never across an `await`, which clippy's `await_holding_lock` refuses: a client's
 notifications, the series of what it hears, its session token and its default credential; a
-server's series of what it notifies; each router's resolvers; and a call's handler, its session and
-the failure its router answered in its handler's place. Each serves what is read off the owner
+server's series of what it notifies; each router's resolvers; and what a call keeps of its handler,
+its payload's limit and whether it notifies, its session and the failure its router answered in its
+handler's place. Each serves what is read off the owner
 synchronously, `has_notification`, a request's resolver, a call's `answered`, a gauge, or an
 operation that takes effect as it is made; the rest of a router's state is its owner's alone.
 
@@ -403,28 +404,67 @@ pauses that connection past `maximumUntakenEnvelopes` or `maximumUntakenBytes` b
 required `pause`, as HTTP/2's flow control paces a stream (RFC 9113 §5.2) and .NET's
 `PipeOptions.PauseWriterThreshold` a pipe's writer. A transport's listener still returns nothing:
 the pause is a call, never a wait. **Resolvers run off the owner**, spawned on the runtime, the
-router awaiting each one's `JoinHandle`, so its panic is seen; **the public handles are
-`Clone + Send + Sync`**, an `Arc` to
-the owner's queue, and a resolver's future `Send + 'static`, no `!Send` resolver offered; **the
-runtime is the application's**, its handle given in the options or the current one, none a
-`ProgrammerError`, and **its time driver checked at construction**: the builder arms a zero timer
-once under the handle's `enter()`, within `catch_unwind`, and what tokio panics there is a
-`ProgrammerError` ("a router's runtime enables tokio's time driver"), never a panic inside a later
-call; Bead starts no runtime and no thread of its own. **The owner lives** while its application
-holds a handle to it or its transport holds it, the transport holding its bridge, which holds a
-handle to its queue, as a router lives on the other sides as long as its transport holds it; its
-state holds its transport and that bridge weakly, so nothing of its own keeps it. Neither held, a
-router never disposed ends with its owner, what its state held let go, as the other sides collect
-a router nothing references; a resolver a service manager registered holds that manager, and so
-its router, which then ends by its dispose. Twins:
+router awaiting each one's `JoinHandle`, so its panic is seen. At its router's dispose a resolver is
+dropped off the owner, one after the other, on a thread of the runtime's that may block. A resolver
+registered after the dispose is dropped on its caller's thread, and one that ends after it in its
+call's task. The dispose waits for no drop: it would wait for a thread that may never come, and keep
+the transport open. A destructor that fails or waits is a fault of the application's
+([C-DTOR-FAIL, C-DTOR-BLOCK](https://rust-lang.github.io/api-guidelines/dependability.html)): what
+may do either has a method of its own, called before the dispose. **The public handles are
+`Clone + Send + Sync`**, an `Arc` to the owner's queue, and a resolver's future `Send + 'static`, no
+`!Send` resolver offered; **the runtime is the application's**, its handle given in the options or
+the current one, none a `ProgrammerError`, and **its time driver checked at construction**: the
+builder arms a zero timer once under the handle's `enter()`, within `catch_unwind`, and what tokio
+panics there is a `ProgrammerError` ("a router's runtime enables tokio's time driver"), never a
+panic inside a later call; Bead starts no runtime and no thread of its own. **The owner lives**
+while its application holds a handle to it or its transport holds it, the transport holding its
+bridge, which holds a handle to its queue, as a router lives on the other sides as long as its
+transport holds it; its state holds its transport and that bridge weakly, so nothing of its own
+keeps it. Neither held, a router never disposed ends with its owner, what its state held let go, as
+the other sides collect a router nothing references; a resolver a service manager registered holds
+that manager, and so its router, which then ends by its dispose. Twins:
 `keeps_its_connection_when_the_application_drops_its_last_handle`,
 `a_router_never_disposed_ends_once_its_application_and_its_transport_let_it_go` and
 `routers_never_disposed_over_the_in_memory_transport_end_once_nothing_holds_them`.
 
+**A disposed router lets go of its resolvers, and of all its application gave them.** A resolver
+that holds its server keeps it alive, and so does a command's resolver that holds its client. No
+collector ends that cycle, so the dispose does.
+
+- The table keeps each address and gives up its handler. The dispose's job takes the handlers out
+  right after it sets the state's mark, before it rejects the pending calls, so a clock that panics
+  as those calls' timers are cancelled keeps no resolver. A request handed before the dispose is
+  never answered `SERVICE_UNKNOWN`. A router whose turn panicked gives them up as it ends.
+- A service moves each resolver into its server as it offers it, and keeps its address alone. Its
+  resolvers hold what the service sends, which holds the service, so a service that kept them would
+  keep itself. It lets go of an admission hook once no procedure left without a resolver names it.
+- A call keeps its payload's limit and whether its handler notifies, never the handler. An answer
+  the application keeps then holds its result's codec, and nothing else of the resolver. A resolver
+  still running at the dispose is let go as it ends.
+- A resolver registered after the dispose is checked as before, then let go of. A second one for its
+  address is refused, as on the two other sides. An offer refused halfway lets go of the resolvers
+  it had not registered, and gives its refusal.
+
+A `Drop` is the application's code. At a dispose, and as a router whose turn panicked ends, each
+handler is dropped within a guard of its own: a panic is reported on the router's `error`, with no
+connection, and the next handler is dropped. A runtime that shuts down behind the dispose drops them
+where it lets go of the work, each within the same guard. So does a router disposed of whose last
+handle went before the dispose's job ran: its resolvers go with its state, in its own task. In a
+browser's WebAssembly, which has one thread, they are dropped in place. Everywhere else no guard
+stands: a resolver refused, or registered after the dispose, is dropped where its caller gave it,
+once the table's lock is let go of, and so are the resolvers of an offer refused and a service's
+hooks. The other forms weighed, and what each round answered, are in
+[0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md#on-the-public-api-made-simpler).
+Native tests: `a_disposed_server_and_a_disposed_client_let_go_of_their_resolvers`,
+`a_dispose_settles_and_disposes_of_its_transport_while_a_drop_has_not_ended`,
+`a_dispose_settles_while_every_blocking_thread_is_taken` and
+`a_router_whose_turn_panicked_lets_go_of_its_resolvers` among them.
+
 **The core spawns through one private module, `platform`, and reads time through its clock alone,
 as clippy's `disallowed-methods` and `disallowed-types` hold it.** `platform::spawn` is the one
 call of tokio's spawn, `platform::lookup_host` the one of its resolver, which spawns on its
-blocking pool a resolution that runs to its end whatever becomes of the connect that asked, and
+blocking pool a resolution that runs to its end whatever becomes of the connect that asked,
+`platform::run_blocking` the one of its blocking pool, for what a disposed router lets go of, and
 `platform::runtime_of` the one reading of the current runtime and of its time driver, which every
 part of the core that takes a runtime calls with its own refusal;
 `SystemClock`'s body is the one reader of std's `Instant`, of `SystemTime::now()` and of tokio's
@@ -504,19 +544,21 @@ answered and reported as the throw it stands for, the transport going on
 ([0023](0023-a-transport-goes-on-through-its-listeners-throw-and-takes-nothing-new-as-it-stops.md)).
 The sites are every place the router calls the application's code: an admission, a verifier and
 its future, a key set's ask and its future, a codec as it reads and as it writes, a rule, at a
-resolver and at a requester, a listener, a call's hooks, and a transport's `send` and what the
-router asks of its transport. A codec's panic as it reads a request is its throw other than a
-refusal: answered `PROCEDURE_FAILED` with no detail and reported, as every side answers a codec that
-throws other than its refusal (spec 9.0, 17.2). Its panic as it reads a result fails the call here,
-undecodable; as it writes, the call fails with its throw and nothing goes. A rule's panic is its
-error: at a resolver, answered `PROCEDURE_FAILED` and reported `a rule panicked: …`; at a requester,
-its call failed before anything goes. A hook's panic fails its own call, and cancels it
-once its request went (spec 10.1), its hook told nothing more; a `send`'s is the
-transport's error, the send undone and reported, as the other sides' writers take a `send` that
-throws. **A panic past those sites**, within a turn — a custom clock's, say — leaves the owner's
-state half changed with nothing to undo it: the owner ends at once, each call it waits on failed
-now with that panic for its reason, the panic reported, nothing queued run, and a call made after
-refused at once, never going on over that state, where the C# scheduler goes on past a job's
+resolver and at a requester, a listener, a call's hooks, a transport's `send` and what the router
+asks of its transport, and the drop of a resolver at its router's dispose, each within one guard and
+reported with no connection. The guard answers a fault: a destructor never fails, by the Rust API
+Guidelines (C-DTOR-FAIL), and two of one resolver's that both panic end the process. A codec's panic
+as it reads a request is its throw other than a refusal: answered `PROCEDURE_FAILED` with no detail
+and reported, as every side answers a codec that throws other than its refusal (spec 9.0, 17.2). Its
+panic as it reads a result fails the call here, undecodable; as it writes, the call fails with its
+throw and nothing goes. A rule's panic is its error: at a resolver, answered `PROCEDURE_FAILED` and
+reported `a rule panicked: …`; at a requester, its call failed before anything goes. A hook's panic
+fails its own call, and cancels it once its request went (spec 10.1), its hook told nothing more; a
+`send`'s is the transport's error, the send undone and reported, as the other sides' writers take a
+`send` that throws. **A panic past those sites**, within a turn — a custom clock's, say — leaves the
+owner's state half changed with nothing to undo it: the owner ends at once, each call it waits on
+failed now with that panic for its reason, the panic reported, nothing queued run, and a call made
+after refused at once, never going on over that state, where the C# scheduler goes on past a job's
 exception. The panic is reported first, then the transport is let go of, each connection the router
 paused resumed ahead of it, and the calls fail last. A clock that panics again as their timers are
 cancelled leaves them to fail as the router disposed, and takes nothing from the rest. Held by
@@ -852,6 +894,25 @@ bench's comparison in CI, and its broker trial plays every case no row of the ma
   where the C# side goes on; it never runs on over a state half changed.
 - **Bead's own JSON stack**, a reader, a writer and a serializer, where most crates take
   `serde_json` whole: the price of RFC 8785, spec 17.5's checks and a NaN refused.
+- **A dispose that does not wait for its resolvers' drops.** It settles, and its transport is
+  disposed, whether or not a drop has ended or found a thread, so a panic's report may come after
+  the dispose settled. It still reaches a listener whose server the application has dropped. What
+  that leaves to the application:
+  - a drop that never ends holds the resolvers behind it, one blocking thread, and the end of a
+    runtime that is dropped and not shut down by `shutdown_timeout`, tokio's own rule for a thread
+    that may block;
+  - when every blocking thread is taken, the resolvers are let go once one is free;
+  - two destructors of one resolver that both panic end the process, as Rust has it for any value,
+    and so do two resolvers of one refused offer, and a destructor that panics while its resolver's
+    own panic unwinds;
+  - away from a dispose, one panic comes out to the caller of the registration or of the offer, and
+    that of a resolver that ends after the dispose is not reported, tokio's panic for a runtime
+    dropped on a worker among them. A destructor that waits there holds the thread it is dropped on,
+    and on a runtime of one thread, one that waits for its router holds that runtime for good;
+  - a descriptor's rules or codec that hold what the service sends keep the service for good, since
+    the service keeps its descriptors. beadc writes no such rule;
+  - a service dropped before it was offered has no router, and its resolvers are dropped where the
+    application drops it.
 - **Options by assignment**: a line more than a literal, for options that never break a caller. A
   call's options have setters, and are written inside it.
 - **The time driver's check**: one caught panic at the construction of a part built on a misbuilt

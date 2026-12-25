@@ -163,9 +163,10 @@ pub use managers::service::{
     NotificationDependencies, NotificationRegistration, NotificationResolverDependencies,
     NotificationResolverOf, Notifier, NotifyOptions, REQUEST_DEFAULTS, RegistrationOptions,
     Request, RequestDefaults, RequestDependencies, RequestOptions, RequestProps,
-    RequestResolverDependencies, ResolverCallback, ResolverOf, Response, ServiceCall,
+    RequestResolverDependencies, ResolverCall, ResolverCallback, ResolverOf, Response, ServiceCall,
     ServiceManager, ServiceManagerClient, ServiceManagerOptions, ServiceManagerServer,
     ServiceRouter, Traced, TracedError, TracedValue, Unsubscribe, Validate, ValidateOptions,
+    resolver_of,
 };
 pub use managers::sessions::{Session, SessionEvent, SessionManagerOptions};
 pub use memory::{

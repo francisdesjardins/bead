@@ -2,6 +2,7 @@
 
 // dependencies
 
+import { createServer as createNodeServer } from 'node:http';
 import {
   AFTER_HEADER,
   BEAD_BATCH_MEDIA_TYPE,
@@ -352,19 +353,18 @@ const unref = (timer: TimeoutId): void => {
  * `exchangeTimeout` or `inactivityTimeout` emits no `error`: its unclean `close` tells it.
  *
  * @example
- * const server = createHTTPTransportServer({ createServer: (listener) => createServer(listener) });
+ * const server = createHTTPTransportServer();
  * server.on('message', ({ credential, data }, connectionHandle) => {});
  * const { port } = await server.start({ findOpenPort: true });
  */
 export const createHTTPTransportServer = (
-  given: IHTTPTransportServerOptions
+  given: IHTTPTransportServerOptions = {}
 ): HTTPTransportServer => {
   // * a policy's members in its place, each given once, there or beside it
   const options = withPolicy(given);
   const {
     bodyBytesBudget = BODY_BYTES_BUDGET,
     bodyGracePeriod: givenBodyGracePeriod = BODY_GRACE_PERIOD,
-    createServer,
     exchangeTimeout: givenExchangeTimeout = EXCHANGE_TIMEOUT,
     headersTimeout: givenHeadersTimeout = HEADERS_TIMEOUT,
     hosts,
@@ -385,6 +385,8 @@ export const createHTTPTransportServer = (
     trustedProxies,
     unnamedProxies,
   } = options;
+  const createServer: NonNullable<IHTTPTransportServerOptions['createServer']> =
+    options.createServer ?? createNodeServer;
   // * its own bounds of its platform run on its platform's clock, and so does a server given none
   const platform = options[PLATFORM] ?? PLATFORM_CLOCK;
   const clock = options.clock ?? platform;
@@ -426,7 +428,7 @@ export const createHTTPTransportServer = (
   const transport = createTransportServer<IDrawnConnection, IDrawingRequest>(
     (server, connections, { isHeard, report, tell }) => {
       // the servers the start under way, or the last, built and keeps: one an address bound, each
-      // by the application's `createServer`, configured alike
+      // by one `createServer`, configured alike
       const httpServers = new Set<IHTTPServerLike>();
       let ordinal = 0;
       // the bytes of body the exchanges under way hold, all together, counted as they come

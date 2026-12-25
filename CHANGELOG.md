@@ -87,6 +87,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `null` on the C# side, where it gave an empty string. In TypeScript, a test for `''` no longer
   compiles; a JavaScript application, which no compiler warns, tests for `undefined`. In C#,
   `connectionHandle.Length` warns, and throws if the warning is ignored.
+- On the TypeScript side, a server finds `node:http` and `ws` itself: `createServer` and
+  `WebSocketServer` are optional. **Breaking:** a gateway's `listener` leaves its host every path it
+  does not serve, whether or not it was given `createServer`, and its `start` listens without one.
 - **Breaking:** beadc refuses a message named `<Service>Outbound`, the name of a type it generates.
 - **Breaking:** the filter of `notify` reads the subscriber's session, `session`, with its data, its end
   and its identifier; `identifier` moves into it. A subscriber in no session has none. After a renewal,
@@ -102,6 +105,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `Some("…".into())`. An application that still gives `credentialProvider` connects with no credential
   and is told nothing when it is written in JavaScript, or in TypeScript with options that reach the
   call by a variable of no declared type or by a spread.
+- **Breaking:** in a wiring's options, a service's `server` is a function of the server, and gives the
+  service's `options` and `resolvers`.
 - **Breaking:** a transport server's stop or dispose that comes as it starts ends that start. The
   start fails, "the transport server stopped as it started", what it bound is let go, and the server
   may start again after a stop. The stop was refused, "the transport server is starting", and a
@@ -139,8 +144,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `to`, `toEach` and `toOthers`, on a service's server: one connection, those of a list, every one but
-  one. `filter` combines with each.
+- `to`, `toEach` and `toOthers`, on a service's server and a resolver's second parameter: one
+  connection, those of a list, every one but one. `filter` combines with each.
+- A generated `helloResolvers<Dependencies>()`, by which a TypeScript resolver writes no type, and
+  `resolversOf<Dependencies>()(procedures)` for a service written by hand. `beadc init` writes each
+  resolver over the application's dependencies, on every side.
 - On the Rust side, `RequestOptions`, `CommandOptions`, `RegistrationOptions` and `NotifyOptions` have
   a setter beside each field: `&RequestOptions::default().timeout(two_seconds)`.
 
@@ -317,6 +325,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in its WebSocket listener and a crash of its dynamic security plugin. In a service it has already
   written, set the image of `compose.yaml` to `eclipse-mosquitto:2.1.4-alpine`. RabbitMQ goes from
   4.4.0 to 4.4.2.
+- On the Rust side, a disposed server or client lets go of its resolvers, its services' admission hooks
+  and what they hold, a resolver still running as it ends. The dispose does not wait for them to drop.
+  A destructor that panics there is reported on `error`, maybe after the dispose settled: close what
+  may fail or wait by a method of its own, before you dispose.
 
 ## [0.19.0] - 2026-12-23
 

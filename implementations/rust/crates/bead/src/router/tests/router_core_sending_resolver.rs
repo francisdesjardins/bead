@@ -46,8 +46,11 @@ async fn failed_resolver_transfer() {
         });
         peer.owner
             .run(move |state| {
-                router_core::register_resolver(&state.core.resolvers, (&echo(), handler, None))
-                    .expect("the resolver registered");
+                router_core::register_resolver(
+                    &state.core.resolvers,
+                    (&echo(), handler, (None, &state.core.disposal)),
+                )
+                .expect("the resolver registered");
             })
             .await
             .expect("the port ready");

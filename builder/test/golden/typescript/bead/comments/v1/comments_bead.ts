@@ -2,8 +2,8 @@
 // Do not edit: regenerate with beadc.
 /* eslint-disable */
 
-import type { IFailureCatalogue, IListedFailure, IListedFailureError, IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
+import type { IFailureCatalogue, IListedFailure, IListedFailureError, IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
+import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf, resolversOf } from "@francisdesjardins/bead/service";
 
 
 /**
@@ -249,6 +249,13 @@ export class CommentsClient {
 }
 
 /**
+ * A definer per procedure of `bead.comments.v1.CommentsService`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.
+ */
+export const commentsResolvers = <Dependencies extends object = object>(): ServiceDefiners<typeof CommentsProcedures, Dependencies, CommentsClient> => {
+  return resolversOf<Dependencies, CommentsClient>()(CommentsProcedures);
+};
+
+/**
  * The procedures of `bead.comments.v1.OldCommentsService`: service 4, revision 1.
  *
  * The comments service as it was, deprecated: every type its file declares for it is marked.
@@ -409,6 +416,15 @@ export class OldCommentsClient {
     this.on = service.on;
   }
 }
+
+/**
+ * A definer per procedure of `bead.comments.v1.OldCommentsService`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.
+ *
+ * @deprecated Use CommentsService.
+ */
+export const oldCommentsResolvers = <Dependencies extends object = object>(): ServiceDefiners<typeof OldCommentsProcedures, Dependencies, OldCommentsClient> => {
+  return resolversOf<Dependencies, OldCommentsClient>()(OldCommentsProcedures);
+};
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator

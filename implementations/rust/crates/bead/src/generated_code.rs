@@ -34,10 +34,13 @@ pub const GENERATED_CODE_SUPPORTS_VERSION_8: bool = true;
 ///   [`Notifier`](crate::Notifier) and its [`Recipients`](crate::Recipients), a
 ///   [`ServiceConnection`](crate::ServiceConnection) and
 ///   [`ServiceConnections`](crate::ServiceConnections).
+/// - For a resolver `beadc init` writes in a file of its own: [`resolver_of`](crate::resolver_of),
+///   and the [`ResolverCall`](crate::ResolverCall) it hands over.
 /// - Through `bead_protobuf`, which answers to this counter: the codec of a `proto` message and the
 ///   validators' runtime a request's generated rules judge by.
-/// - For a wiring: the factories and option types of a service's transports, its server and its
-///   clients, by the keys `beadc.yaml` gives them, several transports joined by
+/// - For a wiring: the factories and option types of a service's transports, the
+///   [`Server`](crate::Server) each service is given, to make its resolvers' dependencies of, and
+///   its clients, by the keys `beadc.yaml` gives them, several transports joined by
 ///   [`JoinedTransportServer`](crate::JoinedTransportServer), and a [`Client`](crate::Client)
 ///   whose dispose disposes its transport once its router's own dispose ran, and gives what that
 ///   dispose failed with.

@@ -195,6 +195,10 @@ impl Client {
     /// dropping the future cancels nothing. A later one settles with the first and gives its
     /// outcome.
     ///
+    /// It lets go of its router's resolvers without waiting for what they hold to drop: a panic of
+    /// a destructor is reported on the router's `error`, maybe after the dispose settled. Give what
+    /// may fail or wait as it closes a method of its own, and call it before you dispose.
+    ///
     /// # Errors
     ///
     /// Each layer is let go of whatever the one before it panicked, and it gives the first failure:

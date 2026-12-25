@@ -155,7 +155,6 @@ const server = createWebSocketServer({
     audience: 'https://api.example.com',
     keys: [{ algorithm: 'ES256', issuer: 'https://id.example.com', jwk }],
   },
-  transport: { WebSocketServer },
 });
 
 server.router.on('error', (error, connectionHandle) => {
@@ -173,6 +172,10 @@ await server.transport.start({ port });
 The router's `error` tells what went wrong in a call. The transport's tells what went wrong on a connection,
 and its `refusal` each request it refused. `createHTTPServer` gives the same server over HTTP. Dispose of a
 server as you do a client.
+
+Neither needs an option. A WebSocket server imports `ws` as it starts, so install that package. Without it,
+`start` rejects with a `ProgrammerError`. To use another class, give it as `transport: { WebSocketServer }`.
+An HTTP server listens on `node:http` unless its transport is given a `createServer`.
 
 ### Where it listens
 
@@ -207,9 +210,6 @@ publish:
 ```ts
 // a sidecar on the loopback, listed, and Heroku's router before it, its addresses unpublished, counted
 const server = createHTTPTransportServer({
-  createServer: (listener) => {
-    return createServer(listener);
-  },
   trustedProxies: ['127.0.0.1'],
   unnamedProxies: 1,
 });
@@ -342,6 +342,27 @@ greeter.offer(server);
 await greeter.notify.news('a new greeting', { key: 'latest' });
 await greeter.to(connectionHandle).command.clock('now');
 ```
+
+To write that resolver in a file of its own, use `resolversOf`. It gives a definer for each procedure, a
+command's included, which infers the resolver's types. You write one type, what your application gives its
+resolvers:
+
+```ts
+const resolver = resolversOf<{ weather: IWeather }>()(GreeterProcedures);
+
+export const sayHello = resolver.sayHello(({ weather }, { notify }) => {
+  return async ({ payload }, response) => {
+    await response(`Hello, ${payload}! It is ${await weather.today()}.`);
+    await notify.news(`${payload} is here`);
+  };
+});
+
+greeter.on('sayHello', sayHello({ weather }, greeter));
+```
+
+The second parameter is what the service sends: `notify`, `to`, `toEach` and `toOthers`. A command's resolver
+is given the service's client instead. beadc generates the definers of each service, `helloResolvers` for
+one named `HelloService`.
 
 `on` gives a procedure its resolver, once. `offer` binds the service to one server, and `on` still works
 after it. `proceduresWithoutResolver()` lists what nobody answers yet. A call to one of them gets
@@ -506,8 +527,9 @@ server sends its notifications and commands. `isListening: false` on the client 
 refused subscriptions, and commands to it reject. A connection with no request under way for 5 minutes
 closes.
 
-`createServer` among the transport's options is yours: `node:http`'s, `node:https`'s, or `node:http2`'s with
-`allowHTTP1`. It is called once for each address, so twice on `localhost`.
+The server listens on `node:http`. For another, give `createServer` among the transport's options:
+`node:https`'s, or `node:http2`'s with `allowHTTP1`. It is called once for each address, so twice on
+`localhost`.
 
 A browser holds 6 HTTP/1.1 connections to one origin and the listen takes one, so more calls than that wait.
 HTTP/2 lifts it, over TLS. A proxy cuts a call longer than its own timeout, often 60 seconds, and the lost
@@ -542,9 +564,7 @@ import { createHTTPTransportServer } from '@francisdesjardins/bead/http-transpor
 ```
 
 ```ts
-import { WebSocketServer } from 'ws';
-
-const server = createWebSocketTransportServer({ WebSocketServer });
+const server = createWebSocketTransportServer();
 server.on('message', ({ data }, connectionHandle) => {
   // a peer may send text, which a send refuses
   if (typeof data !== 'string') {
@@ -651,7 +671,6 @@ writes its routes, its OpenAPI document and an HTTP client into `bead_http.ts` w
 const memory = createMemoryTransportServer();
 const server = createServer({ transport: joinTransports([memory, webSocket]) });
 const gateway = createHTTPGateway({
-  createServer: (listener) => createNodeServer(listener),
   document: OPENAPI_DOCUMENT,
   problemTypes: HTTP_PROBLEM_TYPES,
   routes: HTTP_ROUTES,
@@ -676,10 +695,12 @@ A request's `Authorization` is presented as an `ELSEWHERE`. With `authorization:
 token is presented as a `JWT`. A failure is an `application/problem+json`.
 
 The gateway takes the hosts, origins, proxies and bounds an HTTP server takes. Build them once with
-`httpPolicyOf`, from `http-transport-server`, and give the result to both as `policy`. Without
-`createServer`, mount `gateway.listener` on a server of yours: it returns `false` for a path that is not its
-own. Put it before anything that reads a body, such as Express's body parsers, or call it from Fastify's
-`onRequest`. A body already read is answered 500.
+`httpPolicyOf`, from `http-transport-server`, and give the result to both as `policy`.
+
+`start` listens on `node:http`, or on what `createServer` builds, and answers 404 to a path the gateway does
+not serve. To answer on a server of yours, mount `gateway.listener` there: it returns `false` for a path
+that is not its own. Put it before anything that reads a body, such as Express's body parsers, or call it
+from Fastify's `onRequest`. A body already read is answered 500.
 
 The generated `<Service>HttpClient` calls a gateway through `fetch`, on the default routes. Each procedure
 is a method, and one that notifies has a `subscribe…` method that you read with `for await`. It throws the
@@ -728,7 +749,7 @@ place, and nothing tells you.
 import { createServer } from 'node:http';
 
 const metricsRegistry = createMetricsRegistry();
-const server = createWebSocketServer({ metricsRegistry, transport: { WebSocketServer } });
+const server = createWebSocketServer({ metricsRegistry });
 
 createServer((request, reply) => {
   if (request.url === '/metrics') {

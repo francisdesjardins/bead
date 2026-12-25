@@ -266,6 +266,16 @@ test.describe('createHTTPTransportServer', () => {
     await server.stop();
   });
 
+  test("listens by node:http's own server when it is given none", async () => {
+    await using server = createHTTPTransportServer();
+    const { port } = await server.start({ address: host, findOpenPort: true });
+    const response = await post(`http://${host}:${String(port)}/bead`);
+
+    expect([response.status, server.clients.length]).toEqual([201, 1]);
+    await response.arrayBuffer();
+    await server.stop();
+  });
+
   test('serves every address it binds by one configuration', async () => {
     const ipv6 = await hasIPv6Loopback();
     await using server = createHTTPTransportServer({ createServer, pathname: '/elsewhere' });

@@ -2067,6 +2067,69 @@ pub type ResolverCallback<Req, Res> = Arc<
         + Sync,
 >;
 
+/// A call a resolver answers.
+#[non_exhaustive]
+pub struct ResolverCall<Req: PayloadCodec, Res: PayloadCodec> {
+    /// Its request.
+    pub request: RequestProps<Req::Value>,
+    /// What answers it.
+    pub response: Response<Res>,
+}
+
+impl<Req: PayloadCodec, Res: PayloadCodec> fmt::Debug for ResolverCall<Req, Res> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // its request is left out: nothing asks a payload to be `Debug`
+        formatter
+            .debug_struct("ResolverCall")
+            .field("response", &self.response)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The callback that hands `answer` a clone of `given` at each call, then the call itself.
+///
+/// With it, a resolver is a function in a file of its own: `given` holds what the application gives
+/// it and what its service sends.
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use bead::{ResolverCall, ResolverCallback, ResolverError, TextCodec, resolver_of};
+///
+/// struct Dependencies {
+///     greeting: String,
+/// }
+///
+/// async fn answer(
+///     given: Arc<Dependencies>,
+///     call: ResolverCall<TextCodec, TextCodec>,
+/// ) -> Result<(), ResolverError> {
+///     let name = call.request.payload;
+///
+///     call.response.answer(format!("{}, {name}!", given.greeting)).await
+/// }
+///
+/// let dependencies = Arc::new(Dependencies {
+///     greeting: "Hello".to_owned(),
+/// });
+/// let say_hello: ResolverCallback<TextCodec, TextCodec> = resolver_of(&dependencies, answer);
+/// # drop(say_hello);
+/// ```
+pub fn resolver_of<Given, Req, Res, F, Fut>(given: &Given, answer: F) -> ResolverCallback<Req, Res>
+where
+    Given: Clone + Send + Sync + 'static,
+    Req: PayloadCodec,
+    Res: PayloadCodec,
+    F: Fn(Given, ResolverCall<Req, Res>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<(), ResolverError>> + Send + 'static,
+{
+    let given = given.clone();
+
+    Arc::new(move |request, response| {
+        Box::pin(answer(given.clone(), ResolverCall { request, response }))
+    })
+}
+
 /// A resolver of one procedure, its callback to come.
 pub struct ResolverOf<Req: PayloadCodec, Res: PayloadCodec> {
     manager: ServiceManager,

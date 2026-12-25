@@ -199,6 +199,7 @@ crate
   use managers::service::RequestOptions
   use managers::service::RequestProps
   use managers::service::RequestResolverDependencies
+  use managers::service::ResolverCall
   use managers::service::ResolverCallback
   use managers::service::ResolverOf
   use managers::service::Response
@@ -214,6 +215,7 @@ crate
   use managers::service::Unsubscribe
   use managers::service::Validate
   use managers::service::ValidateOptions
+  use managers::service::resolver_of
   use managers::sessions::Session
   use managers::sessions::SessionEvent
   use managers::sessions::SessionManagerOptions
@@ -1809,6 +1811,11 @@ crate::managers::service
     fn register_notification(&self) -> BoxFuture<Result<u32, CallError>>
     implements Clone, Debug
   type ResolverCallback<Req, Res> = Arc<dyn Fn(RequestProps<<Req as PayloadCodec>::Value>, Response<Res>) -> BoxFuture<Result<(), ResolverError>> + Send + Sync,>
+  struct ResolverCall<Req: PayloadCodec, Res: PayloadCodec> #[non_exhaustive]
+    pub request: RequestProps<Req::Value>
+    pub response: Response<Res>
+    implements Debug
+  fn resolver_of<Given, Req, Res, F, Fut>(given: &Given, answer: F) -> ResolverCallback<Req, Res> where Given: Clone + Send + Sync + 'static, Req: PayloadCodec, Res: PayloadCodec, F: Fn(Given, ResolverCall<Req, Res>) -> Fut + Send + Sync + 'static, Fut: Future<Output = Result<(), ResolverError>> + Send + 'static,
   struct ResolverOf<Req: PayloadCodec, Res: PayloadCodec>
     fn on(self, callback: ResolverCallback<Req, Res>) -> Result<(), ProgrammerError>
     implements Debug

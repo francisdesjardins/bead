@@ -37,7 +37,7 @@ async fn peer() -> Peer {
                         forwards_credentials: false,
                         notifies: false,
                     },
-                    None,
+                    (None, &state.core.disposal),
                 ),
             )
             .expect("echo registered");

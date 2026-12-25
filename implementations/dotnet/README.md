@@ -298,6 +298,34 @@ but one. Each gives a `Notify` of its own, and `Filter`, in `NotifyOptions`, nar
 to a handle no connection has reaches nobody. `Outbound` holds all four as delegates, so a test can give a
 resolver one of its own.
 
+To write a resolver in a file of its own, make it a function of what your application gives it, then of what
+the service sends. This is the form `beadc init` writes:
+
+```csharp
+internal sealed class Dependencies(ConcurrentDictionary<string, bool> greeted)
+{
+    public ConcurrentDictionary<string, bool> Greeted { get; } = greeted;
+}
+
+internal static class SayHello
+{
+    public static ServiceResolverCallback<SayHelloRequest, SayHelloResponse, HelloFailures.SayHello> Of(Dependencies dependencies, HelloOutbound hello)
+    {
+        return async (request, response) =>
+        {
+            dependencies.Greeted[request.ConnectionHandle] = true;
+            await response.Answer(new SayHelloResponse { Greeting = $"Hello, {request.Payload.Name}!" });
+        };
+    }
+}
+
+hello.On(HelloProcedures.SayHello, SayHello.Of(dependencies, hello.Outbound));
+```
+
+A command's resolver is given the service's client class instead of its `Outbound`. `Dependencies` takes its
+members by its constructor so that ASP.NET Core's container can make it: the container fills a constructor's
+parameters, and leaves a `required` member unset without an error.
+
 A filter reads the subscriber's `ConnectionHandle` and its `Session`: the session its subscription is in as the
 notification goes, with its `Data`, its `End` and its `Identifier`. A subscriber in no session has none. Once a
 client renews its `JWT`, `Session.Data` holds the claims of the token that ends last. An `ELSEWHERE`'s session

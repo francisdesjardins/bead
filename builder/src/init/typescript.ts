@@ -3,17 +3,19 @@
 // The files a TypeScript service init writes (decision 0058): `package.json`, its scripts Node's own
 // (`start` runs the source, `check` type-checks it), each dependency at the TypeScript side's floor;
 // `tsconfig.json`, Node's own TypeScript, which strips the types and runs the source; `src/main.ts`,
-// written once, every decision read from the environment and given to `createWiring`; each
-// service's resolvers, a factory over its server class, in `src/resolvers.ts` or a file a procedure
-// under `src/resolvers/`; its commands' resolvers in `src/commands.ts`, or a folder alike; and its
-// calls, `src/calls.ts`. A resolver not written yet fails its call, `TODO: answer <procedure>`, but
+// written once, every decision read from the environment and given to `createWiring`;
+// `src/dependencies.ts`, the application's own, what its resolvers are given; each service's
+// resolvers, over those dependencies and what the service sends, in `src/resolvers.ts`, or in
+// `src/resolvers/<service>.ts`, its definers beside it in `<service>.resolver.ts` and a file a
+// procedure in a folder of its name; its commands' resolvers in `src/commands.ts`, or files alike;
+// and its calls, `src/calls.ts`. A resolver not written yet fails its call, `TODO: answer <procedure>`, but
 // init's own contract's `echo`; a hook refuses every call until it is written.
 
 // dependencies
 
 import type { IBinding, IProcedureEntry } from '../model/blueprint.ts';
 import { indented, joined } from '../targets/lines.ts';
-import { typescriptIdentifierOf, typescriptServiceKeyOf } from '../targets/names.ts';
+import { lowerFirst, typescriptIdentifierOf, typescriptServiceKeyOf } from '../targets/names.ts';
 import { DEFAULT_RUNTIME } from '../targets/typescript/options.ts';
 import { isBrokerKind } from '../model/selection.ts';
 import { brokerKindsOf } from './broker.ts';
@@ -64,9 +66,33 @@ const LINE_OF = [
 
 // helpers
 
-// a name with its first character lowered: `Demo` gives `demo`
-const lowerFirst = (name: string): string => {
-  return typescriptServiceKeyOf(name);
+// a service's key, as the wiring names it: `Demo` gives `demo`
+const keyOf = (service: IPlannedService): string => {
+  return typescriptServiceKeyOf(service.name);
+};
+
+// what a service sends, or its client, as a function names it beside its `dependencies`
+const givenOf = (service: IPlannedService): string => {
+  const key = keyOf(service);
+
+  return key === 'dependencies' ? `${key}_` : key;
+};
+
+// a procedure's constant, clear of the names its file and its index hold: `resolver`,
+// `dependencies`, the service's own and the index's functions take a `_`, as a reserved word does
+const constantOf = (service: IPlannedService, procedure: IProcedureEntry): string => {
+  const key = keyOf(service);
+  const name = typescriptIdentifierOf(procedure.procedureName);
+  const taken = [
+    'resolver',
+    'dependencies',
+    key,
+    `${key}ResolversOf`,
+    `${key}ServerOptionsOf`,
+    `${key}CommandsOf`,
+  ];
+
+  return taken.includes(name) ? `${name}_` : name;
 };
 
 // a procedure's name, as a file's: `sayHello` gives `say-hello`
@@ -110,7 +136,7 @@ const moduleOf = (
 // every other failing its call; `indent` the indent of the line it opens on
 const resolverOf = (
   procedure: IProcedureEntry,
-  details: { readonly own: boolean; readonly service: string; readonly indent: string }
+  details: { readonly own: boolean; readonly given: string; readonly indent: string }
 ): string[] => {
   const { indent } = details;
 
@@ -127,8 +153,8 @@ const resolverOf = (
     '() => {',
     ...(procedure.procedureKind === 'notifies'
       ? [
-          `${indent}  // TODO: answer ${procedure.procedureName}, then notify its subscribers by ${details.service}.notify.${procedure.procedureName},`,
-          `${indent}  // or those of one connection by ${details.service}.to(connectionHandle).notify.${procedure.procedureName}`,
+          `${indent}  // TODO: answer ${procedure.procedureName}, then notify its subscribers by ${details.given}.notify.${procedure.procedureName},`,
+          `${indent}  // or those of one connection by ${details.given}.to(connectionHandle).notify.${procedure.procedureName}`,
         ]
       : [`${indent}  // TODO: answer ${procedure.procedureName}`]),
     `${indent}  throw new Error('TODO: answer ${procedure.procedureName}');`,
@@ -136,27 +162,33 @@ const resolverOf = (
   ];
 };
 
-// a service's server options: each hook refusing every call until it is written
+// a service's server options, over the dependencies: each hook refusing every call until it is
+// written
 const serverOptionsOf = (service: IPlannedService): string[] => {
-  return service.hooks.length === 0
-    ? [`export const ${lowerFirst(service.name)}Server: ${service.name}ServerOptions = {};`]
-    : [
-        `export const ${lowerFirst(service.name)}Server: ${service.name}ServerOptions = {`,
-        '  admissions: {',
-        ...service.hooks.flatMap((hook) => {
-          return [
-            `    // TODO: write the hook ${hook}: it refuses every call until it is written`,
-            `    ${hook}: {`,
-            '      admits: () => {',
-            '        return false;',
-            '      },',
-            `      detail: 'the hook ${hook} is not written yet',`,
-            '    },',
-          ];
-        }),
-        '  },',
-        '};',
-      ];
+  return [
+    `/** The options of ${service.name}'s server class: each hook refuses every call until it is written. */`,
+    `export const ${keyOf(service)}ServerOptionsOf = (_dependencies: IDependencies): ${service.name}ServerOptions => {`,
+    ...(service.hooks.length === 0
+      ? ['  return {};']
+      : [
+          '  return {',
+          '    admissions: {',
+          ...service.hooks.flatMap((hook) => {
+            return [
+              `      // TODO: write the hook ${hook}: it refuses every call until it is written`,
+              `      ${hook}: {`,
+              '        admits: () => {',
+              '          return false;',
+              '        },',
+              `        detail: 'the hook ${hook} is not written yet',`,
+              '      },',
+            ];
+          }),
+          '    },',
+          '  };',
+        ]),
+    '};',
+  ];
 };
 
 // definition
@@ -202,32 +234,48 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
   );
   files.set('tsconfig.json', TSCONFIG);
 
-  // * the resolvers: a factory over the service's server class, one file or a file a procedure
+  // * what the resolvers are given, the application's own
+  if (served.length > 0 || answering.length > 0) {
+    files.set(
+      'src/dependencies.ts',
+      [
+        "// The application's own: what every resolver is given, made in main.",
+        '',
+        '/** What the resolvers are given. Add a client, a database, a store. */',
+        'export interface IDependencies {}',
+        '',
+      ].join('\n')
+    );
+  }
+
+  // * the resolvers, over the dependencies and what the service sends
   if (project.layout === 'file' && served.length > 0) {
     files.set(
       'src/resolvers.ts',
       [
-        "// The resolvers of each service this server answers, each a factory over the service's server",
-        '// class, so it reaches `notify`, and `to`, `toEach` and `toOthers`, which name the connections it',
+        "// The resolvers of each service this server answers, over the application's dependencies and what",
+        '// the service sends: `notify`, and `to`, `toEach` and `toOthers`, which name the connections it',
         '// sends to. Each fails its call until it is written.',
         '',
         ...served.map((service) => {
-          return `import type { ${service.name}Resolvers, ${service.name}Server, ${service.name}ServerOptions } from '${moduleOf(service, { out: project.out, depth: 0 })}';`;
+          return `import type { ${service.name}Outbound, ${service.name}Resolvers, ${service.name}ServerOptions } from '${moduleOf(service, { out: project.out, depth: 0 })}';`;
         }),
+        "import type { IDependencies } from './dependencies.ts';",
         ...served.flatMap((service) => {
-          const key = lowerFirst(service.name);
-
           return [
             '',
-            `/** The options of ${service.name}'s server class: each hook refuses every call until it is written. */`,
             ...serverOptionsOf(service),
             '',
-            `/** The resolvers of ${service.name}, over its server class. */`,
-            `export const ${key}Resolvers = (_${key}: ${service.name}Server): ${service.name}Resolvers => {`,
+            `/** The resolvers of ${service.name}. */`,
+            `export const ${keyOf(service)}ResolversOf = (_dependencies: IDependencies, _${givenOf(service)}: ${service.name}Outbound): ${service.name}Resolvers => {`,
             '  return {',
             ...service.resolved.flatMap((procedure) => {
               return joined(`    ${procedure.procedureName}: `, {
-                lines: resolverOf(procedure, { own: project.own, service: key, indent: '    ' }),
+                lines: resolverOf(procedure, {
+                  own: project.own,
+                  given: givenOf(service),
+                  indent: '    ',
+                }),
                 tail: ',',
               });
             }),
@@ -240,89 +288,31 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
     );
   }
 
-  if (project.layout === 'procedure') {
-    for (const service of served) {
-      const key = lowerFirst(service.name);
-      const folder = `src/resolvers/${key}`;
-
-      for (const procedure of service.resolved) {
-        files.set(
-          `${folder}/${kebabOf(procedure.procedureName)}.ts`,
-          [
-            `// The resolver of ${service.name}'s ${procedure.procedureName}, a factory over its server class.`,
-            '',
-            `import type { ${service.name}Resolvers, ${service.name}Server } from '${moduleOf(service, { out: project.out, depth: 2 })}';`,
-            '',
-            `export const ${typescriptIdentifierOf(procedure.procedureName)} = (_${key}: ${service.name}Server): ${service.name}Resolvers['${procedure.procedureName}'] => {`,
-            ...joined('  return ', {
-              lines: resolverOf(procedure, { own: project.own, service: key, indent: '  ' }),
-              tail: ';',
-            }),
-            '};',
-            '',
-          ].join('\n')
-        );
-      }
-
-      files.set(
-        `${folder}/index.ts`,
-        [
-          `// ${service.name}'s resolvers, a file a procedure: the record the compiler holds to every procedure its`,
-          '// server answers.',
-          '',
-          `import type { ${service.name}Resolvers, ${service.name}Server, ${service.name}ServerOptions } from '${moduleOf(service, { out: project.out, depth: 2 })}';`,
-          ...service.resolved.map((procedure) => {
-            return `import { ${typescriptIdentifierOf(procedure.procedureName)} } from './${kebabOf(procedure.procedureName)}.ts';`;
-          }),
-          '',
-          `/** The options of ${service.name}'s server class: each hook refuses every call until it is written. */`,
-          ...serverOptionsOf(service),
-          '',
-          `/** The resolvers of ${service.name}, over its server class. */`,
-          `export const ${key}Resolvers = (${key}: ${service.name}Server): ${service.name}Resolvers => {`,
-          `  return { ${service.resolved
-            .map((procedure) => {
-              return `${procedure.procedureName}: ${typescriptIdentifierOf(procedure.procedureName)}(${key})`;
-            })
-            .join(', ')} } satisfies ${service.name}Resolvers;`,
-          '};',
-          '',
-        ].join('\n')
-      );
-    }
-  }
-
-  // * the commands' resolvers, a factory over each client class
-  const commandOf = (procedure: IProcedureEntry, indent: string): string[] => {
-    return [
-      '() => {',
-      `${indent}  // TODO: answer ${procedure.procedureName}`,
-      `${indent}  throw new Error('TODO: answer ${procedure.procedureName}');`,
-      `${indent}}`,
-    ];
-  };
-
+  // * the commands' resolvers, over the dependencies and the service's client class
   if (project.layout === 'file' && answering.length > 0) {
     files.set(
       'src/commands.ts',
       [
-        "// The resolvers of each command a server asks of this client, each a factory over the service's",
-        '// client class. Each fails its call until it is written.',
+        "// The resolvers of each command a server asks of this client, over the application's dependencies",
+        "// and the service's client class. Each fails its call until it is written.",
         '',
         ...answering.map((service) => {
           return `import type { ${service.name}Client, ${service.name}CommandResolvers } from '${moduleOf(service, { out: project.out, depth: 0 })}';`;
         }),
+        "import type { IDependencies } from './dependencies.ts';",
         ...answering.flatMap((service) => {
-          const key = lowerFirst(service.name);
-
           return [
             '',
-            `/** The resolvers of ${service.name}'s commands, over its client class. */`,
-            `export const ${key}Commands = (_${key}: ${service.name}Client): ${service.name}CommandResolvers => {`,
+            `/** The resolvers of ${service.name}'s commands. */`,
+            `export const ${keyOf(service)}CommandsOf = (_dependencies: IDependencies, _${givenOf(service)}: ${service.name}Client): ${service.name}CommandResolvers => {`,
             '  return {',
             ...service.commands.flatMap((procedure) => {
               return joined(`    ${procedure.procedureName}: `, {
-                lines: commandOf(procedure, '    '),
+                lines: resolverOf(procedure, {
+                  own: project.own,
+                  given: givenOf(service),
+                  indent: '    ',
+                }),
                 tail: ',',
               });
             }),
@@ -335,48 +325,105 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
     );
   }
 
+  // * a file a procedure, in a folder of the service's name; its definers and its index beside the
+  // folder, so no procedure takes a file of theirs
   if (project.layout === 'procedure') {
-    for (const service of answering) {
-      const key = lowerFirst(service.name);
-      const folder = `src/commands/${key}`;
+    for (const { folder, services, record, given, ofRecord } of [
+      {
+        folder: 'src/resolvers',
+        services: served,
+        record: 'Resolvers',
+        given: 'Outbound',
+        ofRecord: 'ResolversOf',
+      },
+      {
+        folder: 'src/commands',
+        services: answering,
+        record: 'CommandResolvers',
+        given: 'Client',
+        ofRecord: 'CommandsOf',
+      },
+    ] as const) {
+      const commands = given === 'Client';
 
-      for (const procedure of service.commands) {
+      for (const service of services) {
+        const key = keyOf(service);
+        const definers = `${lowerFirst(service.name)}Resolvers`;
+        const procedures = commands ? service.commands : service.resolved;
+        const module = moduleOf(service, { out: project.out, depth: 1 });
+        const what = commands ? `${service.name}'s commands` : service.name;
+
         files.set(
-          `${folder}/${kebabOf(procedure.procedureName)}.ts`,
+          `${folder}/${key}.resolver.ts`,
           [
-            `// The resolver of ${service.name}'s command ${procedure.procedureName}, a factory over its client class.`,
+            `// ${service.name}'s definers: each gives a resolver the types of its procedure.`,
             '',
-            `import type { ${service.name}Client, ${service.name}CommandResolvers } from '${moduleOf(service, { out: project.out, depth: 2 })}';`,
+            `import { ${definers} } from '${module}';`,
+            "import type { IDependencies } from '../dependencies.ts';",
             '',
-            `export const ${typescriptIdentifierOf(procedure.procedureName)} = (_${key}: ${service.name}Client): ${service.name}CommandResolvers['${procedure.procedureName}'] => {`,
-            ...joined('  return ', { lines: commandOf(procedure, '  '), tail: ';' }),
+            `/** A definer per procedure of ${service.name}, over the application's dependencies. */`,
+            `export const resolver = ${definers}<IDependencies>();`,
+            '',
+          ].join('\n')
+        );
+
+        for (const procedure of procedures) {
+          const { procedureName } = procedure;
+
+          files.set(
+            `${folder}/${key}/${kebabOf(procedureName)}.ts`,
+            [
+              `// The resolver of ${service.name}'s ${commands ? 'command ' : ''}${procedureName}.`,
+              '',
+              `import { resolver } from '../${key}.resolver.ts';`,
+              '',
+              `export const ${constantOf(service, procedure)} = resolver.${procedureName}((_dependencies, _${givenOf(service)}) => {`,
+              ...joined('  return ', {
+                lines: resolverOf(procedure, {
+                  own: project.own,
+                  given: givenOf(service),
+                  indent: '  ',
+                }),
+                tail: ';',
+              }),
+              '});',
+              '',
+            ].join('\n')
+          );
+        }
+
+        files.set(
+          `${folder}/${key}.ts`,
+          [
+            `// The resolvers of ${what}, a file a procedure: the return type refuses one left out.`,
+            '',
+            `import type { ${[
+              `${service.name}${given}`,
+              `${service.name}${record}`,
+              ...(commands ? [] : [`${service.name}ServerOptions`]),
+            ].join(', ')} } from '${module}';`,
+            "import type { IDependencies } from '../dependencies.ts';",
+            ...procedures.map((procedure) => {
+              return `import { ${constantOf(service, procedure)} } from './${key}/${kebabOf(procedure.procedureName)}.ts';`;
+            }),
+            '',
+            ...(commands ? [] : [...serverOptionsOf(service), '']),
+            `/** The resolvers of ${what}. */`,
+            `export const ${key}${ofRecord} = (${procedures.length === 0 ? '_' : ''}dependencies: IDependencies, ${procedures.length === 0 ? '_' : ''}${givenOf(service)}: ${service.name}${given}): ${service.name}${record} => {`,
+            ...(procedures.length === 0
+              ? ['  return {};']
+              : [
+                  '  return {',
+                  ...procedures.map((procedure) => {
+                    return `    ${procedure.procedureName}: ${constantOf(service, procedure)}(dependencies, ${givenOf(service)}),`;
+                  }),
+                  '  };',
+                ]),
             '};',
             '',
           ].join('\n')
         );
       }
-
-      files.set(
-        `${folder}/index.ts`,
-        [
-          `// ${service.name}'s commands' resolvers, a file a command.`,
-          '',
-          `import type { ${service.name}Client, ${service.name}CommandResolvers } from '${moduleOf(service, { out: project.out, depth: 2 })}';`,
-          ...service.commands.map((procedure) => {
-            return `import { ${typescriptIdentifierOf(procedure.procedureName)} } from './${kebabOf(procedure.procedureName)}.ts';`;
-          }),
-          '',
-          `/** The resolvers of ${service.name}'s commands, over its client class. */`,
-          `export const ${key}Commands = (${key}: ${service.name}Client): ${service.name}CommandResolvers => {`,
-          `  return { ${service.commands
-            .map((procedure) => {
-              return `${procedure.procedureName}: ${typescriptIdentifierOf(procedure.procedureName)}(${key})`;
-            })
-            .join(', ')} } satisfies ${service.name}CommandResolvers;`,
-          '};',
-          '',
-        ].join('\n')
-      );
     }
   }
 
@@ -413,7 +460,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
         '',
         ...LINE_OF,
         ...calling.flatMap((service) => {
-          const key = lowerFirst(service.name);
+          const key = keyOf(service);
 
           return [
             '',
@@ -453,29 +500,64 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
 
   // * main: every decision read from the environment, a loopback default for each
   const serviceEntries = project.services.flatMap((service) => {
-    const key = lowerFirst(service.name);
-    const members = [
-      ...(service.serving ? [`server: ${key}Server`] : []),
-      ...(service.serving && service.resolved.length > 0 ? [`resolvers: ${key}Resolvers`] : []),
-      ...(service.calling && service.commands.length > 0 ? [`commands: ${key}Commands`] : []),
-    ];
+    const key = keyOf(service);
+    const given = givenOf(service);
 
-    return [`    ${key}: { ${members.join(', ')} },`];
+    return [
+      `    ${key}: {`,
+      ...(service.serving
+        ? [
+            '      // given the server once it is made: its `sessions` are for a resolver that signs a caller in',
+            '      server: (_server) => {',
+            '        const dependencies: IDependencies = {};',
+            '',
+            '        return {',
+            `          options: ${key}ServerOptionsOf(dependencies),`,
+            ...(service.resolved.length > 0
+              ? [
+                  `          resolvers: (${given}) => {`,
+                  `            return ${key}ResolversOf(dependencies, ${given});`,
+                  '          },',
+                ]
+              : []),
+            '        };',
+            '      },',
+          ]
+        : []),
+      ...(service.calling && service.commands.length > 0
+        ? [
+            `      commands: (${given}) => {`,
+            `        return ${key}CommandsOf(commandDependencies, ${given});`,
+            '      },',
+          ]
+        : []),
+      '    },',
+    ];
   });
   const sockets = server.filter((transport) => {
     return !isBrokerKind(transport.kind);
   });
   const brokers = brokerKindsOf(project);
   const listening = sockets.length > 0 || project.gateway;
-  const fromWs = [
-    ...(holds(client, 'websocket') ? ['WebSocket'] : []),
-    ...(holds(server, 'websocket') ? ['WebSocketServer'] : []),
-  ];
+  // the functions main takes of each side's resolvers, from one file or from each service's index
+  const sideImports = (
+    services: readonly IPlannedService[],
+    details: { readonly file: string; readonly namesOf: (service: IPlannedService) => string[] }
+  ): string[] => {
+    const { file, namesOf } = details;
+
+    if (services.length === 0) {
+      return [];
+    }
+
+    return project.layout === 'file'
+      ? [`import { ${services.flatMap(namesOf).join(', ')} } from './${file}.ts';`]
+      : services.map((service) => {
+          return `import { ${namesOf(service).join(', ')} } from './${file}/${keyOf(service)}.ts';`;
+        });
+  };
   const imports = [
-    ...(holds(server, 'http') || project.gateway
-      ? ["import { createServer } from 'node:http';", '']
-      : []),
-    ...(fromWs.length === 0 ? [] : [`import { ${fromWs.join(', ')} } from 'ws';`]),
+    ...(holds(client, 'websocket') ? ["import { WebSocket } from 'ws';"] : []),
     RUNTIME_IMPORT,
     `import { createWiring } from '../${project.out}/bead_wiring.ts';`,
     ...(calling.length > 0
@@ -487,38 +569,24 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
             .join(', ')} } from './calls.ts';`,
         ]
       : []),
-    ...(answering.length === 0
-      ? []
-      : project.layout === 'file'
-        ? [
-            `import { ${answering
-              .map((service) => {
-                return `${lowerFirst(service.name)}Commands`;
-              })
-              .join(', ')} } from './commands.ts';`,
-          ]
-        : answering.map((service) => {
-            return `import { ${lowerFirst(service.name)}Commands } from './commands/${lowerFirst(service.name)}/index.ts';`;
-          })),
-    ...(served.length === 0
-      ? []
-      : project.layout === 'file'
-        ? [
-            `import { ${served
-              .flatMap((service) => {
-                return [
-                  ...(service.resolved.length > 0 ? [`${lowerFirst(service.name)}Resolvers`] : []),
-                  `${lowerFirst(service.name)}Server`,
-                ];
-              })
-              .join(', ')} } from './resolvers.ts';`,
-          ]
-        : served.map((service) => {
-            return `import { ${[
-              ...(service.resolved.length > 0 ? [`${lowerFirst(service.name)}Resolvers`] : []),
-              `${lowerFirst(service.name)}Server`,
-            ].join(', ')} } from './resolvers/${lowerFirst(service.name)}/index.ts';`;
-          })),
+    ...sideImports(answering, {
+      file: 'commands',
+      namesOf: (service) => {
+        return [`${keyOf(service)}CommandsOf`];
+      },
+    }),
+    ...(served.length > 0 || answering.length > 0
+      ? ["import type { IDependencies } from './dependencies.ts';"]
+      : []),
+    ...sideImports(served, {
+      file: 'resolvers',
+      namesOf: (service) => {
+        return [
+          ...(service.resolved.length > 0 ? [`${keyOf(service)}ResolversOf`] : []),
+          `${keyOf(service)}ServerOptionsOf`,
+        ];
+      },
+    }),
   ];
 
   files.set(
@@ -562,6 +630,12 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
       "// * the run: its last error a line, under the project's name, then exit 1 once it is out",
       'try {',
       ...indented('  ', [
+        ...(answering.length > 0
+          ? [
+              "// what the commands' resolvers are given, made once for every client",
+              'const commandDependencies: IDependencies = {};',
+            ]
+          : []),
         `const wiring = createWiring${server.length > 0 ? '<unknown>' : ''}({`,
         '  services: {',
         ...serviceEntries,
@@ -583,15 +657,6 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
 
                 return [
                   `      ${transport.key}: {`,
-                  transport.kind === 'http'
-                    ? [
-                        '        transport: {',
-                        '          createServer: (listener) => {',
-                        '            return createServer(listener);',
-                        '          },',
-                        '        },',
-                      ].join('\n')
-                    : '        transport: { WebSocketServer },',
                   `        start: { address: env['${host.name}'] ?? '${String(host.fallback)}', port: portOf('${port.name}', ${String(port.fallback)}) },`,
                   '      },',
                 ];
@@ -649,11 +714,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
         ...(project.gateway
           ? [
               '    gateway: {',
-              '      gateway: {',
-              '        createServer: (listener) => {',
-              '          return createServer(listener);',
-              '        },',
-              '      },',
+              '      gateway: {},',
               `      start: { address: env['${gatewayVariablesOf().host.name}'] ?? '${String(gatewayVariablesOf().host.fallback)}', port: portOf('${gatewayVariablesOf().port.name}', ${String(gatewayVariablesOf().port.fallback)}) },`,
               '    },',
             ]
@@ -746,7 +807,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
           : ['await wiring.start();']),
         ...client.flatMap((transport) => {
           return calling.map((service) => {
-            return `await call${service.name}(wiring.clients.${transport.key}.${lowerFirst(service.name)});`;
+            return `await call${service.name}(wiring.clients.${transport.key}.${keyOf(service)});`;
           });
         }),
         ...(server.length > 0 ? ['', 'await stopping;'] : []),

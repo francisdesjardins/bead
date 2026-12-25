@@ -6,7 +6,8 @@
   made public; the admission vocabulary; the failure catalogue; the typed descriptors, and their
   validator; the service layer that serves and calls them; the notify filter's argument; a
   notification asked for again at another window; a call's one form; the helpers that name the
-  connections a notification or a command goes to; the C# side's server
+  connections a notification or a command goes to; what a resolver is given, the application's
+  dependencies and what its service sends; the C# side's server
   and client interfaces, and its routers' `Notify`; the TypeScript side's `./service` entry; the
   constant of the contract with generated code. Spec section 16, whose 16.10 holds the reason
   `against its kind` and whose 16.11 says what each way of declaring takes, with
@@ -457,7 +458,9 @@ _Conformance:_ none. _Matrix:_ none; `Connect` outside `IClient` is a type's sha
   ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)),
   and 11 since a call takes its payload and its options together, a service's server has no session
   type and names its connections by helpers, and a wiring calls a participant's `client` and `server`
-  and, on the C# and Rust sides, `JoinedTransportServer`;
+  and, on the C# and Rust sides, `JoinedTransportServer`; on the TypeScript side, a service's file
+  also calls `resolversOf`, and a wiring leaves out a server transport's `createServer` and
+  `WebSocketServer`;
   and 5 beside it,
   `GENERATED_CODE_SUPPORTS_VERSION_5` of `./transcoding` and
   `GeneratedCode.SupportsVersion5`, for an output that writes a route table, which names the
@@ -508,6 +511,24 @@ rows "Payload rules" and "The service layer".
 _Conformance:_ none of its own. The conversations of the interop's `tick` and `ask` play `to` on
 every side; `toEach` and `toOthers` put on each connection the frames `notify` puts. _Matrix:_ the
 rows "A missing handle given to a helper" and "A fake of what a service sends".
+
+**13. What a resolver is given.**
+
+- The service's server class, by a function over it: the resolver then reads `on` and `offer`, which
+  are not its own to call, and nothing says where a database or another service's client comes from.
+- On the TypeScript side, `satisfies HelloResolvers['sayHello']` with no helper: each file writes
+  the types of both parameters.
+- There too, the body of the function that types a resolver, written in each generated file: the
+  same lines repeated, and changed by each move of the contract.
+- Two functions of the runtime's, one for a server's procedures and one for a client's commands: one
+  covers every kind.
+- In a wiring, the server handed to the resolvers' factory beside the service: the service's options
+  are read before it, and one type of dependencies then has two values.
+- **Two parameters, the application's dependencies, then what the service sends. Chosen**, the
+  user's choice. The TypeScript side infers a resolver's types from its procedure, by a definer. The
+  C# and Rust sides state them in the function's signature, which `beadc init` writes.
+
+_Conformance:_ none. _Matrix:_ the row "A resolver's types".
 
 ## Decision
 
@@ -1234,6 +1255,76 @@ notifier; on the Rust side the four are the `Notifier`'s, and a helper called on
 replaces it. Below the managers, a router's `notify` takes its `recipients` in its request, every
 connection when none is given: the type is `Recipients` on every side.
 
+**A resolver is given the application's dependencies, then what its service sends.** The second
+parameter is the service's `<Name>Outbound`, and for a client's command, its client class. The first
+is a type of the application's own, which the resolvers of a service share.
+
+```ts
+/** A definer for each procedure of a service: it gives back the resolver it is given, typed. */
+export type ServiceDefiners<S extends ServiceProcedures, Dependencies, Client = IServiceClient<S>> = …;
+
+export const resolversOf: <Dependencies extends object = object, Client = never>() => <
+  const S extends ServiceProcedures,
+>(
+  procedures: S
+) => ServiceDefiners<S, Dependencies, …>;
+
+// in a service's generated file
+export const helloResolvers = <Dependencies extends object = object>(): ServiceDefiners<
+  typeof HelloProcedures,
+  Dependencies,
+  HelloClient
+> => {
+  return resolversOf<Dependencies, HelloClient>()(HelloProcedures);
+};
+
+// the application's own
+const resolver = helloResolvers<IDependencies>();
+
+export const countDown = resolver.countDown((_dependencies, { to }) => {
+  return async ({ payload, connectionHandle }, response) => {
+    await response({ ticks: payload.from + 1 });
+    await to(connectionHandle).notify.countDown({ remaining: payload.from });
+  };
+});
+```
+
+```csharp
+public static ServiceResolverCallback<SayHelloRequest, SayHelloResponse, HelloFailures.SayHello> Of(Dependencies dependencies, HelloOutbound hello)
+```
+
+```rust
+/// A call a resolver answers: its request, and what answers it.
+#[non_exhaustive]
+pub struct ResolverCall<Req: PayloadCodec, Res: PayloadCodec> {
+    pub request: RequestProps<Req::Value>,
+    pub response: Response<Res>,
+}
+
+/// The callback `answer` makes, handed a clone of `given` at each call.
+pub fn resolver_of<Given, Req, Res, F, Fut>(given: &Given, answer: F) -> ResolverCallback<Req, Res>
+
+// the application's own, `Given` holding its dependencies and the service's outbound
+pub async fn answer(
+    given: Given,
+    call: ResolverCall<ProtoCodec<SayHelloRequest>, ProtoCodec<SayHelloResponse>>,
+) -> Result<(), ResolverError>
+```
+
+- A definer exists for every procedure, a command's among them, and gives back the resolver it was
+  given. `HelloResolvers` and `HelloCommandResolvers`, as the return types of the functions that
+  gather a service's resolvers, refuse a procedure left out and one of the wrong side.
+- A service written by hand calls `resolversOf<Dependencies>()(procedures)`, and writes its
+  dependencies' type alone.
+- The C# runtime adds nothing for it: a resolver is a delegate, and its function takes the two.
+- In Rust, `ResolverCall` is `#[non_exhaustive]`, so a pattern that takes it apart ends with `..`.
+  `bead::Call` keeps its name, the outcome of a call a side makes.
+
+The dependencies are made where the server is known, so that a resolver that signs a caller in holds
+the server's sessions: a service of a wiring is one function of the server, which gives the
+service's options and its resolvers
+([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
+
 **A notify filter takes one argument.**
 
 ```ts
@@ -1497,7 +1588,7 @@ doc holds one example that compiles, `client.services().get_request(…)` and
 
 **The TypeScript side's service layer is one entry**, `"./service": "./src/service/service.ts"` in
 `package.json`'s `exports`: `createServiceServer`, `createServiceClient`, `requestOf`, `commandOf`,
-`failuresOf`, `payloadCodecOf`, `PAYLOAD_CODECS`, `ProcedureKind`,
+`resolversOf`, `failuresOf`, `payloadCodecOf`, `PAYLOAD_CODECS`, `ProcedureKind`,
 `GENERATED_CODE_SUPPORTS_VERSION_8` and `_11`, the violations' `violationsOf`,
 `violationsDetailOf`, `wordsOf` and `detailBoundOf`, `FailureError`, `ProgrammerError`, and their
 types. A generated
@@ -1549,7 +1640,9 @@ the transport's failure, which the Rust wiring's stop gathers
 ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)); 11 for a
 call that takes its options beside its payload, a service's server with no session type, the helpers
 that name a connection with the types of what they give, and the names a wiring calls, a
-participant's `client` and `server` and, on the C# and Rust sides, `JoinedTransportServer`.
+participant's `client` and `server` and, on the C# and Rust sides, `JoinedTransportServer`; on the
+TypeScript side, for `resolversOf` and `ServiceDefiners`, which a service's file calls, and for a
+server transport that needs neither `createServer` nor `WebSocketServer`.
 
 On every side a file of services and a wiring name 11, the file of the procedures a server's
 transports take 8, and a route table 5. An older constant stays while the runtime still serves the
@@ -1563,23 +1656,24 @@ no required field, code that names 3 judges no request by its rules, and code th
 fails on the counter (TS2724, CS0117, E0425), not on a signature.
 
 **Where it lives.** The TypeScript side: `src/service/` — `service.ts` the entry,
-`service-server.ts`, `service-client.ts`, `descriptors.ts`, `failures.ts`, `generated-code.ts`, a
-test file each in `src/service/__tests__/`; the codecs stay in `router/shared/payloads.ts`, with
-`payloadCodecOf` beside them; `ProcedureKind` in `router/shared/constants.ts`; `ISubscriber`,
-`Recipients`, `ICommandRequester`, `ICommand`, `INotifier`, `ICommandOptions` and
-`IRegistrationOptions` in `router/shared/types.ts`, with `IServiceManagerClient` and
-`IServiceManagerServer`, which `./service-manager` exports; `checkProcedureKind` in
-`router/shared/identity.ts`, run by each router. The C# side, in `Bead.Core`: `ServiceServer.cs`,
-`ServiceClient.cs`, `ServiceProcedures.cs` (the descriptors, `ProcedureBindings`, `AdmissionRule`,
-`AdmissionHook`), `FailureCatalogue.cs` (with `IApplicationFailure`, `NoFailure`,
-`AdmissionFailure`), `PayloadCodecs.cs` (public, over the internal `Payloads`), `GeneratedCode.cs`,
-`IBeadServer.cs`, `IClient.cs`, `IServiceManagerClient.cs`, `IServiceManagerServer.cs`;
-`ProcedureKind` in `RouterTypes.cs`, `Subscriber`, `NotifyRequest`, `Recipients` and
-`CommandRequester` beside `NotifyOptions`, the
+`service-server.ts`, `service-client.ts`, `descriptors.ts`, `definers.ts`, `failures.ts`,
+`generated-code.ts`, a test file each in `src/service/__tests__/`; the codecs stay in
+`router/shared/payloads.ts`, with `payloadCodecOf` beside them; `ProcedureKind` in
+`router/shared/constants.ts`; `ISubscriber`, `Recipients`, `ICommandRequester`, `ICommand`,
+`INotifier`, `ICommandOptions` and `IRegistrationOptions` in `router/shared/types.ts`, with
+`IServiceManagerClient` and `IServiceManagerServer`, which `./service-manager` exports;
+`checkProcedureKind` in `router/shared/identity.ts`, run by each router. The C# side, in
+`Bead.Core`: `ServiceServer.cs`, `ServiceClient.cs`, `ServiceProcedures.cs` (the descriptors,
+`ProcedureBindings`, `AdmissionRule`, `AdmissionHook`), `FailureCatalogue.cs` (with
+`IApplicationFailure`, `NoFailure`, `AdmissionFailure`), `PayloadCodecs.cs` (public, over the
+internal `Payloads`), `GeneratedCode.cs`, `IBeadServer.cs`, `IClient.cs`,
+`IServiceManagerClient.cs`, `IServiceManagerServer.cs`; `ProcedureKind` in `RouterTypes.cs`,
+`Subscriber`, `NotifyRequest`, `Recipients` and `CommandRequester` beside `NotifyOptions`, the
 kind's check in `Identity.cs`, run by the core and each router. The Rust side: the two newtypes in
-`managers/service.rs`, with `CommandRequester`, `Command` and `Notifier`, and `Recipients` in
-`router/types.rs`. beadc gives a service named `ServiceManager` these Rust names; they join
-nothing, since Rust's generated classes name every runtime type by its path, `::bead::…`
+`managers/service.rs`, with `CommandRequester`, `Command`, `Notifier`, `resolver_of` and
+`ResolverCall`, and `Recipients` in `router/types.rs`. beadc gives a service named `ServiceManager`
+these Rust names; they join nothing, since Rust's generated classes name every runtime type by its
+path, `::bead::…`
 ([0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)).
 
 **The rule has its gate** ([0006](0006-a-rule-has-its-gate.md)): `spec/identities.json`'s group of
@@ -1725,13 +1819,14 @@ its answer:
 
 ### On the public API made simpler
 
-The change that makes the public API simpler on every side met five rounds, each with one dissenter
+The change that makes the public API simpler on every side met six rounds, each with one dissenter
 ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) at xhigh effort. The first judged
 the draft and the second what its revision moved. The third judged the helpers, the options that
 exclude each other, Rust's rule on options structs and what the second had changed. The fourth judged
 what the third had changed: a relayed `JWT`, the one option for a credential, the setters and the
 resolvers let go. The fifth judged the `aud` of a relayed `JWT`, on which it had no objection, and the
-resolvers let go.
+resolvers let go. The sixth judged the Rust side's resolvers let go alone, over the dispose of a
+server: one queue for every way out, against the smaller form that was taken.
 
 What this record and those it links decide of it: a call in one form, a service's server with no
 session type, connections named by `to`, `toEach` and `toOthers`, one word on every side for five
@@ -1740,13 +1835,16 @@ none ([0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-o
 a setter beside each option of a Rust call
 ([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)), a filter
 that reads its subscriber's session ([0010](0010-a-request-presents-a-credential-of-a-scheme.md)),
-and one option for a connect's credential
-([0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md)). The
-rest is ahead, and the answers say how it is to behave: resolvers over the application's
-dependencies, a TypeScript server that finds `node:http` and `ws` itself, and the names each side
-stops exporting. What a disposed Rust router lets go of is judged again by a round of its own, and
-the objections on it alone are left to that round. The first round's objections, each with its
-answer:
+one option for a connect's credential
+([0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md)),
+resolvers over the application's dependencies, here and in what `beadc init` writes
+([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)),
+a TypeScript server that finds `node:http` and `ws` itself
+([0047](0047-every-side-shows-one-public-surface.md)), and a disposed Rust router that lets go of
+its resolvers
+([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)). The names
+each side stops exporting are ahead, and the answers say which. The first round's objections, each
+with its answer:
 
 | Objection                                                                                                                                                                                                         | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1774,6 +1872,7 @@ The second round:
 | U3. "Neither depends on the order resolutions settle in" is false until a subscription keeps the session                                                                                            | Accepted. The text promises it for the credential that opened the session and those that resolve while it is kept. The twins' titles say so, and one holds the limit: a credential that settled before leaves nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | U4. The form shown for a sign-in does not compile: the options are made of the dependencies before the server exists                                                                                | Accepted, and revises round 1 (T8). A service of the wiring is one function of the server, which gives its options and its resolvers, so the dependencies are made once and whole. The factory of the resolvers keeps one parameter. Compiled over the three generated wirings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | U5. In Rust, `.map(NotifyOptions::for_connection).unwrap_or_default()` still reaches everyone, and a required member of an enum would need no exception to the rules                                | Accepted in part, and revises round 1 (T2). The option goes, and the exception to `CLAUDE.md`, record 0044 and `bead-house` with it: a connection is named by `to`, `toEach` or `toOthers`, whose handle is a parameter. T2's reason, "a second record of notifiers on every service", falls: one private function makes the one record for each helper. Refused, the enum in the options, by the user's decision: "One connection is reached by a helper of the resolver's second parameter, never by an option"                                                                                                                                                                                                                                                                                                                                                                         |
+| U6. In Rust, the table of resolvers keeps every disposed server, and every disposed client, alive; where it is emptied changes what a call hears                                                    | Accepted. Each handler is let go in the dispose's job, in the function both routers call, after the pending calls are rejected; a panic of a `Drop` is caught and reported. A resolver registered after is let go at once and answers nothing, as on the other sides, and its address stays taken, as there                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | U7. The first run cannot be green as its files are owned: generated files nobody owns, `init`'s strings, a row of the matrix                                                                        | Accepted. `builder` owns every generated file, runs right after `spec`, and proves the text it writes. The goldens compile over the runtimes, so each side compiles its own and the integration the whole; a run is green once its three sides are in. `init`'s eight lines and the row are in the lists. Rust's generated files join them, since its service files change under the helpers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | U8. The layout could show one file less a service, the definer in `dependencies.ts`; C#'s index is in its folder where the others have it beside                                                    | Accepted in part. C#'s index moves beside its folder, and `init` refuses no rpc by its name. Refused, the definer in `dependencies.ts`: it takes the constant's name `resolver`, which is the user's own form ("export const countDown = resolver.countDown("), and the round's subject put "the form of the TypeScript resolvers" among what is not judged again                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | U9. A pattern on `ResolverCall` needs `..`, `Subscriber` keeps `Eq`, and a clone of the sessions holds the router                                                                                   | Accepted, all three                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -1782,15 +1881,17 @@ The third round:
 
 | Objection                                                                                                                                                                                                                  | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| V1. Letting go of the router's resolvers frees nothing for a service beadc writes: the service keeps its resolvers a second time, each holds what the service sends, and that holds the service                            | Accepted, and revises round 2 (U6), whose probe registered on the manager alone. A service gives up each resolver as it offers it and keeps the addresses. The tests go through a `ServiceServer` whose resolver holds its service's outbound, and through a whole wiring                                                                                                                                                                                                                                              |
 | V2. A `JWT` a relay verified for a destination gives its data and its end to this server's session: a filter then reads the roles of a token this server refuses                                                           | Accepted in part, and revises round 2 (U2), whose rule took every token of the session. Spec 13.10 now has such a `JWT` move nothing of a session kept. Its end moves in 0.19.0, so the CHANGELOG tells the change apart. Refused, that every credential verified for a destination be set aside: an `ELSEWHERE` names no audience, and its verifier is asked "with what that transport carried, whole (section 15.1), and the call's signal" (spec 13.11), the same question for a relayed call and for one made here |
 | V3. With the arguments the design gives, the stage `builder` is never launched, and no side may write the generated files                                                                                                  | Accepted, and revises round 2 (U7). Each run has its `parts` and its `first`, `builder` in both, and its `notes` say which files a side owns                                                                                                                                                                                                                                                                                                                                                                           |
 | V4. Of the three forms for options that exclude each other, one option on every side, a value or what gives it, is the one to take: a union in TypeScript alone refuses right programs and takes a wrong one               | Accepted. A WebSocket connect has `credential` alone, of the type `CredentialSource`, made as `TransportClientReconnectDelay` is. Record 0032 kept two members because a C# record could not mirror a union; 0007 gives the record that does, and a reconnection's delay is one. Spec 15.15 loses its refusal of both. In C#, a string alone converts, and a function goes by `new(…)`. A broker's password keeps its pair until its options are designed anew                                                         |
+| V5. Two dependencies that panic as they drop end the process, under one guard over all the handlers                                                                                                                        | Accepted. Each handler has a guard of its own, and the test has two that panic. The text says the limit: two fields of one value that both panic end the process, which no library catches                                                                                                                                                                                                                                                                                                                             |
 | V6. Rust's rule on options structs: the `Option` earns its place, the ban on setters does not                                                                                                                              | Accepted in part. The rule stands but for that ban. The four structs a call takes have a setter beside each field, by hand, and `bead-house` holds them. Refused, the wording that takes tungstenite for its model: its setters are "max_message_size(mut self, max_message_size: Option<usize>)" (tungstenite 0.30.0), so a caller writes `Some` there. The form is hyper's, `max_headers(&mut self, val: usize)`                                                                                                     |
 | V7. A session opened anew is wider than the text says: a subscription cancelled while a call resolves leaves the session kept by nothing as well                                                                           | Accepted. The text and the CHANGELOG say "no longer kept", and a twin has the last subscription go                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | V8. The steps to withdraw a role rest on `jti`, which an `ELSEWHERE` does not have: one with no end is read for as long as its connection stays, though its verifier now refuses it                                        | Accepted. No new rule: the guide gives an `ELSEWHERE`'s steps, its data carrying what the application withdraws by                                                                                                                                                                                                                                                                                                                                                                                                     |
 | V9. In a wiring, `…Offer` is the right name, and C#'s needs no type parameter                                                                                                                                              | Accepted. `…Server` would meet a generated name for a service `Mqtt`; neither member of the C# class reads `TData`                                                                                                                                                                                                                                                                                                                                                                                                     |
 | V10. `const { notify } = to(connectionHandle)` hides the `notify` that reaches everyone, and no tool says so                                                                                                               | Accepted. The documents and hello keep what `to` gives under a name, `caller`                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| V11. Texts left wrong: 0044's example, a tag of the CHANGELOG, a dispose's failure beside a drop's panic, a round named that is no longer the one, and a call that reaches a router disposed alone, to be answered as such | Accepted in part. The first four are corrected, with three more records that say a command's options require their connection. Refused, that such a call be answered: the bridge drops the message, "if self.disposal.is_set() { return; }" (`implementations/rust/crates/bead/src/router/server.rs`), and "a disposed router is done with its transport: nothing more goes out on it" (`router/core.rs`)                                                                                                              |
+| V11. Texts left wrong: 0044's example, a tag of the CHANGELOG, a dispose's failure beside a drop's panic, a round named that is no longer the one, and a call that reaches a router disposed alone, to be answered as such | Accepted in part. The first four are corrected, with three more records that say a command's options require their connection. Refused, that such a call be answered: the bridge drops the message, "if self.disposal.is_set() { return; }" (`implementations/rust/crates/bead/src/router/server.rs`), and "a disposed router is done with its transport: nothing more goes out on it" (`router/core.rs`). The text says it hears nothing, and a test holds it                                                         |
 | V12. By reading: a relayed token already prolongs a subscription here; a shared generated file has one final text, so the commits of run 1 cannot each build; the disposed mark must be read under the table's lock        | Accepted, all three. The first was then run on the released TypeScript side                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 The fourth round:
@@ -1798,8 +1899,48 @@ The fourth round:
 | Objection                                                                                                                                                                                                                 | Answer                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | W1. A `JWT` a relay verified whose `aud` names this side as well must still move its session: one token serves the server and the device behind it, and the session ends while the client holds a token this server takes | Accepted, and revises round 3 (V2), whose rule set every relayed `JWT` aside. Such a `JWT` moves its session's end and its data when its `aud` names this side's audience, and nothing otherwise. Each side's credentials hold that audience and read it. Spec 13.10 says it, a conversation and a twin hold it, and the CHANGELOG's line is about the other tokens alone |
+| W2. In Rust, a resolver registered after the dispose is dropped inside the table's lock: one whose dependency registers as it drops never returns, and one whose dependency panics throws at its caller                   | Accepted. The handler is dropped once the lock is released, its address taken, and its panic is reported by the router. Two native tests hold it                                                                                                                                                                                                                          |
 | W3. In C#, a credential bound from configuration is lost under `CredentialSource`, and nothing says so                                                                                                                    | Accepted. The type carries a `[TypeConverter]` that takes a string, and a native test binds a connect                                                                                                                                                                                                                                                                     |
+| W4. One guard a handler does not cover a hook's dependency and its resolver's that both panic, and the value that holds the two is Bead's                                                                                 | Accepted, beyond its remedy, and revises round 3 (V5). A handler taken apart by the dispose still ended the process for a resolver that ran past it. The value that holds the callback, the rules and the admission guards each as it is dropped, wherever that is. The limit is about one value of the application's own                                                 |
 | W5. The CHANGELOG says that a JavaScript application alone hears nothing of the old option's name, and some TypeScript programs compile too                                                                               | Accepted, in wider words: options that reach the call by a variable of no declared type, or by a spread. The silence stays, as for every name an option does not know                                                                                                                                                                                                     |
 | W6. The check of the setters, as worded, passes a struct a call takes that has none                                                                                                                                       | Accepted. The check names the four structs, and holds to the same any other that has a setter                                                                                                                                                                                                                                                                             |
+| W7. Two sentences on what a dispose lets go of say more than the runs show: a resolver still running, and a service's hooks                                                                                               | Accepted. A resolver still running is let go as it ends, and W4's guard now reports its panic in the same words. A hook goes with its service, which an application that keeps what it sends keeps                                                                                                                                                                        |
 
-Judged: the first round's design and rationale, whole, and the user's decision on `to`, `toEach` and `toOthers`, over the three implementations, `builder/` and its goldens, `examples/hello`, the TypeScript demo, `spec/spec.md` 11.3, 13.6, 13.10 and 13.11, `spec/generators/make_conversations.py`, `docs/support.md`, `docs/guides/` and the records 0003, 0010, 0018, 0023, 0044, 0047, 0049, 0058, 0062 and 0063, at `4f6c9b517`; then the second round's design and rationale over the same tree at `750f42a58`, with spec 13.8, 14.3 and 15.15, the records 0007, 0032 and 0050, `bead-house`, `.claude/workflows/bead-implement-every-side.js`, and the sources of tungstenite, rustls, hyper and tokio; then the third round's design on four points, over the same tree, with spec 13.4, the three sides' credential resolvers and interop services, the C# core's options bound by .NET's configuration, the Rust core's `router/core.rs`, `managers/service.rs` and `service.rs`, and `bead-house/src/options.rs`; then the fourth round's design on two points, over the same tree, with spec 13.10 and 14.3, the Rust core's `server.rs`, `owner.rs`, `payloads.rs` and `credentials.rs` and the RFCs 7519, 8707, 8725 and 9068 at their source; one dissent a round by Opus 5.6 (`claude-opus-5-6`), at xhigh effort, each objection verified before its answer.
+The fifth round:
+
+| Objection                                                                                                                                                                    | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| X1. The dispose drops the application's dependencies in a turn of the router's owner, so one that joins its own worker as it drops makes the dispose wait for ever           | Accepted, beyond its remedy, and revises round 2 (U6), which let each handler go "in the dispose's job". A drop made in a task of the runtime still held a runtime of one thread, at a dispose, in a late registration and at the end of a call. A router now empties one queue on a thread that may block, and the dispose of a server, a router or a client settles after it                                                                                                                                                                                                                                                                                                                         |
+| X2. An answer the application keeps holds its resolver and all its callback captured, for good when the resolver's own dependencies keep it                                  | Accepted. A call keeps the payload's limit and whether its handler notifies, never the handler. An answer kept holds its result's codec alone                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| X3. A service's admission hooks are kept for good when they read the dependencies, as in a service beadc writes, and separate values that panic as they drop end the process | Accepted in part, and revises round 4 (W7), which let a hook go with its service. A service gives up its hooks as it gives up its resolvers, each within a guard of its own. So do its descriptors, its commands and its notifiers, whose codecs met under one guard in the same way. Refused, "as in a service beadc writes": beadc's wiring makes the dependencies before the service's outbound exists, and `Given` holds the two side by side (`pub dependencies: Arc<Dependencies>`, `pub hello: HelloOutbound`). A hook that reads such dependencies was let go of at the dispose, as a probe of the round showed. The cycle asks the application to put the outbound in its dependencies itself |
+| X4. An offer that fails halfway drops the resolvers it had not registered outside any guard: a panic comes out of `offer` in place of its refusal, and two end the process   | Accepted, and revises round 3 (V1), whose text said that giving them up costs nothing. `offer` lets each go as a dispose does, and gives its refusal                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| X5. A resolver's two codecs are the application's too, and no guard covers them                                                                                              | Accepted, and revises round 4 (W4), whose guard named three things. One wrapper holds each thing the application gave, and its drop is the guard, so there is no list to forget one in. The unit tests that build a resolver by hand are adapted and pass                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+
+The sixth round, on the Rust side's resolvers let go alone:
+
+| Objection                                                                                                                                      | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Y1. The dispose waits for a thread of the runtime's that may block, and may never get one, though no dependency blocks or fails                | Accepted, and revises round 5 (X1), whose dispose settled after the drops. A dispose does not wait for them, and disposes of its transport all the same. A native test takes every blocking thread                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Y2. A clock that panics as the pending calls' timers are cancelled keeps the resolvers for good, since they are let go after                   | Accepted, and revises round 2 (U6), which let them go "after the pending calls are rejected". They are taken right after the disposed mark, in a value whose `Drop` lets them go. The order was the fault: the queue with that order lets go too, so this objection does not choose between the two forms. The native test plays a clock that panics at every cancel                                                                                                                                                                                                                                                                                                                             |
+| Y3. One drop that never ends holds the dispose, the transport behind it and every later dispose                                                | Accepted. A dispose that does not wait is the one of the three answers that passes every probe. It rests on Y1 and on the dispose before this change, which closes the port, and on no common practice: tokio's `JoinSet::shutdown` and tonic's graceful shutdown do wait                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Y4. One queue for every way out, a guard for each thing given and a `Drop` for a service serve only destructors that fail or block             | Accepted in part, and revises rounds 4 (W2, W4, W7) and 5 (X1, X3, X4, X5). The small form is taken: one guard a resolver, at the dispose alone. Elsewhere a panic comes out to the caller, or ends the process when there are two. The doc comments and record 0044 say what is asked of a destructor. Refused, that nothing be added: a runtime that shuts down behind a dispose drops the closure unrun, its guard with it, and two resolvers with one failing dependency each end the process, which the code without this change does not, as a probe of the round showed. The handlers go in a value whose `Drop` guards each, about ten lines, and that probe then gives 40 reports of 40 |
+| Y5. "So each panic is reported before the dispose settles" does not hold, so the wait does not buy it                                          | Accepted in part. The sentence goes with the wait. Refused, that the wait bought nothing: in an ordinary dispose the queue has every report in as it settles, and the form kept does not. That is given up, and written: a report may come after the dispose settled. It still reaches a listener whose server the application has dropped                                                                                                                                                                                                                                                                                                                                                       |
+| Y6. A descriptor's rules that hold the dependencies keep their service for good, in both forms, and the text reads as if every cycle were gone | Accepted, and wider: a descriptor's codec does the same. It is among the limits. The code without this change keeps such a service too, and beadc writes no such rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+
+Judged: the first round's design and rationale, whole, and the user's decision on `to`, `toEach` and
+`toOthers`, over the three implementations, `builder/` and its goldens, `examples/hello`, the
+TypeScript demo, `spec/spec.md` 11.3, 13.6, 13.10 and 13.11,
+`spec/generators/make_conversations.py`, `docs/support.md`, `docs/guides/` and the records 0003,
+0010, 0018, 0023, 0044, 0047, 0049, 0058, 0062 and 0063, at `4f6c9b517`; then the second round's
+design and rationale over the same tree at `750f42a58`, with spec 13.8, 14.3 and 15.15, the records
+0007, 0032 and 0050, `bead-house`, `.claude/workflows/bead-implement-every-side.js`, and the sources
+of tungstenite, rustls, hyper and tokio; then the third round's design on four points, over the same
+tree, with spec 13.4, the three sides' credential resolvers and interop services, the C# core's
+options bound by .NET's configuration, the Rust core's `router/core.rs`, `managers/service.rs` and
+`service.rs`, and `bead-house/src/options.rs`; then the fourth round's design on two points, over
+the same tree, with spec 13.10 and 14.3, the Rust core's `server.rs`, `owner.rs`, `payloads.rs` and
+`credentials.rs` and the RFCs 7519, 8707, 8725 and 9068 at their source; then the fifth round's
+design on the Rust side's resolvers let go, at `e39ac7559` over the code of the server's dispose,
+with the Rust core's `router/core.rs`, `service.rs` and `platform.rs`, the Rust API Guidelines, and
+the sources of tokio, hyper, axum and tonic; one dissent a round by Opus 5.6 (`claude-opus-5-6`), at
+xhigh effort, each objection verified before its answer.

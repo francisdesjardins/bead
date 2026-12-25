@@ -322,8 +322,8 @@ async fn resolver_sides() {
                 registered.keys().copied().collect::<Vec<_>>(),
                 [(2, 1), (2, 2)]
             );
-            assert!(!registered[&(2, 1)].handler.notifies);
-            assert!(registered[&(2, 2)].handler.notifies);
+            assert!(!registered[&(2, 1)].handler.as_ref().expect("held").notifies);
+            assert!(registered[&(2, 2)].handler.as_ref().expect("held").notifies);
             drop(registered);
         })
         .await
@@ -732,6 +732,8 @@ async fn client_procedure_payload_limit() {
                     .get(&(2, 1))
                     .expect("the command resolver")
                     .handler
+                    .as_ref()
+                    .expect("held")
                     .maximum_payload_bytes,
                 Some(64)
             );

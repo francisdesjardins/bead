@@ -7,8 +7,8 @@ import { bytesContain, bytesEndWith, bytesEqual, bytesStartWith, codePointLength
 import type { Bytes, Enums, Floats, Inner, Maps, Nested, Numbers, Oneofs, Order, Pair, Patterns, Presence, Repeated, Strings, Wrappers } from "./validations_pb";
 import { BytesSchema, EnumsSchema, FloatsSchema, MapsSchema, NestedSchema, NumbersSchema, OneofsSchema, OrderSchema, PairSchema, PatternsSchema, PresenceSchema, RepeatedSchema, StringsSchema, TakenSchema, WrappersSchema } from "./validations_pb";
 import { isFieldSet } from "@bufbuild/protobuf";
-import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceResolvers, ServiceServerOptions } from "../../../service/service";
-import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf } from "../../../service/service";
+import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "../../../service/service";
+import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf, resolversOf } from "../../../service/service";
 
 
 // * each request's rules, judged before its resolver, every rule a site of its own (spec 18, decision 0035)
@@ -2253,6 +2253,13 @@ export class ValidationsClient {
     this.on = service.on;
   }
 }
+
+/**
+ * A definer per procedure of `bead.validations.v1.ValidationsService`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.
+ */
+export const validationsResolvers = <Dependencies extends object = object>(): ServiceDefiners<typeof ValidationsProcedures, Dependencies, ValidationsClient> => {
+  return resolversOf<Dependencies, ValidationsClient>()(ValidationsProcedures);
+};
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator

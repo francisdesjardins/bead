@@ -93,8 +93,11 @@ async fn default_core_hooks_ignore_notifications_credits_traces_and_access_refus
                         .saying("not admitted"),
                 )))
             }));
-            router_core::register_resolver(&state.core.resolvers, (&echo(), resolving, None))
-                .expect("echo registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), resolving, (None, &state.core.disposal)),
+            )
+            .expect("echo registered");
             for envelope in [
                 Envelope::Notification {
                     header: NotificationHeader { call_id: 3 },
@@ -195,8 +198,11 @@ async fn keeps_every_default_of_a_port_that_says_nothing_but_its_side_and_how_it
     let resolving = handler((&handed, &Arc::default()));
     owner
         .run(move |state| {
-            router_core::register_resolver(&state.core.resolvers, (&echo(), resolving, None))
-                .expect("echo registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), resolving, (None, &state.core.disposal)),
+            )
+            .expect("echo registered");
             for envelope in [
                 Envelope::Request {
                     header: RequestHeader {
@@ -255,8 +261,11 @@ pub(super) async fn assert_sessionless_answer() {
     let resolving = handler((&handed, &Arc::default()));
     owner
         .run(move |state| {
-            router_core::register_resolver(&state.core.resolvers, (&echo(), resolving, None))
-                .expect("echo registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), resolving, (None, &state.core.disposal)),
+            )
+            .expect("echo registered");
             router_core::receive(
                 state,
                 (

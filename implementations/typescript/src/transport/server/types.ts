@@ -32,6 +32,7 @@ import type {
   IHeadBoundServerLike,
   ILingeringSocketLike,
 } from './server-bounds';
+import type { WS_IMPORT } from './ws-import';
 
 // interfaces
 
@@ -558,6 +559,12 @@ export interface IWebSocketTransportServerOptions extends ITransportServerOption
    * @internal
    */
   readonly [PLATFORM]?: IClock | undefined;
+  /**
+   * What imports `ws`, which only a test replaces.
+   *
+   * @internal
+   */
+  readonly [WS_IMPORT]?: (() => Promise<unknown>) | undefined;
   /** Defaults to {@link TRANSPORT_WEBSOCKET_BINARYTYPE}, for every connection. */
   binaryType?: 'arraybuffer' | 'blob' | 'nodebuffer' | undefined;
   /**
@@ -737,8 +744,12 @@ export interface IWebSocketTransportServerOptions extends ITransportServerOption
    * is a {@link ProgrammerError} as the server is built.
    */
   unnamedProxies?: number | undefined;
-  /** `ws`'s `WebSocketServer`: there is no global one to default to. */
-  WebSocketServer: IWebSocketServerConstructor;
+  /**
+   * The class that takes its upgrades: `ws`'s `WebSocketServer` by default, imported as the server
+   * first starts, once its address is judged and before it binds. With no `ws` to be found, that
+   * start is a {@link ProgrammerError}.
+   */
+  WebSocketServer?: IWebSocketServerConstructor | undefined;
 }
 
 // types
@@ -900,8 +911,8 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
    */
   bodyGracePeriod?: number | undefined;
   /**
-   * Builds a server on the transport's listener: `(listener) => createServer(listener)` from
-   * `node:http`, `(listener) => createServer({ key, cert }, listener)` from `node:https`, or
+   * Builds a server on the transport's listener: `node:http`'s `createServer` by default,
+   * `(listener) => createServer({ key, cert }, listener)` from `node:https`, or
    * `createSecureServer({ allowHTTP1: true, … }, listener)` from `node:http2`. The transport sets
    * its `headersTimeout` and its `keepAliveTimeout` to its own `headersTimeout`, its
    * `requestTimeout` to 0 and its `connectionsCheckingInterval` to a second before it listens,
@@ -920,7 +931,9 @@ export interface IHTTPTransportServerOptions extends ITransportServerOptions, IH
    * `response.writeContinue()` writes it. A route that set its head before that read has its head
    * sent then, and no 100; none comes once its answer ended.
    */
-  createServer: (listener: HTTPRequestListener, options: { address: string }) => IHTTPServerLike;
+  createServer?:
+    | ((listener: HTTPRequestListener, options: { address: string }) => IHTTPServerLike)
+    | undefined;
   /**
    * Milliseconds a request handed on waits for its answer before its exchange counts as lost, which
    * closes its connection: from 1 to 2³¹ − 1, rounded to the nearest whole one, or `Infinity` for

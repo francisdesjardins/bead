@@ -3707,12 +3707,8 @@ test('answers as the endpoint an application maps, and a caller of no address as
     drawn.push(connectionHandle);
   });
 
-  // * built with no createServer, it listens on none of its own: an application's server mounts it
+  // * an application's server mounts it
   await using mounted = createHTTPGateway({ routes: HTTP_ROUTES, transport: fixture.memory });
-
-  await expect(mounted.start()).rejects.toThrow(
-    new ProgrammerError('a gateway built with no createServer listens on none of its own')
-  );
 
   const application = createNodeServer((request, response) => {
     if (request.url === '/own') {
@@ -3775,6 +3771,69 @@ test('answers as the endpoint an application maps, and a caller of no address as
   };
 
   expect(mounted.listener(request, {} as IHTTPResponseLike)).toBe(false);
+});
+
+test('leaves to its host a path it serves none of, given a createServer or none', async () => {
+  await using fixture = await startTranscoding();
+  const book = '{"name":"2","title":"A tale"}';
+
+  for (const given of [{}, { createServer: createNodeServer }]) {
+    const how = 'createServer' in given ? 'given one' : 'given none';
+    await using gateway = createHTTPGateway({
+      ...given,
+      routes: HTTP_ROUTES,
+      transport: fixture.memory,
+    });
+    const claimed: boolean[] = [];
+    const host = createNodeServer((request, response) => {
+      const isClaimed = gateway.listener(request, response);
+
+      claimed.push(isClaimed);
+
+      if (!isClaimed) {
+        response.writeHead(404);
+        response.end("the application's own");
+      }
+    });
+
+    await new Promise<void>((resolve) => {
+      host.listen(0, '127.0.0.1', resolve);
+    });
+
+    try {
+      const { port } = host.address() as AddressInfo;
+
+      expect(await send(port, { method: 'GET', path: '/v1/books/2' }), how).toMatchObject({
+        body: book,
+        status: 200,
+      });
+      expect(await send(port, { method: 'GET', path: '/nope' }), how).toMatchObject({
+        body: "the application's own",
+        status: 404,
+      });
+      expect(claimed, how).toEqual([true, false]);
+    } finally {
+      host.closeAllConnections();
+      await new Promise((resolve) => {
+        host.close(resolve);
+      });
+    }
+
+    // * the listener its start opens has no host behind it: it answers that path too
+    const own = await gateway.start({ address: '127.0.0.1' });
+
+    expect(await send(own.port, { method: 'GET', path: '/v1/books/2' }), how).toMatchObject({
+      body: book,
+      status: 200,
+    });
+
+    const unknown = await send(own.port, { method: 'GET', path: '/nope' });
+
+    expect([unknown.status, unknown.headers['bead-refusal']], how).toEqual([
+      404,
+      HTTP_REFUSALS.PATH,
+    ]);
+  }
 });
 
 test('answers each request at the edges of its gates', async () => {

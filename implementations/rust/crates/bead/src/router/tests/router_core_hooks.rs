@@ -134,7 +134,7 @@ async fn traced_credentials() {
                             forwards_credentials: false,
                             notifies: false,
                         },
-                        None,
+                        (None, &state.core.disposal),
                     ),
                 )
                 .expect("echo registered");

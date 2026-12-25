@@ -196,6 +196,9 @@ variables the service reads with their defaults, and which commands build and ru
 
 The service runs before you write anything:
 
+- What your resolvers need, a database or another client, goes in one type of its own file:
+  `src/dependencies.ts`, `Dependencies.cs` or `src/dependencies.rs`. `main` makes it. Every resolver gets it,
+  with what the service sends.
 - A resolver not written yet fails its call, and the caller receives `PROCEDURE_FAILED`. The `echo` of the
   contract `init` writes is complete, and answers the text it receives.
 - An admission hook not written yet refuses every call.
@@ -231,6 +234,11 @@ An output with `wiring: {}` gets one more file: `bead_wiring.ts` with `createWir
 `BeadWiring<TData>`, or `bead_wiring.rs` with `Wiring`. It makes the transports `beadc.yaml` names, the
 server, the gateway and the clients, and registers your resolvers. `start` starts each part and gives the
 addresses. `stop` stops every part, whatever an earlier one did, then gives the first error.
+
+You give each service as one function, `server`. The wiring calls it once the server is made, with that
+server. It returns the options of the service's server class, and a function that makes its resolvers from
+what the service sends. `main` makes the dependencies inside it, and reads the server's `sessions` there if
+a resolver needs them.
 
 The wiring decides no host, port, TLS setting, credential, name or limit. Each is an option you give, so
 `main` stops compiling when `beadc.yaml` gains a transport, until you give its options.
@@ -466,6 +474,7 @@ each target writes:
 | `HelloOutbound`                           | What the server sends: its notifications to every subscriber, or its commands and notifications to the connections you name |
 | `HelloClient`                             | The client class, which has a requester a procedure and the notifications                                                   |
 | `HelloResolvers`, `HelloCommandResolvers` | The resolvers of the server, and those of the commands a client answers                                                     |
+| `helloResolvers`, in TypeScript alone     | A definer a procedure, a function that types the resolver you give it                                                       |
 | `HelloAdmissions`, `HelloWindows`         | The admission hooks, all required, and the window of each subscription                                                      |
 
 Descriptions become doc comments, followed by what the procedure admits. A deprecated declaration is marked

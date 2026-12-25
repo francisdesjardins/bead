@@ -160,7 +160,10 @@ are never kept alike in silence; one origin for `/bead` and `/api/…` comes fro
 Mounted, a gateway keeps every gate of 10.1 from its step 2, its problems, its pace and its bounds;
 its host owns what HTTP refuses of its own (step 1), its head's bounds and timeouts, its socket's
 write deadline, a path its own router answers first, and whatever reads the body before it
-(7.6.26).
+(7.6.26). On the TypeScript side the handler is the gateway's `listener`, which always behaves as
+mounted: it answers `false` for a path the gateway does not serve, and its host answers that
+request, whether or not the gateway was given `createServer`. The listener `start` opens is built by
+`createServer`, or by `node:http`'s when none is given, and answers every path, its 404 included.
 
 **A body read before it, a gateway refuses** (transcoding 7.6, 10.1). One that the server it
 is mounted on read, wholly or in part, is answered 500 as step 10 begins. It is a failure of

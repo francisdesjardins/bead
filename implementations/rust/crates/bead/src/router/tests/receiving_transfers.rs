@@ -536,7 +536,7 @@ async fn timed_peer_within(budget: u64) -> crate::testing::core_port::Peer {
                         forwards_credentials: false,
                         notifies: false,
                     },
-                    None,
+                    (None, &state.core.disposal),
                 ),
             )
             .expect("echo registered");

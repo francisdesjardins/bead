@@ -2,8 +2,9 @@
 
 // What the TypeScript target prints for one service, through protoplugin's symbols (decision 0022):
 // its descriptors, its catalogue, its resolvers' and its options' types, a server class where only
-// resolvers are written, and a client class holding a requester of each procedure by its name; the
-// file's contract with the runtime follows its services. Each class and its types are printed over
+// resolvers are written, a client class holding a requester of each procedure by its name, and a
+// definer a procedure, which types the resolver it is given; the file's contract with the runtime
+// follows its services. Each class and its types are printed over
 // the procedures its side holds, an unexported frozen pick of the descriptors where it holds less
 // than the service, and a side that holds none is not printed (decision 0048). A `proto` codec has
 // the runtime check a payload's records by its message's descriptor before protobuf-es reads it
@@ -27,6 +28,7 @@ import type {
   IServiceEntry,
 } from '../../model/blueprint.ts';
 import { deprecationOf, type IServiceModel, isMessage } from '../../model/service.ts';
+import { lowerFirst } from '../names.ts';
 import { deprecationTextOf } from '../target.ts';
 
 // types
@@ -124,12 +126,65 @@ const procedureOf = (procedure: IProcedureEntry, service: IServiceEntry): string
   return `{ ${members.join(', ')} }`;
 };
 
+// the definers of a service's procedures, over the constants its classes are made over. A side whose
+// pick holds nothing the other's lacks adds none; where both do, a procedure both hold takes the
+// server's definer, whose outbound is what its server class sends
+const printDefiners = (
+  f: GeneratedFile,
+  details: {
+    readonly model: IServiceModel;
+    readonly served: string;
+    readonly called: string;
+    readonly fromRuntime: (symbol: string, typeOnly?: boolean) => Printable;
+    readonly doc: string;
+  }
+): void => {
+  const { model, served, called, fromRuntime, doc } = details;
+  const { service, server, client } = model;
+  const own = client === undefined ? '' : `, ${service.serviceName}Client`;
+  const definersOf = (constant: string): Printable => {
+    return [fromRuntime('ServiceDefiners', true), `<typeof ${constant}, Dependencies${own}>`];
+  };
+  const definers: Printable = [fromRuntime('resolversOf'), `<Dependencies${own}>()`];
+  const held = new Set(server?.held);
+  const alone = (client?.held ?? []).some((procedure) => {
+    return !held.has(procedure);
+  });
+
+  if (server === undefined && client === undefined) {
+    return;
+  }
+
+  f.print();
+  f.print(f.jsDoc(doc));
+  f.print(
+    f.export('const', `${lowerFirst(service.serviceName)}Resolvers`),
+    ' = <Dependencies extends object = object>(): ',
+    ...(server === undefined
+      ? [definersOf(called)]
+      : alone
+        ? [definersOf(served), ' & Omit<', definersOf(called), `, keyof typeof ${served}>`]
+        : [definersOf(served)]),
+    ' => {'
+  );
+
+  if (server !== undefined && alone) {
+    f.print('  const definersOf = ', definers, ';');
+    f.print();
+    f.print(`  return Object.freeze({ ...definersOf(${called}), ...definersOf(${served}) });`);
+  } else {
+    f.print('  return ', definers, `(${server === undefined ? called : served});`);
+  }
+
+  f.print('};');
+};
+
 // definition
 
 /**
  * Prints `model`'s service into `f`: its server class and its types over the procedures its server
  * holds, its client class and its types over those its client holds, each side left out where it
- * holds none (decision 0048).
+ * holds none (decision 0048), then its definers over both.
  */
 export const printService = (
   f: GeneratedFile,
@@ -579,4 +634,12 @@ export const printService = (
     f.print('  }');
     f.print('}');
   }
+
+  printDefiners(f, {
+    model,
+    served,
+    called,
+    fromRuntime,
+    doc: `A definer per procedure of \`${shown}\`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.${serviceDeprecated}`,
+  });
 };

@@ -91,10 +91,12 @@ import type {
   ITransportServerClientAware,
   ITransportServerStartOptions,
   IUpgradeSocketLike,
+  IWebSocketServerConstructor,
   IWebSocketServerLike,
   IWebSocketTransportServerOptions,
   WebSocketTransportServer,
 } from './types';
+import { importWebSocketServer, WS_IMPORT } from './ws-import';
 import {
   BUSY_HANDSHAKE,
   hasContent,
@@ -287,13 +289,13 @@ const upgradeCredentialOf = (request: IIncomingMessageLike): string | undefined 
  * it held and what comes (spec 15.12).
  *
  * @example
- * const server = createWebSocketTransportServer({ WebSocketServer });
+ * const server = createWebSocketTransportServer();
  * server.on('message', ({ data }, connectionHandle) => {});
  * const { port } = await server.start({ findOpenPort: true });
  * await server.stop();
  */
 export const createWebSocketTransportServer = (
-  options: IWebSocketTransportServerOptions
+  options: IWebSocketTransportServerOptions = {}
 ): WebSocketTransportServer => {
   const {
     binaryType = TRANSPORT_WEBSOCKET_BINARYTYPE,
@@ -316,7 +318,6 @@ export const createWebSocketTransportServer = (
     sendGracePeriod: givenSendGracePeriod = SEND_GRACE_PERIOD,
     trustedProxies,
     unnamedProxies,
-    WebSocketServer,
   } = options;
   // * its own bounds of its platform run on its platform's clock, and so does a server given none
   const platform = options[PLATFORM] ?? PLATFORM_CLOCK;
@@ -348,6 +349,8 @@ export const createWebSocketTransportServer = (
   assertOrigins(origins);
   const proxies = trustedProxiesOf(trustedProxies, { unnamedProxies });
   const taking = takingOf(procedures, 'a WebSocket transport server');
+  // the class given, or `ws`'s, once a start imported it, for the transport's life
+  let found = options.WebSocketServer;
   const judged = { hosts, origins };
 
   const decoder = new TextDecoder();
@@ -1082,6 +1085,16 @@ export const createWebSocketTransportServer = (
 
         start: async ({ address, findOpenPort, port, signal }) => {
           assertListeningAddress(address);
+
+          // * a stop that meets this import ends the start at once: nothing is bound yet
+          found ??= await createPromise<IWebSocketServerConstructor>(
+            (resolve, reject) => {
+              importWebSocketServer(options[WS_IMPORT]).then(resolve, reject);
+            },
+            { signal }
+          );
+
+          const WebSocketServer = found;
 
           // one address and port: an HTTP server of its own, which ws forwards `listening` and
           // `error` of, serving until it is let go

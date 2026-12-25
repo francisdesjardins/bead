@@ -9,7 +9,7 @@ use super::{Handed, locked};
 use crate::constants::{ProtocolCode, RouterSide};
 use crate::envelope::{Envelope, RequestHeader};
 use crate::failure::Failure;
-use crate::router::core::{self as router_core, AdmissionRefusal};
+use crate::router::core::{self as router_core, AdmissionRefusal, Handled};
 use crate::router::types::{RouterAnswer, RouterLimitsOptions};
 use crate::testing::core_port::{Peer, scripted_header};
 use crate::testing::pair::echo;
@@ -40,8 +40,11 @@ async fn takes_a_request_for_a_destination_to_the_handler_its_port_gives_and_ans
     registered.maximum_payload_bytes = Some(8);
     peer.owner
         .run(move |state| {
-            router_core::register_resolver(&state.core.resolvers, (&echo(), registered, None))
-                .expect("the local resolver");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), registered, (None, &state.core.disposal)),
+            )
+            .expect("the local resolver");
             state.destination_of = Some(Box::new(move |destination| match destination {
                 5 => Some(Arc::clone(&accepted)),
                 7 => Some(Arc::clone(&denied)),
@@ -133,10 +136,7 @@ async fn takes_a_request_for_a_destination_to_the_handler_its_port_gives_and_ans
                     .iter()
                     .zip([refusing, Arc::clone(&routed), routed])
             {
-                assert!(Arc::ptr_eq(
-                    answer.handler.as_ref().expect("the destination's handler"),
-                    &handler
-                ));
+                assert_eq!(answer.handler, Some(Handled::from(&*handler)));
             }
             assert!(state.reports.is_empty());
             router_core::dispose(state);

@@ -139,6 +139,23 @@ Each side pins its surface, members included, to a list its gate holds
 
 A term renamed on one side is renamed on every side where it applies.
 
+**A server finds what it listens by, unless its application gives another.** On the C# side that is
+Kestrel, and on the Rust side what its features `http` and `websocket` bring. On the TypeScript
+side, an HTTP server and a gateway build their listener by `node:http`'s `createServer`, and a
+WebSocket server is `ws`'s `WebSocketServer`. The options `createServer` and `WebSocketServer` give
+others: `node:https`, `node:http2`, or a class of the application's.
+
+- `node:http` is imported as the module loads. The server's modules load in no browser as it is,
+  since they import `node:net`.
+- `ws` is an optional peer. A WebSocket transport imports it as it starts, once it judged its
+  address and before it binds, and keeps it for its life. A stop or a dispose that comes meanwhile
+  ends the start, as one that comes during a bind does.
+- That import is a literal, awaited by itself inside a `try`: a bundler, esbuild 0.28.2 say, then
+  builds without `ws`, where it fails on the same import written any other way.
+- With no `ws` to be found, the start is refused by a `ProgrammerError` that names the package and
+  the option, its cause the import's error. The matrix's row is "A WebSocket server with no library
+  to take its upgrades".
+
 **A misuse is refused in one family of errors, each language's own.** A misuse is a bug in the code
 that calls Bead, and the same call made again meets it again. Every other error comes from a peer, a
 network or a limit at run time, and an application handles it.

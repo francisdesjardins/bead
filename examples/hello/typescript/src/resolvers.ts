@@ -6,24 +6,64 @@
 // dependencies
 
 import type { IServer } from '@francisdesjardins/bead/server';
-import { HelloFailures, HelloServer } from '../generated/hello/v1/hello_bead.ts';
+import { HelloFailures, helloResolvers, HelloServer } from '../generated/hello/v1/hello_bead.ts';
+
+// interfaces
+
+/** What each resolver is given: the connections `sayHello` greeted, each until it closes. */
+interface IDependencies {
+  readonly greeted: Set<string>;
+}
 
 // constants
 
 /** What `sayHello` asks a caller that gave no name. */
 const QUESTION = 'What is your name?';
 
+// helpers
+
+const resolver = helloResolvers<IDependencies>();
+
+/** Greets a name, asking its caller's by `askName` when it is given none. */
+const sayHello = resolver.sayHello(({ greeted }, { to }) => {
+  return async ({ connectionHandle, payload }, response) => {
+    const name =
+      payload.name === ''
+        ? (await to(connectionHandle).command.askName({ question: QUESTION })).name
+        : payload.name;
+
+    if (name === '') {
+      return response(null, HelloFailures.of('NAMELESS', 'nobody to greet'));
+    }
+
+    greeted.add(connectionHandle);
+
+    return response({ greeting: `Hello, ${name}!` });
+  };
+});
+
+/** Answers the ticks it will notify, then notifies them to its caller's connection alone. */
+const countDown = resolver.countDown((_dependencies, { to }) => {
+  return async ({ connectionHandle, payload }, response) => {
+    const caller = to(connectionHandle);
+
+    await response({ ticks: payload.from + 1 });
+
+    for (let remaining = payload.from; remaining >= 0; remaining -= 1) {
+      await caller.notify.countDown({ remaining });
+    }
+  };
+});
+
 // definition
 
 /**
- * HelloService, offered on `server`: `sayHello` greets a name, asking its caller's by `askName`
- * when it is given none; `countDown` answers the ticks it will notify, then notifies them to its
- * caller's connection alone, and admits a connection that `sayHello` greeted. A count past 10 never
- * reaches it: its request's rule refuses it first.
+ * HelloService, offered on `server`: its hook admits to `countDown` a connection that `sayHello`
+ * greeted. A count past 10 never reaches its resolver: its request's rule refuses it first.
  */
 export const offerHello = (server: IServer): HelloServer => {
-  // the connections sayHello greeted, each until it closes
-  const greeted = new Set<string>();
+  const dependencies: IDependencies = { greeted: new Set() };
+  const { greeted } = dependencies;
   const hello = new HelloServer({
     admissions: {
       greeted: {
@@ -39,33 +79,8 @@ export const offerHello = (server: IServer): HelloServer => {
     greeted.delete(connectionHandle);
   });
 
-  hello.on('sayHello', async (request, response) => {
-    const { connectionHandle, payload } = request;
-    const name =
-      payload.name === ''
-        ? (await hello.to(connectionHandle).command.askName({ question: QUESTION })).name
-        : payload.name;
-
-    if (name === '') {
-      return response(null, HelloFailures.of('NAMELESS', 'nobody to greet'));
-    }
-
-    greeted.add(connectionHandle);
-
-    return response({ greeting: `Hello, ${name}!` });
-  });
-
-  hello.on('countDown', async (request, response) => {
-    const { connectionHandle, payload } = request;
-    const caller = hello.to(connectionHandle);
-
-    await response({ ticks: payload.from + 1 });
-
-    for (let remaining = payload.from; remaining >= 0; remaining -= 1) {
-      await caller.notify.countDown({ remaining });
-    }
-  });
-
+  hello.on('sayHello', sayHello(dependencies, hello));
+  hello.on('countDown', countDown(dependencies, hello));
   hello.offer(server);
 
   return hello;

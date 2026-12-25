@@ -53,8 +53,11 @@ pub(super) async fn serving(resolve: Option<SessionHook>) -> (Peer, Handed, Admi
         .run(move |state| {
             state.session = resolve;
             state.schemes = vec![CredentialScheme::JWT, CredentialScheme::ELSEWHERE];
-            router_core::register_resolver(&state.core.resolvers, (&echo(), handler, None))
-                .expect("echo registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), handler, (None, &state.core.disposal)),
+            )
+            .expect("echo registered");
         })
         .await
         .expect("the port ready");
@@ -351,8 +354,11 @@ async fn deferred_source_order() {
                 ));
                 Resolution::Now(Ok(Resolved::Session(session())))
             }));
-            router_core::register_resolver(&state.core.resolvers, (&echo(), resolving, None))
-                .expect("echo registered");
+            router_core::register_resolver(
+                &state.core.resolvers,
+                (&echo(), resolving, (None, &state.core.disposal)),
+            )
+            .expect("echo registered");
             receive(state, (request(1, Some(jwt())), "a", None));
             receive(
                 state,

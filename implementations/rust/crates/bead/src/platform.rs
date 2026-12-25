@@ -110,3 +110,18 @@ pub(crate) async fn lookup_host(host: &str) -> std::io::Result<Vec<std::net::Soc
 pub(crate) async fn yield_now() {
     tokio::task::yield_now().await;
 }
+
+/// Runs `work` on a thread of the current runtime's that may block, as a drop of the application's
+/// may.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) async fn run_blocking<W: FnOnce() + Send + 'static>(work: W) {
+    tokio::task::spawn_blocking(work).await.ok();
+}
+
+/// Runs `work` where it is: a browser's WebAssembly has the one thread.
+#[cfg(target_family = "wasm")]
+pub(crate) fn run_blocking<W: FnOnce() + Send + 'static>(work: W) -> core::future::Ready<()> {
+    work();
+
+    core::future::ready(())
+}

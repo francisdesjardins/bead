@@ -132,10 +132,12 @@ async fn a_received_call_starts_as_it_arrives_its_admission_and_its_decoding_cou
             .owner()
             .run(|state| {
                 Arc::clone(
-                    &locked(&state.core.resolvers)
+                    locked(&state.core.resolvers)
                         .get(&(2, 1))
                         .expect("registered")
-                        .handler,
+                        .handler
+                        .as_ref()
+                        .expect("held"),
                 )
             })
             .await

@@ -6,6 +6,7 @@
 
 // dependencies
 
+import { resolversOf } from '../definers';
 import { createServiceServer, type ServiceResolvers } from '../service-server';
 import { ArchiveProcedures, CONNECTION } from './fixtures';
 
@@ -31,13 +32,17 @@ export const ARCHIVE_RESOLVERS: ServiceResolvers<typeof ArchiveProcedures> = {
 
 // definition
 
-/** Each command and notifier of the archive's server side, by its name, whatever gives it. */
+/**
+ * Each command and notifier of the archive's server side, by its name, whatever gives it, and each
+ * of its definers.
+ */
 export const serverSideUses = (): readonly unknown[] => {
   const archive = createServiceServer(ArchiveProcedures);
 
   const one = archive.to(CONNECTION);
   const each = archive.toEach([CONNECTION]);
   const others = archive.toOthers(CONNECTION);
+  const definers = resolversOf()(ArchiveProcedures);
 
   return [
     one.command.ping,
@@ -55,5 +60,11 @@ export const serverSideUses = (): readonly unknown[] => {
     others.notify.follow,
     // oxlint-disable-next-line typescript/no-deprecated -- the notifier of every connection but one, mapped alike
     others.notify.watch,
+    definers.fetch,
+    // oxlint-disable-next-line typescript/no-deprecated -- a definer, mapped from a deprecated descriptor
+    definers.fetchAll,
+    definers.ping,
+    // oxlint-disable-next-line typescript/no-deprecated -- a command's definer, mapped alike
+    definers.poke,
   ];
 };

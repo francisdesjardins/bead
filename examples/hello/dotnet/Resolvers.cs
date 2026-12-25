@@ -10,47 +10,25 @@ namespace Hello;
 /// </summary>
 public static class Resolvers
 {
+    // types
+
+    // what each resolver is given: the connections sayHello greeted, each until it closes
+    private sealed class Dependencies(ConcurrentDictionary<string, bool> greeted)
+    {
+        public ConcurrentDictionary<string, bool> Greeted { get; } = greeted;
+    }
+
     // constants
 
     // what sayHello asks a caller that gave no name
     private const string Question = "What is your name?";
 
-    // definition
+    // helpers
 
-    /// <summary>
-    /// HelloService, offered on <paramref name="server"/>: <c>sayHello</c> greets a name, asking
-    /// its caller's by <c>askName</c> when it is given none; <c>countDown</c> answers the ticks it
-    /// will notify, then notifies them to its caller's connection alone, and admits a connection
-    /// that <c>sayHello</c> greeted. A count past 10 never reaches it: its request's rule refuses it
-    /// first.
-    /// </summary>
-    public static HelloServer OfferHello(IBeadServer server)
+    // greets a name, asking its caller's by askName when it is given none
+    private static ServiceResolverCallback<SayHelloRequest, SayHelloResponse, HelloFailures.SayHello> SayHello(Dependencies dependencies, HelloOutbound hello)
     {
-        ArgumentNullException.ThrowIfNull(server);
-
-        // the connections sayHello greeted, each until it closes
-        var greeted = new ConcurrentDictionary<string, bool>();
-        var hello = new HelloServer(new ServiceServerOptions<HelloProcedures>
-        {
-            Admissions = new HelloAdmissions
-            {
-                Greeted = new AdmissionHook
-                {
-                    Admits = (request) =>
-                    {
-                        return greeted.ContainsKey(request.ConnectionHandle);
-                    },
-                    Detail = "say hello first",
-                },
-            },
-        });
-
-        server.Transport.Close += (_, connectionHandle) =>
-        {
-            greeted.TryRemove(connectionHandle, out _);
-        };
-
-        hello.On(HelloProcedures.SayHello, async (request, response) =>
+        return async (request, response) =>
         {
             var connectionHandle = request.ConnectionHandle;
             var name = request.Payload.Name.Length == 0
@@ -64,11 +42,17 @@ public static class Resolvers
                 return;
             }
 
-            greeted[connectionHandle] = true;
+            dependencies.Greeted[connectionHandle] = true;
             await response.Answer(new SayHelloResponse { Greeting = $"Hello, {name}!" });
-        });
+        };
+    }
 
-        hello.On(HelloProcedures.CountDown, async (request, response) =>
+    // answers the ticks it will notify, then notifies them to its caller's connection alone
+    private static ServiceNotificationResolverCallback<CountDownRequest, CountDownResponse, NoFailure> CountDown(Dependencies dependencies, HelloOutbound hello)
+    {
+        _ = dependencies;
+
+        return async (request, response) =>
         {
             var caller = hello.To(request.ConnectionHandle);
             var from = request.Payload.From;
@@ -79,8 +63,43 @@ public static class Resolvers
             {
                 await caller.Notify.CountDown(new Tick { Remaining = remaining });
             }
+        };
+    }
+
+    // definition
+
+    /// <summary>
+    /// HelloService, offered on <paramref name="server"/>: its hook admits to <c>countDown</c> a
+    /// connection that <c>sayHello</c> greeted. A count past 10 never reaches its resolver: its
+    /// request's rule refuses it first.
+    /// </summary>
+    public static HelloServer OfferHello(IBeadServer server)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+
+        var dependencies = new Dependencies(new ConcurrentDictionary<string, bool>());
+        var hello = new HelloServer(new ServiceServerOptions<HelloProcedures>
+        {
+            Admissions = new HelloAdmissions
+            {
+                Greeted = new AdmissionHook
+                {
+                    Admits = (request) =>
+                    {
+                        return dependencies.Greeted.ContainsKey(request.ConnectionHandle);
+                    },
+                    Detail = "say hello first",
+                },
+            },
         });
 
+        server.Transport.Close += (_, connectionHandle) =>
+        {
+            dependencies.Greeted.TryRemove(connectionHandle, out _);
+        };
+
+        hello.On(HelloProcedures.SayHello, SayHello(dependencies, hello.Outbound));
+        hello.On(HelloProcedures.CountDown, CountDown(dependencies, hello.Outbound));
         hello.Offer(server);
 
         return hello;

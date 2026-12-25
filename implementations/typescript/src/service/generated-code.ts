@@ -23,12 +23,13 @@ export const GENERATED_CODE_SUPPORTS_VERSION_8 = true;
  * What a generated service file and a generated `bead_wiring.ts` need. Of `./service`: the
  * descriptors, a request's rules judged by `validate` among them, the catalogue, the payload codecs
  * and the service layer, whose calls take their payload and their options together, whose server has
- * no session type and names its connections by `to`, `toEach` and `toOthers`. Of `./proto`: a
- * schema's codec and what a request's validator is made of. For a wiring: the transports' factories,
- * a broker participant's `client` and `server`, and a client whose dispose disposes its transport
- * after its router. The counter moves only when generated code needs what the runtime did not have.
- * Before 1.0.0, an older constant goes once this runtime lacks what the code that names it needs;
- * from 1.0.0, it stays for the whole major.
+ * no session type and names its connections by `to`, `toEach` and `toOthers`, and `resolversOf`,
+ * which types a resolver by its procedure. Of `./proto`: a schema's codec and what a request's
+ * validator is made of. For a wiring: the transports' factories, a server transport's `createServer`
+ * and `WebSocketServer` both left out, a broker participant's `client` and `server`, and a client
+ * whose dispose disposes its transport after its router. The counter moves only when generated code
+ * needs what the runtime did not have. Before 1.0.0, an older constant goes once this runtime lacks
+ * what the code that names it needs; from 1.0.0, it stays for the whole major.
  *
  * @example
  * import { GENERATED_CODE_SUPPORTS_VERSION_11 } from '@francisdesjardins/bead/service';
