@@ -12,9 +12,7 @@
       "@francisdesjardins/bead/joined-transport-server": [
         "../../../implementations/typescript/src/transport/joined-transport-server.ts"
       ],
-      "@francisdesjardins/bead/server": [
-        "../../../implementations/typescript/src/server.ts"
-      ],
+      "@francisdesjardins/bead/server": ["../../../implementations/typescript/src/server.ts"],
       "@francisdesjardins/bead/transport-server": [
         "../../../implementations/typescript/src/transport/transport-server.ts"
       ],
@@ -39,9 +37,7 @@
       "@francisdesjardins/bead/broker-transport-server": [
         "../../../implementations/typescript/src/broker/broker-transport-server.ts"
       ],
-      "@francisdesjardins/bead/client": [
-        "../../../implementations/typescript/src/client.ts"
-      ],
+      "@francisdesjardins/bead/client": ["../../../implementations/typescript/src/client.ts"],
       "@francisdesjardins/bead/http-client": [
         "../../../implementations/typescript/src/http/http-client.ts"
       ],

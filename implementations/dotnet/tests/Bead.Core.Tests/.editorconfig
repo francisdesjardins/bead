@@ -1,0 +1,3 @@
+[*.cs]
+# a folder is a subject, and every type of a project keeps the project's namespace (decision 0047)
+dotnet_style_namespace_match_folder = false

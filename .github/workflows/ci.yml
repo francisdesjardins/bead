@@ -185,11 +185,11 @@ jobs:
         # transports' tests hold most of the time
         include:
           - shard: 1
-            files: '^(?!.*src[\\/]transport[\\/](server|client|shared)[\\/])'
+            files: '^(?!.*src[\\/](http|amqp|mqtt|websocket)[\\/])'
           - shard: 2
-            files: 'src[\\/]transport[\\/]server[\\/]'
+            files: 'src[\\/](http|amqp)[\\/]'
           - shard: 3
-            files: 'src[\\/]transport[\\/](client|shared)[\\/]'
+            files: 'src[\\/](mqtt|websocket)[\\/]'
     defaults:
       run:
         working-directory: implementations/typescript
