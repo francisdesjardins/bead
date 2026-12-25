@@ -441,9 +441,11 @@ export const brokerFilesOf = (project: IBrokerProject): ReadonlyMap<string, stri
             : '      - ./broker/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro',
           `      - ./broker/${script}-start.sh:/bead/start.sh:ro`,
           '    healthcheck:',
+          // ! never one of RabbitMQ's commands: run as root ahead of the server, it makes the Erlang
+          // cookie its own, which the server cannot read, so the broker exits as it starts
           kind === 'mqtt'
             ? '      test: ["CMD", "nc", "-z", "127.0.0.1", "1883"]'
-            : '      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672"]',
+            : '      test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/5672"]',
           '      interval: 2s',
           '      timeout: 10s',
           '      retries: 60',
