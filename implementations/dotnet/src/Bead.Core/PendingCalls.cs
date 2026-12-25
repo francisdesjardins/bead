@@ -88,6 +88,7 @@ internal sealed class PendingCalls
     private readonly Func<uint, string, bool> _isCallIdInUse;
     private readonly TimeProvider _clock;
     private readonly Action<Action> _post;
+    private readonly Action<Exception, string>? _onUnarmed;
     private readonly Action<PendingRequest>? _onRemove;
     private readonly Dictionary<string, Dictionary<uint, PendingRequest>> _pending = [];
     private readonly Dictionary<string, Dictionary<uint, Reservation>> _reservations = [];
@@ -98,6 +99,7 @@ internal sealed class PendingCalls
         _isCallIdInUse = options.IsCallIdInUse;
         _clock = options.Clock;
         _post = options.Post;
+        _onUnarmed = options.OnUnarmed;
         _onRemove = options.OnRemove;
     }
 
@@ -205,7 +207,8 @@ internal sealed class PendingCalls
     /// <summary>
     /// Reserves a call id for <paramref name="timeout"/>, held as <see cref="AssertReservation"/>
     /// holds one, or for the default time for none or infinite; reserved twice, the later end stands,
-    /// compared on the clock's monotonic reading.
+    /// compared on the clock's monotonic reading. One whose timer the clock refuses, which
+    /// <see cref="PendingCallsOptions.OnUnarmed"/> hears, lasts until its connection closes.
     /// </summary>
     public void Reserve(CallAddress call, TimeSpan? timeout)
     {
@@ -219,22 +222,32 @@ internal sealed class PendingCalls
                 return;
             }
 
-            previous.Timer.Dispose();
+            previous.Timer?.Dispose();
         }
 
         Reservation? reservation = null;
         var started = _clock.GetTimestamp();
-        var timer = _clock.CreateTimer(
-            (_) =>
-            {
-                _post(() =>
+        ITimer? timer = null;
+
+        try
+        {
+            timer = _clock.CreateTimer(
+                (_) =>
                 {
-                    ForgetReservation(call, reservation);
-                });
-            },
-            null,
-            lasts,
-            System.Threading.Timeout.InfiniteTimeSpan);
+                    _post(() =>
+                    {
+                        ForgetReservation(call, reservation);
+                    });
+                },
+                null,
+                lasts,
+                System.Threading.Timeout.InfiniteTimeSpan);
+        }
+        catch (Exception reason)
+        {
+            // ! reserved all the same, never free before its later end (spec 10.3; decision 0011)
+            _onUnarmed?.Invoke(reason, call.ConnectionHandle);
+        }
 
         reservation = new Reservation(started, lasts, timer);
         reserved[call.CallId] = reservation;
@@ -262,7 +275,7 @@ internal sealed class PendingCalls
             {
                 foreach (var reservation in reserved.Values)
                 {
-                    reservation.Timer.Dispose();
+                    reservation.Timer?.Dispose();
                 }
             }
         }
@@ -304,8 +317,9 @@ internal sealed class PendingCalls
         }
     }
 
-    // a call id reserved: when, on the clock's monotonic reading, for how long, and what frees it
-    private sealed record Reservation(long Started, TimeSpan Lasts, ITimer Timer);
+    // a call id reserved: when, on the clock's monotonic reading, for how long, and what frees it,
+    // none for one whose timer the clock refused
+    private sealed record Reservation(long Started, TimeSpan Lasts, ITimer? Timer);
 }
 
 /// <summary>How the pending calls of a router are built.</summary>
@@ -316,6 +330,9 @@ internal sealed record PendingCallsOptions
     public required TimeProvider Clock { get; init; }
 
     public required Action<Action> Post { get; init; }
+
+    /// <summary>Hears what the clock refused a reservation's timer with, on its connection.</summary>
+    public Action<Exception, string>? OnUnarmed { get; init; }
 
     public uint? LastCallId { get; init; }
 

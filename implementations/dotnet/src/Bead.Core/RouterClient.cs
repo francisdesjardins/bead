@@ -116,7 +116,9 @@ public sealed record RouterClientOptions
 
     /// <summary>
     /// What its timers run on: its transport's clock when none; another is an
-    /// <see cref="ArgumentException"/>.
+    /// <see cref="ArgumentException"/>. One that cannot arm a timer throws, and the router goes on
+    /// without it: what the timer bounded ends, or keeps the one it had, and the exception reaches the
+    /// caller or <c>Error</c>.
     /// </summary>
     public TimeProvider? Clock { get; init; }
 

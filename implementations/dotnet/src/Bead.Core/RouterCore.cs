@@ -138,6 +138,7 @@ internal sealed partial class RouterCore : IDisposable
                     call.ConnectionHandle);
             },
             Clock = _timing,
+            OnUnarmed = _port.Report,
         });
 
         _requester = new RouterRequester(new RequesterPort(this), new RouterRequester.Options
@@ -172,6 +173,7 @@ internal sealed partial class RouterCore : IDisposable
             },
             Post = Post,
             Clock = _timing,
+            OnUnarmed = _port.Report,
         });
     }
 
@@ -487,6 +489,14 @@ internal sealed partial class RouterCore : IDisposable
             }
         }
 
+        // it ends short of its result: its answer fails with `reason`, and the peer is told `failure`
+        void Cut(Failure failure, Exception reason)
+        {
+            EndAnswered(answering, (CallOutcome.Failure, failure));
+            Fail(reason);
+            _writer.SendReporting(new Envelope { Header = new FailureHeader { CallId = header.CallId }, Failure = failure }, connectionHandle);
+        }
+
         // what the transfer does sets its timer going again — never once it stopped
         void Progress()
         {
@@ -500,29 +510,35 @@ internal sealed partial class RouterCore : IDisposable
 
             var armed = generation;
 
-            timer = _timing.CreateTimer(
-                (_) =>
-                {
-                    Post(() =>
+            try
+            {
+                timer = _timing.CreateTimer(
+                    (_) =>
                     {
-                        if (armed != generation)
+                        Post(() =>
                         {
-                            return;
-                        }
+                            if (armed != generation)
+                            {
+                                return;
+                            }
 
-                        // silent too long, it ends, and the peer is told
-                        var stalled = ProtocolFailureOf(
-                            ProtocolCode.TransferStalled,
-                            string.Create(CultureInfo.InvariantCulture, $"no credit came for {Limits.TransferInactivityTimeout.TotalMilliseconds} milliseconds"));
+                            // silent too long, it ends
+                            var stalled = ProtocolFailureOf(
+                                ProtocolCode.TransferStalled,
+                                string.Create(CultureInfo.InvariantCulture, $"no credit came for {Limits.TransferInactivityTimeout.TotalMilliseconds} milliseconds"));
 
-                        EndAnswered(answering, (CallOutcome.Failure, stalled));
-                        Fail(LocalOf(stalled, (_side, header)));
-                        _writer.SendReporting(new Envelope { Header = new FailureHeader { CallId = header.CallId }, Failure = stalled }, connectionHandle);
-                    });
-                },
-                null,
-                Limits.TransferInactivityTimeout,
-                Timeout.InfiniteTimeSpan);
+                            Cut(stalled, LocalOf(stalled, (_side, header)));
+                        });
+                    },
+                    null,
+                    Limits.TransferInactivityTimeout,
+                    Timeout.InfiniteTimeSpan);
+            }
+            catch (Exception reason)
+            {
+                // nothing would bound its wait for a credit (decision 0011)
+                Cut(ProtocolFailureOf(ProtocolCode.ProcedureFailed), reason);
+            }
         }
 
         // the last one handed off answers the call, and ends it (spec/debugging.md 9.5)
@@ -587,7 +603,12 @@ internal sealed partial class RouterCore : IDisposable
         sending = _sendings.Open(outgoing, (call, Progress, Send));
         answering.OnAbort = Aborted;
         Progress();
-        _ = SendOpening();
+
+        // a transfer its clock refused a timer ended before it opened
+        if (isOpen)
+        {
+            _ = SendOpening();
+        }
 
         return completion.Task;
     }
@@ -1094,6 +1115,27 @@ internal sealed partial class RouterCore : IDisposable
         Refuse(ProtocolFailureOf(ProtocolCode.ProcedureFailed), (arrival.Target, arrival.Answering));
     }
 
+    // runs what a resolution brings. ! What it throws, its transport's or its clock's, fails its
+    // call, reported: nothing waits on the task it runs in, which would lose it
+    private void Take(Action resolved, Arrival arrival)
+    {
+        try
+        {
+            resolved();
+        }
+        catch (Exception reason)
+        {
+            if (IsResolving(arrival))
+            {
+                Fail(reason, arrival);
+            }
+            else
+            {
+                _port.Report(reason, arrival.Target.ConnectionHandle);
+            }
+        }
+    }
+
     // step 6 of section 9.2, its first two steps: a scheme the side takes none of is refused, then
     // the credential resolves to the call's session, none and OPAQUE in the turn they came, JWT and
     // ELSEWHERE in a later one, whether their verifier waits or not. Meanwhile its call id stays
@@ -1143,7 +1185,12 @@ internal sealed partial class RouterCore : IDisposable
             {
                 if (IsResolving(arrival))
                 {
-                    Admit(resolver, arrival);
+                    Take(
+                        () =>
+                        {
+                            Admit(resolver, arrival);
+                        },
+                        arrival);
                 }
             });
 
@@ -1182,7 +1229,12 @@ internal sealed partial class RouterCore : IDisposable
                 (resolved) =>
                 {
                     _answeringCalls.Settle(answering);
-                    Settle(resolver, (arrival, resolved));
+                    Take(
+                        () =>
+                        {
+                            Settle(resolver, (arrival, resolved));
+                        },
+                        arrival);
                 },
                 CancellationToken.None,
                 TaskContinuationOptions.DenyChildAttach,
@@ -1209,7 +1261,12 @@ internal sealed partial class RouterCore : IDisposable
             return;
         }
 
-        Settle(resolver, (arrival, resolving.AsTask()));
+        Take(
+            () =>
+            {
+                Settle(resolver, (arrival, resolving.AsTask()));
+            },
+            arrival);
     }
 
     // a credential resolved: dropped once its call ended; refused when it does not hold, or as it

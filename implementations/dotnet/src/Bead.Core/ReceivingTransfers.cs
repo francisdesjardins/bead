@@ -29,6 +29,12 @@ internal sealed record ReceivingTransfersOptions
 
     /// <summary>What their timers run on.</summary>
     public required TimeProvider Clock { get; init; }
+
+    /// <summary>
+    /// Hears what the clock refused a transfer's timer with, on its connection, but as it opens,
+    /// where its opening throws it.
+    /// </summary>
+    public Action<Exception, string>? OnUnarmed { get; init; }
 }
 
 /// <summary>What a transfer's opening tells the transfers received of it, besides its bytes.</summary>
@@ -293,6 +299,9 @@ internal sealed class ReceivingTransfers(ReceivingTransfersOptions options)
         var receiving = new Receiving(opened.Call, incoming);
         var state = new Held(connection, opened) { Received = opening.Length };
 
+        // ! armed before anything is held: a clock that refuses it opens nothing (decision 0011)
+        Replace(state, isAdmitted ? InactivityOf(state) : BudgetTimerOf(receiving, state));
+
         _held.Add(receiving, state);
         connection.Transfers += 1;
         _connections[connectionHandle] = connection;
@@ -305,7 +314,6 @@ internal sealed class ReceivingTransfers(ReceivingTransfersOptions options)
         else
         {
             _waiting += 1;
-            AwaitBudget(receiving, state);
         }
 
         return (receiving, null);
@@ -337,7 +345,7 @@ internal sealed class ReceivingTransfers(ReceivingTransfersOptions options)
         }
         else if (placed.Outcome is ChunkOutcome.Placed)
         {
-            Touch(state);
+            Touch(receiving, state);
         }
 
         return placed;
@@ -414,19 +422,43 @@ internal sealed class ReceivingTransfers(ReceivingTransfersOptions options)
             string.Create(CultureInfo.InvariantCulture, $"a total of {FailureException.ByteCountOf(total)} waited {(long)BudgetWaitOf(_limits).TotalMilliseconds} milliseconds for the budget"));
     }
 
-    // sets a transfer's timer going again, when one governs it
-    private void Touch(Held state)
+    // sets a transfer's timer going again; one the clock refuses leaves the one before running
+    private void Touch(Receiving receiving, Held state)
     {
-        Stop(state);
+        ITimer? timer;
 
-        if (state.Opened.OnStall is not { } onStall)
+        try
         {
+            timer = InactivityOf(state);
+        }
+        catch (Exception reason)
+        {
+            options.OnUnarmed?.Invoke(reason, receiving.Call.ConnectionHandle);
+
             return;
         }
 
-        var generation = state.Generation;
+        Replace(state, timer);
+    }
 
-        state.Timer = options.Clock.CreateTimer(
+    // a timer in place of the one before, which is let go of
+    private static void Replace(Held state, ITimer? timer)
+    {
+        Stop(state);
+        state.Timer = timer;
+    }
+
+    // the timer of a transfer's inactivity, when one governs it, of the generation `Replace` gives it
+    private ITimer? InactivityOf(Held state)
+    {
+        if (state.Opened.OnStall is not { } onStall)
+        {
+            return null;
+        }
+
+        var generation = state.Generation + 1;
+
+        return options.Clock.CreateTimer(
             (_) =>
             {
                 options.Post(() =>
@@ -442,13 +474,13 @@ internal sealed class ReceivingTransfers(ReceivingTransfersOptions options)
             Timeout.InfiniteTimeSpan);
     }
 
-    // sets a waiting opening's timer going: still waiting at its bound, it is refused, and the
-    // openings behind it are admitted as the budget left holds them
-    private void AwaitBudget(Receiving receiving, Held state)
+    // a waiting opening's timer, of the generation `Replace` gives it: still waiting at its bound, it is
+    // refused, and the openings behind it are admitted as the budget left holds them
+    private ITimer BudgetTimerOf(Receiving receiving, Held state)
     {
-        var generation = state.Generation;
+        var generation = state.Generation + 1;
 
-        state.Timer = options.Clock.CreateTimer(
+        return options.Clock.CreateTimer(
             (_) =>
             {
                 options.Post(() =>
@@ -471,14 +503,12 @@ internal sealed class ReceivingTransfers(ReceivingTransfersOptions options)
             Timeout.InfiniteTimeSpan);
     }
 
-    // admits a transfer by its total, which it reserves until its payload is whole or it ends: its
-    // wait stops, and its inactivity goes
+    // admits a transfer by its total, which it reserves until its payload is whole or it ends
     private void Admit(Held state)
     {
         state.IsAdmitted = true;
         state.Reserved = state.Opened.Total;
         _reserved += state.Reserved;
-        Touch(state);
     }
 
     // gives back a transfer's bytes, and what it reserved of the budget
@@ -509,6 +539,23 @@ internal sealed class ReceivingTransfers(ReceivingTransfersOptions options)
                 return;
             }
 
+            ITimer? timer;
+
+            try
+            {
+                timer = InactivityOf(state);
+            }
+            catch (Exception reason)
+            {
+                // nothing would bound it once admitted: it is refused in its place
+                End(receiving, state);
+                options.OnUnarmed?.Invoke(reason, receiving.Call.ConnectionHandle);
+                state.Opened.OnRefused?.Invoke(Failure.OfProtocol(ProtocolCode.ProcedureFailed));
+
+                continue;
+            }
+
+            Replace(state, timer);
             _waiting -= 1;
             Admit(state);
             state.Opened.OnAdmitted?.Invoke();

@@ -167,4 +167,109 @@ public sealed partial class RouterServerTests
         await answering!.WaitAsync(Patience, Cancelled);
         Assert.Equal(["EnvelopeMalformed first"], Reported());
     }
+
+    // spec 9.0, 11.7; decision 0045: what is asked of the application defers what it does, as a telling
+    [Fact]
+    public async Task The_subscriber_s_own_session_a_filter_deletes_ends_behind_the_notification_it_lets_go()
+    {
+        StartKeeping();
+        SubscribeElsewhere(First, (1, "ada +60000"));
+        await Settle();
+        SentSince();
+
+        Task? ending = null;
+
+        await Router.Notify(BytesOf("x"), new NotifyRequest
+        {
+            Procedure = News.Address,
+            Filter = (subscriber) =>
+            {
+                ending = Router.EndSession(subscriber.Session!.Identifier!);
+
+                return true;
+            },
+        }).WaitAsync(Patience, Cancelled);
+        await ending!.WaitAsync(Patience, Cancelled);
+
+        Assert.Equal(["first notification 1 x", "first failure 1 SessionRequired"], SentSince());
+        Assert.Empty(Reported());
+    }
+
+    // spec 9.0; decision 0045
+    [Fact]
+    public async Task A_call_an_admission_makes_goes_behind_the_refusal_it_gives()
+    {
+        Start();
+        _transport.Open(First);
+        Router.RegisterResolver(new RawResolver(Echo, (_) =>
+        {
+            return Task.CompletedTask;
+        })
+        {
+            OnAdmit = () =>
+            {
+                _ = Router.Request(BytesOf("what time?"), CommandOf(First));
+            },
+            Refusal = Failure.OfProtocol(ProtocolCode.AccessDenied),
+        });
+        Deliver(First, RequestOf(5));
+        await Settle();
+
+        Assert.Equal(["first failure 5 AccessDenied", "first request 2 what time?"], SentSince());
+    }
+
+    // spec 9.0, 9.1; decision 0045
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_dispose_an_admission_or_a_session_s_provider_makes_lets_the_refusal_it_gives_go(bool isSessionOf)
+    {
+        Start(new RouterServerOptions
+        {
+            SessionOf = (_, _) =>
+            {
+                if (isSessionOf)
+                {
+                    Router.Dispose();
+                }
+
+                return ValueTask.FromResult<CallSession?>(null);
+            },
+        });
+        _transport.Open(First);
+        Router.RegisterResolver(new RawResolver(Echo, (_) =>
+        {
+            return Task.CompletedTask;
+        })
+        {
+            OnAdmit = () =>
+            {
+                Router.Dispose();
+            },
+            Refusal = Failure.OfProtocol(ProtocolCode.AccessDenied),
+        });
+        Deliver(First, RequestOf(5));
+        await Settle();
+
+        Assert.Equal(["first failure 5 AccessDenied"], SentSince());
+        Assert.Empty(Reported());
+    }
+
+    // spec 9.0; decision 0045
+    [Fact]
+    public async Task A_call_made_as_a_request_hears_its_call_id_goes_behind_that_request()
+    {
+        Start();
+        _transport.Open(First);
+        _ = Router.Request(BytesOf("first"), CommandOf(First) with
+        {
+            OnCallId = (callId) =>
+            {
+                _ = Router.Request(BytesOf("second"), CommandOf(First));
+            },
+        });
+        await Settle();
+
+        Assert.Equal(["first request 2 first", "first request 4 second"], SentSince());
+    }
 }

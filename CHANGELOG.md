@@ -220,6 +220,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   call's signal goes behind what the router is sending, as on the other sides. A router disposed there
   lost the answer to that call, and a session deleted in a `filter` had its subscriber told
   `SESSION_REQUIRED` ahead of the notification.
+- On the TypeScript and C# sides, a request that comes as a transfer is answered `PROCEDURE_FAILED`
+  when the clock refuses its timer, and gives back what it held. It was never answered. A call whose
+  call id cannot be timed as it is reserved now settles too.
+- On the C# side, what a transport or a clock throws once a credential resolved fails its call and is
+  reported. The call was never answered, and nothing told of it.
 - On the TypeScript side, a client's `activity` tells a notification that does not decode, as the
   other sides do.
 - A connect ended twice before it settles fails by the first end on every side: its cancel, its

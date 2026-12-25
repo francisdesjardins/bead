@@ -163,7 +163,9 @@ public sealed record RouterServerOptions
 
     /// <summary>
     /// What its timers run on: its transport's clock when none; another is an
-    /// <see cref="ArgumentException"/>.
+    /// <see cref="ArgumentException"/>. One that cannot arm a timer throws, and the router goes on
+    /// without it: what the timer bounded ends, or keeps the one it had, and the exception reaches the
+    /// caller or <c>Error</c>.
     /// </summary>
     public TimeProvider? Clock { get; init; }
 
@@ -1016,7 +1018,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
 
         kept = new Kept { End = presented.OwnEnd, Presented = presented };
         _kept[place] = kept;
-        Arm(place, kept);
+        Arm(place, (kept, kept.End));
     }
 
     // what a call presented, brought to the session kept, whatever the order resolutions settle in:
@@ -1024,16 +1026,14 @@ public sealed class RouterServer : IRouterLike, IDisposable
     private void Bring((SubscriptionPlace Place, Kept Kept) held, Presented presented)
     {
         var (place, kept) = held;
+        var isTaken = !IsLater(presented.OwnEnd, kept.End) || Arm(place, (kept, presented.OwnEnd));
 
-        if (IsDataOf(presented, kept.Presented))
+        // ! a JWT's data is that of the token whose end the session keeps (spec 13.10): one whose end
+        // it did not take gives it none
+        if (IsDataOf(presented, kept.Presented)
+            && (isTaken || presented.Session.Identifier is not { Scheme: CredentialScheme.Jwt }))
         {
             kept.Presented = presented;
-        }
-
-        if (IsLater(presented.OwnEnd, kept.End))
-        {
-            kept.End = presented.OwnEnd;
-            Arm(place, kept);
         }
     }
 
@@ -1114,49 +1114,72 @@ public sealed class RouterServer : IRouterLike, IDisposable
         return session with { End = kept.End };
     }
 
-    // the timer toward a kept session's end, in place of the one before, from the wall clock read
-    // now, never counted down: R = E − W, ended at once at R ≤ 0, else armed for R, or for the
-    // longest timer, whose due reads it again
-    private void Arm(SubscriptionPlace place, Kept kept)
+    // the timer toward the end given a kept session, in place of the one before, from the wall clock
+    // read now, never counted down: R = E − W, ended at once at R ≤ 0, else armed for R, or for the
+    // longest timer, whose due reads it again. Gives whether the session took that end: a renewal
+    // whose timer the clock refuses does not
+    private bool Arm(SubscriptionPlace place, (Kept Kept, long? End) next)
     {
-        kept.Stop();
-
-        if (kept.End is not { } end)
-        {
-            return;
-        }
-
+        var (kept, end) = next;
         var remaining = end - _core.Clock.GetUtcNow().ToUnixTimeMilliseconds();
-        var generation = kept.Generation;
+        var generation = kept.Generation + 1;
+        ITimer? timer = null;
 
-        // ended then, no timer armed: in its own turn, past what subscribed or renewed it
-        if (remaining <= 0)
+        // runs an action in a turn of its own, while the session is kept still, not timed again
+        void PostCurrent(Action action)
         {
             _core.Post(() =>
             {
                 if (kept.Generation == generation && _kept.TryGetValue(place, out var current) && ReferenceEquals(current, kept))
                 {
-                    _ = EndKept(place);
+                    action();
                 }
             });
-
-            return;
         }
 
-        kept.Timer = _core.Timing.CreateTimer(
-            (_) =>
+        if (remaining > 0)
+        {
+            // ! armed before the one it replaces is let go of (decision 0011)
+            try
             {
-                _core.Post(() =>
-                {
-                    if (kept.Generation == generation && _kept.TryGetValue(place, out var current) && ReferenceEquals(current, kept))
+                timer = _core.Timing.CreateTimer(
+                    (_) =>
                     {
-                        Arm(place, kept);
-                    }
-                });
-            },
-            null,
-            TimeSpan.FromMilliseconds(Math.Min(remaining, int.MaxValue)),
-            Timeout.InfiniteTimeSpan);
+                        PostCurrent(() =>
+                        {
+                            kept.Stop();
+                            Arm(place, (kept, kept.End));
+                        });
+                    },
+                    null,
+                    TimeSpan.FromMilliseconds(Math.Min(remaining.Value, int.MaxValue)),
+                    Timeout.InfiniteTimeSpan);
+            }
+            catch (Exception reason)
+            {
+                Report(reason, place.ConnectionHandle);
+
+                if (end != kept.End)
+                {
+                    return false;
+                }
+            }
+        }
+
+        kept.Stop();
+        kept.End = end;
+        kept.Timer = timer;
+
+        // ended, no timer armed: in its own turn, past what subscribed or renewed it
+        if (end is not null && timer is null)
+        {
+            PostCurrent(() =>
+            {
+                _ = EndKept(place);
+            });
+        }
+
+        return true;
     }
 
     // a kept session that ends ends the subscriptions it bounds on its connection, each with

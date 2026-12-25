@@ -3149,8 +3149,13 @@ public sealed partial class RouterServerTests : IDisposable
         // what its admission refuses every request with; none admits each
         public Failure? Refusal { get; init; }
 
+        // what its admission does before it answers
+        public Action? OnAdmit { get; init; }
+
         public Failure? Admit(AdmissionRequest request)
         {
+            OnAdmit?.Invoke();
+
             return Refusal;
         }
 
@@ -3322,6 +3327,10 @@ public sealed partial class RouterServerTests : IDisposable
         // the connections that carry no request of the server's, while listed
         public HashSet<string> OneWay { get; } = [];
 
+        // what saying whether a connection is two-way throws, while set: an application's transport
+        // that breaks
+        public Exception? TwoWayError { get; set; }
+
         // the connections whose transport carries no credential beside an envelope, and those not
         // secure, while listed: in process, every other does, and is
         public HashSet<string> Uncarrying { get; } = [];
@@ -3478,6 +3487,11 @@ public sealed partial class RouterServerTests : IDisposable
 
         public bool IsTwoWay(string connectionHandle)
         {
+            if (TwoWayError is { } broken)
+            {
+                throw broken;
+            }
+
             return !OneWay.Contains(connectionHandle);
         }
 
