@@ -3633,12 +3633,14 @@ test.describe("the calls a session's listener makes", () => {
       const clock = createTestClock();
       const { ask, open, sent, transport } = createScriptedTransport({ clock });
 
-      await using server = createServer({
-        router: (beneath, options) => {
-          return createRouterServer(beneath, given(options));
-        },
-        transport,
-      });
+      await using server = createServer(
+        layersOf({
+          router: (beneath, options) => {
+            return createRouterServer(beneath, given(options));
+          },
+          transport,
+        })
+      );
 
       open(first);
       server.sessions.set(server.sessions.create(first));
