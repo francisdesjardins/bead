@@ -2346,6 +2346,28 @@ public sealed class ServerTests : IAsyncLifetime
 
     // spec 9.0
     [Fact]
+    public async Task The_failures_of_the_subscriptions_of_a_session_its_listener_deletes_as_a_message_comes_and_what_that_message_s_turn_answers_go_in_this_side_s_order()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        await Deliver(RequestOf(1, ("ticks", true)));
+        await Settle();
+        Assert.Equal(["RESULT"], ReadByClient());
+        Server.Sessions.LastActivityChanged += (_) =>
+        {
+            Server.Sessions.Delete(Handle);
+        };
+
+        await Advance(TimeSpan.FromMilliseconds(1));
+        await Deliver(new Envelope { Header = new RequestHeader { CallId = 3, ServiceId = 99, ProcedureId = 1 }, Payload = Encoding.UTF8.GetBytes("null") });
+        await Settle();
+
+        Assert.Equal(["RESULT", "FAILURE SessionRequired", "FAILURE ServiceUnknown"], ReadByClient());
+    }
+
+    // spec 9.0
+    [Fact]
     public async Task A_call_a_session_listener_makes_as_a_message_comes_goes_among_what_that_message_s_turn_defers_in_the_order_deferred()
     {
         Start(new ServerOptions

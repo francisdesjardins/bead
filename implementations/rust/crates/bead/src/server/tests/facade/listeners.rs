@@ -363,6 +363,49 @@ async fn a_call_a_session_listener_makes_as_a_message_comes_and_what_that_messag
 
 // spec 9.0
 #[tokio::test]
+async fn the_failures_of_the_subscriptions_of_a_session_its_listener_deletes_as_a_message_comes_and_what_that_message_s_turn_answers_go_in_this_side_s_order()
+ {
+    let fixture = Fixture::new(&ServerOptions::default());
+    let _news = fixture.news();
+    stored(&fixture, NEVER).await;
+    fixture.subscribe(1, None).await;
+    assert_eq!(read_by_client(&fixture), [("RESULT", 0)]);
+    let deleting = fixture.server.sessions().clone();
+    fixture.server.sessions().on(Arc::new(move |event| {
+        if let SessionEvent::LastActivityChanged { session, .. } = event {
+            drop(deleting.delete(Arc::clone(&session.connection_handle)));
+        }
+    }));
+    let Envelope::Request { header, payload } = request_of(3) else {
+        panic!("a request");
+    };
+
+    fixture.advance(1).await;
+    fixture.transport.deliver(
+        &Envelope::Request {
+            header: RequestHeader {
+                service_id: 8,
+                ..header
+            },
+            payload,
+        },
+        &fixture.first,
+    );
+    fixture.clock.settle().await;
+
+    assert_eq!(
+        read_by_client(&fixture),
+        [
+            ("RESULT", 0),
+            ("FAILURE", ProtocolCode::SERVICE_UNKNOWN.get().get()),
+            ("FAILURE", ProtocolCode::SESSION_REQUIRED.get().get())
+        ]
+    );
+    fixture.server.dispose().await.expect("disposed");
+}
+
+// spec 9.0
+#[tokio::test]
 async fn a_call_a_session_listener_makes_as_a_message_comes_goes_among_what_that_message_s_turn_defers_in_the_order_deferred()
  {
     let fixture = Fixture::new(&ServerOptions {

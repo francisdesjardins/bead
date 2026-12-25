@@ -2919,6 +2919,13 @@ test.describe("the calls a session's listener makes", () => {
     serviceId: 1,
     serviceRevision: 1,
   };
+  const news: IProcedure = {
+    procedureId: 5,
+    procedureKind: 'notifies',
+    procedureName: 'news',
+    serviceId: 1,
+    serviceRevision: 1,
+  };
   /** A procedure of a service nobody offers, refused in the turn that reads its request. */
   const lost: IProcedure = { ...echo, procedureName: 'lost', serviceId: 8 };
 
@@ -2985,6 +2992,42 @@ test.describe("the calls a session's listener makes", () => {
   });
 
   // spec 9.0
+  test("the failures of the subscriptions of a session its listener deletes as a message comes, and what that message's turn answers, go in this side's order", async () => {
+    const clock = createTestClock();
+    const { ask, open, sent, server: built } = createSessionServer(forever, { clock });
+
+    await using server = built;
+
+    server.services.getNotificationResolver(news, {
+      serializer: { ...text, encodeNotification: text.encode },
+    })((_, response) => {
+      return response('');
+    });
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+    ask(first, { opensSubscription: true, procedure: news });
+    await expect
+      .poll(() => {
+        return readOf({ sent });
+      })
+      .toEqual([['RESULT']]);
+    server.sessions.on('lastActivityChanged', ({ session }) => {
+      server.sessions.delete(session.connectionHandle);
+    });
+
+    await clock.tickAsync(1);
+    ask(first, { procedure: lost });
+    await expect
+      .poll(() => {
+        return readOf({ sent }).slice(1);
+      })
+      .toEqual([
+        ['FAILURE', ProtocolCode.SERVICE_UNKNOWN],
+        ['FAILURE', ProtocolCode.SESSION_REQUIRED],
+      ]);
+  });
+
+  // spec 9.0
   test("a call a session listener makes as a message comes goes among what that message's turn defers, in the order deferred", async () => {
     const clock = createTestClock();
     const {
@@ -3046,13 +3089,6 @@ test.describe("the calls a session's listener makes", () => {
 
   // spec 13.7
   test('a call a session listener makes as a session timeout ends its session goes behind the failures of its subscriptions', async () => {
-    const news: IProcedure = {
-      procedureId: 5,
-      procedureKind: 'notifies',
-      procedureName: 'news',
-      serviceId: 1,
-      serviceRevision: 1,
-    };
     const clock = createTestClock();
     const { ask, open, sent, server: built } = createSessionServer(forever, { clock });
 
