@@ -2098,6 +2098,54 @@ async fn a_router_disposed_cleanly_gives_nothing_on_a_later_dispose_though_its_t
     );
 }
 
+// a panic's payload, whose own drop panics
+struct Breaking;
+
+impl Drop for Breaking {
+    fn drop(&mut self) {
+        // ! never while a test's failure unwinds: a second panic would abort
+        assert!(std::thread::panicking(), "its payload's drop");
+    }
+}
+
+// decision 0044
+#[tokio::test]
+async fn a_dispose_gives_a_panic_whose_payload_panics_as_it_is_dropped() {
+    const NAMELESS: &str = "a transport panicked: a panic of no message";
+
+    for is_unlistening in [false, true] {
+        let acting = Acting::opened(&ServerOptions::default()).await;
+
+        if is_unlistening {
+            acting
+                .transport
+                .unlistening
+                .does(|| std::panic::panic_any(Breaking));
+        } else {
+            acting
+                .transport
+                .disposed
+                .gives(|| std::panic::panic_any(Breaking));
+        }
+
+        for _ in 0..2 {
+            assert_eq!(
+                settled(acting.server.dispose()).await,
+                Err(NAMELESS.to_owned()),
+                "unlistening {is_unlistening}"
+            );
+        }
+
+        assert_eq!(
+            acting.transport.disposed.asked(),
+            1,
+            "disposed all the same"
+        );
+        acting.settle().await;
+        assert!(acting.heard.words().is_empty(), "{:?}", acting.heard);
+    }
+}
+
 // decision 0044: its owner over, no later job of a dispose's runs, so it lets go of its transport
 // as it ends, over a clock whose cancels panic too
 #[tokio::test]

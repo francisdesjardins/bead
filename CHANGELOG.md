@@ -224,6 +224,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   dispose, though its transport refuses a listener's removal since.
 - On the Rust side, a router with no server whose transport panics as its listener is taken off
   tries again on a later dispose. The listener stayed on that transport.
+- On the Rust side, a dispose that meets a panic whose payload panics as it is dropped gives an
+  error. It gave `Ok`.
 - On the TypeScript and C# sides, a clock that throws as a timer is cleared no longer leaves a call
   waiting for good. The throw is reported on the router's `error`, and the timer left on that clock
   does nothing when it fires.
