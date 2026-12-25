@@ -179,6 +179,7 @@ test('refuses as it is built a pathname whose path holds %00, naming it escaped'
 
 /** HTTP/2's error code of a malformed request (RFC 9113 §7). */
 const PROTOCOL_ERROR = http2Constants.NGHTTP2_PROTOCOL_ERROR;
+const INTERNAL_ERROR = http2Constants.NGHTTP2_INTERNAL_ERROR;
 
 /** Whether Node's HTTP parser is llhttp 9.5.0 or later, which takes whitespace around a coding. */
 const isWhitespaceAroundACodingTaken = (() => {
@@ -1923,12 +1924,16 @@ const openAnswerOverHTTP2 = (session: ClientHttp2Session, headers: Record<string
 };
 
 /** A connection drawn over HTTP/2 on `session`: its token. */
-const drawnOverHTTP2 = async (session: ClientHttp2Session): Promise<string> => {
+const drawnOverHTTP2 = async (
+  session: ClientHttp2Session,
+  fields: Record<string, string> = {}
+): Promise<string> => {
   const drawing = session.request({
     ':method': 'POST',
     ':path': '/bead',
     'content-type': BEAD_MEDIA_TYPE,
     'content-length': '0',
+    ...fields,
   });
   const drew = new Promise<IncomingHttpHeaders>((resolve) => {
     drawing.once('response', resolve);
@@ -2030,6 +2035,106 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     ]);
     await server.send({ data: answer }, client.connectionHandle);
     expect(await asking.body).toEqual(Buffer.from(answer));
+  });
+
+  // spec 15.7; RFC 9113 §8.1
+  test('resets over HTTP/2 the stream of a request handed on whose connection closes before its answer, INTERNAL_ERROR', async () => {
+    await using started = await startSecure();
+    const { server, session } = started;
+    const token = await drawnOverHTTP2(session);
+    const [client] = server.clients;
+    if (client === undefined) {
+      throw new Error('the connection is drawn');
+    }
+    const { body, stream } = await askedOverHTTP2(session, { callId: 1, token });
+
+    await Promise.all([
+      // * its read fails: `NO_ERROR` would end it as a whole answer does
+      expect(body).rejects.toThrow('NGHTTP2_INTERNAL_ERROR'),
+      server.close(client.connectionHandle),
+    ]);
+    expect(stream.rstCode).toBe(INTERNAL_ERROR);
+  });
+
+  // spec 15.7, 15.12; RFC 9113 §8.1
+  test("resets over HTTP/2 the stream of an answer and of a listen's batch that its client takes too slowly, INTERNAL_ERROR", async () => {
+    await using started = await startSecure({
+      minimumSendBytesPerSecond: 1_000,
+      sendGracePeriod: 200,
+    });
+    const { port, server } = started;
+
+    for (const kind of ['answer', 'batch']) {
+      // ! a window of 0: the client takes no byte of a body, whatever the platform's buffers hold
+      const session = connectHTTP2(`https://${host}:${String(port)}`, {
+        ca: TLS_FIXTURE.cert,
+        settings: { initialWindowSize: 0 },
+      });
+
+      session.on('error', () => {});
+
+      try {
+        const token = await drawnOverHTTP2(session, { [LISTEN_HEADER]: '?1' });
+        const [client] = server.clients;
+        if (client === undefined) {
+          throw new Error('the connection is drawn');
+        }
+        const request = envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 });
+        const stream = session.request({
+          ':method': kind === 'answer' ? 'POST' : 'GET',
+          ':path': '/bead',
+          [CONNECTION_TOKEN_HEADER]: token,
+          ...(kind === 'answer'
+            ? { 'content-type': BEAD_MEDIA_TYPE, 'content-length': String(request.length) }
+            : { [AFTER_HEADER]: '0', [WAIT_HEADER]: '20000' }),
+        });
+        const read = { hasEnded: false, hasFailed: false };
+
+        stream.on('data', () => {});
+        stream.on('end', () => {
+          read.hasEnded = true;
+        });
+        stream.on('error', () => {
+          read.hasFailed = true;
+        });
+        const closed = once(stream, 'close').catch(() => {});
+
+        if (kind === 'answer') {
+          const heard = new Promise((resolve) => {
+            server.on('message', resolve);
+          });
+
+          stream.end(request);
+          await heard;
+        }
+
+        await server
+          .send(
+            {
+              data:
+                kind === 'answer'
+                  ? envelopeOf(ENVELOPE_KINDS.RESULT, { callId: 1, extra: 92 })
+                  : envelopeOf(NOTIFICATION, { callId: 2, extra: 40 }),
+            },
+            client.connectionHandle
+          )
+          .catch(() => {});
+        await closed;
+        await expect
+          .poll(() => {
+            return stream.closed;
+          })
+          .toBe(true);
+        expect([kind, stream.rstCode, read.hasFailed, read.hasEnded]).toEqual([
+          kind,
+          INTERNAL_ERROR,
+          true,
+          false,
+        ]);
+      } finally {
+        session.destroy();
+      }
+    }
   });
 
   // spec 15.12
