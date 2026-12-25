@@ -1047,9 +1047,18 @@ async fn takes_nothing_on_its_own_listener_once_its_stop_began() {
     crate::testing::rest(Duration::from_millis(2_500)).await;
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
     release.send(()).ok();
-    stopping.await.expect("stopped");
-    starting.await.expect_err("met by its stop");
-    inner.stopping().await.expect("its listener let go");
+    patience(PATIENCE, stopping)
+        .await
+        .expect("settled in time")
+        .expect("stopped");
+    patience(PATIENCE, starting)
+        .await
+        .expect("settled in time")
+        .expect_err("met by its stop");
+    patience(PATIENCE, inner.stopping())
+        .await
+        .expect("settled in time")
+        .expect("its listener let go");
     fixture.stop().await;
 }
 

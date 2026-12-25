@@ -27,7 +27,8 @@ import {
 } from '../../../router/shared/constants';
 import { healthOf, layerGaugesOf } from '../../../server/health';
 import { createHTTPTransportClient } from '../../client/http-transport-client';
-import { CancelError, ProgrammerError } from '../../shared/errors';
+import { outcomeOf } from '../../../router/shared/__tests__/acting';
+import { CancelError, GenericError, ProgrammerError } from '../../shared/errors';
 import {
   createTestClock,
   tcpSocketsClosed,
@@ -1404,6 +1405,43 @@ test.describe('createHTTPTransportServer', () => {
       expect(server.gauges().connectionHandles).toEqual(new Set());
     } finally {
       await server.stop();
+    }
+  });
+
+  test('stops as it starts, its start failed and its port free once the stop settled', async () => {
+    for (const how of ['stop', 'dispose'] as const) {
+      const { asked, hold, release } = holdIPv6Listen();
+      const server = createHTTPTransportServer({
+        createServer: (listener) => {
+          const instance = createServer(listener);
+
+          hold(instance);
+
+          return instance;
+        },
+      });
+      const port = await drawnNonEphemeral();
+      const starting = expect(server.start({ port }), how).rejects.toThrow(
+        new GenericError('the transport server stopped as it started')
+      );
+      let isStopped = false;
+
+      await asked;
+
+      const stopping = (how === 'stop' ? server.stop() : server[Symbol.asyncDispose]()).then(() => {
+        isStopped = true;
+      });
+
+      expect(server.isClosing(), how).toBe(true);
+      await sleep(100);
+      expect(isStopped, `${how}, its bind under way`).toBe(false);
+      release();
+      expect(await outcomeOf(stopping), how).toBe('settled');
+      expect(await isFreeOn('127.0.0.1', port), `${how}, at once`).toBe(true);
+      await starting;
+      // * past the 2 s of spec 15.12 and Node's one-second check
+      await sleep(2_500);
+      expect(await isFreeOn('127.0.0.1', port), `${how}, later`).toBe(true);
     }
   });
 
