@@ -722,6 +722,13 @@ const tailOf = (log, count = 40) => {
     .join('\n');
 };
 
+// what a failure says: its message and, for a step's, its log and the log's last lines
+const saidOf = (error) => {
+  return error instanceof StepError
+    ? `${error.message}, ${error.log}:\n${tailOf(error.log)}`
+    : error.message;
+};
+
 // ── Release ────────────────────────────────────────────────────────────────────
 
 // the C# SDK's environment: no MSBuild node, MSBuild server or compiler server left running after a
@@ -1182,6 +1189,23 @@ export const started = async (project, { variablesOf, redraw }) => {
   }
 };
 
+// a host's images, those the machine lacks: the registry is asked three times, since it refuses or
+// drops a pull now and then, and the third failure is the run's
+const pulled = (log, { kinds, place }) => {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      runTo(log, 'docker', ['compose', 'pull', '--policy', 'missing', ...kinds], place);
+
+      return;
+    } catch (error) {
+      if (attempt === 3) {
+        throw error;
+      }
+      console.log(`init: a pull failed, asked again: ${log}:\n${tailOf(log)}`);
+    }
+  }
+};
+
 // a run's brokers, each host's kinds by `docker compose up -d --wait` in its project; the hosts
 // asked, pushed onto `up` before each is asked, so a host that failed half way is taken down too
 const brokersUp = (plan, options) => {
@@ -1191,11 +1215,16 @@ const brokersUp = (plan, options) => {
     kinds.set(host, [...(kinds.get(host) ?? []), kind]);
   }
   for (const [host, each] of kinds) {
+    const place = { cwd: options.projectOf(host).folder, env: process.env };
+
+    pulled(options.log(`pull-${String(host)}`), { kinds: each, place });
     options.up.push(host);
-    runTo(options.log(`up-${String(host)}`), 'docker', ['compose', 'up', '-d', '--wait', ...each], {
-      cwd: options.projectOf(host).folder,
-      env: process.env,
-    });
+    runTo(
+      options.log(`up-${String(host)}`),
+      'docker',
+      ['compose', 'up', '-d', '--wait', ...each],
+      place
+    );
   }
 };
 
@@ -1302,7 +1331,7 @@ const tornDown = async (plan, options) => {
         env: process.env,
       });
     } catch (error) {
-      problems.push(error instanceof StepError ? `${error.message}, ${error.log}` : error.message);
+      problems.push(saidOf(error));
     }
   }
 
@@ -1375,7 +1404,7 @@ const runOne = async (context, plan) => {
       problems.push(...(await heardOf(plan, processes)));
     }
   } catch (error) {
-    problems.push(error instanceof StepError ? `${error.message}, ${error.log}` : error.message);
+    problems.push(saidOf(error));
   } finally {
     problems.push(...(await tornDown(plan, { projectOf: context.projectOf, log, processes, up })));
   }
@@ -1607,9 +1636,7 @@ const main = async () => {
     try {
       projects.push(prepare(context, row, number));
     } catch (error) {
-      const log = error instanceof StepError ? `, ${error.log}:\n${tailOf(error.log)}` : '';
-
-      failures.push(`${titleOf(row, number)}: ${error.message}${log}`);
+      failures.push(`${titleOf(row, number)}: ${saidOf(error)}`);
     }
   }
   failures.push(...(await runAll(context, projects)));
