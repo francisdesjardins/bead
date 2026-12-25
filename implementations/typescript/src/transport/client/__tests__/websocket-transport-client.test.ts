@@ -3162,6 +3162,24 @@ test.describe('WebSocketTransportClient, what it carries', () => {
     expect([called, client.isUninitialized(), heard]).toEqual([0, true, []]);
     await expect(client.reconnect()).rejects.toThrow('the transport client was never connected');
 
+    // a provider that gives none against its type, refused too: it never connects as nobody
+    for (const none of [null, undefined]) {
+      await expect(
+        createWebSocketTransportClient({ WebSocket: Ws }).connect({
+          ...target,
+          credential: () => {
+            return none as unknown as string;
+          },
+        })
+      ).rejects.toThrow(
+        new ProgrammerError(
+          'a credential holds visible ASCII, spaces and tabs alone, none first or last'
+        )
+      );
+    }
+
+    expect(heard).toEqual([]);
+
     // a provider's value, held alike once handed: the connect fails, and a reconnection does not
     // try again what no attempt would mend
     let handed = BEARER;

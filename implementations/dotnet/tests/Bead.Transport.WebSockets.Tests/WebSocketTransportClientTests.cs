@@ -3166,6 +3166,25 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         });
         Assert.False(listener.IsPending);
 
+        // a provider that gives none against its type, refused too: it never connects as nobody
+        await using var unprovided = new WebSocketTransportClient();
+
+        Assert.Equal(
+            "a credential holds visible ASCII, spaces and tabs alone, none first or last (Parameter 'credential')",
+            (await Assert.ThrowsAsync<ArgumentException>(() =>
+            {
+                return unprovided.Connect(
+                    target with
+                    {
+                        Credential = new((_) =>
+                        {
+                            return ValueTask.FromResult<string>(null!);
+                        }),
+                        CancellationToken = Cancelled,
+                    });
+            })).Message);
+        Assert.False(listener.IsPending);
+
         // a provider's value, held alike once handed: the connect fails, and a reconnection does not
         // try again what no attempt would mend
         await using var client = new WebSocketTransportClient();

@@ -168,6 +168,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The RabbitMQ of a project that `beadc init` wrote could exit as `docker compose up` started it: its
   healthcheck, run as root, took the Erlang cookie before the server did. In a project you have, make
   the healthcheck of `amqp` in `compose.yaml` `["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/5672"]`.
+- On the C# side, a WebSocket client whose credential provider gives `null` fails its connect with an
+  `ArgumentException`, as on the TypeScript side. It connected with no credential.
 - `beadc --help` lists `init`'s flag `--gateway` and the four kinds of transport `--server` and `--client`
   take.
 - On the C# side, a publication, a subscription or an unsubscription under way over MQTT as its broker

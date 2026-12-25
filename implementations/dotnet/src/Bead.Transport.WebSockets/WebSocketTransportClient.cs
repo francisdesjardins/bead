@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
 using System.Net.Security;
@@ -885,9 +886,9 @@ public sealed class WebSocketTransportClient : IClientTransport
 
     // a credential its upgrade's Authorization can carry as it is (RFC 9110 §5.5): one with a space
     // or a tab first or last the server would read trimmed, another than the one a call presents
-    private static void AssertFieldValue(string credential)
+    private static void AssertFieldValue([NotNull] string? credential)
     {
-        if (!HostsAndOrigins.IsVisibleField(credential))
+        if (credential is null || !HostsAndOrigins.IsVisibleField(credential))
         {
             throw new ArgumentException("a credential holds visible ASCII, spaces and tabs alone, none first or last", nameof(credential));
         }
@@ -897,9 +898,14 @@ public sealed class WebSocketTransportClient : IClientTransport
     // outcome within this attempt's bound; its failure as cause, none for an empty credential
     private async ValueTask<string?> CredentialOf(WebSocketTransportClientConnectOptions options, (CancellationToken Wait, CancellationToken Provider) tokens)
     {
-        var credential = options.Credential?.Value;
+        if (options.Credential is null)
+        {
+            return null;
+        }
 
-        if (options.Credential?.Provider is { } provider)
+        var credential = options.Credential.Value;
+
+        if (options.Credential.Provider is { } provider)
         {
             while (true)
             {
@@ -976,11 +982,7 @@ public sealed class WebSocketTransportClient : IClientTransport
             }
         }
 
-        if (credential is null)
-        {
-            return null;
-        }
-
+        // ! a provider that gives null is refused: connecting without one would open as nobody
         AssertFieldValue(credential);
 
         return credential.Length == 0 ? null : credential;
