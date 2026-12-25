@@ -5,6 +5,7 @@ import { WebSocketServer } from 'ws';
 import { createWebSocketClient } from '../../../client/websocket-client';
 import { createServer } from '../../../server/server';
 import { allClosed, host, IMPLEMENTATIONS } from '../../../transport/shared/__tests__/fixtures';
+import { untilHolds } from '../../../transport/shared/__tests__/name-control';
 import { createWebSocketTransportServer } from '../../../transport/server/websocket-transport-server';
 import { createMemoryTransportServer } from '../../../transport/server/memory-transport-server';
 import { createMemoryTransportClient } from '../../../transport/client/memory-transport-client';
@@ -8219,11 +8220,23 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
   // spec 13.10: a JWT's data is that of the token whose end the session keeps
   test("a renewal whose timer its clock refuses is answered and leaves the session its end, its timer and a JWT's data", async () => {
     for (const isJwt of [false, true]) {
-      const { advance, clock, control, deliver, elsewhere, errors, notify, router, settle, went } =
-        createRefusing();
+      const {
+        advance,
+        clock,
+        control,
+        deliver,
+        elsewhere,
+        errors,
+        notify,
+        router,
+        sent,
+        settle,
+        went,
+      } = createRefusing();
       const start = clock.Date.now();
-      // a token's end is its `exp` and the minute of leeway
-      const present = (
+      // a token's end is its `exp` and the minute of leeway; a token is verified off the event loop,
+      // so its call's answer is waited for
+      const present = async (
         callId: number,
         seconds: number,
         { opens = false }: { opens?: boolean } = {}
@@ -8236,6 +8249,13 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
         } else {
           elsewhere(callId, `ada:${String(seconds * 1_000)}`, { opens });
         }
+
+        await untilHolds(() => {
+          return answersOf(sent).some(([, , answered]) => {
+            return answered === callId;
+          });
+        });
+        await settle();
       };
       const read: unknown[] = [];
       const reading = async () => {
@@ -8250,13 +8270,11 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
 
       router.registerResolver(notifying(router));
       router.registerResolver(echoing(router));
-      present(1, 100, { opens: true });
-      await settle();
+      await present(1, 100, { opens: true });
       control.refuses = (delay) => {
         return delay === 200_000;
       };
-      present(3, 200);
-      await settle();
+      await present(3, 200);
 
       expect(went(), String(isJwt)).toEqual([
         ['result', 1, ''],
@@ -8264,8 +8282,7 @@ test.describe('createRouterServer, a timer its clock refuses', () => {
       ]);
       expect(reportedOf(errors), String(isJwt)).toEqual([[REFUSAL, first]]);
       await reading();
-      present(5, 150);
-      await settle();
+      await present(5, 150);
       went();
       await reading();
       expect(read, String(isJwt)).toEqual(
