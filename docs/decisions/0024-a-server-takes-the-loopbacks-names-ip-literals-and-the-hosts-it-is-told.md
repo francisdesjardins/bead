@@ -80,11 +80,11 @@ target `http://:8080/`, 400, and an HTTP/2 `:authority` of `:8080`, its stream r
 `PROTOCOL_ERROR`; Node hands each on. On 10.0.16 it answers 400 over HTTP/1.0 too: a `Host` that is
 no host, `:8080` among them, two `Host` lines, beside a target in absolute-form or not, and a target
 in absolute-form of another scheme.
-No `KestrelServerOptions` relaxes it (dotnet/aspnetcore#18522 asks for one). Node takes each. A port
-of any length of digits, `0` and `080` among them, is taken by both. No browser writes a
-percent-encoded name, which the URL Standard decodes, nor an `IPvFuture` literal, nor an empty port;
-`*+,;=` in a name reaches no DNS record anyone serves. .NET's `IPAddress.TryParse` takes `127.1`,
-`0177.0.0.1`, `0x7f.0.0.1` and `2130706433`, which
+No `KestrelServerOptions` relaxes it: dotnet/aspnetcore#18522 asked for one, and was closed without
+it. Node takes each. A port of any length of digits, `0` and `080` among them, is taken by both. No
+browser writes a percent-encoded name, which the URL Standard decodes, nor an `IPvFuture` literal,
+nor an empty port; `*+,;=` in a name reaches no DNS record anyone serves. .NET's `IPAddress.TryParse`
+takes `127.1`, `0177.0.0.1`, `0x7f.0.0.1` and `2130706433`, which
 [RFC 3986 §3.2.2](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2)'s `IPv4address`, four
 `dec-octet` with no leading zero, does not.
 
