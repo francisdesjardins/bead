@@ -200,6 +200,9 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     /// <summary>What it calls as an unsubscription is asked, before it holds or makes it; set by the test from its own thread.</summary>
     public Action? AtUnsubscribe { get; set; }
 
+    /// <summary>What it calls as a publication is asked, before it holds, refuses or hands it on; set by the test from its own thread.</summary>
+    public Action? AtPublish { get; set; }
+
     /// <summary>What each stop fails with, its link ended; none when null.</summary>
     public Exception? StopFailure { get; init; }
 
@@ -639,6 +642,7 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     public Task<BrokerPublished> Publish(BrokerPublication publication)
     {
         Calls.Enqueue($"publish {string.Join('/', publication.Topic)}");
+        AtPublish?.Invoke();
 
         var read = BrokerParcels.Read(publication.Payload).Parcel;
         var kind = read?.Kind;
