@@ -297,11 +297,14 @@ impl Side for ServerState {
         &self,
         connection_handle: &ConnectionHandle,
         address: ProcedureAddress,
-    ) -> bool {
-        !self.names_procedures
-            || self.asked((connection_handle, |transport: &dyn ServerTransport| {
-                transport.takes_procedure(connection_handle, address)
-            }))
+    ) -> Option<bool> {
+        if !self.names_procedures {
+            return Some(true);
+        }
+
+        self.said((connection_handle, |transport: &dyn ServerTransport| {
+            transport.takes_procedure(connection_handle, address)
+        }))
     }
 
     fn before_answer(&mut self, answer: BeforeAnswer) -> Option<Undo<Self>> {
@@ -607,16 +610,23 @@ impl ServerState {
         &self,
         (connection_handle, ask): (&ConnectionHandle, A),
     ) -> Option<bool> {
-        let Some(transport) = self.transport() else {
-            return Some(false);
-        };
-
-        caught(("a transport", || ask(&*transport)))
+        self.says(ask)
             .map_err(|panicked| {
                 self.listeners
                     .report(&panicked.into(), Some(connection_handle));
             })
             .ok()
+    }
+
+    /// What its transport says as `ask` asks it, false for one gone, or what it panicked with, its
+    /// caller's to report.
+    pub(crate) fn says<A: FnOnce(&dyn ServerTransport) -> bool>(
+        &self,
+        ask: A,
+    ) -> Result<bool, Panicked> {
+        self.transport().map_or(Ok(false), |transport| {
+            caught(("a transport", || ask(&*transport)))
+        })
     }
 
     // the series a subscription of `procedure` counts into, as it subscribes
@@ -2562,12 +2572,11 @@ pub(crate) fn request_on(
                 (None, None)
             }
         };
-        // a credential its transport cannot carry fails the call before it goes: nothing was tried
-        let uncarried = is_open
+        // a credential its transport cannot carry fails the call before it goes: nothing was tried,
+        // and its transport is asked of a bearer credential alone, what carries it of an ELSEWHERE
+        let is_bearer = matches!(credential, Some(Credential::Jwt(_) | Credential::Elsewhere));
+        let uncarried = (is_open && is_bearer)
             .then(|| {
-                let takes_credential = state.asked((&named, |transport: &dyn ServerTransport| {
-                    transport.carries_credential(&named)
-                }));
                 let is_secure = state.asked((&named, |transport: &dyn ServerTransport| {
                     transport.is_secure(&named)
                 }));
@@ -2576,7 +2585,11 @@ pub(crate) fn request_on(
                     credential.as_ref(),
                     &Carriage {
                         carried: carried.as_deref(),
-                        takes: &|_carried: &str| takes_credential,
+                        takes: &|_carried: &str| {
+                            state.asked((&named, |transport: &dyn ServerTransport| {
+                                transport.carries_credential(&named)
+                            }))
+                        },
                         side: RouterSide::Server,
                         is_secure,
                     },

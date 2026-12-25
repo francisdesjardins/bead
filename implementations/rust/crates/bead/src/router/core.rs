@@ -395,13 +395,14 @@ pub(crate) trait Side: Sized + Send + 'static {
     }
 
     /// Whether a connection's transport takes the procedure at `address` (spec 9.11), asked of a
-    /// request that names no destination: every one, unless its transport names them.
+    /// request that names no destination: every one, unless its transport names them. None where its
+    /// transport panics as it is asked, as [`Side::is_two_way`] gives none.
     fn takes_procedure(
         &self,
         _connection_handle: &ConnectionHandle,
         _address: ProcedureAddress,
-    ) -> bool {
-        true
+    ) -> Option<bool> {
+        Some(true)
     }
 
     /// An answer about to be written, and what undoes what it did should it not go out.
@@ -1644,7 +1645,7 @@ pub(crate) fn admit<S: Side>(state: &mut S, admitted: Vec<Admitted>) {
         }) {
             let request = request.id;
 
-            crate::router::requester::request_progress(state, (&call, request));
+            crate::router::requester::result_admitted(state, (&call, request));
         }
 
         let core = state.core();
@@ -2855,9 +2856,14 @@ fn receive_request<S: Side>(
         service_id: header.service_id,
         procedure_id: header.procedure_id,
     };
+    let is_taken = if registered.is_some() {
+        state.takes_procedure(handle, address)
+    } else {
+        Some(true)
+    };
     let handler = destination.or_else(|| {
         registered
-            .filter(|_| state.takes_procedure(handle, address))
+            .filter(|_| is_taken == Some(true))
             .and_then(|registered| registered.handler)
     });
 
@@ -2869,19 +2875,24 @@ fn receive_request<S: Side>(
                 .saying(format!(
                     "this peer relays nothing, to {destination_id} or elsewhere"
                 ))
-        } else if !is_service_known(state, (handle, header.service_id)) {
-            state
-                .core()
-                .failure(ProtocolCode::SERVICE_UNKNOWN)
-                .saying(format!("no service {}", header.service_id))
         } else {
-            state
-                .core()
-                .failure(ProtocolCode::PROCEDURE_UNKNOWN)
-                .saying(format!(
-                    "no procedure {} in service {}",
-                    header.procedure_id, header.service_id
-                ))
+            let is_known =
+                is_taken.and_then(|_| is_service_known(state, (handle, header.service_id)));
+            let core = state.core();
+
+            match is_known {
+                Some(true) => core
+                    .failure(ProtocolCode::PROCEDURE_UNKNOWN)
+                    .saying(format!(
+                        "no procedure {} in service {}",
+                        header.procedure_id, header.service_id
+                    )),
+                Some(false) => core
+                    .failure(ProtocolCode::SERVICE_UNKNOWN)
+                    .saying(format!("no service {}", header.service_id)),
+                // its transport panicked as it was asked, reported (spec 9.0)
+                None => core.failure(ProtocolCode::PROCEDURE_FAILED),
+            }
         };
 
         return refuse(state, (failure, &dispatch));
@@ -2948,30 +2959,34 @@ fn receive_request<S: Side>(
 }
 
 // whether a service is known on a connection (spec 9.11): a resolver of it registered whose
-// address its transport takes, the registry's procedures of it scanned on a refusal's path alone
-#[expect(
-    clippy::needless_collect,
-    reason = "the registry's lock let go before its transport is asked, whose code may register a resolver"
-)]
+// address its transport takes, the registry's procedures of it scanned on a refusal's path alone;
+// none where that transport panics as it is asked. They are collected first: the registry's lock is
+// let go before that transport is asked, whose code may register a resolver
 fn is_service_known<S: Side>(
     state: &mut S,
     (handle, service_id): (&ConnectionHandle, u16),
-) -> bool {
+) -> Option<bool> {
     let procedures: Vec<u16> = locked(&state.core().resolvers)
         .keys()
         .filter(|&&(service, _)| service == service_id)
         .map(|&(_, procedure)| procedure)
         .collect();
 
-    procedures.into_iter().any(|procedure_id| {
-        state.takes_procedure(
+    for procedure_id in procedures {
+        let is_taken = state.takes_procedure(
             handle,
             ProcedureAddress {
                 service_id,
                 procedure_id,
             },
-        )
-    })
+        )?;
+
+        if is_taken {
+            return Some(true);
+        }
+    }
+
+    Some(false)
 }
 
 // a destination's handler as the core hands it a request: with what the request came with

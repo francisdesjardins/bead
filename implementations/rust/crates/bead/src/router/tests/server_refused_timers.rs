@@ -8,7 +8,7 @@ use bytes::Bytes;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use super::server::{Served, first, news, request_of, subscribing_of};
+use super::server::{Served, first, news, request_of, second, subscribing_of};
 use super::server_jwt_calls::{AUDIENCE, ISSUER, jwk, jwt_with_kid};
 use super::{answered, cancel_of, locked, options_of, result_of};
 use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
@@ -22,15 +22,17 @@ use crate::errors::{CallError, ProgrammerError, ResolverError};
 use crate::jwt_verifier::{JwtAlgorithm, JwtKey};
 use crate::managers::service::{RequestResolverDependencies, Response};
 use crate::payloads::TextCodec;
+use crate::router::admissions::BeforeRequest;
 use crate::router::core::Handler;
 use crate::router::parts::Placement;
+use crate::router::relay::{DestinationOptions, RelayOptions, RelayTarget};
 use crate::router::server::{Call, RouterServerOptions};
 use crate::router::types::{
     NotifyRequest, RouterAnswer, RouterLimitsOptions, SessionIdentifier, Signal, TransportMessage,
 };
 use crate::testing::SteppingClock;
 use crate::testing::pair::echo;
-use crate::testing::scripted::bytes_of;
+use crate::testing::scripted::{ScriptedServer, bytes_of};
 use crate::{NotificationResolverDependencies, RouterRequest};
 
 const REFUSAL: &str = "the clock refuses this timer";
@@ -41,6 +43,9 @@ const BUDGET_WAIT: Duration = Duration::from_secs(15);
 const INACTIVITY: Duration = Duration::from_secs(30);
 const TICK: Duration = Duration::from_millis(1);
 const TOTAL: u64 = 5_000;
+// a full chunk's payload
+const CHUNK: u64 = 1_024 - 16;
+const BROKE: &str = "a transport panicked: the transport broke first";
 
 type Refuses = Box<dyn Fn(Duration) -> bool + Send + Sync>;
 
@@ -166,6 +171,10 @@ impl Refusing {
 
     async fn pass(&self, time: Duration) {
         self.served.clock.advance(time).await;
+    }
+
+    fn reports(&self) -> usize {
+        self.served.reported().len()
     }
 
     // echo, which `answer` answers
@@ -332,16 +341,67 @@ fn chunk_of(call_id: u32) -> Envelope {
     }
 }
 
-fn command(served: &Served, (payload, timeout): (&'static str, Duration)) -> Call {
+// the opening of the result's transfer of TOTAL bytes on call id 2
+fn result_opening() -> Envelope {
+    let header = ResultHeader {
+        call_id: 2,
+        credential: None,
+        total: Some(TOTAL),
+    };
+    let payload = zeros(placement().opening_bytes_of(&EnvelopeHeader::Result(header.clone())));
+
+    Envelope::Result { header, payload }
+}
+
+fn length_of(envelope: &Envelope) -> u64 {
+    let (Envelope::Request { payload, .. } | Envelope::Result { payload, .. }) = envelope else {
+        panic!("an opening");
+    };
+
+    u64::try_from(payload.len()).expect("a count")
+}
+
+// the chunks behind that opening
+fn result_chunks() -> Vec<Envelope> {
+    let mut chunks = Vec::new();
+    let mut offset = length_of(&result_opening());
+
+    while offset < TOTAL {
+        let length = CHUNK.min(TOTAL.saturating_sub(offset));
+        let end = offset.saturating_add(length);
+
+        chunks.push(Envelope::Chunk {
+            header: ChunkHeader {
+                call_id: 2,
+                offset,
+                is_last: end == TOTAL,
+            },
+            payload: zeros(length),
+        });
+        offset = end;
+    }
+
+    chunks
+}
+
+// a credit of one chunk behind `opening`
+fn credit_of_one_chunk(call_id: u32, opening: &Envelope) -> Envelope {
+    Envelope::Credit {
+        header: CreditHeader {
+            call_id,
+            credit_end: length_of(opening).saturating_add(CHUNK),
+            paced: false,
+        },
+    }
+}
+
+fn command(served: &Served, (payload, timeout): (Bytes, Duration)) -> Call {
     let mut options = options_of(timeout);
     options.connection_handle = Some(first());
 
     served
         .router
-        .request(
-            Bytes::from_static(payload.as_bytes()),
-            RouterRequest::new(echo(), &options),
-        )
+        .request(payload, RouterRequest::new(echo(), &options))
         .expect("a command")
 }
 
@@ -668,7 +728,10 @@ async fn a_transfer_whose_timer_its_clock_refuses_as_a_chunk_comes_keeps_the_tim
 async fn a_call_id_whose_reservation_s_timer_its_clock_refuses_stays_reserved_until_its_connection_closes_and_its_call_ends()
  {
     let refusing = Refusing::new(&RouterLimitsOptions::default());
-    let call = command(&refusing.served, ("now", Duration::from_secs(1)));
+    let call = command(
+        &refusing.served,
+        (Bytes::from_static(b"now"), Duration::from_secs(1)),
+    );
 
     refusing.served.settle().await;
     refusing.refuse(|_| true);
@@ -720,110 +783,248 @@ async fn a_call_abandoned_whose_timer_its_clock_refuses_stays_abandoned_until_it
     refusing.dispose().await;
 }
 
-// spec 12.8
+// spec 12.8: a call given no time, so no timer runs before its result's
 #[tokio::test]
 async fn a_call_whose_timer_its_clock_refuses_as_its_result_comes_fails_with_the_clock_s_error_and_is_cancelled()
  {
-    for is_waiting in [false, true] {
+    for (moment, refusals) in [("opening", 1), ("waiting", 0), ("admitted", 2)] {
         let refusing = Refusing::new(&one_transfer());
+        let waits = moment == "waiting";
 
         refusing.echo(RouterAnswer::Result(Bytes::from_static(b"unreached")));
 
-        if is_waiting {
+        if moment != "opening" {
             refusing.deliver(&opening_of((1, None)));
             refusing.served.settle().await;
             refusing.served.sent_since();
         }
 
-        let call = command(&refusing.served, ("all", NEVER));
+        let call = command(&refusing.served, (Bytes::from_static(b"all"), NEVER));
 
         refusing.served.settle().await;
-        refusing.refuse(move |delay| delay == if is_waiting { BUDGET_WAIT } else { INACTIVITY });
 
-        let header = ResultHeader {
-            call_id: 2,
-            credential: None,
-            total: Some(TOTAL),
-        };
-        let payload = zeros(placement().opening_bytes_of(&EnvelopeHeader::Result(header.clone())));
+        if moment == "admitted" {
+            refusing.deliver(&result_opening());
+            refusing.served.settle().await;
+        }
 
-        refusing.deliver(&Envelope::Result { header, payload });
+        refusing.refuse(move |delay| delay == if waits { BUDGET_WAIT } else { INACTIVITY });
+        // the transfer that filled the budget goes, and the result's is admitted
+        refusing.deliver(&if moment == "admitted" {
+            cancel_of(1)
+        } else {
+            result_opening()
+        });
         refusing.served.settle().await;
+        assert_eq!(
+            refusing
+                .counts(&["pendingCalls", "receivingTransfers"])
+                .await,
+            [0, u64::from(waits)],
+            "{moment}"
+        );
 
         let outcome = answered(call).await;
 
         assert!(
             matches!(&outcome, Err(CallError::Refused(error)) if error.message() == REFUSAL),
-            "{is_waiting}: {outcome:?}"
+            "{moment}: {outcome:?}"
         );
         assert_eq!(
             refusing.served.sent_since(),
             ["first request 2 all", "first Cancel 2"],
-            "{is_waiting}"
+            "{moment}"
         );
-        // the call id is reserved for as long as a transfer's inactivity, whose timer is refused too
+        // the call id is reserved for as long as a transfer's inactivity, whose timer is refused
+        // too, as the call abandoned's is
         assert_eq!(
-            refusing.served.reported().len(),
-            usize::from(!is_waiting),
-            "{is_waiting}"
-        );
-        assert_eq!(
-            refusing
-                .counts(&["pendingCalls", "receivingTransfers"])
-                .await,
-            [0, u64::from(is_waiting)],
-            "{is_waiting}"
+            refusing.served.reported(),
+            core::iter::repeat_n(REPORTED, refusals).collect::<Vec<_>>(),
+            "{moment}"
         );
         refusing.dispose().await;
     }
+}
+
+// spec 12.8: whichever end of its transfers the call is, it waits on
+#[tokio::test]
+async fn a_call_whose_timer_its_clock_refuses_past_its_first_keeps_the_timer_it_had_the_refusal_reported()
+ {
+    let ten = Duration::from_secs(10);
+
+    for (moment, due, refusals) in [
+        // its request credited one chunk, whose hand-off sets the timer going too
+        ("request credited", 30, 2),
+        // its own timeout runs still, from its start
+        ("result opened", 60, 1),
+        ("result received", 40, 1),
+    ] {
+        let refusing = Refusing::new(&one_transfer());
+        let is_sending = moment == "request credited";
+        let payload = if is_sending {
+            zeros(TOTAL)
+        } else {
+            Bytes::from_static(b"all")
+        };
+        let call = command(&refusing.served, (payload, Duration::from_secs(60)));
+        let mut elapsed = ten;
+
+        refusing.served.settle().await;
+        refusing.pass(ten).await;
+
+        if moment == "result received" {
+            refusing.deliver(&result_opening());
+            refusing.served.settle().await;
+            refusing.pass(ten).await;
+            elapsed = elapsed.saturating_add(ten);
+        }
+
+        refusing.served.sent_since();
+        refusing.refuse(|_| true);
+        refusing.deliver(&match moment {
+            "request credited" => credit_of_one_chunk(2, &opening_of((2, None))),
+            "result opened" => result_opening(),
+            _ => result_chunks().remove(0),
+        });
+        refusing.served.settle().await;
+        assert_eq!(
+            refusing.served.reported(),
+            core::iter::repeat_n(REPORTED, refusals).collect::<Vec<_>>(),
+            "{moment}"
+        );
+        refusing.refuse(|_| false);
+        refusing
+            .pass(
+                Duration::from_secs(due)
+                    .saturating_sub(elapsed)
+                    .saturating_sub(TICK),
+            )
+            .await;
+        assert_eq!(refusing.counts(&["pendingCalls"]).await, [1], "{moment}");
+        refusing.pass(TICK).await;
+        assert_eq!(refusing.counts(&["pendingCalls"]).await, [0], "{moment}");
+        assert!(
+            matches!(answered(call).await, Err(CallError::TimedOut(_))),
+            "{moment}"
+        );
+        assert_eq!(
+            refusing.served.sent_since().last().map(String::as_str),
+            Some("first Cancel 2"),
+            "{moment}"
+        );
+        refusing.dispose().await;
+    }
+}
+
+// spec 12.8: nothing of what came is lost to a clock that refuses every timer meanwhile
+#[tokio::test]
+async fn a_result_comes_whole_though_its_clock_refuses_each_timer_behind_its_call_s_own() {
+    let refusing = Refusing::new(&one_transfer());
+    let call = command(
+        &refusing.served,
+        (Bytes::from_static(b"all"), Duration::from_secs(60)),
+    );
+    let chunks = result_chunks();
+
+    refusing.served.settle().await;
+    refusing.refuse(|_| true);
+
+    for envelope in core::iter::once(&result_opening()).chain(&chunks) {
+        refusing.deliver(envelope);
+        refusing.served.settle().await;
+    }
+
+    let result = answered(call).await.expect("its result, whole");
+
+    assert_eq!(result.payload, zeros(TOTAL));
+    // the opening's, each chunk's but the last, and its call id's reservation
+    assert_eq!(refusing.reports(), chunks.len().saturating_add(1));
+    refusing.dispose().await;
+}
+
+// spec 12.8
+#[tokio::test]
+async fn a_result_that_comes_as_its_request_goes_and_whose_timer_its_clock_refuses_fails_its_call_which_is_cancelled()
+ {
+    let refusing = Refusing::new(&one_transfer());
+    let call = command(&refusing.served, (Bytes::from_static(b"all"), NEVER));
+
+    // handed over in the turn its request goes, before anything settles
+    refusing.refuse(|_| true);
+    refusing.deliver(&result_opening());
+    refusing.served.settle().await;
+    assert_eq!(
+        refusing
+            .counts(&["pendingCalls", "receivingTransfers", "reservedBytes"])
+            .await,
+        [0, 0, 0]
+    );
+    assert!(matches!(
+        answered(call).await,
+        Err(CallError::Refused(error)) if error.message() == REFUSAL
+    ));
+    assert_eq!(
+        refusing.served.sent_since(),
+        ["first request 2 all", "first Cancel 2"]
+    );
+    refusing.dispose().await;
 }
 
 // spec 9.0, 12.7
 #[tokio::test]
 async fn a_result_whose_timer_its_clock_refuses_is_answered_procedure_failed_in_its_place_the_refusal_reported_once()
  {
-    for is_credited in [false, true] {
-        let refusing = Refusing::new(&one_transfer());
+    let refusing = Refusing::new(&one_transfer());
 
-        refusing.echo(RouterAnswer::Result(zeros(TOTAL)));
-        refusing.refuse(move |_| !is_credited);
-        refusing.deliver(&request_of((1, &echo(), "")));
-        refusing.served.settle().await;
+    refusing.echo(RouterAnswer::Result(zeros(TOTAL)));
+    refusing.refuse(|_| true);
+    refusing.deliver(&request_of((1, &echo(), "")));
+    refusing.served.settle().await;
 
-        if is_credited {
-            assert_eq!(refusing.served.sent_since().len(), 1, "its opening");
-            refusing.refuse(|_| true);
-            refusing.deliver(&Envelope::Credit {
-                header: CreditHeader {
-                    call_id: 1,
-                    credit_end: TOTAL,
-                    paced: false,
-                },
-            });
-            refusing.served.settle().await;
-        }
+    assert_eq!(
+        refusing.served.sent_since(),
+        ["first failure 1 PROCEDURE_FAILED"]
+    );
+    assert_eq!(refusing.served.reported(), [REPORTED]);
+    refusing.pass(Duration::from_secs(60)).await;
+    assert_eq!(refusing.served.sent_since(), Vec::<String>::new());
+    assert_eq!(
+        refusing
+            .counts(&["answeringCalls", "sendingTransfers"])
+            .await,
+        [0, 0]
+    );
+    refusing.dispose().await;
+}
 
-        assert_eq!(
-            refusing.served.sent_since(),
-            ["first failure 1 PROCEDURE_FAILED"],
-            "{is_credited}"
-        );
-        assert_eq!(refusing.served.reported(), [REPORTED], "{is_credited}");
-        refusing.pass(Duration::from_secs(60)).await;
-        assert_eq!(
-            refusing.served.sent_since(),
-            Vec::<String>::new(),
-            "{is_credited}"
-        );
-        assert_eq!(
-            refusing
-                .counts(&["answeringCalls", "sendingTransfers"])
-                .await,
-            [0, 0],
-            "{is_credited}"
-        );
-        refusing.dispose().await;
-    }
+// spec 12.8
+#[tokio::test]
+async fn a_result_whose_timer_its_clock_refuses_at_a_credit_keeps_the_timer_it_had_the_refusal_reported()
+ {
+    let refusing = Refusing::new(&one_transfer());
+
+    refusing.echo(RouterAnswer::Result(zeros(TOTAL)));
+    refusing.deliver(&request_of((1, &echo(), "")));
+    refusing.served.settle().await;
+    refusing.pass(Duration::from_secs(10)).await;
+    assert_eq!(refusing.served.sent_since().len(), 1, "its opening");
+    refusing.refuse(|_| true);
+    // one chunk's worth, whose hand-off sets the timer going too
+    refusing.deliver(&credit_of_one_chunk(1, &result_opening()));
+    refusing.served.settle().await;
+    assert_eq!(refusing.served.sent_since(), ["first Chunk 1"]);
+    assert_eq!(refusing.served.reported(), [REPORTED, REPORTED]);
+    refusing.refuse(|_| false);
+    refusing
+        .pass(Duration::from_secs(20).saturating_sub(TICK))
+        .await;
+    assert_eq!(refusing.served.sent_since(), Vec::<String>::new());
+    refusing.pass(TICK).await;
+    assert_eq!(
+        refusing.served.sent_since(),
+        ["first failure 1 TRANSFER_STALLED"]
+    );
+    refusing.dispose().await;
 }
 
 // spec 9.0: what this side throws of its own, in a turn nothing waits on
@@ -832,7 +1033,7 @@ async fn what_a_transport_throws_once_a_credential_resolved_fails_its_call_and_i
     let refusing = Refusing::new(&RouterLimitsOptions::default());
 
     refusing.news((false, &CancellationToken::new()));
-    refusing.served.transport.set_way_back_broken(true);
+    refusing.served.transport.set_broken(Some("is_two_way"));
     refusing.carry((subscribing_of(1), "ada:61000"));
     refusing.served.settle().await;
 
@@ -840,9 +1041,152 @@ async fn what_a_transport_throws_once_a_credential_resolved_fails_its_call_and_i
         refusing.served.sent_since(),
         ["first failure 1 PROCEDURE_FAILED"]
     );
-    assert_eq!(
-        refusing.served.reported(),
-        ["a transport panicked: no way back first"]
-    );
+    assert_eq!(refusing.served.reported(), [BROKE]);
     refusing.dispose().await;
+}
+
+// a relay whose transport panics as it is asked `question`, its second connection the destination 9
+async fn relaying_broken(question: &'static str) -> Served {
+    let clock = SteppingClock::new(super::january_first());
+    let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
+    let transport = ScriptedServer::new(shared);
+
+    transport.set_broken(Some(question));
+
+    let served = Served::over(
+        (transport, clock),
+        &RouterServerOptions {
+            relay: Some(RelayOptions {
+                before_route: Some(BeforeRequest::new(|_| true, None)),
+                ..RelayOptions::default()
+            }),
+            ..RouterServerOptions::default()
+        },
+    );
+
+    served.transport.open(&first(), true);
+    served.transport.open(&second(), true);
+    served.transport.carry(&second(), true);
+    served.transport.secure(&second(), true);
+    served.settle().await;
+    served
+        .router
+        .register_destination(
+            RelayTarget::Connection(second()),
+            &DestinationOptions {
+                destination_id: Some(9),
+                audience: Some(AUDIENCE.to_owned()),
+                ..DestinationOptions::default()
+            },
+        )
+        .expect("the connection registered");
+    served
+}
+
+// spec 9.0, 9.11, 14.3: asked before the call's resolver is known, and of a relay's leg B
+#[tokio::test]
+async fn what_a_transport_throws_as_it_is_asked_of_a_procedure_or_of_a_relay_s_target_fails_its_call_and_is_reported()
+ {
+    for (question, past, presents) in [
+        ("takes_procedure", 0, false),
+        // a procedure none answers, its service's others asked of
+        ("takes_procedure", 900, false),
+        ("is_two_way", 0, false),
+        ("carries_credential", 0, true),
+        ("is_secure", 0, true),
+    ] {
+        let case = format!("{question} {past}");
+        let served = relaying_broken(question).await;
+
+        served
+            .services
+            .get_request_resolver(
+                &echo(),
+                RequestResolverDependencies::new(TextCodec, TextCodec),
+            )
+            .expect("echo resolved")
+            .on(Arc::new(|_, response: Response<TextCodec>| {
+                Box::pin(async move { response.answer("unreached".to_owned()).await })
+            }))
+            .expect("echo registered");
+
+        let Envelope::Request { header, payload } = request_of((1, &echo(), "")) else {
+            panic!("a request")
+        };
+        let request = Envelope::Request {
+            header: RequestHeader {
+                credential: presents.then_some(Credential::Elsewhere),
+                destination_id: (question != "takes_procedure").then_some(9),
+                procedure_id: header.procedure_id.saturating_add(past),
+                ..header
+            },
+            payload,
+        };
+
+        served.transport.deliver_message(
+            &TransportMessage {
+                data: bytes_of(&request),
+                credential: presents.then(|| "ada:61000".to_owned()),
+                ..TransportMessage::default()
+            },
+            &first(),
+        );
+        served.settle().await;
+        assert_eq!(
+            served.sent_since(),
+            ["first failure 1 PROCEDURE_FAILED"],
+            "{case}"
+        );
+        assert_eq!(served.reported(), [BROKE], "{case}");
+        assert_eq!(
+            served
+                .router
+                .gauges()
+                .await
+                .expect("distinct counts")
+                .counts["answeringCalls"],
+            0,
+            "{case}"
+        );
+        served.router.dispose().await.expect("disposed");
+    }
+}
+
+// spec 9.0, 14.3: step 5 judges a bearer credential alone, and what carries it an ELSEWHERE alone
+#[tokio::test]
+async fn a_relayed_request_crosses_though_its_target_s_transport_throws_as_it_is_asked_what_that_request_does_not_need()
+ {
+    for (question, is_token) in [
+        ("carries_credential", false),
+        ("is_secure", false),
+        ("carries_credential", true),
+    ] {
+        let case = format!("{question}, a token {is_token}");
+        let served = relaying_broken(question).await;
+        let Envelope::Request { header, payload } = request_of((1, &echo(), "")) else {
+            panic!("a request")
+        };
+        let request = Envelope::Request {
+            header: RequestHeader {
+                credential: is_token
+                    .then(|| Credential::Jwt(Bytes::from(jwt_with_kid(&json!({}), "set-key")))),
+                destination_id: Some(9),
+                ..header
+            },
+            payload,
+        };
+
+        served.transport.deliver_message(
+            &TransportMessage {
+                data: bytes_of(&request),
+                credential: Some("ada:61000".to_owned()),
+                ..TransportMessage::default()
+            },
+            &first(),
+        );
+        served.settle().await;
+        assert_eq!(served.sent_since(), ["second request 2 "], "{case}");
+        assert_eq!(served.reported(), Vec::<String>::new(), "{case}");
+        served.router.dispose().await.expect("disposed");
+    }
 }

@@ -132,7 +132,13 @@ impl Served {
         (shared, clock): (SharedClock, Arc<SteppingClock>),
         options: &RouterServerOptions,
     ) -> Self {
-        let transport = ScriptedServer::new(shared);
+        Self::over((ScriptedServer::new(shared), clock), options)
+    }
+
+    pub(super) fn over(
+        (transport, clock): (Arc<ScriptedServer>, Arc<SteppingClock>),
+        options: &RouterServerOptions,
+    ) -> Self {
         let carried: Arc<dyn crate::transport::ServerTransport> =
             Arc::<ScriptedServer>::clone(&transport);
         let router = RouterServer::new(carried, options).expect("a router built");

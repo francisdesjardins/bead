@@ -17,6 +17,7 @@ use crate::clock::SharedClock;
 use crate::constants::{EnvelopeKind, RouterSide};
 use crate::envelope::{Envelope, ReadEnvelopeOptions, read_envelope, write_envelope};
 use crate::errors::TransportError;
+use crate::failure::ProcedureAddress;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 use crate::transport::{
     ClientListener, ClientTransport, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport,
@@ -628,7 +629,7 @@ pub struct ScriptedServer {
     paced: Mutex<HashMap<ConnectionHandle, Paced>>,
     pauses: Mutex<Vec<(bool, ConnectionHandle)>>,
     is_pacing_broken: AtomicBool,
-    is_way_back_broken: AtomicBool,
+    broken: Mutex<Option<&'static str>>,
     closing: Mutex<ClosingOptions>,
     closed: Mutex<Vec<ConnectionHandle>>,
     closed_after: Mutex<Vec<usize>>,
@@ -684,7 +685,7 @@ impl ScriptedServer {
             paced: Mutex::default(),
             pauses: Mutex::default(),
             is_pacing_broken: AtomicBool::new(false),
-            is_way_back_broken: AtomicBool::new(false),
+            broken: Mutex::default(),
             closing: Mutex::default(),
             closed: Mutex::default(),
             closed_after: Mutex::default(),
@@ -842,9 +843,17 @@ impl ScriptedServer {
         self.is_pacing_broken.store(is_broken, Ordering::SeqCst);
     }
 
-    /// Whether it panics as its router asks whether a connection carries both ways.
-    pub fn set_way_back_broken(&self, is_broken: bool) {
-        self.is_way_back_broken.store(is_broken, Ordering::SeqCst);
+    /// The question that panics as its router asks it of a connection, `is_two_way` say, none by
+    /// default. It names procedures, as its router is built, when that is `takes_procedure`.
+    pub fn set_broken(&self, question: Option<&'static str>) {
+        *locked(&self.broken) = question;
+    }
+
+    // a transport that breaks, on purpose, as an application's might
+    fn asked(&self, question: &str) {
+        let is_broken = *locked(&self.broken) == Some(question);
+
+        assert!(!is_broken, "the transport broke");
     }
 
     /// Whether its router holds `connection_handle` paused.
@@ -1002,20 +1011,30 @@ impl ServerTransport for ScriptedServer {
     }
 
     fn is_two_way(&self, connection_handle: &ConnectionHandle) -> bool {
-        // a transport that breaks, on purpose, as an application's might
-        assert!(
-            !self.is_way_back_broken.load(Ordering::SeqCst),
-            "no way back"
-        );
-
+        self.asked("is_two_way");
         !locked(&self.one_way).contains(connection_handle)
     }
 
+    fn names_procedures(&self) -> bool {
+        *locked(&self.broken) == Some("takes_procedure")
+    }
+
+    fn takes_procedure(
+        &self,
+        _connection_handle: &ConnectionHandle,
+        _address: ProcedureAddress,
+    ) -> bool {
+        self.asked("takes_procedure");
+        true
+    }
+
     fn is_secure(&self, connection_handle: &ConnectionHandle) -> bool {
+        self.asked("is_secure");
         locked(&self.secure).contains(connection_handle)
     }
 
     fn carries_credential(&self, connection_handle: &ConnectionHandle) -> bool {
+        self.asked("carries_credential");
         locked(&self.carrying).contains(connection_handle)
     }
 

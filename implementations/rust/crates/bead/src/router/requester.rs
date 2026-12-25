@@ -20,7 +20,7 @@ use crate::failure::{Failure, ProcedureAddress, byte_count_of};
 use crate::metrics::{CallEnding, ProcedureSeries};
 use crate::router::core::{
     Answer, CallSignal, Deliver, Side, admit, deliver, grant_credit, microseconds_of,
-    receive_unplaced, reported, send_reporting,
+    receive_unplaced, reported, reported_call, send_reporting,
 };
 use crate::router::parts::{
     CallReply, OnSent, OpeningOf, PendingRequest, Placed, Placement, Reservation, ResultReceiving,
@@ -272,7 +272,8 @@ fn end_pending<S: Side>(state: &mut S, (reason, call, id): (CallError, &CallAddr
 }
 
 // sets a waiting call's timer going again: past `delay`, it times out; none for never, nor for a
-// call ended already
+// call ended already. One the clock refuses leaves the one before it running, reported, and ends the
+// call with none before (decision 0011)
 fn wait<S: Side>(state: &mut S, (delay, call, id): (Option<Duration>, &CallAddress, u64)) {
     let core = state.core();
 
@@ -296,13 +297,21 @@ fn wait<S: Side>(state: &mut S, (delay, call, id): (Option<Duration>, &CallAddre
         // no cancel and no call id reserved, as the other sides' requesters throw before their
         // delivery; once it went, the peer is told to cancel it
         Err(error) => {
-            let is_sent = state
+            let (is_bounded, is_sent) = state
                 .core()
                 .pending
                 .get(call)
-                .is_some_and(|request| request.id == id && request.is_sent);
+                .filter(|request| request.id == id)
+                .map_or((false, false), |request| {
+                    (request.timer.is_some(), request.is_sent)
+                });
 
-            if is_sent {
+            if is_bounded {
+                state.report(
+                    reported_call(CallError::Refused(error)),
+                    &call.connection_handle,
+                );
+            } else if is_sent {
                 end_pending(state, (CallError::Refused(error), call, id));
             } else if let Some(mut request) = forget(state, (call, Some(id))) {
                 settle(&mut request, Err(CallError::Refused(error)));
@@ -371,6 +380,16 @@ fn wait_for_budget<S: Side>(
         // ! a timer that cannot be armed ends the call, as one its inactivity cannot wait on
         Err(error) => end_pending(state, (CallError::Refused(error), call, id)),
     }
+}
+
+/// A result the budget admits: its call waits on its inactivity from now on. ! The timer its wait for
+/// the budget had is let go of first: once admitted, it bounds nothing.
+pub(crate) fn result_admitted<S: Side>(state: &mut S, (call, id): (&CallAddress, u64)) {
+    if let Some(request) = state.core().pending.get_mut(call) {
+        cancel_timer(&mut request.timer);
+    }
+
+    request_progress(state, (call, id));
 }
 
 /// A request's transfer progressing: its call waits on its inactivity anew.

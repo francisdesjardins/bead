@@ -10,7 +10,8 @@ use crate::errors::CallError;
 use crate::failure::Failure;
 use crate::metrics::CallEnding;
 use crate::router::core::{
-    Deliver, Dispatch, Responded, Side, Undo, close_answering, deliver, send_reporting, signal_of,
+    Deliver, Dispatch, Responded, Side, Undo, close_answering, deliver, reported_call,
+    send_reporting, signal_of,
 };
 use crate::router::parts::{HeldTimer, Placement, SendingFor, cancel_timer};
 use crate::router::transfer::{Chunk, OutgoingTransfer};
@@ -172,9 +173,10 @@ fn cut<S: Side>(state: &mut S, (id, Short { error, failure }): (u64, Short<'_>))
     );
 }
 
-/// What the transfer does sets its timer going again; silent too long, or its timer refused by its
-/// clock, it ends, and the peer is told.
-pub(crate) fn progress<S: Side>(state: &mut S, (_call, id): (&CallAddress, u64)) {
+/// What the transfer does sets its timer going again; silent too long, it ends, and the peer is
+/// told. One the clock refuses leaves the one before it running, reported, and ends the transfer
+/// with none before: nothing would bound its wait for a credit (decision 0011).
+pub(crate) fn progress<S: Side>(state: &mut S, (call, id): (&CallAddress, u64)) {
     let core = state.core();
 
     if !core.results.contains_key(&id) {
@@ -207,9 +209,21 @@ pub(crate) fn progress<S: Side>(state: &mut S, (_call, id): (&CallAddress, u64))
 
     let timer = match timer {
         Ok(timer) => timer,
-        // nothing would bound its wait for a credit (decision 0011)
         Err(error) => {
-            let failure = state.core().failure(ProtocolCode::PROCEDURE_FAILED);
+            let core = state.core();
+
+            if core
+                .results
+                .get(&id)
+                .is_some_and(|sending| sending.timer.is_some())
+            {
+                return state.report(
+                    reported_call(CallError::Refused(error)),
+                    &call.connection_handle,
+                );
+            }
+
+            let failure = core.failure(ProtocolCode::PROCEDURE_FAILED);
 
             let error = CallError::Refused(error);
 

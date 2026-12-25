@@ -163,10 +163,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   second dispose settles with the first.
 - On the TypeScript side, an admission that answers its own call and then refuses it now sends the
   refusal, as the other sides do. It sent the answer.
-- On the Rust side, a clock that refuses one of a router's timers no longer ends the whole router. What
-  that timer bounded ends alone, or keeps the timer it had, and the refusal is told on `error`. A
-  transport that panics as it is asked whether a connection carries both ways has its call refused
-  `PROCEDURE_FAILED`, where it was `SUBSCRIPTION_UNSUPPORTED`.
+- On the Rust side, a clock that refuses one of a router's timers no longer ends the whole router.
+  What that timer bounded ends alone, or keeps the timer it had, and the refusal is told on `error`.
+  A transport that panics as it is asked about a connection or a procedure has its call refused
+  `PROCEDURE_FAILED`, where it was `SUBSCRIPTION_UNSUPPORTED`, `SERVICE_UNKNOWN`,
+  `PROCEDURE_UNKNOWN` or, for a relay's target, `DESTINATION_UNREACHABLE`.
 
 ### Added
 
