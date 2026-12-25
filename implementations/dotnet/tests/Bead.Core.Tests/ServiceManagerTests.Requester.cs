@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -12,6 +13,14 @@ public sealed partial class ServiceManagerTests
 {
     private static readonly JsonSerializerOptions TraceJsonOptions = CreateTraceJsonOptions();
 
+    // the echo on its way out, a procedure of its own
+    private static readonly Procedure Old = Echo with
+    {
+        Deprecation = new ProcedureDeprecation { Message = "use echo" },
+        ProcedureId = 70,
+        ProcedureName = "old",
+    };
+
     private static JsonSerializerOptions CreateTraceJsonOptions()
     {
         var resolver = new DefaultJsonTypeInfoResolver();
@@ -25,6 +34,31 @@ public sealed partial class ServiceManagerTests
         });
 
         return new JsonSerializerOptions { IncludeFields = true, TypeInfoResolver = resolver };
+    }
+
+    // the procedure id of each request the link's server read, in order, the echo and the one
+    // deprecated resolved there
+    private static ConcurrentQueue<ushort> ReadBy(ServiceLink link)
+    {
+        var read = new ConcurrentQueue<ushort>();
+
+        foreach (var procedure in new[] { Old, Echo })
+        {
+            link.Server.Services.GetRequestResolver(procedure, Answered())((request, response) =>
+            {
+                return response.Answer(request.Payload);
+            });
+        }
+
+        link.Server.Router.Debug += (direction, envelope) =>
+        {
+            if (direction == DebugDirection.Rx && envelope.Header is RequestHeader header)
+            {
+                read.Enqueue(header.ProcedureId);
+            }
+        };
+
+        return read;
     }
 
     [Fact]
@@ -488,6 +522,103 @@ public sealed partial class ServiceManagerTests
         Assert.Equal(new Text("b"), await requester(new Text("b")).WaitAsync(Patience, Cancelled));
         Assert.Equal([old, old], seen);
         Assert.Equal<(Exception, string?)>([(thrown, null), (thrown, null)], router.Reports);
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_call_a_deprecated_listener_makes_goes_behind_the_deprecated_call_it_was_told_of()
+    {
+        await using var link = await ServiceLink.Open();
+        var read = ReadBy(link);
+        var ask = link.Client.Services.GetRequest(Echo, Asked);
+        var made = new TaskCompletionSource<Task<Text>>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        link.Client.Services.Deprecated += (_) =>
+        {
+            made.SetResult(ask(new Text("made")));
+        };
+
+        Assert.Equal(new Text("old"), await link.Client.Services.GetRequest(Old, Asked)(new Text("old")).WaitAsync(Patience, Cancelled));
+        Assert.Equal(new Text("made"), await (await made.Task.WaitAsync(Patience, Cancelled)).WaitAsync(Patience, Cancelled));
+        Assert.Equal([Old.ProcedureId, Echo.ProcedureId], read);
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_call_a_deprecated_listener_makes_goes_behind_the_deprecated_call_it_was_told_of_one_made_within_a_telling()
+    {
+        await using var link = await ServiceLink.Open();
+        var read = ReadBy(link);
+        var old = link.Client.Services.GetRequest(Old, Asked);
+        var ask = link.Client.Services.GetRequest(Echo, Asked);
+        var calling = new TaskCompletionSource<Task<Text>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var made = new TaskCompletionSource<Task<Text>>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        link.Client.Services.Deprecated += (_) =>
+        {
+            made.SetResult(ask(new Text("made")));
+        };
+        link.Client.Router.Error += (_) =>
+        {
+            if (!calling.Task.IsCompleted)
+            {
+                calling.SetResult(old(new Text("old")));
+            }
+        };
+
+        // * bytes that are no envelope, which the client's router reports within a telling
+        await link.Transport.Send(new TransportMessage(new byte[] { 0xff, 0xff, 0xff }, false), ServiceLink.Handle);
+
+        Assert.Equal(new Text("old"), await (await calling.Task.WaitAsync(Patience, Cancelled)).WaitAsync(Patience, Cancelled));
+        Assert.Equal(new Text("made"), await (await made.Task.WaitAsync(Patience, Cancelled)).WaitAsync(Patience, Cancelled));
+        Assert.Equal([Old.ProcedureId, Echo.ProcedureId], read);
+    }
+
+    // spec 9.1
+    [Fact]
+    public async Task A_deprecated_call_whose_listener_disposes_of_its_router_goes()
+    {
+        await using var link = await ServiceLink.Open();
+        var read = new TaskCompletionSource<ushort>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        link.Server.Router.Debug += (direction, envelope) =>
+        {
+            if (direction == DebugDirection.Rx && envelope.Header is RequestHeader header)
+            {
+                read.TrySetResult(header.ProcedureId);
+            }
+        };
+        link.Client.Services.Deprecated += (_) =>
+        {
+            link.Client.Router.Dispose();
+        };
+
+        var calling = link.Client.Services.GetRequest(Old, Asked)(new Text("old"));
+
+        Assert.Equal(Old.ProcedureId, await read.Task.WaitAsync(Patience, Cancelled));
+
+        // settled one way or the other: failed by the dispose, or answered first
+        await Task.WhenAny(calling).WaitAsync(Patience, Cancelled);
+    }
+
+    // debugging 4.3
+    [Fact]
+    public async Task A_deprecated_call_refused_as_it_is_made_is_told_deprecated_once()
+    {
+        await using var link = await ServiceLink.Open();
+        var read = ReadBy(link);
+        var told = new List<Procedure>();
+
+        link.Client.Services.Deprecated += told.Add;
+
+        var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+        {
+            return link.Client.Services.GetRequest(Old, Asked)(new Text("old"), new RequestOptions { Credential = Credential.Jwt("") }).WaitAsync(Patience, Cancelled);
+        });
+
+        Assert.StartsWith("a call that presents a JWT gives its token, a string", refused.Message, StringComparison.Ordinal);
+        Assert.Equal([Old], told);
+        Assert.Empty(read);
     }
 
     [Fact]

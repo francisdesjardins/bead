@@ -746,7 +746,7 @@ pub(crate) fn panic_error(panicked: &(dyn core::any::Any + Send)) -> RouterError
 /// Calls `call`, the application's code a side runs within its turn, within a guard: what it panics
 /// is its throw, the error it stands for (decision 0044), named by `what`, `a transport` say.
 pub(crate) fn caught<T, C: FnOnce() -> T>((what, call): (&'static str, C)) -> Result<T, Panicked> {
-    catch_unwind(AssertUnwindSafe(call)).map_err(|panicked| panicked_of((what, &*panicked)))
+    catch_unwind(AssertUnwindSafe(call)).map_err(|panicked| told_of((what, panicked)))
 }
 
 /// What a future of the application's gives, or what it panicked with as it was polled: its
@@ -774,7 +774,7 @@ impl<F: Future> Future for Caught<F> {
         match catch_unwind(AssertUnwindSafe(|| self.future.as_mut().poll(context))) {
             Ok(Poll::Ready(output)) => Poll::Ready(Ok(output)),
             Ok(Poll::Pending) => Poll::Pending,
-            Err(panicked) => Poll::Ready(Err(panicked_of((what, &*panicked)))),
+            Err(panicked) => Poll::Ready(Err(told_of((what, panicked)))),
         }
     }
 }
@@ -795,6 +795,22 @@ pub(crate) fn asked(
     let ending = caught(("a transport", call));
 
     Box::pin(async move { caught_future(("a transport", ending?)).await? })
+}
+
+// what `what` panicked with, its payload dropped within a guard
+fn told_of((what, panicked): (&'static str, Box<dyn core::any::Any + Send>)) -> Panicked {
+    let told = panicked_of((what, &*panicked));
+
+    // ! a payload's drop may panic, and what that gives may panic as it is dropped in turn
+    if let Err(again) = catch_unwind(AssertUnwindSafe(move || drop(panicked))) {
+        #[expect(
+            clippy::mem_forget,
+            reason = "a payload whose drop panics is never dropped: the panic would end the task that tells the first"
+        )]
+        core::mem::forget(again);
+    }
+
+    told
 }
 
 /// What `what` panicked with, as an error.

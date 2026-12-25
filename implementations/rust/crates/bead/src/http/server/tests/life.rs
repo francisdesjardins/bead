@@ -15,10 +15,13 @@ use crate::NEVER;
 use crate::failure::ProcedureAddress;
 use crate::http::fields::{BEAD_MEDIA_TYPE, CONNECTION_TOKEN_HEADER, HTTP_REFUSALS};
 use crate::http::peer::*;
-use crate::router::types::{ConnectionHandle, RouterError};
-use crate::testing::closed_port::drawn_non_ephemeral;
+use crate::router::types::{BoxFuture, ConnectionHandle, RouterError};
+use crate::testing::closed_port::{drawn_non_ephemeral, listeners_on};
 use crate::testing::{SteppingClock, patience, rest};
-use crate::transport::{ReadyState, ServerListener, ServerTransport, TransportServerStartOptions};
+use crate::transport::{
+    ReadyState, ServerListener, ServerTransport, TransportServerAddress,
+    TransportServerStartOptions,
+};
 
 // a server listening at `address`, on a port the system drew
 async fn started_at(
@@ -424,6 +427,83 @@ async fn closes_a_connection_idle_past_its_timeout_though_a_close_listener_throw
     started.stop().await;
 }
 
+// a start of `server`'s life at `options`, listening, then held until its gate is let go of
+fn started_and_held(
+    server: &HttpTransportServer,
+    options: &TransportServerStartOptions,
+) -> (
+    BoxFuture<Result<TransportServerAddress, RouterError>>,
+    oneshot::Receiver<u16>,
+    oneshot::Sender<()>,
+) {
+    let (inner, options) = (Arc::clone(&server.inner), options.clone());
+    let (listening, listened) = oneshot::channel();
+    let (release, gate) = oneshot::channel::<()>();
+    let starting = server.inner.life.start(move || {
+        Box::pin(async move {
+            let bound = inner.listen(&options)?;
+
+            listening.send(bound.port).ok();
+            gate.await.ok();
+
+            Ok(bound)
+        })
+    });
+
+    (starting, listened, release)
+}
+
+// decision 0003, spec 15.12: read 2.5 s later too, past the 2 s of a bind tried again
+#[tokio::test]
+async fn stops_as_it_starts_its_start_failed_and_its_port_free_once_the_stop_settled() {
+    for (is_dispose, is_listening) in [(false, false), (true, false), (false, true), (true, true)] {
+        let said = format!("dispose {is_dispose}, listening {is_listening}");
+        let server = HttpTransportServer::new(&HttpTransportServerOptions::default()).unwrap();
+        let port = drawn_non_ephemeral().unwrap();
+        let options = TransportServerStartOptions {
+            port: Some(port),
+            ..TransportServerStartOptions::default()
+        };
+        // * its start called and not yet polled, or held once each loopback listens
+        let mut held = None;
+        let starting = if is_listening {
+            let (starting, listened, release) = started_and_held(&server, &options);
+
+            patience(PATIENCE, listened).await.unwrap().unwrap();
+            held = Some(release);
+
+            starting
+        } else {
+            server.start(&options)
+        };
+        let ending = if is_dispose {
+            server.dispose()
+        } else {
+            server.stop()
+        };
+
+        assert_eq!(server.ready_state(), ReadyState::Closing, "{said}");
+        patience(PATIENCE, ending).await.unwrap().unwrap();
+
+        let listeners = listeners_on(port).unwrap();
+
+        assert_eq!(server.ready_state(), ReadyState::Closed, "{said}");
+        assert_eq!(
+            patience(PATIENCE, starting)
+                .await
+                .unwrap()
+                .unwrap_err()
+                .to_string(),
+            "the transport server stopped as it started",
+            "{said}"
+        );
+        drop(listeners);
+        rest(Duration::from_millis(2_500)).await;
+        drop(listeners_on(port).unwrap());
+        drop(held);
+    }
+}
+
 // spec 15.1, 15.6
 #[tokio::test]
 async fn refuses_a_connect_that_comes_before_its_start_settled_busy_told_when_to_come_back_drawing_nothing()
@@ -433,23 +513,14 @@ async fn refuses_a_connect_that_comes_before_its_start_settled_busy_told_when_to
 
     server.listen(Arc::<Recorder>::clone(&recorder));
 
-    let inner = Arc::clone(&server.inner);
-    let (listening, listened) = oneshot::channel();
-    let (release, gate) = oneshot::channel::<()>();
-    let starting = server.inner.life.start(move || {
-        Box::pin(async move {
-            let bound = inner.listen(&TransportServerStartOptions {
-                address: Some(HOST.to_owned()),
-                find_open_port: Some(true),
-                ..TransportServerStartOptions::default()
-            })?;
-
-            listening.send(bound.port).ok();
-            gate.await.ok();
-
-            Ok(bound)
-        })
-    });
+    let (starting, listened, release) = started_and_held(
+        &server,
+        &TransportServerStartOptions {
+            address: Some(HOST.to_owned()),
+            find_open_port: Some(true),
+            ..TransportServerStartOptions::default()
+        },
+    );
     let port = patience(PATIENCE, listened).await.unwrap().unwrap();
 
     assert_eq!(server.ready_state(), ReadyState::Connecting, "starting");

@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test';
 import { createRouterClient } from '../../../router/client/router-client';
 import { FailureError } from '../../../router/server/router-server';
 import { createRouterServer } from '../../../router/server/router-server';
+import { outcomeOf } from '../../../router/shared/__tests__/acting';
 import { CredentialScheme, ProtocolCode } from '../../../router/shared/constants';
 import { PAYLOAD_CODECS } from '../../../router/shared/payloads';
 import { createServiceManager } from '../../../router/shared/service-manager';
@@ -1454,7 +1455,7 @@ test.describe('createBrokerTransportServer', () => {
     await until(() => {
       return asked.includes('start');
     });
-    await server.stop();
+    expect(await outcomeOf(server.stop()), 'its stop').toBe('settled');
     await turn();
     expect([starting.said, server.isClosed()], 'its start ended').toEqual([OVERTAKEN, true]);
     expect([participant.isLinked, sibling.isConnecting()], 'its adapter starting still').toEqual([
@@ -1463,7 +1464,7 @@ test.describe('createBrokerTransportServer', () => {
     ]);
 
     release();
-    await opening;
+    expect(await outcomeOf(opening), "its sibling's start").toBe('settled');
     // * how long a name that must not be asked is waited for
     await sleep(2_500);
     expect([sibling.isOpen(), server.isClosed()]).toEqual([true, true]);
@@ -1492,11 +1493,11 @@ test.describe('createBrokerTransportServer', () => {
       return asked.includes('start');
     });
     giving.abort();
-    await cancelled;
+    expect(await outcomeOf(cancelled), 'its start').toBe('settled');
     expect(server.isClosed()).toBe(true);
 
     release();
-    await opening;
+    expect(await outcomeOf(opening), "its sibling's start").toBe('settled');
     await sleep(2_500);
     expect([sibling.isOpen(), server.isClosed()]).toEqual([true, true]);
     expect(
@@ -1619,7 +1620,7 @@ test.describe('createBrokerTransportServer', () => {
     const server = participant.server({ names: ['interop'] });
     const starting = startOf(server.start());
 
-    await disposing.promise;
+    expect(await outcomeOf(disposing.promise), 'its dispose').toBe('settled');
     await until(() => {
       return participant.isLinked;
     });

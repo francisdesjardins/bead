@@ -447,7 +447,13 @@ const bookOn = async (
 
 /** A gateway under TLS, HTTP/2 and HTTP/1.1 on one port, over the transcoding service. */
 const startSecureTranscoding = (
-  options: { headersTimeout?: number; hosts?: readonly string[]; maximumBodyBytes?: number } = {}
+  options: {
+    headersTimeout?: number;
+    hosts?: readonly string[];
+    maximumBodyBytes?: number;
+    minimumSendBytesPerSecond?: number;
+    sendGracePeriod?: number;
+  } = {}
 ): Promise<ITranscodingFixture> => {
   return startTranscoding({
     createServer: (listener) => {
@@ -5006,6 +5012,60 @@ test('drops a response its reader leaves unread past its deadline, reported', as
       'the response is dropped: minimumSendBytesPerSecond 1000000 after sendGracePeriod 1ms',
     ]);
   }
+});
+
+// RFC 9113 §8.1
+test('resets over HTTP/2 the stream of an answer and of an event its reader leaves unread past its deadline, INTERNAL_ERROR', async () => {
+  await using fixture = await startSecureTranscoding({
+    minimumSendBytesPerSecond: 1_000_000,
+    sendGracePeriod: 200,
+  });
+  const reported = reportedBy(fixture.gateway);
+  // ! a window of 0: its reader takes no byte of a body, whatever the platform's buffers hold
+  const session = connectHTTP2(`https://127.0.0.1:${String(fixture.port)}`, {
+    ca: TLS_FIXTURE.cert,
+    settings: { initialWindowSize: 0 },
+  });
+
+  session.on('error', () => {});
+
+  try {
+    for (const path of ['echo', 'watch']) {
+      const stream = session.request({
+        ':method': 'POST',
+        ':path': `/api/Transcoding/${path}`,
+        'content-type': 'application/json',
+        ...(path === 'watch' ? { accept: 'text/event-stream' } : {}),
+      });
+      const read = { hasEnded: false, hasFailed: false };
+
+      stream.on('data', () => {});
+      stream.on('end', () => {
+        read.hasEnded = true;
+      });
+      stream.on('error', () => {
+        read.hasFailed = true;
+      });
+      stream.end('{}');
+      await until(() => {
+        return stream.closed;
+      });
+      // * its read fails: `NO_ERROR` would end it as a whole answer does
+      expect([path, stream.rstCode, read.hasFailed, read.hasEnded]).toEqual([
+        path,
+        http2Constants.NGHTTP2_INTERNAL_ERROR,
+        true,
+        false,
+      ]);
+    }
+  } finally {
+    session.destroy();
+  }
+  expect(reported).toEqual(
+    Array.from({ length: 2 }, () => {
+      return 'the response is dropped: minimumSendBytesPerSecond 1000000 after sendGracePeriod 200ms';
+    })
+  );
 });
 
 test('counts the slices its body has not taken with the one it would add', async () => {

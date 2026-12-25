@@ -330,7 +330,8 @@ public sealed class JoinedTransportServer : IServerTransport, IAsyncDisposable
     /// <summary>
     /// Disposes every transport it joined, each one's dispose final, a start after it its
     /// application's misuse (decision 0003); one that disposes nothing is stopped. It settles once
-    /// all have, with what each threw. A later dispose settles with the first and gives its outcome.
+    /// all have, with the first of what they threw. A transport whose own dispose awaits its join's
+    /// waits on itself. A later dispose settles with the first and gives its outcome.
     /// </summary>
     public ValueTask DisposeAsync()
     {

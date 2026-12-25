@@ -13,6 +13,7 @@ import type {
 } from '../../transport/shared/types';
 import type { IRouterClient } from '../client/types';
 import type { IMetricsRegistry, INotifyingSeries } from '../shared/metrics-registry';
+import type { ITelling } from '../shared/telling';
 import type {
   CallId,
   DebugDirection,
@@ -45,9 +46,11 @@ import type {
   CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   CREATED_EVENT,
   DELETED_EVENT,
+  DISPOSE_FAILURE,
   FILTERED_DATA_OF,
   REPORT_TO,
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
+  TELLING,
   UPDATED_EVENT,
 } from './constants';
 
@@ -468,7 +471,15 @@ export type SessionManagerEventMap<Data = unknown> = {
   connectionInactivityTimeoutReached: [session: ISession<Data>];
   created: [session: ISession<Data>];
   dataChanged: [change: ISessionChange<Data, Data | undefined>];
+  /**
+   * As a message or a close comes, it is told ahead of the turn's own work, and a call a listener
+   * makes then goes with that turn.
+   */
   deleted: [session: ISession<Data>];
+  /**
+   * As a message or a close comes, it is told ahead of the turn's own work, and a call a listener
+   * makes then goes with that turn.
+   */
   lastActivityChanged: [change: ISessionChange<Data, number>];
   sessionInactivityTimeoutChanged: [change: ISessionChange<Data, number>];
   /** The session as it is when its timer fires. */
@@ -603,12 +614,20 @@ export interface IRouterServer<
    */
   unsubscribe(subscription: ICallAddress<TransportServerConnectionHandle>): boolean;
   /**
+   * What its disposes threw first, which its server's own dispose fails with; a router without it
+   * gives its server what its dispose throws, and no more.
+   *
+   * @internal
+   */
+  [DISPOSE_FAILURE]?(): Error | undefined;
+  /**
    * What `using` calls: stops listening to the transport, forgets every connection and what it
    * subscribed to, rejects every request still waiting with a {@link DisconnectError}, and aborts
    * the signal of each call still being answered with one. Nothing more goes out, not even a
    * cancel: a request or an answer after it is a {@link DisconnectError}, and a notification
    * reaches no one. What its transport throws as it is let go of is thrown once the rest is let go
-   * of too, by every dispose.
+   * of too, by the first dispose alone. One made while the first runs returns. A later one takes
+   * off the listeners whose removal failed, and returns.
    */
   [Symbol.dispose](): void;
 }
@@ -644,6 +663,12 @@ export interface IRouterServerDebugInfo {
 
 /** What a server's router is built with. */
 export interface IRouterServerOptions {
+  /**
+   * The telling its server shares with it: one of its own when not given.
+   *
+   * @internal
+   */
+  [TELLING]?: ITelling | undefined;
   /** The clock it runs on: its transport's, which one given must be. */
   clock?: IClock | undefined;
   /**

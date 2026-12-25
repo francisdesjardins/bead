@@ -250,10 +250,7 @@ impl ServerListeners {
     pub(crate) fn report(&self, error: &RouterError, handle: Option<&ConnectionHandle>) {
         for listener in self.error.all() {
             // ! a listener of errors that panics would loop: its panic is dropped (spec 15.1)
-            let called =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(error, handle)));
-
-            drop(called);
+            caught(("a listener", || listener(error, handle))).ok();
         }
     }
 }
@@ -478,7 +475,10 @@ impl Side for ServerState {
         self.listeners.report(&panicked.clone().into(), None);
         resume(self);
 
-        if let Err(panicked) = unlisten(self) {
+        // * tried a last time where a dispose met a panic, which that dispose gives
+        if let Err(panicked) = unlisten(self)
+            && self.core.disposal.outcome().is_ok()
+        {
             self.listeners.report(&panicked.into(), None);
         }
 
@@ -1655,8 +1655,9 @@ pub(crate) fn dispose(state: &mut ServerState) {
     }
 }
 
-// * a transport outlives its router: each connection it paused resumed before it hears no more, and
-// none paused after (decision 0046)
+// * a transport outlives its router: each connection it paused is resumed, and none paused after
+// (decision 0046). A router alone resumes them before its transport is let go of. A server lets go
+// of its transport first, so that a clock that panics loses nothing of that transport's panic
 fn resume(state: &ServerState) {
     let transport = state.transport();
     let mut unresumed = Vec::new();
@@ -1675,9 +1676,15 @@ fn resume(state: &ServerState) {
     }
 }
 
-/// Takes its listener off its transport, what that transport panics kept for each dispose to give.
+/// Takes its listener off its transport, what that transport panics kept for each dispose to give:
+/// the listener stays the router's then, for a later dispose to take off.
 pub(crate) fn let_go(state: &mut ServerState) {
+    let listener = state.listener.clone();
     let unlistened = unlisten(state);
+
+    if unlistened.is_err() {
+        state.listener = listener;
+    }
 
     state.core.disposal.keep(unlistened);
 }
@@ -2342,11 +2349,19 @@ impl RouterServer {
     /// # Errors
     ///
     /// What its transport panicked with as it is let go of, once the rest is let go of too. A
-    /// server's lets go of that transport itself, and gives it.
+    /// server's lets go of that transport itself, and gives it; where it panicked, a later dispose of
+    /// that server's router takes the listener off.
     pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
         self.shared.disposal.set();
 
-        let disposed = self.shared.owner.run(dispose);
+        let disposed = self.shared.owner.run(|state: &mut ServerState| {
+            dispose(state);
+
+            // * the listener it shares with its server, which that one's dispose tried once and left on
+            if state.facade.is_some() && state.core.disposal.outcome().is_err() {
+                let_go(state);
+            }
+        });
         let disposal = self.shared.disposal.clone();
 
         Box::pin(async move {

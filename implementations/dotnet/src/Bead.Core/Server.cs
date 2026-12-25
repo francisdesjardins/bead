@@ -432,10 +432,11 @@ public sealed class Server<TData> : IBeadServer<TData>
     public BeforeRequest ShareLegBSession { get; }
 
     /// <summary>
-    /// Follows its transport no more, disposes its router and its sessions, then disposes its
+    /// Disposes its router, follows its transport no more and disposes its sessions, then disposes its
     /// transport, or stops it where it has no dispose. A step that fails keeps no other from its end,
-    /// and the first failure is what it gives. A later dispose settles with the first and gives its
-    /// outcome.
+    /// and the first failure is what it gives. Where its router was disposed before it, that is what
+    /// the router's dispose threw. A later dispose settles with the first and gives its outcome. A
+    /// transport that waits for it while a listener is taken off waits on itself.
     /// </summary>
     public ValueTask DisposeAsync()
     {
@@ -459,19 +460,33 @@ public sealed class Server<TData> : IBeadServer<TData>
         return new ValueTask(disposing.Task);
     }
 
-    // its dispose's body, run once, outside its gate, since no later dispose runs a step again. The
-    // reverse of the order its layers were built in; the router's teardown, posted to its scheduler,
-    // has run before the transport is disposed: what it forgot keeps no timer past it
+    // its dispose's body, run once, outside its gate, since no later dispose runs a step again. Its
+    // router first, put on its transport last: a close told meanwhile still ends its session here. The
+    // router's teardown, posted to its scheduler, has run before the transport is disposed: what it
+    // forgot keeps no timer past it
     private async Task Disposing(TaskCompletionSource disposed)
     {
+        Exception? failure = null;
+
         try
         {
-            await Steps.AwaitEach([Unfollow, UnfollowSessions, ForgetAll, DisposeRouter, DisposeSessions, WhenRouterDisposed, DisposeTransport]);
-            disposed.SetResult();
+            await Steps.AwaitEach([DisposeRouter, Unfollow, UnfollowSessions, ForgetAll, DisposeSessions, WhenRouterDisposed, DisposeTransport]);
         }
         catch (Exception reason)
         {
-            disposed.SetException(reason);
+            failure = reason;
+        }
+
+        // ! read last, the router's first dispose over: one made by another threw to its own caller
+        failure = Router.DisposeFailure ?? failure;
+
+        if (failure is null)
+        {
+            disposed.SetResult();
+        }
+        else
+        {
+            disposed.SetException(failure);
         }
     }
 
