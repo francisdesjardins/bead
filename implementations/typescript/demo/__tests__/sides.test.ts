@@ -10,7 +10,7 @@ import { SAMPLES } from '../samples';
 /** Each role's tab, by its name, and each language's radio, by its name. */
 const ROLES = Object.freeze({
   calling: 'Its client',
-  resolvers: 'Its resolvers',
+  resolvers: 'Its resolver',
   serving: 'Its server',
 });
 
@@ -65,7 +65,7 @@ test.describe('mountSides', () => {
     expect(await shownOf(page)).toEqual({
       file: SAMPLES.resolvers.typescript.file,
       language: 'TypeScript',
-      role: 'Its resolvers',
+      role: 'Its resolver',
     });
     await expect(page.locator('#sides-panel')).toHaveAttribute(
       'aria-labelledby',
@@ -188,13 +188,13 @@ test.describe('mountSides', () => {
 
     // * from the last, the right arrow comes back to the first
     await page.getByRole('tab', { name: 'Its client' }).press('ArrowRight');
-    await expect(page.getByRole('tab', { name: 'Its resolvers' })).toBeFocused();
-    expect((await shownOf(page)).role).toBe('Its resolvers');
+    await expect(page.getByRole('tab', { name: 'Its resolver' })).toBeFocused();
+    expect((await shownOf(page)).role).toBe('Its resolver');
 
     await page.keyboard.press('ArrowLeft');
     await expect(page.getByRole('tab', { name: 'Its client' })).toBeFocused();
     await page.keyboard.press('Home');
-    expect((await shownOf(page)).role).toBe('Its resolvers');
+    expect((await shownOf(page)).role).toBe('Its resolver');
     await page.keyboard.press('End');
     expect((await shownOf(page)).role).toBe('Its client');
 
