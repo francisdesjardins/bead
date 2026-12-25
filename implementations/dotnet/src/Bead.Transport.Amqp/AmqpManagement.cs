@@ -195,10 +195,11 @@ internal sealed class AmqpManagement
     }
 
     /// <summary>Ends its session, and with it both links, awaiting its peer's END within its bound, on the platform's clock its adapter holds.</summary>
-    public async Task Close((TimeSpan Bound, TimeProvider Platform) within)
+    public async Task<bool> Close((TimeSpan Bound, TimeProvider Platform) within)
     {
         End(new IOException("its management ended"));
-        await AmqpEndpoints.Ending(_session, within);
+
+        return await AmqpEndpoints.Ending(_session, within);
     }
 
     // a paired link's ATTACH: settled both ways, first, paired, the management node its source and target
