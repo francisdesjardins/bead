@@ -4592,6 +4592,94 @@ test.describe('broker participant', () => {
     }
   });
 
+  // spec 15.21
+  test('lets a start be made once a stop of it settled, its adapter throwing at once as a parcel of that stop is handed to it', async () => {
+    // * a link that is up, one whose name awaits its broker's word, then one a number of microtasks
+    // past that word, which reads the stop's mark at one of them
+    for (const at of ['up', 'as it links anew', ...Array.from({ length: 16 }).keys()]) {
+      const when = String(at);
+      const broker = createMemoryBroker();
+      const ada = broker.adapter({ id: 'ada' });
+      const granted = Promise.withResolvers<void>();
+      let isHeld = false;
+      let isHolding = false;
+      let isThrowing = false;
+      let thrown = 0;
+      const adapter = Object.assign(Object.create(ada) as IBrokerAdapter, {
+        publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+          if (isThrowing) {
+            thrown += 1;
+
+            throw new Error('no publish');
+          }
+
+          return ada.publish(publication);
+        },
+        subscribe: async (
+          topic: BrokerTopic,
+          subscribeOptions?: Parameters<IBrokerAdapter['subscribe']>[1]
+        ) => {
+          await ada.subscribe(topic, subscribeOptions);
+
+          if (isHolding && topic.includes('interop')) {
+            isHeld = true;
+            await granted.promise;
+          }
+        },
+      });
+      const participant = createBrokerParticipant({ adapter, reconnect: { delay: 0 } });
+      const peer = createBrokerParticipant({ adapter: broker.adapter({ id: 'bob' }) });
+
+      await participant.transportServer({ names: ['interop'] }).start();
+      await peer.start();
+
+      // * its CLOSE handed over by a link that is up; by one that comes up, the REFUSE of an OPEN held
+      if (at !== 'up') {
+        isHolding = true;
+        ada.lose();
+        await until(() => {
+          return isHeld;
+        }, 'its name asked again');
+      }
+
+      const connected = outcomeOf(peer.transportClient().connect({ server: 'interop' }));
+
+      if (at === 'up') {
+        await until(() => {
+          return connected.isSettled;
+        }, 'its connection');
+      }
+
+      await settled();
+
+      if (typeof at === 'number') {
+        granted.resolve();
+
+        for (let count = 0; count < at; count += 1) {
+          await Promise.resolve();
+        }
+      }
+
+      isThrowing = true;
+
+      const stopping = participant.stop();
+
+      // ! within the same turn: a link up by now would throw of its own
+      isThrowing = false;
+      await stopping.catch(noop);
+      granted.resolve();
+      await settled();
+
+      const started = outcomeOf(participant.start());
+
+      await settled();
+      expect(thrown, when).toBe(1);
+      expect(started.error, when).toBeUndefined();
+      expect([started.isSettled, participant.isLinked], when).toEqual([true, true]);
+      await peer[Symbol.asyncDispose]();
+    }
+  });
+
   // decision 0003
   test("gives what its adapter's stop fails with, by a stop and by a dispose, each time", async () => {
     for (const how of ['stop', 'dispose'] as const) {

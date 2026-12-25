@@ -3167,6 +3167,89 @@ public sealed class BrokerParticipantTests
         }
     }
 
+    // spec 15.21
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Lets_a_start_be_made_once_a_stop_of_it_settled_its_adapter_throwing_at_once_as_a_parcel_of_that_stop_is_handed_to_it(bool isLinkingAnew)
+    {
+        var broker = new MemoryBroker();
+        var memory = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+        var calling = new CallingAdapter(memory);
+        var asking = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "bob" }));
+        await using var participant = new BrokerParticipant(calling, new BrokerParticipantOptions { Reconnect = new TransportClientReconnectOptions { Delay = Immediately } });
+        await using var peer = new BrokerParticipant(asking);
+        var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thrown = 0;
+
+        server.Connection += (_) =>
+        {
+            opened.TrySetResult();
+        };
+        await server.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+        await peer.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+
+        // * its CLOSE handed over by a link that is up; by one that comes up, the REFUSE of an OPEN
+        // held, its broker's word on its name awaited
+        if (isLinkingAnew)
+        {
+            calling.HoldsNames = true;
+            memory.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return calling.NameAnswers.Count == 1;
+                },
+                "its name asked again");
+            calling.HoldsNames = false;
+        }
+
+        var before = asking.Calls.Count;
+        var connecting = peer.Client().Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+
+        if (isLinkingAnew)
+        {
+            await BrokerPair.Until(
+                () =>
+                {
+                    return asking.Calls.Count > before;
+                },
+                "its OPEN");
+            await broker.Turn(() =>
+            {
+            });
+        }
+        else
+        {
+            // ! its third leg read: a half-open connection is sent no CLOSE
+            await opened.Task.WaitAsync(BrokerPair.Patience, Cancelled);
+        }
+
+        calling.AtPublish = () =>
+        {
+            Interlocked.Increment(ref thrown);
+
+            throw new IOException("no publish");
+        };
+
+        var stopping = participant.Stop();
+
+        await BrokerPair.Until(
+            () =>
+            {
+                return Volatile.Read(ref thrown) == 1;
+            },
+            "its parcel");
+        _ = calling.GrantName();
+        await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
+        calling.AtPublish = null;
+        await participant.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.True(participant.IsLinked);
+        await peer.DisposeAsync().AsTask().WaitAsync(BrokerPair.Patience, Cancelled);
+        await connecting.ContinueWith(static (_) => { }, Cancelled, TaskContinuationOptions.None, TaskScheduler.Default);
+    }
+
     // decision 0003
     [Theory]
     [InlineData(false)]
