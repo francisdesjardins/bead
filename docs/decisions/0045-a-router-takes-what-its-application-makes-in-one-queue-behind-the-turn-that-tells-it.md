@@ -175,7 +175,7 @@ deferral sits at the public surface the application calls, one hop:
   every emit to an application listener: each facade's emitter whole, so the core's callbacks, the
   facade's own events and what the service layer emits through it all run within it, as the Rust
   side's `Listened::each` and the C# side's `ListenerGuard` sit at the facade; `isTelling()`
-  reads it. The facades' public operations — the server's `request`, `respond`, `notify`,
+  reads it. The emitter a service manager has of its own is outside the scope. The facades' public operations — the server's `request`, `respond`, `notify`,
   `dropSubscriptions`, `endSession` and `endSessionsOf`, the client's `request`, `respond`,
   `registerNotification` and `unregisterNotification`, and each one's dispose — check their
   arguments at once, then, within a telling, run the rest in a later microtask, a reaction job at
@@ -193,6 +193,12 @@ deferral sits at the public surface the application calls, one hop:
   on `Run`, as the TypeScript side's stay at once. `Run` stays, inline when current, for the
   router's own calls. A turn hands over its own answer before an await that yields, so that no
   queued job runs between the turn and its answer.
+
+**Told outside any turn.** A service manager tells its `deprecated` and its `debug` itself, in no
+turn of its router, and rule 3 orders what their listeners do. `deprecated` is told once its call is
+handed to the router, so a call its listener makes goes behind that one, and a dispose its listener
+makes lets it go. A deprecated call made from within a telling is deferred by rule 2, and what its
+listener makes is deferred behind it.
 
 **The router's own calls stay inline.** A facade's handler of its core's callbacks, and its own
 steps within a turn, call the core directly and never defer; what a transport's event hands the
@@ -284,7 +290,12 @@ threads, the dispose and the broker, each cited by the matrix's row of these beh
 - an answer its resolver gives after a dispose queued behind it sends nothing on a cancelled call;
 - a subscription's call cancels the one bound before it ahead of its own request;
 - a publish a listener makes within the broker's turn comes behind one its publisher made before
-  it.
+  it;
+- a call a deprecated listener makes goes behind the deprecated call it was told of;
+- a call a deprecated listener makes goes behind the deprecated call it was told of, one made within
+  a telling;
+- a deprecated call whose listener disposes of its router goes;
+- a deprecated call refused as it is made is told deprecated once.
 
 ## Consequences
 

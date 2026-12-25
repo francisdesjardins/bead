@@ -578,8 +578,10 @@ impl ServiceManager {
     }
 
     /// Hears each call of a procedure deprecated from now on; the id given takes it off again, with
-    /// [`ServiceManager::off`]. What a listener panics is reported through its router and changes
-    /// nothing.
+    /// [`ServiceManager::off`]. Told once the call is handed to its router, so what a listener calls
+    /// goes behind it. A listener that calls a deprecated procedure is told of that call too, without
+    /// end: let it make none, or stop itself. What a listener panics is reported through its router
+    /// and changes nothing.
     pub fn on_deprecated(&self, listener: DeprecatedListener) -> ListenerId {
         self.inner.deprecated.add(listener)
     }
@@ -914,7 +916,9 @@ impl ServiceManagerClient {
     }
 
     /// Hears each call of a procedure deprecated from now on, as
-    /// [`ServiceManager::on_deprecated`] does.
+    /// [`ServiceManager::on_deprecated`] does: told once the call is handed to its router, so what a
+    /// listener calls goes behind it. A listener that calls a deprecated procedure is told of that
+    /// call too, without end: let it make none, or stop itself.
     pub fn on_deprecated(&self, listener: DeprecatedListener) -> ListenerId {
         self.manager.on_deprecated(listener)
     }
@@ -1038,7 +1042,9 @@ impl ServiceManagerServer {
     }
 
     /// Hears each call of a procedure deprecated from now on, as
-    /// [`ServiceManager::on_deprecated`] does.
+    /// [`ServiceManager::on_deprecated`] does: told once the call is handed to its router, so what a
+    /// listener calls goes behind it. A listener that calls a deprecated procedure is told of that
+    /// call too, without end: let it make none, or stop itself.
     pub fn on_deprecated(&self, listener: DeprecatedListener) -> ListenerId {
         self.manager.on_deprecated(listener)
     }
@@ -1554,10 +1560,6 @@ where
             call_type: shared.call_type,
         });
 
-        if procedure.deprecation.is_some() {
-            manager.deprecated(procedure);
-        }
-
         let (on_call_id, call_id) = oneshot::channel::<u32>();
         let close_on_timeout = resolved.close_on_timeout.unwrap_or(false);
         let destination_id = resolved.destination_id;
@@ -1571,7 +1573,15 @@ where
             }));
             request.subscribes = subscribes;
             request
-        })?;
+        });
+
+        // ! once handed over, whatever became of it: a listener's call goes behind this one, its
+        // dispose lets it go (spec 9.1), and a call refused as it is made is told all the same
+        if procedure.deprecation.is_some() {
+            manager.deprecated(procedure);
+        }
+
+        let requested = requested?;
         let (reply, outcome) = oneshot::channel();
         let shared = Arc::clone(self);
         let connection_handle = resolved.connection_handle;
