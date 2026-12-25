@@ -730,8 +730,11 @@ public sealed partial class ServiceManager : IServiceManagerClient, IServiceMana
     public event Action<Exception?, DebugEvent>? Debug;
 
     /// <summary>
-    /// A deprecated procedure was called; its deprecation says what to use instead, when it says. A
-    /// listener that throws is reported through the router's <c>Error</c>, and the call goes on.
+    /// A deprecated procedure was called; its deprecation says what to use instead, when it says.
+    /// Told once the call is handed to its router, so what a listener calls goes behind it. A listener
+    /// that calls a deprecated procedure is told of that call too, without end: let it make none, or
+    /// stop itself. A listener that throws is reported through the router's <c>Error</c>, and the call
+    /// goes on.
     /// </summary>
     public event Action<Procedure>? Deprecated;
 

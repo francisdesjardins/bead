@@ -336,6 +336,8 @@ unwatched.
 
 **A call made is told once its id is drawn.** On the TypeScript side its `tx` step comes in the
 caller's turn, after its REQUEST is traced; a deprecated procedure's `deprecated` comes before it.
+On every side `deprecated` is told once the call is handed to the router, in no fixed order with the
+router's `debug` and ahead of the call's `tx` step.
 The call has started by then, so a `tx` listener's synchronous work counts in its duration when it
 outlasts the round trip, as any work of the caller's turn does. On the C# side the step is told
 once the id is heard, off the caller's thread unless its router drew the id before the manager

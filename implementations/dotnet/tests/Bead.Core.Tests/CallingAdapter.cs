@@ -26,8 +26,9 @@ namespace Bead.Tests;
 /// it names one, held, never handed on, until the test settles it, refused or taken by no subscriber;
 /// each parcel of a kind <see cref="HoldsKinds"/> names held so too, each of a kind
 /// <see cref="RefusesKinds"/> names refused at once and written down in <see cref="Refused"/>, each
-/// of a kind <see cref="UnheardKinds"/> names taken by no subscriber at once, and
-/// <see cref="AtPing"/> called as a PING goes.
+/// of a kind <see cref="UnheardKinds"/> names taken by no subscriber at once,
+/// <see cref="AtPing"/> called as a PING goes, and <see cref="AtUnsubscribe"/> as an unsubscription
+/// is asked.
 /// </summary>
 internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 {
@@ -195,6 +196,12 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 
     /// <summary>What it calls as a PING goes, before it holds, refuses or hands it on.</summary>
     public Action? AtPing { get; init; }
+
+    /// <summary>What it calls as an unsubscription is asked, before it holds or makes it; set by the test from its own thread.</summary>
+    public Action? AtUnsubscribe { get; set; }
+
+    /// <summary>What each stop fails with, its link ended; none when null.</summary>
+    public Exception? StopFailure { get; init; }
 
     /// <summary>The kind of each parcel it held, in the order it held them.</summary>
     public ConcurrentQueue<byte> HeldKinds { get; } = new();
@@ -579,6 +586,7 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     public Task Unsubscribe(IReadOnlyList<string> topic)
     {
         Calls.Enqueue($"unsubscribe {string.Join('/', topic)}");
+        AtUnsubscribe?.Invoke();
 
         if (HoldsUnsubscribes && topic is [_, "s", _])
         {
@@ -710,7 +718,14 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
             return Task.CompletedTask;
         }
 
-        return HoldsStops ? HeldStop() : inner.Stop();
+        return StopFailure is { } stopFailure ? FailedStop(stopFailure) : HoldsStops ? HeldStop() : inner.Stop();
+    }
+
+    private async Task FailedStop(Exception failure)
+    {
+        await inner.Stop();
+
+        throw failure;
     }
 
     // a subscription to a server's name it holds: the test's grant, and what its participant awaits,

@@ -2271,6 +2271,10 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             {
                 return reconnecting.WaitAsync(Patience, Cancelled);
             });
+
+            // ! the client lets go of it first: closed under a request being cancelled, it is dialed
+            // again by the platform, and the listener's next connection is one that never speaks
+            Assert.True(await IsClosed(unanswered));
         }
 
         // closed by a connect that started and failed: its server refusing it

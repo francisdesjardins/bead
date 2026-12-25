@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { GenericError, ProgrammerError } from '../../../shared/errors';
+import { outcomeOf } from '../../../../router/shared/__tests__/acting';
 import { createReadyStateMethods } from '../../../shared/lifecycle';
 import type { IReadyStateMethods } from '../../../shared/types';
 import { createTransportServerLife } from '../transport-server-life';
@@ -63,7 +64,7 @@ test.describe('createTransportServerLife', () => {
 
       expect(end.isClosing(), how).toBe(true);
       expect(life.stop(stopping), `${how}, shared`).toBe(life.stop(stopping));
-      await ended;
+      expect(await outcomeOf(ended), how).toBe('settled');
 
       const { isClosed, reason } = (await starting) as { isClosed: boolean; reason: unknown };
 
@@ -94,6 +95,29 @@ test.describe('createTransportServerLife', () => {
   });
 
   // decision 0003
+  test('reports a stop failure from dispose and shares that failure', async () => {
+    const { end, life } = createLife();
+
+    await life.start(() => {
+      return Promise.resolve('bound');
+    });
+
+    const failing = (): Promise<void> => {
+      return Promise.reject(new Error('stop failed'));
+    };
+    const first = life.dispose(failing);
+    const again = life.dispose(failing);
+
+    expect(await Promise.all([first, again].map(outcomeOf))).toEqual([
+      'stop failed',
+      'stop failed',
+    ]);
+    // * once it settled too
+    expect(await outcomeOf(life.dispose(failing))).toBe('stop failed');
+    expect(end.isClosed()).toBe(true);
+  });
+
+  // decision 0003
   test('runs its stop over a start that failed as its stop met it', async () => {
     const { end, life } = createLife();
     let stops = 0;
@@ -106,11 +130,15 @@ test.describe('createTransportServerLife', () => {
       new GenericError('the transport server stopped as it started')
     );
 
-    await life.stop(() => {
-      stops += 1;
+    expect(
+      await outcomeOf(
+        life.stop(() => {
+          stops += 1;
 
-      return Promise.resolve();
-    });
+          return Promise.resolve();
+        })
+      )
+    ).toBe('settled');
     await failed;
 
     expect([stops, end.isClosed()]).toEqual([1, true]);

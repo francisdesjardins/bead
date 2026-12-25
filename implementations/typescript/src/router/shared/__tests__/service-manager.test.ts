@@ -1,12 +1,16 @@
 import { expect, test } from '@playwright/test';
+import { createClient } from '../../../client/client';
 import type { IClient } from '../../../client/types';
+import { createServer } from '../../../server/server';
 import type { IServer } from '../../../server/types';
+import { createMemoryTransportClient } from '../../../transport/client/memory-transport-client';
+import { createMemoryTransportServer } from '../../../transport/server/memory-transport-server';
 import type { TransportServerConnectionHandle } from '../../../transport/server/types';
 import { createTestClock } from '../../../transport/shared/__tests__/fixtures';
 import { PLATFORM_CLOCK } from '../../../transport/shared/clock';
 import { createSessionManager } from '../../server/session-manager';
 import { judgeRules } from '../../../proto/validate';
-import { CredentialScheme } from '../constants';
+import { CredentialScheme, EnvelopeKind } from '../constants';
 import {
   createServiceManager,
   DisconnectError,
@@ -58,7 +62,51 @@ const NOT_EMPTY = Object.freeze({
 const NOT_EMPTY_DETAIL =
   '{"bounds":{"min_len":"1"},"fieldPath":"text","message":"must be at least 1 characters","ruleId":"string.min_len"}\n{"more":0}';
 
+/** The echo on its way out, a procedure of its own. */
+const OLD: IProcedure = Object.freeze({
+  ...echo,
+  deprecation: Object.freeze({ message: 'use echo' }),
+  procedureId: 70,
+  procedureName: 'old',
+});
+
 // helpers
+
+/**
+ * A client connected in memory to a server that echoes {@link OLD} and `echo`, and the procedure id
+ * of each request the server's router read, in order.
+ */
+const createLinked = async () => {
+  const server = createServer({ transport: createMemoryTransportServer() });
+  const client = createClient({ transport: createMemoryTransportClient() });
+  const read: number[] = [];
+
+  for (const procedure of [OLD, echo]) {
+    server.services.getRequestResolver(procedure, { serializer: serverSerializer })(
+      (request, response) => {
+        return response(request.payload);
+      }
+    );
+  }
+
+  server.router.on('debug', ({ direction, header: traced }) => {
+    if (direction === 'rx' && traced.kind === EnvelopeKind.REQUEST) {
+      read.push(traced.procedureId);
+    }
+  });
+  await server.transport.start();
+  await client.connect({ server: server.transport });
+
+  return {
+    client,
+    read,
+    server,
+    [Symbol.asyncDispose]: async () => {
+      await client[Symbol.asyncDispose]();
+      await server[Symbol.asyncDispose]();
+    },
+  };
+};
 
 /** A text's rules, judged as generated code judges a message's, the options each is given kept. */
 const textRulesOf = () => {
@@ -105,6 +153,100 @@ test.describe('createServiceManager', () => {
       { connectionHandle: undefined, error: failure },
       { connectionHandle: undefined, error: failure },
     ]);
+  });
+
+  // spec 9.0
+  test('a call a deprecated listener makes goes behind the deprecated call it was told of', async () => {
+    await using linked = await createLinked();
+    const { client, read } = linked;
+    const ask = client.services.getRequest(echo, { serializer });
+    const made: Promise<IText>[] = [];
+
+    client.services.on('deprecated', () => {
+      made.push(ask({ text: 'made' }));
+    });
+
+    const old = client.services.getRequest(OLD, { serializer });
+
+    await expect(old({ text: 'old' })).resolves.toEqual({ text: 'old' });
+    await expect(Promise.all(made)).resolves.toEqual([{ text: 'made' }]);
+    expect(read).toEqual([OLD.procedureId, echo.procedureId]);
+  });
+
+  // spec 9.0
+  test('a call a deprecated listener makes goes behind the deprecated call it was told of, one made within a telling', async () => {
+    await using linked = await createLinked();
+    const { client, read, server } = linked;
+    const old = client.services.getRequest(OLD, { serializer });
+    const ask = client.services.getRequest(echo, { serializer });
+    const made: Promise<IText>[] = [];
+
+    client.services.on('deprecated', () => {
+      made.push(ask({ text: 'made' }));
+    });
+    client.router.on('error', () => {
+      if (made.length === 0) {
+        made.push(old({ text: 'old' }));
+      }
+    });
+
+    // * bytes that are no envelope, which the client's router reports within a telling
+    for (const { connectionHandle: handle } of server.transport.clients) {
+      await server.transport.send({ data: new Uint8Array([0xff, 0xff, 0xff]) }, handle);
+    }
+
+    await expect
+      .poll(() => {
+        return read;
+      })
+      .toEqual([OLD.procedureId, echo.procedureId]);
+    expect(made).toHaveLength(2);
+    expect(await Promise.all(made)).toEqual(
+      expect.arrayContaining([{ text: 'old' }, { text: 'made' }])
+    );
+  });
+
+  // spec 9.1
+  test('a deprecated call whose listener disposes of its router goes', async () => {
+    await using linked = await createLinked();
+    const { client, read } = linked;
+
+    client.services.on('deprecated', () => {
+      client.router[Symbol.dispose]();
+    });
+
+    const settled = Promise.allSettled([
+      client.services.getRequest(OLD, { serializer })({ text: 'old' }),
+    ]);
+
+    await expect
+      .poll(() => {
+        return read;
+      })
+      .toEqual([OLD.procedureId]);
+    await settled;
+  });
+
+  // debugging 4.3
+  test('a deprecated call refused as it is made is told deprecated once', async () => {
+    await using linked = await createLinked();
+    const { client, read } = linked;
+    const told: IProcedure[] = [];
+
+    client.services.on('deprecated', (procedure) => {
+      told.push(procedure);
+    });
+
+    const asking = client.services.getRequest(OLD, { serializer })(
+      { text: 'old' },
+      { credential: { scheme: CredentialScheme.JWT, token: '' } }
+    );
+
+    await expect(asking).rejects.toEqual(
+      new ProgrammerError('a call that presents a JWT gives its token, a string')
+    );
+    expect(told).toEqual([OLD]);
+    expect(read).toEqual([]);
   });
 
   test.describe('what it makes callable', () => {

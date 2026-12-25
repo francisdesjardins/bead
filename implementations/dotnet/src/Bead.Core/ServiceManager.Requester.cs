@@ -190,11 +190,6 @@ public sealed partial class ServiceManager
                 }))
                 : null;
 
-            if (procedure.Deprecation is not null)
-            {
-                _deprecated(procedure);
-            }
-
             var requested = _router.Request(
                 encoded,
                 new RouterRequest(procedure, options)
@@ -204,6 +199,14 @@ public sealed partial class ServiceManager
                     Series = series,
                     Subscribes = subscribes,
                 });
+
+            // ! once handed over: a listener's call goes behind this one, its dispose lets it go
+            // (spec 9.1)
+            if (procedure.Deprecation is not null)
+            {
+                _deprecated(procedure);
+            }
+
             RouterResult result;
 
             try

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { outcomeOf } from '../../../router/shared/__tests__/acting';
 import { createRouterClient } from '../../../router/client/router-client';
 import { PAYLOAD_CODECS } from '../../../router/shared/payloads';
 import { createServiceManager } from '../../../router/shared/service-manager';
@@ -799,6 +800,32 @@ test.describe('joinTransports', () => {
     // * a later dispose settles with the first, nothing asked again
     await joined[Symbol.asyncDispose]();
     expect(http.asked, 'nothing asked again').toEqual([['stop']]);
+  });
+
+  // decision 0003
+  test('asks once a transport that disposes of its join within its own dispose, every dispose settling', async () => {
+    const http = createFake('HTTP', { flags: {} });
+    let asked = 0;
+    let within: Promise<void> | undefined;
+    const joined = joinTransports([
+      {
+        ...createFake('WS', { flags: {} }).transport,
+        [Symbol.asyncDispose]: () => {
+          asked += 1;
+          // ! once alone: with nothing kept, each dispose would make another until the stack ends
+          within ??= asked === 1 ? joined[Symbol.asyncDispose]() : undefined;
+
+          return Promise.resolve();
+        },
+      },
+      http.transport,
+    ]);
+    const first = joined[Symbol.asyncDispose]();
+
+    expect(await outcomeOf(first)).toBe('settled');
+    expect(await outcomeOf(within)).toBe('settled');
+    expect(within, 'the one promise').toBe(first);
+    expect([asked, http.asked]).toEqual([1, [['stop']]]);
   });
 
   // decision 0003

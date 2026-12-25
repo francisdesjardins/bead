@@ -32,8 +32,8 @@ use crate::server::{HealthStatus, LayerGauges, Server, ServerOptions};
 use crate::session_token::SessionToken;
 use crate::testing::SteppingClock;
 use crate::testing::acting::{
-    ActingServer, BREAKS, BROKEN, Heard, ITS_OWN, RefusingClock, UNANSWERED, UNCLEARED, UNSENT,
-    answer_of, asked, call_of_server, holding_one, request_of, settled, text_frame,
+    ActingServer, BREAKS, BROKEN, Breaking, Heard, ITS_OWN, RefusingClock, UNANSWERED, UNCLEARED,
+    UNSENT, answer_of, asked, call_of_server, holding_one, request_of, settled, text_frame,
 };
 use crate::testing::scripted::{ClosingOptions, ScriptedServer, handle_of};
 use crate::transport::{ServerListener, ServerTransport, TransportServerRefusal};
@@ -1758,6 +1758,8 @@ async fn a_server_disposes_of_all_it_holds_though_its_transport_throws_as_it_is_
 
     acting.settle().await;
     acting.transport.unlistening.panics("its own");
+    // * the last to fail, which the dispose does not give
+    acting.transport.disposed.gives(|| panic!("the close"));
 
     let (first, second) = (acting.server.dispose(), acting.server.dispose());
 
@@ -1777,13 +1779,23 @@ async fn a_server_disposes_of_all_it_holds_though_its_transport_throws_as_it_is_
 
     // its clock panics too as a timer is cancelled, a silence timer held or not: the transport's
     // panic is the one given
-    for options in [ServerOptions::default(), timed()] {
+    for (options, is_refusing_once) in [
+        (ServerOptions::default(), false),
+        (timed(), false),
+        (ServerOptions::default(), true),
+    ] {
         let is_timed = options.connection_inactivity_timeout.is_some();
         let acting = Acting::opened(&options).await;
         let waiting = call_of_server(acting.server.router());
+        let refused = AtomicUsize::new(0);
 
         acting.settle().await;
-        acting.transport.unlistening.panics("its own");
+        acting.transport.unlistening.does(move || {
+            assert!(
+                is_refusing_once && refused.fetch_add(1, Ordering::SeqCst) > 0,
+                "its own"
+            );
+        });
         acting.clock.refuse(true);
 
         let (first, second) = (acting.server.dispose(), acting.server.dispose());
@@ -1796,6 +1808,12 @@ async fn a_server_disposes_of_all_it_holds_though_its_transport_throws_as_it_is_
         settled(waiting).await.expect_err("failed");
         acting.settle().await;
         assert_eq!(acting.heard.words(), [UNCLEARED], "timed {is_timed}");
+        // * tried again as the router's owner ends
+        assert_eq!(
+            acting.transport.inner.listener_count(),
+            usize::from(!is_refusing_once),
+            "refusing once {is_refusing_once}"
+        );
     }
 }
 
@@ -2028,8 +2046,217 @@ async fn a_server_whose_own_router_was_disposed_first_gives_what_its_transport_t
         );
     }
 
+    // * its router gives it too from then on
+    assert_eq!(
+        settled(acting.server.router().dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+
     acting.settle().await;
     assert!(acting.heard.words().is_empty(), "{:?}", acting.heard);
+}
+
+#[tokio::test]
+async fn a_dispose_made_while_its_router_s_first_one_runs_gives_what_that_one_threw() {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+    let (own, whole) = (Within::default(), Within::default());
+    let (kept_own, kept_whole) = (Arc::clone(&own), Arc::clone(&whole));
+    let server = acting.server.clone();
+
+    acting.transport.unlistening.does(move || {
+        locked(&kept_own).get_or_insert_with(|| server.router().dispose());
+        locked(&kept_whole).get_or_insert_with(|| server.dispose());
+        panic!("its own")
+    });
+
+    // * the server's own router lets go of nothing until its server does: both are made then
+    assert_eq!(settled(acting.server.router().dispose()).await, Ok(()));
+    assert_eq!(
+        settled(acting.server.dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+    assert_eq!(settled_within(&own).await, Err(ITS_OWN.to_owned()));
+    assert_eq!(settled_within(&whole).await, Err(ITS_OWN.to_owned()));
+}
+
+// decision 0003; its listener is the one its server put on, which a later dispose of the server
+// leaves on
+#[tokio::test]
+async fn a_server_s_router_tries_again_on_a_later_dispose_the_listener_its_server_s_dispose_left() {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+
+    acting.transport.unlistening.panics("its own");
+    assert_eq!(
+        settled(acting.server.dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+    acting.transport.unlistening.does(|| {});
+    assert_eq!(
+        settled(acting.server.dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+    assert_eq!(acting.transport.inner.listener_count(), 1, "left on");
+    assert_eq!(
+        settled(acting.server.router().dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+    assert_eq!(acting.transport.inner.listener_count(), 0, "taken off");
+
+    let asked = Arc::new(AtomicUsize::new(0));
+    let asking = Arc::clone(&asked);
+
+    acting.transport.unlistening.does(move || {
+        asking.fetch_add(1, Ordering::SeqCst);
+    });
+    assert_eq!(
+        settled(acting.server.router().dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "asked no more");
+}
+
+// decision 0003
+#[tokio::test]
+async fn a_server_s_router_disposed_ahead_of_its_server_leaves_the_listener_they_share_to_it() {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+
+    for _ in 0..2 {
+        assert_eq!(settled(acting.server.router().dispose()).await, Ok(()));
+        assert_eq!(acting.transport.inner.listener_count(), 1, "its server's");
+    }
+
+    assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+    assert_eq!(acting.transport.inner.listener_count(), 0, "taken off");
+}
+
+// decision 0045
+// ! on several threads: its owner's turn blocks its own, what the disposes let go of behind it
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a turn that blocks its thread, as an application's listener may"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_server_disposed_while_its_router_s_first_dispose_runs_asks_its_transport_once_what_that_router_held_was_let_go()
+ {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+    let waiting = call_of_server(acting.server.router());
+
+    acting.settle().await;
+    assert!(
+        !acting.clock.stepping.dues().is_empty(),
+        "its call's timeout"
+    );
+
+    let left = Arc::new(Mutex::new(None));
+    let (kept, clock) = (Arc::clone(&left), Arc::clone(&acting.clock.stepping));
+
+    acting.transport.disposed.gives(move || {
+        *locked(&kept) = Some(clock.dues().len());
+
+        Box::pin(async { Ok(()) })
+    });
+
+    let turn = acting.server.router().owner().run(|_state| {
+        std::thread::sleep(Duration::from_millis(150));
+    });
+    let own = acting.server.router().dispose();
+
+    assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+    turn.await.expect("its turn ran");
+    assert_eq!(settled(own).await, Ok(()));
+    assert_eq!(*locked(&left), Some(0), "its timers, as it is asked");
+    assert_eq!(settled(waiting).await, Err(UNANSWERED.to_owned()));
+}
+
+// decision 0045: what a transport tells waits for a later turn, which finds the server disposed
+#[tokio::test]
+async fn a_close_told_as_a_server_s_listener_is_taken_off_ends_no_session_of_it() {
+    for (is_within, told) in [(false, 1), (true, 0)] {
+        let acting = Acting::opened(&ServerOptions::default()).await;
+        let ended = Arc::new(AtomicUsize::new(0));
+        let ending = Arc::clone(&ended);
+
+        acting.store_a_session().await;
+        acting.server.sessions().on(Arc::new(move |event| {
+            if matches!(event, crate::SessionEvent::Deleted(_)) {
+                ending.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+
+        let (transport, first) = (
+            Arc::clone(&acting.transport.inner),
+            Arc::clone(&acting.first),
+        );
+        let close = move || transport.close_connection(&first);
+
+        if is_within {
+            acting.transport.unlistening.does(close);
+        } else {
+            close();
+            acting.settle().await;
+        }
+
+        assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+        acting.settle().await;
+        assert_eq!(ended.load(Ordering::SeqCst), told, "within {is_within}");
+    }
+}
+
+#[tokio::test]
+async fn a_router_disposed_cleanly_gives_nothing_on_a_later_dispose_though_its_transport_throws_since()
+ {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+
+    assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+    acting.transport.unlistening.panics("its own");
+    assert_eq!(settled(acting.server.router().dispose()).await, Ok(()));
+    assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+    acting.settle().await;
+    assert_eq!(
+        (
+            acting.transport.inner.listener_count(),
+            acting.transport.disposed.asked()
+        ),
+        (0, 1)
+    );
+}
+
+// decision 0044
+#[tokio::test]
+async fn a_dispose_gives_a_panic_whose_payload_panics_as_it_is_dropped() {
+    const NAMELESS: &str = "a transport panicked: a panic of no message";
+
+    for is_unlistening in [false, true] {
+        let acting = Acting::opened(&ServerOptions::default()).await;
+
+        if is_unlistening {
+            acting
+                .transport
+                .unlistening
+                .does(|| std::panic::panic_any(Breaking));
+        } else {
+            acting
+                .transport
+                .disposed
+                .gives(|| std::panic::panic_any(Breaking));
+        }
+
+        for _ in 0..2 {
+            assert_eq!(
+                settled(acting.server.dispose()).await,
+                Err(NAMELESS.to_owned()),
+                "unlistening {is_unlistening}"
+            );
+        }
+
+        assert_eq!(
+            acting.transport.disposed.asked(),
+            1,
+            "disposed all the same"
+        );
+        acting.settle().await;
+        assert!(acting.heard.words().is_empty(), "{:?}", acting.heard);
+    }
 }
 
 // decision 0044: its owner over, no later job of a dispose's runs, so it lets go of its transport

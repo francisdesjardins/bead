@@ -17,7 +17,7 @@ use crate::managers::service::{
     ServiceRouter,
 };
 use crate::payloads::{JsonCodec, TextCodec};
-use crate::router::types::RequestCredential;
+use crate::router::types::{RequestCredential, TransportMessage};
 use crate::testing::pair::echo;
 use crate::testing::scripted::handle_of;
 
@@ -650,6 +650,182 @@ async fn a_deprecated_procedure_raises_deprecated_at_each_call_and_only_a_deprec
             .expect("result");
     }
     assert_eq!(*locked(&seen), [old.clone(), old, empty]);
+    fixture.router.dispose().await.expect("disposed");
+}
+
+// the echo on its way out, a procedure of its own
+fn old() -> Procedure {
+    Procedure {
+        procedure_id: 70,
+        procedure_name: "old".into(),
+        deprecation: Some(Deprecation {
+            message: Some("use echo".to_owned()),
+        }),
+        ..echo()
+    }
+}
+
+// the call id and the procedure id of each request a client's router sent, in order
+fn requests_of(fixture: &ClientFixture) -> Vec<(u32, u16)> {
+    fixture
+        .transport
+        .envelopes()
+        .iter()
+        .filter_map(|envelope| {
+            let Envelope::Request { header, .. } = envelope else {
+                return None;
+            };
+
+            Some((header.call_id, header.procedure_id))
+        })
+        .collect()
+}
+
+// spec 9.0
+#[tokio::test]
+async fn a_call_a_deprecated_listener_makes_goes_behind_the_deprecated_call_it_was_told_of() {
+    let fixture = ClientFixture::new();
+    let ask = fixture
+        .manager
+        .get_request(&echo(), RequestDependencies::new(TextCodec, TextCodec))
+        .expect("declared");
+    let made = Arc::new(Mutex::new(Vec::new()));
+    let making = Arc::clone(&made);
+
+    fixture.manager.on_deprecated(Arc::new(move |_| {
+        locked(&making).push(ask.call("made".to_owned(), &RequestOptions::default()));
+    }));
+
+    let _calling = fixture
+        .manager
+        .get_request(&old(), RequestDependencies::new(TextCodec, TextCodec))
+        .expect("declared")
+        .call("old".to_owned(), &RequestOptions::default())
+        .expect("called");
+
+    fixture.clock.settle().await;
+
+    assert!(
+        matches!(locked(&made).as_slice(), [Ok(_)]),
+        "its listener's call, once"
+    );
+    assert_eq!(
+        requests_of(&fixture),
+        [(1, old().procedure_id), (3, echo().procedure_id)]
+    );
+    fixture.router.dispose().await.expect("disposed");
+}
+
+// spec 9.0
+#[tokio::test]
+async fn a_call_a_deprecated_listener_makes_goes_behind_the_deprecated_call_it_was_told_of_one_made_within_a_telling()
+ {
+    let fixture = ClientFixture::new();
+    let ask = fixture
+        .manager
+        .get_request(&echo(), RequestDependencies::new(TextCodec, TextCodec))
+        .expect("declared");
+    let made = Arc::new(Mutex::new(Vec::new()));
+    let making = Arc::clone(&made);
+
+    fixture.manager.on_deprecated(Arc::new(move |_| {
+        locked(&making).push(ask.call("made".to_owned(), &RequestOptions::default()));
+    }));
+
+    let requester = fixture
+        .manager
+        .get_request(&old(), RequestDependencies::new(TextCodec, TextCodec))
+        .expect("declared");
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let calling = Arc::clone(&calls);
+
+    fixture.router.on_error(Arc::new(move |_| {
+        locked(&calling).push(requester.call("old".to_owned(), &RequestOptions::default()));
+    }));
+
+    // * bytes that are no envelope, which the client's router reports within a telling
+    fixture.transport.deliver_message(&TransportMessage {
+        data: Bytes::from_static(&[0xff, 0xff, 0xff]),
+        ..TransportMessage::default()
+    });
+    fixture.clock.settle().await;
+
+    assert!(
+        matches!(locked(&calls).as_slice(), [Ok(_)]),
+        "the deprecated call, once"
+    );
+    assert!(
+        matches!(locked(&made).as_slice(), [Ok(_)]),
+        "its listener's call, once"
+    );
+    assert_eq!(
+        requests_of(&fixture),
+        [(1, old().procedure_id), (3, echo().procedure_id)]
+    );
+    fixture.router.dispose().await.expect("disposed");
+}
+
+// spec 9.1
+#[tokio::test]
+async fn a_deprecated_call_whose_listener_disposes_of_its_router_goes() {
+    let fixture = ClientFixture::new();
+    let router = fixture.router.clone();
+    let disposals = Arc::new(Mutex::new(Vec::new()));
+    let disposing = Arc::clone(&disposals);
+
+    fixture.manager.on_deprecated(Arc::new(move |_| {
+        locked(&disposing).push(router.dispose());
+    }));
+
+    let calling = fixture
+        .manager
+        .get_request(&old(), RequestDependencies::new(TextCodec, TextCodec))
+        .expect("declared")
+        .call("old".to_owned(), &RequestOptions::default())
+        .expect("called");
+    let disposed = locked(&disposals).pop().expect("disposed by its listener");
+
+    crate::testing::patience(Duration::from_secs(10), disposed)
+        .await
+        .expect("settled")
+        .expect("disposed");
+    crate::testing::patience(Duration::from_secs(10), calling)
+        .await
+        .expect("settled")
+        .ok();
+
+    assert_eq!(requests_of(&fixture), [(1, old().procedure_id)]);
+}
+
+// debugging 4.3
+#[tokio::test]
+async fn a_deprecated_call_refused_as_it_is_made_is_told_deprecated_once() {
+    let fixture = ClientFixture::new();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let hearing = Arc::clone(&told);
+
+    fixture.manager.on_deprecated(Arc::new(move |procedure| {
+        locked(&hearing).push(procedure.clone());
+    }));
+
+    let refused = fixture
+        .manager
+        .get_request(&old(), RequestDependencies::new(TextCodec, TextCodec))
+        .expect("declared")
+        .call(
+            "old".to_owned(),
+            &RequestOptions::default().credential(RequestCredential::Jwt(String::new())),
+        )
+        .expect_err("refused as it is made");
+
+    fixture.clock.settle().await;
+
+    assert_eq!(
+        refused.message(),
+        "a call that presents a JWT gives its token, a string"
+    );
+    assert_eq!(*locked(&told), [old()]);
+    assert_eq!(requests_of(&fixture), []);
     fixture.router.dispose().await.expect("disposed");
 }
 

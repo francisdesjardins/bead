@@ -24,6 +24,7 @@ export interface IClock {
   clearInterval(timer: TimeoutId | undefined): void;
   clearTimeout(timer: TimeoutId | undefined): void;
   setInterval(callback: () => void, delay: number): TimeoutId;
+  /** Calls `callback` once, `delay` milliseconds later, never within this call. */
   setTimeout(callback: () => void, delay: number): TimeoutId;
 }
 
@@ -119,6 +120,51 @@ export const runEach = (steps: readonly (() => void)[]): void => {
   if (failures.length > 0) {
     throw failures[0];
   }
+};
+
+/** What a router lets go of as it is disposed, and the first throw of it. */
+export interface ILettingGo {
+  /** The first of what its steps threw, kept as it came. */
+  readonly failure: Error | undefined;
+  /** Runs `step`, and keeps what it throws: whether it threw nothing. */
+  attempt: (step: () => void) => boolean;
+  /** Takes off each listener still on its transport: one whose removal throws stays for the next. */
+  unfollow: () => void;
+}
+
+/** What a router's disposes share, `removals` each taking one of its listeners off its transport. */
+export const createLettingGo = (removals: readonly (() => void)[]): ILettingGo => {
+  const left = new Set(removals);
+  let failure: Error | undefined;
+
+  const lettingGo: ILettingGo = {
+    get failure() {
+      return failure;
+    },
+    attempt: (step) => {
+      try {
+        step();
+
+        return true;
+      } catch (reason) {
+        // ! kept as it comes: a dispose made before the next step reads it
+        failure ??= toError(reason);
+
+        return false;
+      }
+    },
+    unfollow: () => {
+      for (const remove of removals) {
+        // ! out before it is asked: a transport that disposes of its router within a removal would
+        // be asked for that one again, without end
+        if (left.delete(remove) && !lettingGo.attempt(remove)) {
+          left.add(remove);
+        }
+      }
+    },
+  };
+
+  return lettingGo;
 };
 
 /**
