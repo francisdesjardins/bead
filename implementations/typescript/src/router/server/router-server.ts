@@ -35,7 +35,7 @@ import type {
   SessionIdentifier,
   SessionOf,
 } from '../shared/types';
-import { DISPOSE_FAILURE } from './constants';
+import { DISPOSE_FAILURE, TELLING } from './constants';
 import { createCredentialSessions } from './credential-sessions';
 import { createNotificationManager } from './notification-manager';
 import { createRelay } from './relay';
@@ -230,9 +230,10 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     assertLimitsHoldJwt(limits);
   }
 
-  // * what it tells its application, the core's and its own, runs within one telling: what that
-  // application does with it from within one is taken in a later turn (spec 9.0; decision 0045)
-  const telling = createTelling();
+  // * what it tells its application, the core's and its own, runs within one telling, the one its
+  // server gives it or its own: what that application does with it from within one is taken in a
+  // later turn (spec 9.0; decision 0045)
+  const telling = options?.[TELLING] ?? createTelling();
   const emitter = toldOf(createEmitter<RouterServerEventMap>(), telling);
   // what it counts its calls and notifications through, attached to the registry it was given
   const metrics = options?.metricsRegistry?.attach('server');

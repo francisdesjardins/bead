@@ -26,6 +26,14 @@ export const DISPOSE_FAILURE: unique symbol = Symbol('bead.dispose-failure');
  */
 export const REPORT_TO: unique symbol = Symbol('bead.report-to');
 
+/**
+ * The key of the option by which a server gives its router the telling they share, so what its
+ * sessions tell of a message and of a close runs within it. No entry of the package exports it.
+ *
+ * @internal
+ */
+export const TELLING: unique symbol = Symbol('bead.telling');
+
 // types
 
 export type CONNECTION_INACTIVITY_TIMEOUT_CHANGED_EVENT =

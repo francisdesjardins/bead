@@ -217,10 +217,6 @@ export const createServiceRequester = <Handle extends string>(
           })
         : undefined;
 
-      if (deprecation !== undefined) {
-        deprecated(procedureOf(procedure));
-      }
-
       const requested = router.request(encoded, {
         onCallId: traced?.onCallId,
         options: resolvedOptions,
@@ -229,6 +225,11 @@ export const createServiceRequester = <Handle extends string>(
         series,
         subscribes: subscribes?.(),
       });
+
+      // ! once handed over: a listener's call goes behind this one, its dispose lets it go (spec 9.1)
+      if (deprecation !== undefined) {
+        deprecated(procedureOf(procedure));
+      }
 
       // ! told once its router drew its id, or settled the call with none, before its answer
       // (debugging 4.4): one made within a telling has its id drawn a turn later (spec 9.0)

@@ -1732,6 +1732,7 @@ src/router/server/types.ts IRouterServerDebugInfo
     header: RedactedHeader
 src/router/server/types.ts IRouterServerOptions
   interface IRouterServerOptions
+    [TELLING]?: ITelling | undefined
     clock?: IClock | undefined
     limits?: RouterLimitsOptions | undefined
     credentials?: ICredentials | undefined

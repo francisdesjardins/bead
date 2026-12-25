@@ -303,6 +303,48 @@ public sealed class ServerTests : IAsyncLifetime
         }).AsTask();
     }
 
+    // the clock command as a session listener asks it of its connection, the first time alone: how each
+    // call it made settled
+    private (Action Ask, List<Task<string>> Made) Asking()
+    {
+        var clock = Server.Services.GetCommand(
+            InteropProcedures.Clock.Procedure,
+            new RequestDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() });
+        var made = new List<Task<string>>();
+
+        return (() =>
+        {
+            if (made.Count == 0)
+            {
+                made.Add(Acting.OutcomeOf(clock.To(Handle)(JsonSerializer.SerializeToElement(0))));
+            }
+        }, made);
+    }
+
+    // what the client reads, in order: a request by its procedure, a failure by its code
+    private List<string> ReadByClient()
+    {
+        return [.. Enumerable.Range(0, _transport.Sent.Count).Select((index) =>
+        {
+            var envelope = _transport.Read(index);
+
+            return envelope switch
+            {
+                { Header: RequestHeader header } => $"REQUEST {header.ProcedureId}",
+                { Failure: { } failure } => $"FAILURE {(ProtocolCode)failure.Code}",
+                _ => envelope.Header.Kind.ToString().ToUpperInvariant(),
+            };
+        })];
+    }
+
+    private static string ClockRead
+    {
+        get
+        {
+            return $"REQUEST {InteropProcedures.Clock.Procedure.ProcedureId}";
+        }
+    }
+
     // what the clock command fails with once its timeout passed, unanswered
     private async Task<Exception?> Unanswered(bool? closeOnTimeout)
     {
@@ -2571,6 +2613,212 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Equal<(Exception, string?)>([(changing, ServiceLink.Handle), (deleting, ServiceLink.Handle)], reports);
         Assert.Empty(elsewhere);
         Assert.False(sessions.Has(ServiceLink.Handle));
+    }
+
+    [Fact]
+    public void The_listeners_left_hear_a_session_deleted_by_the_listener_before_them_in_this_side_s_order()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var sessions = Server.Sessions;
+        var deleted = new List<bool>();
+        var heard = new List<string>();
+
+        sessions.Created += (session) =>
+        {
+            deleted.Add(sessions.Delete(session.ConnectionHandle));
+        };
+        sessions.Created += (_) =>
+        {
+            heard.Add("created");
+        };
+        sessions.Deleted += (_) =>
+        {
+            heard.Add("deleted");
+        };
+        _transport.Open(Handle);
+        sessions.Set(sessions.Create(Handle));
+
+        Assert.Equal([true], deleted);
+        Assert.Equal(["deleted", "created"], heard);
+        Assert.False(sessions.Has(Handle));
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_call_a_session_listener_makes_as_a_message_comes_and_what_that_message_s_turn_answers_go_in_this_side_s_order()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var (ask, _) = Asking();
+
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        Server.Sessions.LastActivityChanged += (_) =>
+        {
+            ask();
+        };
+
+        // * its activity is told once the millisecond changed
+        await Advance(TimeSpan.FromMilliseconds(1));
+        await Deliver(new Envelope { Header = new RequestHeader { CallId = 1, ServiceId = 99, ProcedureId = 1 }, Payload = Encoding.UTF8.GetBytes("null") });
+        await Settle();
+
+        Assert.Equal([ClockRead, "FAILURE ServiceUnknown"], ReadByClient());
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task The_failures_of_the_subscriptions_of_a_session_its_listener_deletes_as_a_message_comes_and_what_that_message_s_turn_answers_go_in_this_side_s_order()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        await Deliver(RequestOf(1, ("ticks", true)));
+        await Settle();
+        Assert.Equal(["RESULT"], ReadByClient());
+        Server.Sessions.LastActivityChanged += (_) =>
+        {
+            Server.Sessions.Delete(Handle);
+        };
+
+        await Advance(TimeSpan.FromMilliseconds(1));
+        await Deliver(new Envelope { Header = new RequestHeader { CallId = 3, ServiceId = 99, ProcedureId = 1 }, Payload = Encoding.UTF8.GetBytes("null") });
+        await Settle();
+
+        Assert.Equal(["RESULT", "FAILURE SessionRequired", "FAILURE ServiceUnknown"], ReadByClient());
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_call_a_session_listener_makes_as_a_message_comes_goes_among_what_that_message_s_turn_defers_in_the_order_deferred()
+    {
+        Start(new ServerOptions
+        {
+            Credentials = new Credentials
+            {
+                Verify = (_, _) =>
+                {
+                    return ValueTask.FromResult<ElsewhereSession?>(null);
+                },
+            },
+        });
+
+        var (ask, _) = Asking();
+
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        Server.Sessions.LastActivityChanged += (_) =>
+        {
+            ask();
+        };
+        await Advance(TimeSpan.FromMilliseconds(1));
+
+        // * its transport carried nothing beside it: the refusal is deferred
+        var request = RequestOf(1, ("echo", false));
+
+        await Deliver(new Envelope { Header = (RequestHeader)request.Header with { Credential = Credential.Elsewhere() }, Payload = request.Payload });
+        await Settle();
+
+        Assert.Equal([ClockRead, "FAILURE SessionRequired"], ReadByClient());
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_call_a_session_listener_makes_as_its_connection_closes_fails_sent_or_unsent_as_this_side_has_it()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var (ask, made) = Asking();
+        var traced = new List<string>();
+
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle));
+        await _scheduler.WhenIdle();
+        Server.Router.Debug += (direction, envelope) =>
+        {
+            traced.Add($"{direction} {envelope.Header.Kind}");
+        };
+        Server.Sessions.Deleted += (_) =>
+        {
+            ask();
+        };
+        _transport.CloseFromPeer(Handle);
+
+        Assert.Equal(["the connection closed before the answer"], await Task.WhenAll(made));
+        await Settle();
+        Assert.Equal(["Tx Request"], traced);
+    }
+
+    // spec 13.7
+    [Fact]
+    public async Task A_call_a_session_listener_makes_as_a_session_timeout_ends_its_session_goes_behind_the_failures_of_its_subscriptions()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var (ask, _) = Asking();
+        var timeout = TimeSpan.FromSeconds(1);
+
+        _transport.Open(Handle);
+        Server.Sessions.Set(Server.Sessions.Create(Handle) with { SessionInactivityTimeout = timeout });
+        await Deliver(RequestOf(1, ("ticks", true)));
+        await Settle();
+        Assert.Equal(["RESULT"], ReadByClient());
+
+        Server.Sessions.SessionInactivityTimeoutReached += (_) =>
+        {
+            ask();
+        };
+        await Advance(timeout);
+        await Settle();
+
+        Assert.Equal(["RESULT", "FAILURE SessionRequired", ClockRead], ReadByClient());
+    }
+
+    // spec 9.0
+    [Fact]
+    public async Task A_call_a_session_listener_makes_as_a_resolver_stores_its_session_goes_ahead_of_what_that_resolver_answers()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var (ask, _) = Asking();
+
+        _transport.Open(Handle);
+        Server.Sessions.Created += (_) =>
+        {
+            ask();
+        };
+        await Deliver(RequestOf(1, ("login", false), "{\"name\":\"ada\"}"));
+        await Settle();
+
+        Assert.Equal([ClockRead, "RESULT"], ReadByClient());
+    }
+
+    // spec 13.7
+    [Fact]
+    public async Task A_resolver_reads_its_session_s_activity_as_of_its_own_message()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var active = new Procedure { ServiceId = 99, ProcedureId = 1, ProcedureName = "active", ServiceRevision = 1 };
+        var read = new List<DateTimeOffset?>();
+
+        Server.Services.GetRequestResolver(active, new RequestResolverDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() })((request, response) =>
+        {
+            read.Add(Server.Sessions.Get(request.ConnectionHandle)?.LastActivity);
+
+            return response.Answer(request.Payload);
+        });
+        _transport.Open(Handle);
+
+        var stored = Server.Sessions.Set(Server.Sessions.Create(Handle));
+
+        await Advance(TimeSpan.FromMilliseconds(60));
+        await Deliver(new Envelope { Header = new RequestHeader { CallId = 1, ServiceId = 99, ProcedureId = 1 }, Payload = Encoding.UTF8.GetBytes("null") });
+        await Settle();
+
+        Assert.Equal(["RESULT"], ReadByClient());
+        Assert.Equal([stored.LastActivity + TimeSpan.FromMilliseconds(60)], read);
     }
 
     // spec 13.7
