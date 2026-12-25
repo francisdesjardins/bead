@@ -410,6 +410,27 @@ async fn a_client_s_router_lets_go_of_all_it_holds_though_its_transport_throws_a
     }
 }
 
+// decision 0044: a listener of errors that panics is dropped, its payload's own panic too
+#[tokio::test]
+async fn a_client_s_router_gives_its_transport_s_throw_though_a_listener_of_errors_panics_with_a_payload_that_panics_as_it_is_dropped()
+ {
+    let acting = Acting::new();
+    let within = acting.dispose_as_it_pauses(|| {});
+
+    acting.router.on_error(Arc::new(|_error| {
+        std::panic::panic_any(crate::testing::acting::Breaking)
+    }));
+    // * told on `error` ahead of the listener it is taken off
+    acting.transport.resuming.panics("no resume");
+    acting.transport.unlistening.panics("its own");
+    acting.transport.inner.deliver(&request_of(2));
+    assert_eq!(settled_within(&within).await, Err(ITS_OWN.to_owned()));
+    assert_eq!(
+        settled(acting.router.dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+}
+
 #[tokio::test]
 async fn a_dispose_made_while_a_client_s_router_s_first_one_runs_gives_what_that_one_threw() {
     let acting = Acting::new();

@@ -21,7 +21,8 @@ use crate::router::core::RequestResolverProps;
 use crate::router::server::{RouterServer, RouterServerOptions};
 use crate::router::types::{BoxFuture, RouterAnswer, RouterError, TransportMessage};
 use crate::testing::acting::{
-    ActingServer, Heard, ITS_OWN, RefusingClock, UNANSWERED, UNCLEARED, call_of_server, settled,
+    ActingServer, Breaking, Heard, ITS_OWN, RefusingClock, UNANSWERED, UNCLEARED, call_of_server,
+    holding_one, settled,
 };
 use crate::testing::pair::echo;
 use crate::testing::patience;
@@ -524,4 +525,43 @@ async fn a_server_s_router_with_no_server_lets_go_of_all_it_holds_though_its_tra
             assert_eq!(transport.inner.listener_count(), 0, "taken off");
         }
     }
+}
+
+// decision 0044: a listener of errors that panics is dropped, its payload's own panic too
+#[tokio::test]
+async fn a_server_s_router_gives_its_transport_s_throw_though_a_listener_of_errors_panics_with_a_payload_that_panics_as_it_is_dropped()
+ {
+    let clock = RefusingClock::new();
+    let transport = ActingServer::new(Arc::<RefusingClock>::clone(&clock));
+    let router = RouterServer::new(
+        Arc::<ActingServer>::clone(&transport),
+        &RouterServerOptions {
+            intake: Some(holding_one()),
+            ..RouterServerOptions::default()
+        },
+    )
+    .expect("a router");
+    let within = Arc::new(Mutex::new(None));
+    let (kept, disposing) = (Arc::clone(&within), router.clone());
+
+    router.on_error(Arc::new(|_error, _handle| std::panic::panic_any(Breaking)));
+    transport.inner.open(&first(), true);
+    clock.stepping.settle().await;
+    transport.pausing.does(move || {
+        kept.lock()
+            .expect("its lock")
+            .get_or_insert_with(|| disposing.dispose());
+    });
+    // * told on `error` ahead of the listener it is taken off
+    transport.resuming.panics("no resume");
+    transport.unlistening.panics("its own");
+    transport
+        .inner
+        .deliver(&crate::testing::acting::request_of(2), &first());
+    clock.stepping.settle().await;
+
+    let made = within.lock().expect("its lock").take().expect("made");
+
+    assert_eq!(settled(made).await, Err(ITS_OWN.to_owned()));
+    assert_eq!(settled(router.dispose()).await, Err(ITS_OWN.to_owned()));
 }

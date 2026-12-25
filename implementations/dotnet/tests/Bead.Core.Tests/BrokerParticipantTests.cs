@@ -3119,6 +3119,79 @@ public sealed class BrokerParticipantTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Refuses_a_start_made_within_its_stop_by_its_adapter_as_a_name_is_let_go_or_by_a_listener_told_of_a_close_spec_15_21(bool isClose)
+    {
+        var broker = new MemoryBroker();
+        var calling = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }));
+        await using var participant = new BrokerParticipant(calling);
+        await using var peer = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "bob" }));
+        var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        Task? within = null;
+
+        await server.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+        await peer.Client().Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled }).WaitAsync(BrokerPair.Patience, Cancelled);
+
+        var before = calling.Calls.Count(IsStart);
+
+        if (isClose)
+        {
+            server.Close += (_, _) =>
+            {
+                within ??= participant.Start();
+            };
+        }
+        else
+        {
+            calling.AtUnsubscribe = () =>
+            {
+                within ??= participant.Start();
+            };
+        }
+
+        await participant.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        {
+            return Assert.IsAssignableFrom<Task>(within).WaitAsync(BrokerPair.Patience, Cancelled);
+        });
+
+        Assert.Equal("the participant ada is stopping", refused.Message);
+        Assert.Equal((false, before), (participant.IsLinked, calling.Calls.Count(IsStart)));
+
+        static bool IsStart(string call)
+        {
+            return call == "start";
+        }
+    }
+
+    // decision 0003
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Gives_what_its_adapter_s_stop_fails_with_by_a_stop_and_by_a_dispose_each_time(bool isDisposed)
+    {
+        var calling = new CallingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "ada" })) { StopFailure = new IOException("no stop") };
+        var participant = new BrokerParticipant(calling);
+
+        await participant.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+
+        foreach (var ending in new[] { End(), End() })
+        {
+            Assert.Equal("no stop", (await Assert.ThrowsAsync<IOException>(() =>
+            {
+                return ending.WaitAsync(BrokerPair.Patience, Cancelled);
+            })).Message);
+        }
+
+        Task End()
+        {
+            return isDisposed ? participant.DisposeAsync().AsTask() : participant.Stop();
+        }
+    }
+
     [Fact]
     public async Task Attributes_to_its_stop_what_that_stop_ended_though_a_start_follows_it_at_once_and_lets_the_next_link_stand_spec_15_21()
     {

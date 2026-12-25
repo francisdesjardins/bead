@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Bead.Tests;
@@ -221,7 +222,7 @@ internal sealed class ActingServerTransport : IServerTransport, IAsyncDisposable
 
         remove
         {
-            Removing?.Invoke();
+            Take("connection");
             _connection -= value;
         }
     }
@@ -235,7 +236,7 @@ internal sealed class ActingServerTransport : IServerTransport, IAsyncDisposable
 
         remove
         {
-            Removing?.Invoke();
+            Take("message");
             _message -= value;
         }
     }
@@ -249,7 +250,7 @@ internal sealed class ActingServerTransport : IServerTransport, IAsyncDisposable
 
         remove
         {
-            Removing?.Invoke();
+            Take("listen");
             _listen -= value;
         }
     }
@@ -263,7 +264,7 @@ internal sealed class ActingServerTransport : IServerTransport, IAsyncDisposable
 
         remove
         {
-            Removing?.Invoke();
+            Take("close");
             _close -= value;
         }
     }
@@ -286,6 +287,9 @@ internal sealed class ActingServerTransport : IServerTransport, IAsyncDisposable
 
     /// <summary>What runs as a listener is taken off it, before it is.</summary>
     public Action? Removing { get; set; }
+
+    /// <summary>Each event a listener was to be taken off, in order.</summary>
+    public ConcurrentQueue<string> Removals { get; } = new();
 
     /// <summary>What its dispose, or its stop, waits on.</summary>
     public Func<Task>? Ending { get; set; }
@@ -324,6 +328,12 @@ internal sealed class ActingServerTransport : IServerTransport, IAsyncDisposable
                 + (_listen?.GetInvocationList().Length ?? 0)
                 + (_close?.GetInvocationList().Length ?? 0);
         }
+    }
+
+    private void Take(string which)
+    {
+        Removals.Enqueue(which);
+        Removing?.Invoke();
     }
 
     public void Open(string connectionHandle)

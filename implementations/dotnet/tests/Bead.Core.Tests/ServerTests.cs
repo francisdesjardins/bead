@@ -1884,19 +1884,22 @@ public sealed class ServerTests : IAsyncLifetime
     // * its inner disposes made within the second removal, the first one having thrown, or within the
     // first, ahead of its throw; on the same thread, or on another
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task A_dispose_made_while_its_router_s_first_one_runs_gives_what_that_one_threw(bool isThreaded, bool isAhead)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    public async Task A_dispose_made_while_its_router_s_first_one_runs_gives_what_that_one_threw(bool isThreaded, bool isAhead, bool isThrowingAtOnce)
     {
         var transport = new ActingServerTransport
         {
             Clock = _time,
-            // * a later failure, which no dispose gives
+            // * a later failure, which no dispose gives, thrown as it is asked or given by its task
             Ending = () =>
             {
-                return Task.FromException(new IOException("the close"));
+                var failure = new IOException("the close");
+
+                return isThrowingAtOnce ? throw failure : Task.FromException(failure);
             },
         };
         var (server, _) = ServerOver(transport);
@@ -1983,7 +1986,7 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
         Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
 
-        // * a removal under way did not fail: a dispose made within it asks for the others alone
+        // * a dispose made within a removal takes none off: each is the first dispose's
         var acting = new ActingServerTransport { Clock = _time };
         var (next, _) = ServerOver(acting);
         var within = new List<string>();
@@ -2004,6 +2007,170 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.Equal([Acting.Settled, Acting.Settled, Acting.Settled], within);
         acting.Removing = null;
         Assert.Equal(Acting.Settled, await Acting.OutcomeOf(next.DisposeAsync().AsTask()));
+    }
+
+    // decision 0003
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Leaves_its_router_s_listeners_to_the_first_dispose_while_that_one_runs_which_gives_the_first_throw(bool isServers)
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+
+        transport.Removing = () =>
+        {
+            var count = transport.Removals.Count;
+
+            // * the router's own three, its first dispose under way. ! Bounded: a later dispose that took
+            // a listener off would make another within it
+            if (count <= 3)
+            {
+                Acting.ThrownBy(server.Router.Dispose);
+            }
+
+            throw new InvalidOperationException($"{count}");
+        };
+
+        // * each asked once: the router's three, then its server's own four
+        Assert.Equal("1", isServers ? await Acting.OutcomeOf(server.DisposeAsync().AsTask()) : Acting.ThrownBy(server.Router.Dispose));
+        Assert.Equal(isServers ? 7 : 3, transport.Removals.Count);
+        Assert.Equal(7, transport.Listeners);
+    }
+
+    // * the second removal alone throws: a later dispose that held it past the end of the first would
+    // tell it to nobody
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Leaves_its_router_s_listeners_to_the_first_dispose_though_another_thread_makes_a_later_one(bool isServers)
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+        using var isLaterOver = new ManualResetEventSlim();
+        using var isFirstOver = new ManualResetEventSlim();
+        Task<string>? later = null;
+        int? laters = null;
+
+        transport.Removing = () =>
+        {
+            var count = transport.Removals.Count;
+
+            if (count == 1)
+            {
+                later = Task.Run(
+                    () =>
+                    {
+                        laters = Environment.CurrentManagedThreadId;
+
+                        var thrown = Acting.ThrownBy(server.Router.Dispose);
+
+                        isLaterOver.Set();
+
+                        return thrown;
+                    },
+                    Cancelled);
+                isLaterOver.Wait(Patience, Cancelled);
+            }
+            else if (Environment.CurrentManagedThreadId == laters)
+            {
+                isLaterOver.Set();
+                isFirstOver.Wait(Patience, Cancelled);
+            }
+
+            if (count == 2)
+            {
+                throw new InvalidOperationException(Acting.ItsOwn);
+            }
+        };
+
+        var given = isServers ? await Acting.OutcomeOf(server.DisposeAsync().AsTask()) : Acting.ThrownBy(server.Router.Dispose);
+
+        isFirstOver.Set();
+        Assert.Equal((Acting.ItsOwn, Acting.Settled), (given, await Assert.IsAssignableFrom<Task<string>>(later).WaitAsync(Patience, Cancelled)));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+    }
+
+    // decision 0045
+    [Fact]
+    public async Task A_server_disposed_while_its_router_s_first_dispose_runs_asks_its_transport_once_what_that_router_held_was_let_go()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+        using var turn = new ManualResetEventSlim();
+        Task? whole = null;
+
+        transport.Open(Handle);
+
+        var waiting = Acting.CallOf(server.Router, (Handle, Hour, []));
+
+        await Settle();
+        // * a turn under way, which what the router lets go of waits behind
+        server.Router.Post(() =>
+        {
+            turn.Wait(Patience, Cancelled);
+        });
+        transport.Removing = () =>
+        {
+            if (whole is null)
+            {
+                // ! set first: this dispose takes listeners off too
+                whole = Task.CompletedTask;
+                whole = server.DisposeAsync().AsTask();
+            }
+        };
+        server.Router.Dispose();
+
+        // ! past the two seconds of spec 15.12, Node's one-second check and Kestrel's heartbeat
+        await Task.WhenAny(transport.Asked, Task.Delay(TimeSpan.FromSeconds(2.5), Cancelled));
+        Assert.Equal((0, false), (transport.Ended, waiting.IsCompleted));
+        turn.Set();
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(whole)));
+        Assert.Equal((Acting.Unanswered, 1), (await Acting.OutcomeOf(waiting), transport.Ended));
+    }
+
+    // decision 0003
+    [Fact]
+    public async Task Takes_its_router_s_listeners_off_its_transport_first_then_its_own_and_gives_the_first_refusal()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+
+        transport.Removing = () =>
+        {
+            throw new InvalidOperationException($"no {transport.Removals.Last()}");
+        };
+        Assert.Equal("no connection", await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        Assert.Equal(["connection", "message", "close", "connection", "message", "listen", "close"], transport.Removals);
+    }
+
+    // spec 13.7
+    [Fact]
+    public async Task Hears_a_connection_close_as_any_listener_is_taken_off_its_transport_and_tells_its_session_ended()
+    {
+        for (var which = 1; which <= 7; which += 1)
+        {
+            var transport = new ActingServerTransport { Clock = _time };
+            var (server, _) = ServerOver(transport);
+            var ended = 0;
+            var closing = which;
+
+            transport.Open(Handle);
+            server.Sessions.Set(server.Sessions.Create(Handle));
+            server.Sessions.Deleted += (_) =>
+            {
+                ended += 1;
+            };
+            transport.Removing = () =>
+            {
+                if (transport.Removals.Count == closing)
+                {
+                    transport.CloseFromPeer(Handle);
+                }
+            };
+            Assert.Equal(Acting.Settled, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+            Assert.Equal((which, 1), (closing, ended));
+        }
     }
 
     [Fact]

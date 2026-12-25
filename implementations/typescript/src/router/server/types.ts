@@ -575,8 +575,8 @@ export interface IRouterServer<
    * the signal of each call still being answered with one. Nothing more goes out, not even a
    * cancel: a request or an answer after it is a {@link DisconnectError}, and a notification
    * reaches no one. What its transport throws as it is let go of is thrown once the rest is let go
-   * of too, by the first dispose alone. A later one takes off the listeners whose removal failed,
-   * and returns.
+   * of too, by the first dispose alone. One made while the first runs returns. A later one takes
+   * off the listeners whose removal failed, and returns.
    */
   [Symbol.dispose](): void;
 }

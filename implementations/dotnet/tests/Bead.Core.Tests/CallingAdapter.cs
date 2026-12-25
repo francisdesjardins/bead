@@ -200,6 +200,9 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     /// <summary>What it calls as an unsubscription is asked, before it holds or makes it; set by the test from its own thread.</summary>
     public Action? AtUnsubscribe { get; set; }
 
+    /// <summary>What each stop fails with, its link ended; none when null.</summary>
+    public Exception? StopFailure { get; init; }
+
     /// <summary>The kind of each parcel it held, in the order it held them.</summary>
     public ConcurrentQueue<byte> HeldKinds { get; } = new();
 
@@ -715,7 +718,14 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
             return Task.CompletedTask;
         }
 
-        return HoldsStops ? HeldStop() : inner.Stop();
+        return StopFailure is { } stopFailure ? FailedStop(stopFailure) : HoldsStops ? HeldStop() : inner.Stop();
+    }
+
+    private async Task FailedStop(Exception failure)
+    {
+        await inner.Stop();
+
+        throw failure;
     }
 
     // a subscription to a server's name it holds: the test's grant, and what its participant awaits,

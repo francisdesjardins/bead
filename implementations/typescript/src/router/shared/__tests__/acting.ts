@@ -69,6 +69,8 @@ const createActing = <E extends EmitterEventMap<E>>() => {
     /** What its dispose, or its stop, waits on. */
     ending: undefined as (() => Promise<void>) | undefined,
     pausing: undefined as (() => void) | undefined,
+    /** Each event a listener was to be taken off, in order. */
+    removals: [] as (keyof E)[],
     removing: undefined as (() => void) | undefined,
     resuming: undefined as (() => void) | undefined,
     sent: 0,
@@ -132,6 +134,7 @@ const createActing = <E extends EmitterEventMap<E>>() => {
     shared: {
       clock: acting,
       off: <K extends keyof E>(event: K, listener: EmitterListener<E[K]>) => {
+        control.removals.push(event);
         control.removing?.();
         emitter.off(event, listener);
       },

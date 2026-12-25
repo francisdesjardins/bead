@@ -4707,6 +4707,98 @@ async fn asks_its_adapter_once_for_a_stop_or_a_dispose_its_adapter_makes_of_it_m
     }
 }
 
+type Started = Arc<Mutex<Option<crate::router::types::BoxFuture<Result<(), BrokerError>>>>>;
+
+// a listener of a server's transport that starts its participant as a connection of it closes
+struct StartsAtClose {
+    participant: BrokerParticipant,
+    made: Started,
+}
+
+impl ServerListener for StartsAtClose {
+    fn on_close(&self, _was_clean: bool, _connection_handle: &ConnectionHandle) {
+        locked(&self.made).get_or_insert_with(|| self.participant.start());
+    }
+}
+
+// spec 15.21
+#[tokio::test]
+async fn refuses_a_start_made_within_its_stop_by_its_adapter_as_a_name_is_let_go_or_by_a_listener_told_of_a_close()
+ {
+    for is_close in [false, true] {
+        let broker = broker();
+        let calling = Arc::new(Calling::of(adapter_of(&broker, "ada")));
+        let participant = BrokerParticipant::new(
+            Arc::<Calling>::clone(&calling),
+            &BrokerParticipantOptions::default(),
+        )
+        .expect("a participant");
+        let server = participant
+            .server(&BrokerTransportServerOptions::new(["interop"]))
+            .expect("a server");
+        let peer = BrokerParticipant::new(
+            Arc::new(adapter_of(&broker, "bob")),
+            &BrokerParticipantOptions::default(),
+        )
+        .expect("a peer");
+        let client = peer
+            .client(&BrokerTransportClientOptions::default())
+            .expect("a client");
+        let made = Started::default();
+
+        server.start().await.expect("started");
+        client
+            .connect(&BrokerTransportClientConnectOptions::new("interop"))
+            .await
+            .expect("connected");
+        until(
+            || gauge_of(&server, "connections") == Some(1),
+            "its connection open",
+        )
+        .await;
+
+        let before = calling.calls().len();
+
+        if is_close {
+            server.listen(Arc::new(StartsAtClose {
+                participant: participant.clone(),
+                made: Arc::clone(&made),
+            }));
+        } else {
+            let (kept, again) = (Arc::clone(&made), participant.clone());
+
+            *locked(&calling.at_let_go) = Some(AtPing(Box::new(move || {
+                locked(&kept).get_or_insert_with(|| again.start());
+            })));
+        }
+
+        crate::testing::patience(super::PATIENCE, participant.stop())
+            .await
+            .expect("stopped in time");
+
+        let started = locked(&made).take().expect("made within");
+        let refused = crate::testing::patience(super::PATIENCE, started)
+            .await
+            .expect("settled in time")
+            .expect_err("refused");
+
+        assert!(matches!(refused, BrokerError::Refused(_)), "a misuse");
+        assert_eq!(
+            refused.to_string(),
+            "the participant ada is stopping",
+            "at a close {is_close}"
+        );
+        assert!(
+            !calls_since(&calling, before)
+                .iter()
+                .any(|call| call == "start"),
+            "at a close {is_close}"
+        );
+        participant.dispose().await;
+        peer.dispose().await;
+    }
+}
+
 // spec 15.18, 15.21
 #[tokio::test]
 async fn refuses_503_an_open_that_comes_while_its_stop_lets_its_names_go_its_adapter_up() {

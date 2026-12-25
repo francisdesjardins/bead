@@ -231,7 +231,8 @@ export interface IBrokerParticipant {
    * CLOSEs before it ends the link, so its broker publishes no will. Its transports, their routers
    * and its listeners are kept, and its next start, a server's start or a client's connect over it
    * links it anew, resetting each peer whose CLOSE its broker did not take. A stop called again
-   * settles with the first; a participant no longer in use is disposed (spec 15.18, 15.21).
+   * settles with the first; a participant no longer in use is disposed (spec 15.18, 15.21). An
+   * adapter that awaits its participant's stop from within one of its own calls waits on itself.
    */
   stop(): Promise<void>;
   /** A client's transport over it, one connection at a time through a server's name. */
@@ -242,7 +243,7 @@ export interface IBrokerParticipant {
    * Stops it, then ends it for good: its adapter's listeners let go, its DevTools announcement
    * withdrawn. A start, and a client's connect or reconnect or a server's start over it, made
    * after it, is a {@link ProgrammerError}; a stop or a dispose after it settles with it (spec
-   * 15.21).
+   * 15.21). An adapter that awaits it from within one of its own calls waits on itself.
    */
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -2442,6 +2443,10 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
     const stopping = async (): Promise<void> => {
       const record = current;
+
+      // ! before its adapter or a listener is called: a start either makes meanwhile is a misuse
+      record.isMarked = true;
+
       const ended = isDebugging()
         ? [...connections.values()].map((each) => {
             return each.ordinal;
@@ -2484,7 +2489,6 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       endHeld({ isRefused: isAdapterUp });
       isNamesQuiet = !isLinked;
       isAdapterUp = false;
-      record.isMarked = true;
       epoch += 1;
       isLinked = false;
       isLettingAll = false;

@@ -217,13 +217,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   throw each time, one made while the first runs included.
 - On the TypeScript and C# sides, a server's router whose transport throws as its listeners are
   taken off lets go of all it holds, and its first dispose throws. A later one tries again to take
-  off the listeners that stayed, and returns. One made while the first runs returns as well. A
-  server whose router was disposed so, or is being disposed so, fails its own dispose with that first
-  throw, where it settled.
+  off the listeners that stayed, and returns. One made while the first runs returns as well, and
+  leaves each listener to the first. A server whose router was disposed so, or is being disposed
+  so, fails its own dispose with that first throw, where it settled.
 - On the TypeScript and C# sides, a server's router disposed cleanly throws nothing on a later
   dispose, though its transport refuses a listener's removal since.
-- On the Rust side, a router with no server whose transport panics as its listener is taken off
-  tries again on a later dispose. The listener stayed on that transport.
+- On the Rust side, a server's router whose transport panics as its listener is taken off tries
+  again on a later dispose, whether it has a server or not. The listener stayed on that transport.
+- On the C# side, a server's dispose disposes its router before it takes its own listeners off its
+  transport, as on the TypeScript side. A connection that closed in between was lost to its server,
+  and the end of its session was told to nobody.
+- On the TypeScript side, a broker participant refuses a start that its adapter, or a listener of a
+  connection's close, makes within its stop. That start settled with the link down.
 - On the Rust side, a dispose that meets a panic whose payload panics as it is dropped gives an
   error. It gave `Ok`.
 - On the TypeScript and C# sides, a clock that throws as a timer is cleared no longer leaves a call

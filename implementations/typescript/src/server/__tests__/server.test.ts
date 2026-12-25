@@ -2810,9 +2810,24 @@ test.describe("a server's dispose", () => {
   });
 
   test("a dispose made while its router's first one runs gives what that one threw", async () => {
-    for (const what of ['the server', 'the server, ahead of the throw', 'the router'] as const) {
+    for (const what of [
+      'the server',
+      'the server, ahead of the throw',
+      'the server, ahead of the throw, its transport throwing at once',
+      'the router',
+    ] as const) {
       const { control, refuse, transport } = createActingServer();
-      const server = createServer({ transport });
+      const isAhead = what.startsWith('the server, ahead of the throw');
+      const server = createServer({
+        transport: what.endsWith('at once')
+          ? {
+              ...transport,
+              [Symbol.asyncDispose]: () => {
+                throw new Error('the close');
+              },
+            }
+          : transport,
+      });
       let isServers = false;
       let isWithin = false;
       let within: Promise<string> | undefined;
@@ -2839,7 +2854,7 @@ test.describe("a server's dispose", () => {
       };
 
       // * ahead of the throw, the removal under way alone throws
-      if (what !== 'the server, ahead of the throw') {
+      if (!isAhead) {
         refuse(1);
       }
 
@@ -2851,7 +2866,7 @@ test.describe("a server's dispose", () => {
           throw new Error(NEXT_ONE);
         }
 
-        if (what === 'the server, ahead of the throw' && !isWithin) {
+        if (isAhead && !isWithin) {
           disposeWithin();
 
           throw new Error(ITS_OWN);
@@ -2897,7 +2912,7 @@ test.describe("a server's dispose", () => {
     expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe(ITS_OWN);
     expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe(ITS_OWN);
 
-    // * a removal under way did not fail: a dispose made within it asks for the others alone
+    // * a dispose made within a removal takes none off: each is the first dispose's
     const acting = createActingServer();
     const next = createServer({ transport: acting.transport });
     const within: string[] = [];
@@ -2920,6 +2935,118 @@ test.describe("a server's dispose", () => {
     expect(within).toEqual(['returned', 'returned', 'returned']);
     acting.control.removing = undefined;
     expect(await outcomeOf(next[Symbol.asyncDispose]())).toBe('settled');
+  });
+
+  // decision 0003
+  test("leaves its router's listeners to the first dispose while that one runs, which gives the first throw", async () => {
+    for (const which of ['its router', 'the server'] as const) {
+      const { control, listeners, transport } = createActingServer();
+      const server = createServer({ transport });
+      let removals = 0;
+
+      control.removing = () => {
+        removals += 1;
+
+        const words = String(removals);
+
+        // * the router's own three, its first dispose under way. ! Bounded: a later dispose that took
+        // a listener off would make another within it
+        if (removals <= 3) {
+          thrownBy(() => {
+            server.router[Symbol.dispose]();
+          });
+        }
+
+        throw new Error(words);
+      };
+
+      if (which === 'its router') {
+        expect(
+          thrownBy(() => {
+            server.router[Symbol.dispose]();
+          })
+        ).toBe('1');
+        expect(removals, 'each asked once').toBe(3);
+      } else {
+        expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe('1');
+        expect(removals, 'each asked once, its own four after').toBe(7);
+      }
+
+      expect(listeners().length, which).toBe(4);
+    }
+  });
+
+  // decision 0045
+  test("a server disposed while its router's first dispose runs asks its transport once what that router held was let go", async () => {
+    const { clock, control, open, transport } = createActingServer();
+    const server = createServer({ transport });
+    let left: number | undefined;
+    let whole: Promise<string> | undefined;
+
+    open(first);
+
+    const waiting = callOf(server.router, { connectionHandle: first });
+
+    await nextTask();
+    expect(clock.countTimers(), "its call's timeout").toBeGreaterThan(0);
+    control.ending = () => {
+      left = clock.countTimers();
+
+      return Promise.resolve();
+    };
+    control.removing = () => {
+      if (whole === undefined) {
+        // ! set before the dispose, which takes listeners off too
+        whole = Promise.resolve('not made');
+        whole = outcomeOf(server[Symbol.asyncDispose]());
+      }
+    };
+    server.router[Symbol.dispose]();
+    expect(await whole).toBe('settled');
+    expect(left, 'its timers, as its transport is asked').toBe(0);
+    expect(await waiting).toBe(UNANSWERED);
+  });
+
+  // decision 0003
+  test("takes its router's listeners off its transport first, then its own, and gives the first refusal", async () => {
+    const { control, transport } = createActingServer();
+    const server = createServer({ transport });
+
+    control.removing = () => {
+      throw new Error(`no ${String(control.removals.at(-1))}`);
+    };
+    expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe('no connection');
+    expect(control.removals).toEqual([
+      'connection',
+      'message',
+      'close',
+      'connection',
+      'message',
+      'listen',
+      'close',
+    ]);
+  });
+
+  // spec 13.7
+  test('hears a connection close as any listener is taken off its transport, and tells its session ended', async () => {
+    for (let which = 1; which <= 7; which += 1) {
+      const { close, control, open, transport } = createActingServer();
+      const server = createServer({ transport });
+      let ended = 0;
+
+      open(first);
+      server.sessions.set(server.sessions.create(first));
+      server.sessions.on('deleted', () => {
+        ended += 1;
+      });
+      control.removing = () => {
+        if (control.removals.length === which) {
+          close(first);
+        }
+      };
+      expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe('settled');
+      expect(ended, `within the removal ${String(which)}`).toBe(1);
+    }
   });
 
   test('a router disposed cleanly gives nothing on a later dispose, though its transport throws since', async () => {

@@ -565,6 +565,13 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   // failure is what the dispose gives; the services hold nothing of their own
   const dispose = async (): Promise<void> => {
     const failures: unknown[] = [];
+    // ! async: one that throws as it is asked fails a turn later, once a router's dispose that made
+    // this one threw
+    const disposeTransport = async (): Promise<void> => {
+      await (Symbol.asyncDispose in transport
+        ? (transport as unknown as AsyncDisposable)[Symbol.asyncDispose]()
+        : transport.stop());
+    };
 
     try {
       // ! the router first: marked before any code of the application's runs, so a call made once a
@@ -586,9 +593,7 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     }
 
     try {
-      await (Symbol.asyncDispose in transport
-        ? (transport as unknown as AsyncDisposable)[Symbol.asyncDispose]()
-        : transport.stop());
+      await disposeTransport();
     } catch (reason) {
       failures.push(reason);
     }

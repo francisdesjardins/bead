@@ -237,10 +237,7 @@ impl ServerListeners {
     pub(crate) fn report(&self, error: &RouterError, handle: Option<&ConnectionHandle>) {
         for listener in self.error.all() {
             // ! a listener of errors that panics would loop: its panic is dropped (spec 15.1)
-            let called =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(error, handle)));
-
-            drop(called);
+            caught(("a listener", || listener(error, handle))).ok();
         }
     }
 }
@@ -2250,11 +2247,19 @@ impl RouterServer {
     /// # Errors
     ///
     /// What its transport panicked with as it is let go of, once the rest is let go of too. A
-    /// server's lets go of that transport itself, and gives it.
+    /// server's lets go of that transport itself, and gives it; where it panicked, a later dispose of
+    /// that server's router takes the listener off.
     pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
         self.shared.disposal.set();
 
-        let disposed = self.shared.owner.run(dispose);
+        let disposed = self.shared.owner.run(|state: &mut ServerState| {
+            dispose(state);
+
+            // * the listener it shares with its server, which that one's dispose tried once and left on
+            if state.facade.is_some() && state.core.disposal.outcome().is_err() {
+                let_go(state);
+            }
+        });
         let disposal = self.shared.disposal.clone();
 
         Box::pin(async move {

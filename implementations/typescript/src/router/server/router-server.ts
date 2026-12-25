@@ -468,18 +468,19 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   // what its disposes threw first, kept for its server, and its listeners still to take off
   const lettingGo = createLettingGo([
     () => {
-      transport.off(CLOSE_EVENT, onClose);
-    },
-    () => {
       transport.off(CONNECTION_EVENT, onConnection);
     },
     () => {
       transport.off(MESSAGE_EVENT, onMessage);
     },
+    () => {
+      transport.off(CLOSE_EVENT, onClose);
+    },
   ]);
 
   // the handle's mark, set at once by its dispose: a call or an answer made after it fails unsent
   let isDisposeMarked = false;
+  let isFirstEnded = false;
 
   // one notification to one subscription, counted into its subscription's series; a connection
   // that cannot take it keeps none of the others from getting theirs
@@ -982,8 +983,12 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
       // that turn sends and what was made before it
       isDisposeMarked = true;
 
-      // ! a later dispose runs them again: a listener whose removal threw is taken off then
-      lettingGo.unfollow();
+      // ! while the first one runs, each removal is its own to ask for; once it ended, a later one
+      // takes off a listener whose removal threw
+      if (isFirst || isFirstEnded) {
+        lettingGo.unfollow();
+      }
+
       lettingGo.attempt(() => {
         telling.defer(() => {
           const followed = [...connections.values()];
@@ -1006,6 +1011,8 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         });
       });
 
+      isFirstEnded ||= isFirst;
+
       // * the first alone (decision 0003): its server reads the port
       if (isFirst && lettingGo.failure !== undefined) {
         throw lettingGo.failure;
@@ -1013,9 +1020,9 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     },
   };
 
-  transport.on(CLOSE_EVENT, onClose);
   transport.on(CONNECTION_EVENT, onConnection);
   transport.on(MESSAGE_EVENT, onMessage);
+  transport.on(CLOSE_EVENT, onClose);
 
   return router;
 };

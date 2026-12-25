@@ -854,7 +854,8 @@ public sealed class RouterServer : IRouterLike, IDisposable
     /// its transport heard no more at once, so what is made after fails unsent; what it holds let go
     /// in a job of its own, behind what came before it, the turn it was made in included. What its
     /// transport throws as it is let go of is thrown once the rest is let go of too, by the first
-    /// dispose alone. A later one takes off the listeners whose removal failed, and returns.
+    /// dispose alone. One made while the first runs returns. A later one takes off the listeners whose
+    /// removal failed, and returns.
     /// </summary>
     public void Dispose()
     {
@@ -866,8 +867,14 @@ public sealed class RouterServer : IRouterLike, IDisposable
         // more, and none paused after (decision 0046)
         _intake.End(Resume);
 
-        // * run again by a later dispose: a listener whose removal threw is taken off then
-        _lettingGo.Unfollow();
+        // ! while the first one runs, on any thread, each removal is its own to ask for: what a later one
+        // met would be kept once the first returned, and told to nobody. Once it ended, a later one takes
+        // off a listener whose removal threw
+        if (isFirst || _firstEnded.Task.IsCompleted)
+        {
+            _lettingGo.Unfollow();
+        }
+
         _lettingGo.Attempt(() =>
         {
             _forgotten = _core.Loop.RunBehind(LetGo);
@@ -913,15 +920,6 @@ public sealed class RouterServer : IRouterLike, IDisposable
         get
         {
             return Task.WhenAll(_firstEnded.Task, _forgotten);
-        }
-    }
-
-    /// <summary>Whether a <see cref="Dispose"/> was made, its server's or another's.</summary>
-    internal bool IsDisposeMade
-    {
-        get
-        {
-            return Volatile.Read(ref _isDisposeMade) != 0;
         }
     }
 
