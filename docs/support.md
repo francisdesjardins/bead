@@ -789,13 +789,21 @@ that a test of each side does:
   it had, the refusal reported`; `a result comes whole though its clock refuses each timer behind
   its call's own`; `a result that comes as its request goes and whose timer its clock refuses fails
   its call, which is cancelled`; `a result whose timer its clock refuses at a credit keeps the timer
-  it had, the refusal reported`), each twin named by the same sentence;
+  it had, the refusal reported`; `a call whose result waits for the budget ends with that wait,
+  whether a credit of its request sets a timer going or its clock refuses it`), each twin named by
+  the same sentence;
 - what a transport throws as it is asked whether a connection carries both ways, whether it takes a
-  procedure, or whether a relay's target carries a request (spec 9.0), which no step's transport
-  does: the same files (`what a transport throws once a credential resolved fails its call and is
-  reported`; `what a transport throws as it is asked of a procedure or of a relay's target fails its
-  call and is reported`; `a relayed request crosses though its target's transport throws as it is
-  asked what that request does not need`), each twin named by the same sentence;
+  procedure, whether a relay's target carries a request (spec 9.0), or what a call of a side's own
+  needs (`spec/debugging.md` 9.3, 9.6), which no step's transport does: the same files (`what a
+  transport throws once a credential resolved fails its call and is reported`; `what a transport
+  throws as it is asked of a procedure or of a relay's target fails its call and is reported`; `a
+  relayed request crosses though its target's transport throws as it is asked what that request does
+  not need`; `a server's own call whose transport throws as it is asked what the call needs fails
+  with that throw, counted an error and reported nowhere`), and, for a client's own call,
+  `router/client/__tests__/router-client.test.ts`, `RouterClientTests` and
+  `bead/src/router/tests/client_sessions.rs` (`fails a call with what its transport throws as it is
+  asked what the call needs, nothing sent, and asks nothing of one that presents none`), each twin
+  named by the same sentence;
 - what a server answers what arrives before its start settled or during its stop, and the order its
   refusals keep then (spec 15.6), which no step can send into (spec 15.1, 15.2.8, 15.3, 15.6 rows 6
   and 14, 15.7; decision 0023): `transport/server/__tests__/http-transport-server.test.ts` and
