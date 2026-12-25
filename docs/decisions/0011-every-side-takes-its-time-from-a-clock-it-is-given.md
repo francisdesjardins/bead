@@ -136,13 +136,15 @@ needs is armed, and a reset arms the successor before it stops the timer it repl
 stores nothing and tells nothing. What the refusal then does depends on what goes without its timer:
 
 - **A wait with a caller fails**, its cause the clock's error: a key set's deadline (spec 13.9.3), a
-  timer an application asks for, of a session manager say, a call's wait for its answer, and a
-  result's wait for its credit. A call whose request went is cancelled, and the requester of a
-  result cut short is told `PROCEDURE_FAILED` (spec 12.8).
+  timer an application asks for, of a session manager say, and, where no timer runs before it, a
+  call's wait for its answer or a result's wait for its credit. A call whose request went is
+  cancelled. The requester of a result cut short is told `PROCEDURE_FAILED`, and what is reported is
+  the failure of the resolver that answered (spec 12.7, 12.8).
 - **A timer a side restarts of its own runs on**, the one before it kept, and the refusal is
   reported on the router's `error` with the connection: an inactivity timer as a message comes, a
-  credential's session as its credential is renewed (spec 13.10), a request's transfer as a chunk
-  comes.
+  credential's session as its credential is renewed (spec 13.10), and a call's wait, on each side of
+  it, as a chunk comes, as a credit does, and as its result opens (spec 12.8). Under a clock that
+  goes on refusing, each chunk and each credit is a report, and the last timer armed ends the call.
 - **What nothing bounds any more takes its safe side**, the refusal reported the same way. A
   connection is closed (spec 13.7), and a credential's session ends (spec 13.10). A request's
   transfer, as it opens or as the budget admits it, is answered `PROCEDURE_FAILED` and holds nothing
@@ -264,11 +266,17 @@ refuses. Twins hold it on each side:
 - `a call id whose reservation's timer its clock refuses stays reserved until its connection closes, and its call ends`;
 - `a call abandoned whose timer its clock refuses stays abandoned until its connection closes, its transfer ended`;
 - `a call whose timer its clock refuses as its result comes fails with the clock's error and is cancelled`;
-- `a result whose timer its clock refuses is answered PROCEDURE_FAILED in its place, the refusal reported once`.
+- `a result whose timer its clock refuses is answered PROCEDURE_FAILED in its place, the refusal reported once`;
+- `a call whose timer its clock refuses past its first keeps the timer it had, the refusal reported`;
+- `a result comes whole though its clock refuses each timer behind its call's own`;
+- `a result that comes as its request goes and whose timer its clock refuses fails its call, which is cancelled`;
+- `a result whose timer its clock refuses at a credit keeps the timer it had, the refusal reported`.
 
-What a transport throws in the turn a credential resolved in fails its call as a refused timer does,
-by the same guard: `what a transport throws once a credential resolved fails its call and is
-reported`.
+What a transport throws as its router asks it of a connection or a procedure fails its call as a
+refused timer does: `what a transport throws once a credential resolved fails its call and is
+reported`, and `what a transport throws as it is asked of a procedure or of a relay's target fails
+its call and is reported`. Its router asks only what a request needs: `a relayed request crosses
+though its target's transport throws as it is asked what that request does not need`.
 
 ## The Tenth Man
 
@@ -277,7 +285,7 @@ the round of the broker's core, which
 [0038](0038-over-a-broker-a-connection-is-placed-once-at-its-open-named-by-both-its-ends.md) keeps.
 
 The decision met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) in
-eight rounds here, and in two more on durations, which
+nine rounds here, and in two more on durations, which
 [0014](0014-every-place-that-takes-a-duration-is-a-row-of-one-file.md) holds. Its objections, each
 with the answer that holds:
 
@@ -400,3 +408,28 @@ Judged: `spec/spec.md` at 9.0, 10.3, 11.7, 12.9, 13.7 and 13.10, this record, `d
 `RouterServer.cs`, `SubscriptionPlaces.cs`, `RouterCore.cs`, `PendingCalls.cs`, `AnsweringCalls.cs`,
 `ReceivingTransfers.cs`, `clock.rs`, `router/core.rs`, `router/requester.rs`, `router/answers.rs`
 and `router/server.rs`; dissent by claude-opus-5-6 at xhigh effort.
+
+### On the timers a router arms, a second round
+
+What the round above settled met the Tenth Man again, with what a side asks its transport. No
+objection was on what a side asks its application, which
+[0045](0045-a-router-takes-what-its-application-makes-in-one-queue-behind-the-turn-that-tells-it.md)
+holds.
+
+| Objection                                                                                                                                                                                                                                                                       | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| U1 (revises round 1, T8). One timer, set going again at four places, has two opposite rules. A request received keeps the timer it had. A result received, a result sent and a request sent end their call, though the timer before still runs, and an answer that came is lost | Accepted. The rule T8 asked for, by what is left without the timer, holds for every wait of a call. The timer before runs on and the refusal is reported. With none before, the wait ends. A result's opening keeps its call's own timeout, which bounds it until its next chunk. On the Rust side the budget's wait sits where the call's timer does and bounds nothing once the budget admits the result, so it is let go of first. The cost, under a clock that goes on refusing: a report at each chunk or credit, and a transfer still moving that ends as the last timer armed comes due, `TimeoutError` or `TRANSFER_STALLED`, never sooner than the refusal would have ended it                               |
+| U2. The twin on a renewal's `JWT` data waits four turns of the event loop on the TypeScript side, where Web Crypto verifies off that loop, so it fails on a busy machine                                                                                                        | Accepted. The test waits for what is sent. C# and Rust verify within the turn, and their `settle` waits until nothing is left to run                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| U3. Spec 9.0 promises an answer to what a transport throws as it is asked, and no side gives it for `takesProcedure`. On the Rust side, a relay's target whose transport panics is answered `DESTINATION_UNREACHABLE`                                                           | Accepted, for the relay's three questions: whether its target is two-way, carries a credential and is secure. Each fails its call `PROCEDURE_FAILED`, reported with the connection the request came on. `takesProcedure` is asked within a guard on every side, for the procedure and as a side looks whether its service is known. A router asks its transport only what a request needs, so one that presents no bearer credential crosses whatever its target's transport throws as it is asked of credentials. The sides differed there: C# failed it, TypeScript answered `DESTINATION_UNREACHABLE`, and Rust sent it with an error told. One twin plays the five questions, and another the requests that cross |
+| U4. A credential that holds is told `SESSION_REQUIRED` for a fault of the server's, where 9.0 gives `PROCEDURE_FAILED` to a side's own errors                                                                                                                                   | Accepted in part. The other code had not been weighed, and now is. `SESSION_REQUIRED` stays. Spec 13.6 gives it to every subscription of a session that ends, whatever ended it, and the session did end. The code takes nothing from the credential: such a failure "withdraws nothing" (spec 13.4), and by 13.10 "Ending a session refuses no credential". The passage of 9.2 the objection rests on is about a request refused, whose client does withdraw. The server's fault is told on its `error`, where it can be mended                                                                                                                                                                                      |
+| U5. On the TypeScript side, a result that comes back within its transport's `send` is held with nothing to bound it when its timer is refused                                                                                                                                   | Accepted. The call fails at once, and is cancelled. The twin passes on C# and Rust, which post a message to a later turn                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| U6. A result cut short by a refused timer is told to the peer as `PROCEDURE_FAILED`, and reported nowhere when its resolver catches the failure                                                                                                                                 | Accepted in part. 9.0 and 12.7 read as if the side reported it apart. They now say what every side does: the cut fails the resolver's answer, and what is reported is that resolver's failure (spec 9.5). The cut reports nothing itself. A resolver that catches the failure has been told, as a caller is by "an update, a reset or a touch whose timer its clock refuses fails its caller", where "nothing is reported". A stall and a transport's refusal take the same road on every side                                                                                                                                                                                                                        |
+| U7. A call id whose reservation's timer is refused could be free at the end its side already keeps, and stays reserved until its connection closes                                                                                                                              | Accepted in part. The cost is named: an entry for each such call, for as long as its connection. The remedy is refused. Call ids are drawn in sequence, "each draw starts where the last one stopped" (`implementations/dotnet/src/Bead.Core/CallIds.cs:43`), so an entry read past its end is met again after 2³¹ − 1 draws. A gauge that forgets as it counts would free it only where an application reads its gauges. RFC 9293 §3.4.3's quiet time is a lower bound, and a call id held longer keeps what spec 10.3 guarantees. The dissent itself has the design hold as it is                                                                                                                                   |
+
+Judged: `spec/spec.md` at 9.0, 9.2, 9.11, 10.3, 11.7, 12.7, 12.8, 13.4, 13.6 and 13.10, this record,
+[0045](0045-a-router-takes-what-its-application-makes-in-one-queue-behind-the-turn-that-tells-it.md),
+`docs/support.md`, `router-core.ts`, `router-requester.ts`, `pending-calls.ts`, `identifiers.ts`,
+`router-server.ts`, `relay.ts`, `router-server.test.ts`, `RouterCore.cs`, `RouterCore.Requester.cs`,
+`PendingCalls.cs`, `CallIds.cs`, `Relay.cs`, `router/core.rs`, `router/requester.rs`,
+`router/answers.rs`, `router/parts.rs`, `router/server.rs` and `router/relay.rs`; dissent by
+claude-opus-5-6 at xhigh effort.

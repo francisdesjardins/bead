@@ -400,12 +400,12 @@ came on — and puts nothing on the wire. What it _answers_ goes back on the wir
 call id. What it _drops in silence_ it does neither. A failure a side answers for an error of its
 own — a resolver that throws, a verifier or an admission that fails, a result it cannot send, a
 transfer's timer its clock refuses (section 12.8), what its transport throws as it is asked about a
-connection, an answer leg A cannot carry (section 14.5), an envelope's or a payload's codec that
-throws other than its refusal (sections 9.6 and 17.2) — MUST NOT carry any detail of that error, an
-exception's message least of all: the error is reported, and `PROCEDURE_FAILED` so answered carries
-no detail. Its code alone tells the requester how far its call went (section 8.1), as a generic
-message is all an unexpected error returns to its consumer in OWASP's Application Security
-Verification Standard ([ASVS 5.0
+connection or a procedure, an answer leg A cannot carry (section 14.5), an envelope's or a payload's
+codec that throws other than its refusal (sections 9.6 and 17.2) — MUST NOT carry any detail of that
+error, an exception's message least of all: the error is reported, that of a result cut short as
+section 12.7 says, and `PROCEDURE_FAILED` so answered carries no detail. Its code alone tells the
+requester how far its call went (section 8.1), as a generic message is all an unexpected error
+returns to its consumer in OWASP's Application Security Verification Standard ([ASVS 5.0
 §16.5.1](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x25-V16-Security-Logging-and-Error-Handling.md)).
 A side tells its application what it reports in the turn that raised it, as it does all it tells it,
 an envelope it traces among them. What that application does with the side from within a telling — a
@@ -826,28 +826,32 @@ and by the side that answers with a failure on its call id:
 
 - a chunk refused (section 12.6): the side receiving a request's payload answers with that failure;
   the requester receiving a result's ends the call with it, and cancels it;
-- `TRANSFER_STALLED`: the side receiving a request's payload, or sending a result's, answers with
-  it once nothing came — no chunk, no credit — for `transferInactivityTimeout`; the requester ends
-  its call as timed out after as long, and cancels it; the side sending a result's transfer reports
-  its stall as well.
+- `TRANSFER_STALLED`: the side receiving a request's payload, or sending a result's, answers with it
+  once nothing came — no chunk, no credit — for `transferInactivityTimeout`; the requester ends its
+  call as timed out after as long, and cancels it; the side sending a result's transfer tells its
+  stall to the resolver that answered as well.
 
-A transport's refusal of an envelope of a result's transfer — its opening or a chunk, as it goes
-or once the last chunk went — ends that transfer at the side sending it, which answers nothing more
-on its call: nothing more of the transfer goes, the resolver that answered is told its answer did
-not go, and the refusal is reported (section 9.0, `debugging.md` 9.2). The first refusal to come
-is the one told; one after it is dropped in silence. That resolver is told its answer went only
-once its transport took every envelope of the transfer. A requester the payload does not reach
+A transport's refusal of an envelope of a result's transfer — its opening or a chunk, as it goes or
+once the last chunk went — ends that transfer at the side sending it, which answers nothing more on
+its call: nothing more of the transfer goes, the resolver that answered is told its answer did not
+go (`debugging.md` 9.2). The first refusal to come is the one told; one after it is dropped in
+silence. That resolver is told its answer went only once its transport took every envelope of the
+transfer. A result's transfer cut short, by its stall, by such a refusal or by its clock's (section
+12.8), fails that resolver's answer, and what is reported is that resolver's failure (section 9.5):
+one that catches it has been told, and nothing is reported. A requester the payload does not reach
 whole ends its call as the stall above has it.
 
 12.8. While a payload or its result goes as a transfer, the transfer's inactivity governs the call:
 each chunk placed and each credit that grants sets it going again. The call's own timeout counts the
 wait for its answer, afresh once the last chunk of its request went. An opening that waits for the
 budget is held by its wait alone (section 12.4); its admission's credit sets its inactivity going. A
-transfer whose timer the clock refuses ends at once, since nothing would bound it. A request's is
-answered `PROCEDURE_FAILED`, and the refusal reported. A result's ends its call with the clock's
-error at the side that meets the refusal: the requester cancels the call, or the side that answers
-tells the requester `PROCEDURE_FAILED`. A chunk placed in a request's transfer whose timer the clock
-refuses leaves the timer before it running, and the refusal is reported.
+timer the clock refuses leaves the one before it running, and the refusal is reported (section 9.0):
+at a chunk, at a credit, and as a result opens while its call's own timeout runs. Where none runs
+before it, nothing would bound the transfer, which ends at once: as it opens, as it begins to wait
+for the budget, or as the budget admits it. A request received is answered `PROCEDURE_FAILED`, and
+the refusal reported. A request sent fails its call before any of it goes. A result ends its call
+with the clock's error at the side that meets the refusal: the requester cancels the call, or the
+side that answers fails its resolver's answer and tells the requester `PROCEDURE_FAILED`.
 
 12.9. A call that received a transfer keeps its call id a while once it ends. The side that answered
 holds it abandoned for `transferInactivityTimeout`, `maximumTransfers` per connection at most, the
