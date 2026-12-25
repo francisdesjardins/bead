@@ -101,9 +101,8 @@ pub use credentials::{
 };
 pub use debug::participant::{ParcelVerdict, ParticipantDebugEvent, ParticipantDebugListener};
 pub use debug::{
-    CallAsked, DebugDirection, DebugFilter, DebugFilterSource, DebugType, EnvelopeAsked,
-    FilterGiven, FilterKeeper, FilterRefusal, GivenFilter, TracedEnvelope, filter_debug,
-    filter_envelope_debug, parse_debug_filter,
+    DebugDirection, DebugFilter, DebugFilterSource, DebugType, FilterGiven, FilterRefusal,
+    GivenFilter, TracedEnvelope, filter_debug, filter_envelope_debug, parse_debug_filter,
 };
 pub use duration::{DurationRefusal, LONGEST_TIMER, NEVER};
 pub use envelope::{
@@ -151,9 +150,7 @@ pub use http_policy::{HttpPolicy, HttpPolicyOptions};
 pub use identity::{DeclarationWay, Deprecation, IdentityRefusal, Procedure};
 pub use joined::JoinedTransportServer;
 pub use judgement::handshake::{WEBSOCKET_REFUSALS, WebSocketRefusals};
-pub use jwt_verifier::{
-    JwtAgainst, JwtAlgorithm, JwtKey, JwtRefusal, JwtSessionIdentifier, JwtVerdict,
-};
+pub use jwt_verifier::{JwtAlgorithm, JwtKey};
 pub use managers::notification::{
     NotificationKey, PACING_DEFAULTS, PacingLimits, PacingLimitsOptions,
 };
@@ -175,9 +172,8 @@ pub use memory::{
     TRANSPORT_MEMORY,
 };
 pub use metrics::{
-    CallEnding, METRICS_CONTENT_TYPE, METRICS_REGISTRY_DEFAULTS, MetricsExposition,
-    MetricsRegistry, MetricsRegistryOptions, NotificationSeries, ProcedureSeries, ResolverSeries,
-    RouterMetrics,
+    METRICS_CONTENT_TYPE, METRICS_REGISTRY_DEFAULTS, MetricsExposition, MetricsRegistry,
+    MetricsRegistryOptions, ProcedureSeries,
 };
 #[cfg(feature = "mqtt")]
 pub use mqtt::adapter::{
@@ -274,6 +270,7 @@ pub use websocket::server::{
 #[doc(hidden)]
 pub mod internal {
     pub use crate::credentials::JWT_LIMIT_BYTES;
+    pub use crate::debug::{CallAsked, EnvelopeAsked, FilterKeeper};
     pub use crate::duration::{hold, hold_finite};
     pub use crate::envelope::{
         Envelope, MAXIMUM_DETAIL_BYTES, Prefix, ReadEnvelopeOptions, ReadHeader, header_bytes_of,
@@ -283,7 +280,12 @@ pub mod internal {
     pub use crate::judgement::{
         connect_target, handshake, head, hosts, items, proxies, security, url_host, url_path,
     };
-    pub use crate::jwt_verifier::{ReadJwt, read_jwt, verify_jwt};
+    pub use crate::jwt_verifier::{
+        JwtAgainst, JwtRefusal, JwtSessionIdentifier, JwtVerdict, ReadJwt, read_jwt, verify_jwt,
+    };
+    pub use crate::metrics::{
+        CallEnding, NotificationSeries, ResolverSeries, RouterMetrics, router_metrics_of,
+    };
     #[cfg(feature = "mqtt")]
     pub use crate::mqtt::packets::{
         LARGEST_PACKET_SIZE, LARGEST_REMAINING_LENGTH, MqttAcknowledgement, MqttConnack,

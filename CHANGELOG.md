@@ -72,6 +72,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   second pair of parentheses no longer compiles.
 - **Breaking:** `createServiceServer` and a generated server class take no session type. The C# side
   has `IBeadServer`, which `IBeadServer<TData>` extends.
+- **Breaking:** each side stops exporting parts of its inside. On the TypeScript side, `emit` and
+  `removeAllListeners` go from the transports, the routers and the managers; take a listener off with
+  `off`. `createClient`, `createServer` and the facades take no `router` and no `services`, and a
+  JavaScript application that still gives one is told nothing. A server's `sessions` stay. The entry
+  `./notification-manager` goes, and the functions that make a transport, `createTransportClient` and
+  `createTransportServer`: write yours by its interface.
 - **Breaking:** `participant.client()`, `participant.server()` and `isInGroup` on the TypeScript side;
   `response.answer` and `response.fail` on the Rust side; `JoinedTransportServer` on the C# and Rust
   sides.

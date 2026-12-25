@@ -1,4 +1,4 @@
-# alone: typescript 269, csharp 48, rust 74
+# alone: typescript 198, csharp 33, rust 64
 # concept	typescript	csharp	rust	class
 ACCEPT_TIMEOUT	ACCEPT_TIMEOUT [constant]	-	ACCEPT_TIMEOUT [constant]	same
 AccessRefusal	IAccessRefusal [record]	AccessRefusal [record]	AccessRefusal [record]	same
@@ -48,7 +48,6 @@ ClientActivityListener	-	-	ClientActivityListener [function type]	own: a listene
 ClientContract	-	IClient [record]	-	own: the interface each C# client implements, over WebSocket, over HTTP and over any transport, which a service client takes, as the TypeScript side's clients are each an IClient (0007)
 ClientEnvelopeListener	-	-	ClientEnvelopeListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ClientErrorListener	-	-	ClientErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
-ClientLayers	IClientLayers [record]	-	-	differs: A facade's layers built by the application
 ClientListener	-	-	ClientListener [record]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ClientOptions	IClientOptions [record]	ClientOptions [record]	ClientOptions [record]	same
 ClientTransportLike	IClientTransportLike [record]	IClientTransport [record]	ClientTransport [record]	rendered: like (0007)
@@ -133,6 +132,7 @@ HTTPGatewayOptions	IHTTPGatewayOptions [record]	HttpGatewayOptions [record]	Http
 HTTPGatewayStartOptions	IHTTPGatewayStartOptions [record]	HttpGatewayStartOptions [record]	HttpGatewayStartOptions [record]	same
 HttpPayload	HttpPayload [choice]	HttpPayload [record]	HttpPayload [choice]	same
 HTTPPolicy	IHTTPPolicy [record]	HttpPolicy [record]	HttpPolicy [record]	same
+httpPolicyOf	httpPolicyOf [function]	-	-	own: makes a policy of its options, by a function of its module, where the other sides give the type a static method, `HttpPolicy.Of` and `HttpPolicy::of` (0047)
 HTTPPolicyOptions	IHTTPPolicyOptions [record]	HttpPolicyOptions [record]	HttpPolicyOptions [record]	same
 HttpRefusals	-	-	HttpRefusals [record]	own: the type of the Rust side's constant of refusals, where the other sides hold a frozen object and a static class of constants (0044)
 HttpRouteTemplate	IHttpRouteTemplate [record]	HttpRouteTemplate [record]	HttpRouteTemplate [record]	same
@@ -157,7 +157,6 @@ Judged	IJudged [record]	Judged [record]	Judged [record]	same
 JwtAlgorithm	JwtAlgorithm [choice]	JwtAlgorithm [choice]	JwtAlgorithm [choice]	same
 JwtKey	IJwtKey [record]	JwtKey [record]	JwtKey [record]	same
 JwtKeySet	IJwtKeySet [record]	JwtKeySet [record]	JwtKeySet [record]	same
-JwtRefusal	-	-	JwtRefusal [choice]	own: a Result's error, where the other sides throw (0044)
 JwtSetKey	IJwtSetKey [record]	JwtSetKey [record]	JwtSetKey [record]	same
 KEEP_ALIVE	KEEP_ALIVE [constant]	-	KEEP_ALIVE [constant]	same
 LayerGauges	ILayerGauges [record]	LayerGauges [record]	LayerGauges [record]	same
@@ -287,7 +286,7 @@ SEND_GRACE_PERIOD	SEND_GRACE_PERIOD [constant]	-	SEND_GRACE_PERIOD [constant]	sa
 Server	IServer [record], createServer [function]	Server [record]	Server [record]	same
 SERVER_CONNECTION_HANDLE	SERVER_CONNECTION_HANDLE [constant]	RouterClient.ServerConnectionHandle [constant]	SERVER_CONNECTION_HANDLE [constant]	rendered: constant (0007)
 ServerGauges	ServerGauges [record]	ServerGauges [record]	ServerGauges [record]	same
-ServerLayers	IServerLayers [record]	-	-	differs: A facade's layers built by the application
+ServerLayers	IServerLayers [record]	-	-	differs: The sessions' defaults through the wiring's server options
 ServerListener	-	-	ServerListener [record]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ServerOptions	IServerOptions [record]	ServerOptions [record]	ServerOptions [record]	same
 ServerSentEvent	IServerSentEvent [record]	ServerSentEvent [record]	ServerSentEvent [record]	same
@@ -374,19 +373,12 @@ Announcement	Announcement [choice]	-	-	alone
 AnsweredName	AnsweredName [record]	-	-	alone
 Answerer	-	-	Answerer [record]	alone
 AnswerTarget	-	AnswerTarget [record]	-	alone
-Arose	Arose [choice]	-	-	alone
 BEAD_BATCH_MEDIA_TYPE	BEAD_BATCH_MEDIA_TYPE [constant]	-	-	alone
 BEAD_MEDIA_TYPE	BEAD_MEDIA_TYPE [constant]	-	-	alone
 BODY_BYTES_BUDGET	BODY_BYTES_BUDGET [constant]	-	BODY_BYTES_BUDGET [constant]	same
 BROKER_DELIVERIES	BROKER_DELIVERIES [constant]	-	-	alone
 BROKER_PUBLISHED	BROKER_PUBLISHED [constant]	-	-	alone
-BrokerAnswers	IBrokerAnswers [record]	-	-	alone
-BrokerConnection	IBrokerConnection [record]	-	-	alone
-BrokerConnectionOwner	IBrokerConnectionOwner [record]	-	-	alone
-BrokerParticipantPort	IBrokerParticipantPort [record]	-	-	alone
-BrokerPeer	IBrokerPeer [record]	-	-	alone
 BrokerRefusal.NoSubscriber	-	BrokerRefusal.NoSubscriber [constant]	-	alone
-BrokerServing	IBrokerServing [record]	-	-	alone
 BrokerTopic	BrokerTopic [record]	-	-	alone
 BURIAL_MILLISECONDS	BURIAL_MILLISECONDS [constant]	-	-	alone
 bytesContain	bytesContain [function]	-	bytes_contain [function]	same
@@ -394,9 +386,6 @@ bytesEndWith	bytesEndWith [function]	-	bytes_end_with [function]	same
 bytesEqual	bytesEqual [function]	-	bytes_equal [function]	same
 bytesStartWith	bytesStartWith [function]	-	bytes_start_with [function]	same
 Call	-	-	Call [record]	alone
-CallAsked	-	-	CallAsked [record]	alone
-CallEnding	-	-	CallEnding [choice]	alone
-CallFailure	ICallFailure [record]	-	-	alone
 CallId	CallId [scalar]	-	-	alone
 CapacityError	-	-	CapacityError [record]	alone
 checkProtoRecords	checkProtoRecords [function]	ProtoRecords.Check [function]	check_proto_records [function]	rendered: verb (0007, 0044)
@@ -417,10 +406,6 @@ CONNECTION_TOKEN_HEADER	CONNECTION_TOKEN_HEADER [constant]	-	-	alone
 CONNECTION_UNKNOWN	CONNECTION_UNKNOWN [constant]	-	-	alone
 ConnectParameters	ConnectParameters [record]	-	-	alone
 CREATED_EVENT	CREATED_EVENT [constant]	-	-	alone
-createNotificationManager	createNotificationManager [function]	-	-	alone
-createTimers	createTimers [function]	-	-	alone
-createTransportClient	createTransportClient [function]	-	-	alone
-createTransportServer	createTransportServer [function]	-	-	alone
 createWorkerClient	createWorkerClient [function]	-	-	alone
 createWorkerServer	createWorkerServer [function]	-	-	alone
 createWorkerTransportClient	createWorkerTransportClient [function]	-	-	alone
@@ -444,7 +429,6 @@ DevtoolsListeners	IDevtoolsListeners [record]	-	-	alone
 DevtoolsSource	IDevtoolsSource [record]	-	-	alone
 DISCONNECT_DEFAULTS	DISCONNECT_DEFAULTS [constant]	-	-	alone
 DISCONNECT_TIMEOUT	DISCONNECT_TIMEOUT [constant]	-	-	alone
-dispose	dispose [constant]	-	-	alone
 Disposed	-	-	Disposed [record]	alone
 DOCUMENT_PATH	DOCUMENT_PATH [constant]	-	DOCUMENT_PATH [constant]	same
 DrawingRequest	IDrawingRequest [record]	-	-	alone
@@ -458,7 +442,6 @@ ENCODING	-	-	ENCODING [constant]	alone
 entriesByKey	entriesByKey [function]	-	entries_by_key [function]	same
 ENVELOPE_KINDS	ENVELOPE_KINDS [constant]	-	-	alone
 ENVELOPE_PREFIX	ENVELOPE_PREFIX [constant]	-	-	alone
-EnvelopeAsked	-	-	EnvelopeAsked [record]	alone
 ERROR_EVENT	ERROR_EVENT [constant]	-	-	alone
 EventIteratorOptions	IEventIteratorOptions [record]	-	-	alone
 EXCHANGE_TIMEOUT	EXCHANGE_TIMEOUT [constant]	-	EXCHANGE_TIMEOUT [constant]	same
@@ -471,59 +454,34 @@ FetchInit	IFetchInit [record]	-	-	alone
 FetchLike	FetchLike [function type]	-	-	alone
 FetchResponseLike	IFetchResponseLike [record]	-	-	alone
 FilterGiven	-	-	FilterGiven [record]	alone
-FilterKeeper	-	-	FilterKeeper [record]	alone
 GatewayAuthorization	-	GatewayAuthorization [choice]	GatewayAuthorization [choice]	same
-generateHandle	generateHandle [function]	-	-	alone
 GenericError	GenericError [record]	-	-	alone
-getReadyState	getReadyState [function]	-	-	alone
 GivenFilter	-	-	GivenFilter [choice]	alone
 GivenOf	GivenOf [record]	-	-	alone
 HandedCredential	HandedCredential [choice]	-	-	alone
 HandedRequestHeader	IHandedRequestHeader [record]	-	-	alone
 HookName	HookName [record]	-	-	alone
 HOST_REFUSAL	HOST_REFUSAL [constant]	-	-	alone
-HTTP_POLICY_MEMBERS	HTTP_POLICY_MEMBERS [constant]	-	-	alone
 HTTPClientConnection	IHTTPClientConnection [record]	-	-	alone
 HttpEncoding	-	HttpEncoding [choice]	-	alone
-HttpEvents	-	HttpEvents [record]	-	alone
 HttpGatewayEndpoints.MapBeadGateway	-	HttpGatewayEndpoints.MapBeadGateway [function]	-	alone
 HTTPGatewayEventMap	HTTPGatewayEventMap [record]	-	-	alone
 HttpMethod	HttpMethod [choice]	-	HttpMethod [choice]	same
-HttpPath	-	HttpPath [record]	-	alone
-httpPolicyOf	httpPolicyOf [function]	-	-	alone
 HTTPPolicyOption	IHTTPPolicyOption [record]	-	-	alone
-HttpProblem	-	HttpProblem [record]	-	alone
-HttpProblems.MediaType	-	HttpProblems.MediaType [constant]	-	alone
-HttpProblems.Of	-	HttpProblems.Of [function]	-	alone
-HttpProblems.Own	-	HttpProblems.Own [function]	-	alone
-HttpProblems.PhraseOf	-	HttpProblems.PhraseOf [function]	-	alone
-HttpProblems.Refusal	-	HttpProblems.Refusal [function]	-	alone
-HttpProblems.StatusOf	-	HttpProblems.StatusOf [function]	-	alone
-HttpProblems.Tag	-	HttpProblems.Tag [constant]	-	alone
 HTTPRequester	IHTTPRequester [function type], httpRequesterOf [function]	-	HttpRequester [record]	rendered: callable (0044)
 HTTPRequestLike	IHTTPRequestLike [record]	-	-	alone
 HTTPRequestListener	HTTPRequestListener [function type]	-	-	alone
 HTTPResponseLike	IHTTPResponseLike [record]	-	-	alone
 HttpRoute	-	HttpRoute [record]	HttpRoute [record]	same
 HttpRouteInit	IHttpRouteInit [record]	-	HttpRouteInit [record]	same
-HttpSegment	-	HttpSegment [record]	-	alone
-HttpSegmentKind	-	HttpSegmentKind [choice]	-	alone
 HTTPServerLike	IHTTPServerLike [record]	-	-	alone
 HTTPSubscriber	IHTTPSubscriber [function type], httpSubscriberOf [function]	-	HttpSubscriber [record]	rendered: callable (0044)
 HttpSubscription	-	-	HttpSubscription [record]	own: a stream's events as its subscriber reads them, where the other sides give an async iterable (0044)
-HttpTemplate	-	HttpTemplate [record]	-	alone
 HttpTransport	-	HttpTransport [constant]	-	alone
-HttpVariable	-	HttpVariable [record]	-	alone
 IDLE_TIMEOUT	IDLE_TIMEOUT [constant]	-	-	alone
 INACTIVITY_TIMEOUT	INACTIVITY_TIMEOUT [constant]	-	INACTIVITY_TIMEOUT [constant]	same
 IncomingMessageLike	IIncomingMessageLike [record]	-	-	alone
-isReadyStateClosed	isReadyStateClosed [function]	-	-	alone
-isReadyStateClosing	isReadyStateClosing [function]	-	-	alone
-isReadyStateConnecting	isReadyStateConnecting [function]	-	-	alone
-isReadyStateOpen	isReadyStateOpen [function]	-	-	alone
-isReadyStateReconnecting	isReadyStateReconnecting [function]	-	-	alone
 isReadyStateUninitialized	isReadyStateUninitialized [function]	-	-	alone
-isTie	isTie [function]	-	-	alone
 JoinableTransportServer	IJoinableTransportServer [record]	-	-	alone
 joinTransports	joinTransports [function]	-	-	alone
 json::DEPTH	-	-	json::DEPTH [constant]	alone
@@ -544,9 +502,6 @@ JsonValue	JsonValue [choice]	-	-	alone
 judgeRules	judgeRules [function]	-	judge_rules [function]	same
 JudgingOptions	IJudgingOptions [record]	-	-	alone
 Jwk	Jwk [record]	-	-	alone
-JwtAgainst	-	-	JwtAgainst [record]	alone
-JwtSessionIdentifier	-	-	JwtSessionIdentifier [choice]	alone
-JwtVerdict	-	-	JwtVerdict [choice]	alone
 KeySetAnswer	-	-	KeySetAnswer [record]	alone
 KeySetAsk	-	-	KeySetAsk [function type]	alone
 LAST_ACTIVITY_CHANGED_EVENT	LAST_ACTIVITY_CHANGED_EVENT [constant]	-	-	alone
@@ -555,11 +510,8 @@ ListedFailureError	IListedFailureError [record]	-	-	alone
 LISTEN_EVENT	LISTEN_EVENT [constant]	-	-	alone
 LISTEN_HEADER	LISTEN_HEADER [constant]	-	-	alone
 ListenerId	-	-	ListenerId [record]	alone
-listenOn	listenOn [function]	-	-	alone
 LOCALHOST	LOCALHOST [constant]	-	-	alone
-LOCALHOST_DRAWS	LOCALHOST_DRAWS [constant]	-	-	alone
 matchesPattern	matchesPattern [function]	Pattern.Matches [function]	matches_pattern [function]	rendered: verb (0007, 0044)
-matchesTemplate	matchesTemplate [function]	-	-	alone
 MAXIMUM_BODY_BYTES	MAXIMUM_BODY_BYTES [constant]	-	MAXIMUM_BODY_BYTES [constant]	same
 MAXIMUM_DEPTH	MAXIMUM_DEPTH [constant]	-	-	alone
 MAXIMUM_EXCHANGES	MAXIMUM_EXCHANGES [constant]	-	MAXIMUM_EXCHANGES [constant]	same
@@ -581,21 +533,13 @@ MessageFormError	-	-	MessageFormError [choice]	own: a Result's error, where the 
 MessageRules	MessageRules [function type]	-	MessageRules [function type]	same
 NoFailure	-	NoFailure [record]	-	alone
 NotificationCallback	-	-	NotificationCallback [function type]	alone
-NotificationCandidates	NotificationCandidates [record]	-	-	alone
-NotificationManager	INotificationManager [record]	-	-	alone
-NotificationManagerOptions	INotificationManagerOptions [record]	-	-	alone
 NotificationResolverOf	-	-	NotificationResolverOf [record]	alone
-Notifications	Notifications [record]	-	-	alone
-NotificationSeries	-	-	NotificationSeries [record]	alone
 notifying_of	-	-	notifying_of [function]	alone
 NotifyingDescriptor	-	-	NotifyingDescriptor [record]	alone
 NotifyingName	NotifyingName [record]	-	-	alone
 opened_of	-	-	opened_of [function]	alone
 ORIGIN_REFUSAL	ORIGIN_REFUSAL [constant]	-	-	alone
-Pacing	IPacing [record]	-	-	alone
 PARCEL_VERDICTS	PARCEL_VERDICTS [constant]	-	-	alone
-parseTemplate	parseTemplate [function]	-	-	alone
-PARTICIPANT_PORT	PARTICIPANT_PORT [constant]	-	-	alone
 PATHNAME	PATHNAME [constant]	-	PATHNAME [constant]	same
 PAYLOAD_CODECS	PAYLOAD_CODECS [constant]	-	-	alone
 payloadCodecOf	payloadCodecOf [function]	PayloadCodecs.Of [function]	-	rendered: of (0007, 0044)
@@ -603,15 +547,6 @@ PayloadCodecs.Json	-	PayloadCodecs.Json [constant]	-	alone
 PayloadCodecs.Raw	-	PayloadCodecs.Raw [constant]	-	alone
 PayloadCodecs.Text	-	PayloadCodecs.Text [constant]	-	alone
 PLATFORM_CLOCK	PLATFORM_CLOCK [constant]	-	-	alone
-portOf	portOf [function]	-	-	alone
-Problem	IProblem [record]	-	-	alone
-PROBLEM_MEDIA_TYPE	PROBLEM_MEDIA_TYPE [constant]	-	-	alone
-ProblemContext	-	ProblemContext [record]	-	alone
-problemOfFailure	problemOfFailure [function]	-	-	alone
-problemOfOwn	problemOfOwn [function]	-	-	alone
-problemOfRefusal	problemOfRefusal [function]	-	-	alone
-ProblemOptions	IProblemOptions [record]	-	-	alone
-ProblemRoute	IProblemRoute [record]	-	-	alone
 ProcedureBindings<,,>	-	ProcedureBindings<,,> [record]	-	alone
 ProcedureBindings<,>	-	ProcedureBindings<,> [record]	-	alone
 ProcedureDeprecation	-	ProcedureDeprecation [record]	-	alone
@@ -622,9 +557,6 @@ PROTOCOL_TYPES	PROTOCOL_TYPES [constant]	-	-	alone
 ProtocolFailure	IProtocolFailure [record]	-	-	alone
 ProtoSchema	-	-	ProtoSchema [record]	alone
 RawCodec	-	-	RawCodec [record]	alone
-RawPath	IRawPath [record]	-	-	alone
-rawPathOf	rawPathOf [function]	-	-	alone
-READY_STATE_NAMES	READY_STATE_NAMES [constant]	-	-	alone
 ReceivedFailure	IReceivedFailure [record]	-	-	alone
 RedactedHeader	RedactedHeader [record]	-	-	alone
 Refusal	-	-	Refusal [choice]	alone
@@ -639,13 +571,9 @@ RequestProcedure<,,,,>	-	RequestProcedure<,,,,> [record]	-	alone
 RequestProcedure<,,,>	-	RequestProcedure<,,,> [record]	-	alone
 RequestValidator	-	RequestValidator [function type]	-	alone
 ResolverCallback	-	-	ResolverCallback [function type]	alone
-resolveRequestOptions	resolveRequestOptions [function]	-	-	alone
 ResolverFailure	ResolverFailure [choice]	-	-	alone
 ResolverOf	-	-	ResolverOf [record]	alone
-ResolverSeries	-	-	ResolverSeries [record]	alone
 RETRY_DELAYS	RETRY_DELAYS [constant]	-	-	alone
-retryAfterOf	retryAfterOf [function]	-	-	alone
-routeIndexOf	routeIndexOf [function]	-	-	alone
 routeOf	routeOf [function]	-	route_of [function]	same
 ROUTER_CLIENT_EVENTS	ROUTER_CLIENT_EVENTS [choice]	-	-	alone
 ROUTER_SERVER_EVENTS	ROUTER_SERVER_EVENTS [choice]	-	-	alone
@@ -654,12 +582,10 @@ RouterClientConnectionHandle	RouterClientConnectionHandle [scalar]	-	-	alone
 RouterClientEventMap	RouterClientEventMap [record]	-	-	alone
 RouterDebugInfo	IRouterDebugInfo [record]	-	-	alone
 RouterFailures	IRouterFailures [record]	-	-	alone
-RouterMetrics	-	-	RouterMetrics [record]	alone
 RouterServerActivity	RouterServerActivity [record]	-	-	alone
 RouterServerDebugInfo	IRouterServerDebugInfo [record]	-	-	alone
 RouterServerEventMap	RouterServerEventMap [record]	-	-	alone
 RouterTarget	-	IRouterTarget [record]	-	alone
-Segment	Segment [choice]	-	-	alone
 Sent	-	-	Sent [choice]	alone
 SEQUENCE_HEADER	SEQUENCE_HEADER [constant]	-	-	alone
 SERVER_FAILURES	SERVER_FAILURES [constant]	-	-	alone
@@ -688,28 +614,15 @@ SessionEvent	-	-	SessionEvent [choice]	alone
 SessionManagerEventMap	SessionManagerEventMap [record]	-	-	alone
 SessionManagerOnInactivityTimeoutCallback	SessionManagerOnInactivityTimeoutCallback [record]	-	-	alone
 SessionManagerOnSessionCallback	SessionManagerOnSessionCallback [record]	-	-	alone
-SessionManagerTimers	ISessionManagerTimers [record]	-	-	alone
 SessionOf	SessionOf [function type]	-	SessionOf [function type]	same
-SessionTimeoutIds	ISessionTimeoutIds [record]	-	-	alone
 SessionTokenProvider	-	-	SessionTokenProvider [function type]	alone
-setReadyStateClosed	setReadyStateClosed [function]	-	-	alone
-setReadyStateClosing	setReadyStateClosing [function]	-	-	alone
-setReadyStateConnecting	setReadyStateConnecting [function]	-	-	alone
-setReadyStateOpen	setReadyStateOpen [function]	-	-	alone
-setReadyStateReconnecting	setReadyStateReconnecting [function]	-	-	alone
 setReadyStateUninitialized	setReadyStateUninitialized [function]	-	-	alone
 Settle	-	-	Settle [function type]	alone
 Settled	-	-	Settled [record]	alone
 Signal	-	-	Signal [record]	alone
 SignalReason	-	-	SignalReason [choice]	alone
 START_DEFAULTS	START_DEFAULTS [constant]	-	-	alone
-STATUS_PHRASES	STATUS_PHRASES [constant]	-	-	alone
 SubscriberFilter	-	-	SubscriberFilter [function type]	alone
-SubscribingCall	ISubscribingCall [record]	-	-	alone
-Subscription	ISubscription [record]	-	-	alone
-Template	ITemplate [record]	-	-	alone
-templateOf	templateOf [function]	-	-	alone
-TemplateReading	TemplateReading [choice]	-	-	alone
 TextCodec	-	-	TextCodec [record]	alone
 TIMEOUT	TIMEOUT [constant]	-	-	alone
 TimeoutId	TimeoutId [choice]	-	-	alone
@@ -725,10 +638,7 @@ TRANSPORT_WORKER	TRANSPORT_WORKER [constant]	-	-	alone
 TransportClient	ITransportClient [record]	-	-	alone
 TransportClientAddressOptions	ITransportClientAddressOptions [record]	-	-	alone
 TransportClientConnectOptions	ITransportClientConnectOptions [record]	-	-	alone
-TransportClientDefineOptions	ITransportClientDefineOptions [record]	-	-	alone
 TransportClientEventMap	TransportClientEventMap [record]	-	-	alone
-TransportClientImplementation	ITransportClientImplementation [record]	-	-	alone
-TransportClientInternal	ITransportClientInternal [record]	-	-	alone
 TransportClientOnCloseCallback	TransportClientOnCloseCallback [record]	-	-	alone
 TransportClientOnErrorCallback	TransportClientOnErrorCallback [record]	-	-	alone
 TransportClientOnMessageCallback	TransportClientOnMessageCallback [record]	-	-	alone
@@ -737,14 +647,10 @@ TransportClientReconnectTapCallback	TransportClientReconnectTapCallback [functio
 TransportClientToldEvent	TransportClientToldEvent [choice]	-	-	alone
 TRANSPORTS	TRANSPORTS [choice]	-	-	alone
 TransportServer	ITransportServer [record]	-	-	alone
-TransportServerBound	ITransportServerBound [record]	-	-	alone
 TransportServerClientAware	ITransportServerClientAware [record]	-	-	alone
 TransportServerConnectionHandle	TransportServerConnectionHandle [choice]	-	-	alone
 TransportServerConnections	TransportServerConnections [record]	-	-	alone
-TransportServerDefineOptions	ITransportServerDefineOptions [record]	-	-	alone
 TransportServerEventMap	TransportServerEventMap [record]	-	-	alone
-TransportServerHandleInfo	ITransportServerHandleInfo [record]	-	-	alone
-TransportServerImplementation	ITransportServerImplementation [record]	-	-	alone
 TransportServerOnCloseCallback	TransportServerOnCloseCallback [record]	-	-	alone
 TransportServerOnConnectionCallback	TransportServerOnConnectionCallback [record]	-	-	alone
 TransportServerOnErrorCallback	TransportServerOnErrorCallback [record]	-	-	alone
@@ -764,9 +670,6 @@ validatorOf	validatorOf [function]	Validators.Of [function]	validator_of [functi
 Validators.BoundsOf	-	Validators.BoundsOf [function]	-	alone
 Validators.ByKey	-	Validators.ByKey [function]	-	alone
 ValueOf	ValueOf [record]	-	-	alone
-Variable	IVariable [record]	-	-	alone
-variablesOf	variablesOf [function]	-	-	alone
-VariablesReading	VariablesReading [choice]	-	-	alone
 ViolationHolder	-	-	ViolationHolder [record]	alone
 Violations.KeySubscriptOf	-	Violations.KeySubscriptOf [function]	-	alone
 Violations.LineBytesOf	-	Violations.LineBytesOf [function]	-	alone

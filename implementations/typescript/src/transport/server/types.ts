@@ -14,7 +14,6 @@ import type {
 import type {
   Data,
   EmitterListener,
-  IBrokerPeer,
   IEventIteratorOptions,
   IEventMethods,
   IGauges,
@@ -185,10 +184,6 @@ export interface ITransportServer<
    * never leaving the machine, as a worker.
    */
   isSecure(connectionHandle: TransportServerConnectionHandle): boolean;
-  emit<K extends TRANSPORT_SERVER_EVENTS>(
-    event: K,
-    ...params: TransportServerEventMap<Socket, Request>[K]
-  ): boolean;
   /**
    * Every `event` from now on, as its arguments, for `for await`; the signal, a `break` or a throw
    * ends it.
@@ -218,7 +213,6 @@ export interface ITransportServer<
    * it; an unknown handle is let be.
    */
   pause(connectionHandle: TransportServerConnectionHandle): void;
-  removeAllListeners(event?: TRANSPORT_SERVER_EVENTS): this;
   /**
    * Resumes a connection: what it holds it emits, in order, from a later turn of its own, never
    * within this call, asking before each whether it was paused again. Idempotent, it emits nothing
@@ -266,6 +260,21 @@ export interface ITransportServer<
    * 0003).
    */
   [Symbol.asyncDispose](): Promise<void>;
+}
+
+/**
+ * The server as its implementation reaches it: the public one, its `emit` and its
+ * `removeAllListeners`.
+ */
+export interface ITransportServerInternal<
+  Socket extends object = object,
+  Request = unknown,
+> extends ITransportServer<Socket, Request> {
+  emit<K extends TRANSPORT_SERVER_EVENTS>(
+    event: K,
+    ...params: TransportServerEventMap<Socket, Request>[K]
+  ): boolean;
+  removeAllListeners(event?: TRANSPORT_SERVER_EVENTS): this;
 }
 
 /**
@@ -1161,10 +1170,10 @@ export interface IBrokerTransportServerOptions {
 // types
 
 /**
- * A server's transport over a broker participant: each connection's socket is its peer, as its
- * OPEN named it, and no request opened it.
+ * A server's transport over a broker participant. A connection's socket is an object that stands for
+ * it, and no request opened it.
  */
-export type BrokerTransportServer = ITransportServer<IBrokerPeer, undefined>;
+export type BrokerTransportServer = ITransportServer<object, undefined>;
 
 // ── Joined ────────────────────────────────────────────────────────────────────
 

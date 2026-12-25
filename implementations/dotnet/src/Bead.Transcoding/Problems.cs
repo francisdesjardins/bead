@@ -42,7 +42,7 @@ public enum OwnFailure
 }
 
 /// <summary>Where a failure is answered from, and what a gateway is given to answer it.</summary>
-public sealed record ProblemContext
+internal sealed record ProblemContext
 {
     /// <summary>Where it arose.</summary>
     public required FailureArising Arose { get; init; }
@@ -73,7 +73,7 @@ public sealed record ProblemContext
 }
 
 /// <summary>A problem, as a gateway answers a failure: its status, the fields beside it, and its body.</summary>
-public sealed record HttpProblem
+internal sealed record HttpProblem
 {
     /// <summary>Its status.</summary>
     public required int Status { get; init; }
@@ -91,7 +91,7 @@ public sealed record HttpProblem
 /// sequence of bytes on every side; a <c>PAYLOAD_INVALID</c>'s violations as its <c>errors</c>,
 /// each placed by a pointer into the body or a parameter (7.4).
 /// </summary>
-public static partial class HttpProblems
+internal static partial class HttpProblems
 {
     /// <summary>A protocol code's problem type is this, then its name (transcoding 7.3).</summary>
     public const string Tag = "tag:francisdesjardins.ca,2026:bead/";

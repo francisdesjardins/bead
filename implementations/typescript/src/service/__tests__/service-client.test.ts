@@ -3,6 +3,7 @@ import { create } from '@bufbuild/protobuf';
 import { ProbeSchema } from '../../router/shared/__tests__/codecs_pb';
 import { expect, test } from '@playwright/test';
 import { protoCodecOf } from '../../proto/codec';
+import { notificationsOf } from '../../router/server/__tests__/fixtures';
 import { FailureScope, ProtocolCode } from '../../router/shared/constants';
 import { FailureError } from '../../router/shared/errors';
 import { createMetricsRegistry } from '../../router/shared/metrics-registry';
@@ -285,7 +286,7 @@ test.describe('createServiceClient', () => {
 
     await expect(client.request.news('today')).resolves.toBe('headlines');
     expect(opened).toEqual([false]);
-    expect(connected.server.router.notifications.subscriptions()).toEqual([]);
+    expect(notificationsOf(connected.server.router).subscriptions()).toEqual([]);
   });
 
   test('refuses a window for a procedure that does not notify', async () => {

@@ -14,6 +14,7 @@ import { FailureScope, ProtocolCode } from '../../shared/constants';
 import {
   CallEnding,
   createMetricsRegistry,
+  type IMetricsRegistryInternal,
   type IHearingSeries,
   type INotifyingSeries,
   type IProcedureSeries,
@@ -231,7 +232,7 @@ test.describe('the expositions', () => {
     routers: sides,
   } of EXPOSITIONS) {
     test(name, () => {
-      const registry = createMetricsRegistry({ maximumProcedures });
+      const registry = createMetricsRegistry({ maximumProcedures }) as IMetricsRegistryInternal;
       const routers = sides.map((side) => {
         return registry.attach(side);
       });

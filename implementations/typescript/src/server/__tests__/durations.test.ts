@@ -8,6 +8,11 @@
 
 import { EventEmitter } from 'node:events';
 import { noop } from '../../transport/shared/noop';
+import {
+  getReadyState,
+  setReadyStateClosed,
+  setReadyStateOpen,
+} from '../../transport/shared/ready-state';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { expect, test } from '@playwright/test';
@@ -37,14 +42,9 @@ import {
   createMemoryTransportClient,
   type IMemoryTransportServerLike,
 } from '../../transport/client/memory-transport-client';
-import {
-  createTransportClient,
-  dispose,
-  getReadyState,
-  setReadyStateClosed,
-  setReadyStateOpen,
-  type ITransportClientAddressOptions,
-} from '../../transport/client/transport-client';
+import { createTransportClient } from '../../transport/client/create-transport-client';
+import { dispose } from '../../transport/client/symbols';
+import type { ITransportClientAddressOptions } from '../../transport/client/transport-client';
 import { createWorkerTransportClient } from '../../transport/client/worker-transport-client';
 import { createWebSocketTransportClient } from '../../transport/client/websocket-transport-client';
 import {

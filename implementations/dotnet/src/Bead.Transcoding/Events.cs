@@ -15,7 +15,7 @@ namespace Bead.Transcoding;
 /// or a result or a notification once its failure ended it, is its caller's bug, an
 /// <see cref="InvalidOperationException"/>.
 /// </summary>
-public sealed class HttpEvents
+internal sealed class HttpEvents
 {
     private readonly Lock _gate = new();
     private readonly Func<ReadOnlyMemory<byte>, Task> _write;

@@ -25,10 +25,10 @@
 //   and at depth one whose every element is labeled, an event map's; a non-rest parameter's or a
 //   return's own type is never one. A conditional type's `[X] extends [Y]` is no value, skipped.
 //
-// What the tuple rule waives is `WAIVED_TUPLES`, and the record rule `WAIVED_INLINE_OBJECTS`, each
-// with its reason; the options rule waives nothing. `bead/options-last` judges what syntax shows of
-// the options rule; this judges what only the checker knows, a named type's members and what the
-// package exports, which a module's own `export` does not tell.
+// What the tuple rule waives is `WAIVED_TUPLES`, each with its reason; the options rule and the
+// record rule waive nothing. `bead/options-last` judges what syntax shows of the
+// options rule; this judges what only the checker knows, a named type's members and what the package
+// exports, which a module's own `export` does not tell.
 //
 // Usage, from the package's folder; `yarn check` runs it as `yarn surface:check`:
 //   node tools/check-surface.mjs           the surface against `surface.txt`, and the rules
@@ -66,19 +66,6 @@ const NO_TRUNCATION = 1;
  */
 const WAIVED_TUPLES = Object.freeze({
   'src/proto/validate.ts entriesByKey': "a map's entries as ECMA-262's Object.entries gives them",
-  'src/transport/server/http-policy.ts HTTP_POLICY_MEMBERS':
-    'a frozen list of names, which as const types as a tuple',
-});
-
-/**
- * The record rule's waivers, by the declaration's file and its `owner.member(parameter)`, each with
- * its reason. ! The list only shrinks: a new one is two parameters, or a record of the call, named.
- */
-const WAIVED_INLINE_OBJECTS = Object.freeze({
-  'src/transport/shared/broker-participant.ts IBrokerConnectionOwner.envelope(message)':
-    'one value, an envelope and the credential it came with, on a type the TypeScript side alone exports: named, or off the surface, as the reading of the names one side alone holds places it',
-  'src/transport/shared/broker-participant.ts IBrokerParticipantPort.connect(pair)':
-    "a connection's two halves and its peer, on a type the TypeScript side alone exports: named, or off the surface, as the reading of the names one side alone holds places it",
 });
 
 /** An options type's name, its generic arguments aside. */
@@ -433,8 +420,7 @@ function ownerOf(parameter) {
 /**
  * Judges the parameters of `signature`, called as `where`: each typed as an inline record is
  * refused, but the options — the last parameter when it is optional or follows another, or one
- * named `options` — and those `WAIVED_INLINE_OBJECTS` names. Each is judged once, however many
- * exports reach it.
+ * named `options`. Each is judged once, however many exports reach it.
  */
 function judgeRecords({ signature, where }, scope) {
   const parameters = signature.getParameters();
@@ -454,7 +440,7 @@ function judgeRecords({ signature, where }, scope) {
     }
     const place = placeOf(node);
     const key = `${place.file} ${ownerOf(node)}(${name})`;
-    if (Object.hasOwn(WAIVED_INLINE_OBJECTS, key) || scope.recorded.has(key)) {
+    if (scope.recorded.has(key)) {
       return;
     }
     scope.recorded.add(key);

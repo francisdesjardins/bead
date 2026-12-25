@@ -4,6 +4,7 @@ import { ProgrammerError } from '../../../transport/shared/errors';
 import {
   CallEnding,
   createMetricsRegistry,
+  type IMetricsRegistryInternal,
   METRICS_REGISTRY_DEFAULTS,
   microsecondsOf,
 } from '../metrics-registry';
@@ -45,7 +46,7 @@ const answeredOf = (
 
 test.describe('createMetricsRegistry', () => {
   test('shares notification counts across repeated declarations and keeps another procedure separate', () => {
-    const registry = createMetricsRegistry();
+    const registry = createMetricsRegistry() as IMetricsRegistryInternal;
     const procedure = { ...echo, serviceId: 1, serviceRevision: 1 };
     const first = registry
       .attach('server')
@@ -86,7 +87,7 @@ test.describe('createMetricsRegistry', () => {
   });
 
   test('writes a lone surrogate in a name as U+FFFD, as spec 7.4 writes a detail', () => {
-    const registry = createMetricsRegistry();
+    const registry = createMetricsRegistry() as IMetricsRegistryInternal;
     const client = registry.attach('client');
 
     client.declareNotification({ ...echo, procedureName: 'a\uD800b' });
@@ -109,7 +110,7 @@ test.describe('createMetricsRegistry', () => {
 
   // spec 16.7
   test('refuses a declaration as it is made, in sentences that name its address, its names and its reason, declaring nothing', () => {
-    const registry = createMetricsRegistry({ maximumProcedures: 1 });
+    const registry = createMetricsRegistry({ maximumProcedures: 1 }) as IMetricsRegistryInternal;
     const metrics = registry.attach('server');
 
     metrics.declareResolver(echo, { notifies: false });
@@ -159,7 +160,7 @@ test.describe('createMetricsRegistry', () => {
 
   // spec 16.7
   test('refuses a name its service holds at another address in another case, declaring nothing', () => {
-    const registry = createMetricsRegistry();
+    const registry = createMetricsRegistry() as IMetricsRegistryInternal;
     const metrics = registry.attach('server');
 
     metrics.declareResolver({ ...echo, procedureName: 'getHTTPStatus' }, { notifies: false });
@@ -201,7 +202,7 @@ test.describe('createMetricsRegistry', () => {
 
   // spec 16.7
   test('counts a service declared at a second revision into its series', () => {
-    const registry = createMetricsRegistry();
+    const registry = createMetricsRegistry() as IMetricsRegistryInternal;
     const metrics = registry.attach('server');
     const first = metrics.declareResolver(echo, { notifies: false }).calls;
     // another router of the same side, given the registry, its service at a second revision
@@ -234,7 +235,7 @@ test.describe('createMetricsRegistry', () => {
 
   // debugging 8.5 and 11.2
   test('writes each series from one reading of its counts', () => {
-    const registry = createMetricsRegistry();
+    const registry = createMetricsRegistry() as IMetricsRegistryInternal;
     const metrics = registry.attach('server');
     const echoing = metrics.declareResolver(echo, { notifies: false }).calls;
     const failing = metrics.declareResolver(
@@ -276,7 +277,7 @@ test.describe('createMetricsRegistry', () => {
 
   // spec 16.7
   test('folds ASCII letters alone as it compares names, a name outside ASCII its own, and takes a name at its address exactly', () => {
-    const metrics = createMetricsRegistry().attach('server');
+    const metrics = (createMetricsRegistry() as IMetricsRegistryInternal).attach('server');
     const resolve = (procedureId: number, procedureName: string) => {
       return metrics.declareResolver({ ...echo, procedureId, procedureName }, { notifies: false });
     };
@@ -335,7 +336,7 @@ test.describe('microsecondsOf', () => {
 });
 
 test('counts a protocol failure outside a resolvers family as procedure failed', () => {
-  const registry = createMetricsRegistry();
+  const registry = createMetricsRegistry() as IMetricsRegistryInternal;
   const series = registry
     .attach('server')
     .declareResolver({ ...echo, serviceId: 1, serviceRevision: 1 }, { notifies: false }).calls;

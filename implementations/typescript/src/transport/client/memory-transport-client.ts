@@ -29,7 +29,8 @@ import type {
   ITransportMessage,
 } from '../shared/types';
 import { dispose } from './symbols';
-import { createTransportClient, DISCONNECT_DEFAULTS, isFieldValue } from './transport-client';
+import { createTransportClient } from './create-transport-client';
+import { DISCONNECT_DEFAULTS, isFieldValue } from './transport-client';
 import type {
   IMemoryTransportClientConnectOptions,
   IMemoryTransportClientOptions,

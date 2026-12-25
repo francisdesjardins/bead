@@ -26,11 +26,19 @@ import {
   type IClientTransportLike,
   type IClock,
 } from '../client';
+import type { IClientLayers } from '../types';
 import { createHTTPClient } from '../http-client';
 import { createWorkerClient } from '../worker-client';
 import { createWebSocketClient } from '../websocket-client';
 
 // helpers
+
+/** `layers` as `createClient` takes them, with the builders its public type leaves out. */
+const layersOf = <Transport extends IClientTransportLike>(
+  layers: IClientLayers<Transport>
+): { transport: Transport } => {
+  return layers;
+};
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -248,12 +256,14 @@ test.describe('createClient', () => {
     const clocked = createEchoTransport({ clock }).transport;
 
     expect(() => {
-      return createClient({
-        router: () => {
-          return createRouterClient({ ...clocked, clock: PLATFORM_CLOCK });
-        },
-        transport: clocked,
-      });
+      return createClient(
+        layersOf({
+          router: () => {
+            return createRouterClient({ ...clocked, clock: PLATFORM_CLOCK });
+          },
+          transport: clocked,
+        })
+      );
     }).toThrow(
       new ProgrammerError(
         "a client's router runs on the clock of its transport, one of its own, and was given another, the platform's"
@@ -405,21 +415,23 @@ test.describe('createClient', () => {
     const built: string[] = [];
 
     const given: unknown[] = [];
-    const client = createClient({
-      router: (below) => {
-        built.push('router');
-        given.push(below);
+    const client = createClient(
+      layersOf({
+        router: (below) => {
+          built.push('router');
+          given.push(below);
 
-        return createRouterClient(below);
-      },
-      services: (below) => {
-        built.push('services');
-        given.push(below);
+          return createRouterClient(below);
+        },
+        services: (below) => {
+          built.push('services');
+          given.push(below);
 
-        return createServiceManager(below);
-      },
-      transport,
-    });
+          return createServiceManager(below);
+        },
+        transport,
+      })
+    );
 
     expect(built).toEqual(['router', 'services']);
     // each built on the very layer the client exposes under it
@@ -440,14 +452,14 @@ test.describe('createClient', () => {
     const given: unknown[] = [];
     const limited = createClient({ transport }, { limits });
     const layered = createClient(
-      {
+      layersOf({
         router: (below, options) => {
           given.push(options);
 
           return createRouterClient(below, options);
         },
         transport,
-      },
+      }),
       { limits }
     );
     const echoOf = (client: typeof limited) => {

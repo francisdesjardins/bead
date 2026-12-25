@@ -51,7 +51,7 @@ import {
   type IHTTPTransportClientConnectOptions,
   type IHTTPTransportClientOptions,
 } from '../http-transport-client';
-import { dispose } from '../transport-client';
+import { dispose } from '../symbols';
 import type { ITransportMessage } from '../../shared/types';
 import type { ITransportClientInternal } from '../types';
 import {

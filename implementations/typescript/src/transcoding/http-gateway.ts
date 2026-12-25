@@ -105,11 +105,8 @@ import {
   SEND_GRACE_PERIOD,
 } from '../transport/server/server-bounds';
 import { createTransportServerLife } from '../transport/server/shared/transport-server-life';
-import {
-  type ITransportServerBound,
-  listenOn,
-  LOCALHOST,
-} from '../transport/server/transport-server';
+import { type ITransportServerBound, listenOn } from '../transport/server/listen-on';
+import { LOCALHOST } from '../transport/server/transport-server';
 import { clientAddressOf, trustedProxiesOf } from '../transport/server/trusted-proxies';
 import type {
   HTTPRequestListener,

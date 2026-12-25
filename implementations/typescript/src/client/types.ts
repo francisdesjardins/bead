@@ -48,8 +48,8 @@ export interface IClient<Transport extends IClientTransportLike = IClientTranspo
 }
 
 /**
- * The layers of a client, bottom up: the transport, built, then what builds each layer on the one
- * under it.
+ * The layers of a client as `createClient` takes them apart: the transport it is given, then what
+ * builds each layer on the one under it, which its tests alone give.
  */
 export interface IClientLayers<Transport extends IClientTransportLike> {
   /**

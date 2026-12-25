@@ -105,11 +105,27 @@ export interface IServer<
   [Symbol.asyncDispose](): Promise<void>;
 }
 
-/**
- * The layers of a server, bottom up: the transport server, built, then what builds each layer on
- * the one under it.
- */
+/** What a server is built on: its transport, and its sessions when they are not its own. */
 export interface IServerLayers<Transport extends IServerTransportLike, Data = unknown> {
+  /**
+   * Builds the sessions on the clock it is given, the transport's, which they must run on;
+   * `createSessionManager` when not given. The server reports what a listener of theirs throws, on
+   * its router's `error`. A wrapper keeps that report when it copies the manager by a spread; one
+   * that calls the manager method by method loses it, and a manager written by hand handles what its
+   * own listeners throw.
+   */
+  sessions?: ((options: { clock: IClock }) => ISessionManager<Data>) | undefined;
+  transport: Transport;
+}
+
+/**
+ * The layers of a server as `createServer` takes them apart: those it is given, then what builds its
+ * router and its services, each on the one under it, which its tests alone give.
+ */
+export interface IServerLayersInternal<
+  Transport extends IServerTransportLike,
+  Data = unknown,
+> extends IServerLayers<Transport, Data> {
   /**
    * Builds the router on the transport, which the server gives its sessions' tokens and its limits;
    * `createRouterServer` when not given.
@@ -127,15 +143,6 @@ export interface IServerLayers<Transport extends IServerTransportLike, Data = un
         options: IServiceManagerOptions<TransportServerConnectionHandle>
       ) => IServiceManagerServer<TransportServerConnectionHandle>)
     | undefined;
-  /**
-   * Builds the sessions on the clock it is given, the transport's, which they must run on;
-   * `createSessionManager` when not given. The server reports what a listener of theirs throws, on
-   * its router's `error`. A wrapper keeps that report when it copies the manager by a spread; one
-   * that calls the manager method by method loses it, and a manager written by hand handles what its
-   * own listeners throw.
-   */
-  sessions?: ((options: { clock: IClock }) => ISessionManager<Data>) | undefined;
-  transport: Transport;
 }
 
 export interface IServerOptions {

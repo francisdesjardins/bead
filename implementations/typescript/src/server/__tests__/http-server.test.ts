@@ -10,7 +10,12 @@ import { createWebSocketClient } from '../../client/websocket-client';
 import { envelopeOf } from '../../router/shared/__tests__/fixtures';
 import { EnvelopeKind } from '../../router/shared/constants';
 import type { IProcedure } from '../../router/shared/types';
-import type { TransportServerConnectionHandle } from '../../transport/server/types';
+import type {
+  HTTPTransportServer,
+  ITransportServerInternal,
+  TransportServerConnectionHandle,
+} from '../../transport/server/types';
+import type { ITransportClientInternal } from '../../transport/client/types';
 import { createFakeFetch } from '../../transport/client/__tests__/fake-fetch';
 import { createTestClock, timersBy } from '../../transport/shared/__tests__/fixtures';
 import {
@@ -349,7 +354,7 @@ test.describe('an HTTP server and client', () => {
       },
     });
     const { armed } = timersBy(clock, () => {
-      server.transport.emit(
+      (server.transport as HTTPTransportServer & ITransportServerInternal).emit(
         'connection',
         {
           request: { method: 'POST', remoteAddress: host, remotePort: 40_000, url: '/bead' },
@@ -545,7 +550,7 @@ test.describe('an HTTP server and client', () => {
     (await nextCall(3))?.fail();
 
     await expect(lost).rejects.toMatchObject({ code: ProtocolCode.DESTINATION_LOST, relays: 0 });
-    legB.transport.removeAllListeners();
+    (legB.transport as ITransportClientInternal<object, never>).removeAllListeners();
   });
 
   test('refuse a body past the envelope its router takes, 413, before the router reads any of it', async () => {

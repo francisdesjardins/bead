@@ -61,12 +61,8 @@ import {
 import type { ITlsOptions, ITransportMessage } from '../shared/types';
 import { assertCount } from '../server/server-bounds';
 import { dispose } from './symbols';
-import {
-  createTransportClient,
-  DEFAULTS,
-  DISCONNECT_DEFAULTS,
-  isFieldValue,
-} from './transport-client';
+import { createTransportClient } from './create-transport-client';
+import { DEFAULTS, DISCONNECT_DEFAULTS, isFieldValue } from './transport-client';
 import type {
   FetchLike,
   IFetchInit,
@@ -293,7 +289,7 @@ const isRequest = (data: unknown): boolean => {
  * The milliseconds a `Retry-After` asks to be waited, from `now`: its seconds, or until its date
  * (RFC 9110 §10.2.3); one that does not read, or none, the server's own second.
  */
-export const retryAfterOf = (value: string | null, now: number): number => {
+const retryAfterOf = (value: string | null, now: number): number => {
   if (value === null) {
     return RETRY_AFTER_DEFAULT;
   }

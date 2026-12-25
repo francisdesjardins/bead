@@ -31,7 +31,7 @@ export {
   ReconnectError,
   TimeoutError,
 } from '../transport/shared/errors';
-export type { IClient, IClientLayers, IClientOptions, IClientTransportLike } from './types';
+export type { IClient, IClientOptions, IClientTransportLike } from './types';
 export { DEVTOOLS_HOOK_KEY } from './devtools-hook';
 export type { IDevtoolsHook, IDevtoolsListeners, IDevtoolsSource } from './devtools-hook';
 export {
@@ -57,11 +57,9 @@ export type {
 // definition
 
 /**
- * A client from its layers, bottom up: the transport, the router built on it, the services built on
- * the router. The router and the services are this package's unless others are given, so one layer
- * can be replaced without the others. Debugging is each layer's own — `client.router.on('debug', …)`
- * for the envelopes, `client.services.on('debug', …)` for the calls. Every layer runs on the
- * transport's clock: a router built on another is a {@link ProgrammerError}.
+ * A client over a transport: the router built on it, the services built on the router. Debugging is
+ * each layer's own — `client.router.on('debug', …)` for the envelopes, `client.services.on('debug', …)`
+ * for the calls. Every layer runs on the transport's clock.
  *
  * @example
  * import { createClient } from '@francisdesjardins/bead/client';
@@ -75,13 +73,14 @@ export type {
  * void client.connect({ host, port });
  */
 export const createClient = <Transport extends IClientTransportLike>(
-  {
+  layers: Pick<IClient<Transport>, 'transport'>,
+  options?: IClientOptions
+): IClient<Transport> => {
+  const {
     router: createRouter = createRouterClient,
     services: createServices = createServiceManager,
     transport,
-  }: IClientLayers<Transport>,
-  options?: IClientOptions
-): IClient<Transport> => {
+  }: IClientLayers<Transport> = layers;
   const { clock } = transport;
   const router = createRouter(transport, {
     clock,

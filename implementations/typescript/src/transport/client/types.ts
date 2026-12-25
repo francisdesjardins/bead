@@ -5,7 +5,6 @@ import type { CLOSE_EVENT, ERROR_EVENT, MESSAGE_EVENT } from '../shared/constant
 import type {
   Data,
   EmitterListener,
-  IBrokerPeer,
   IEventIteratorOptions,
   IMemoryEndLike,
   IMemoryTransportServerLike,
@@ -135,7 +134,6 @@ export interface ITransportClient<
    * `error`, then the close, unclean; it resolves all the same.
    */
   disconnect(options?: ITransportClientDisconnectOptions): Promise<void>;
-  emit<K extends TRANSPORT_CLIENT_EVENTS>(event: K, ...params: TransportClientEventMap[K]): boolean;
   /**
    * Every `event` from now on, as its arguments, for `for await`; the signal, a `break` or a throw
    * ends it.
@@ -175,7 +173,6 @@ export interface ITransportClient<
    * does a {@link ProgrammerError} an attempt rejects with, which the next would meet again.
    */
   reconnect(options?: ITransportClientReconnectOptions): Promise<void>;
-  removeAllListeners(event?: TRANSPORT_CLIENT_EVENTS): this;
   /**
    * Resumes it: what it holds it emits, in order, from a later turn of its own, never within this
    * call, asking before each whether it was paused again. Idempotent, it emits nothing within it.
@@ -206,14 +203,16 @@ export interface ITransportClient<
 }
 
 /**
- * The client as its implementation reaches it: the public one, and the drop that only the
- * implementation and {@link createTransportClient} use. An application closes with `disconnect`,
- * cancels a connect with its `signal`, or lets `await using` do either.
+ * The client as its implementation reaches it: the public one, its `emit`, its `removeAllListeners`,
+ * and the drop that only the implementation and {@link createTransportClient} use. An application
+ * closes with `disconnect`, cancels a connect with its `signal`, or lets `await using` do either.
  */
 export interface ITransportClientInternal<
   Socket extends object = object,
   ConnectOptions extends ITransportClientConnectOptions = ITransportClientAddressOptions,
 > extends ITransportClient<Socket, ConnectOptions> {
+  emit<K extends TRANSPORT_CLIENT_EVENTS>(event: K, ...params: TransportClientEventMap[K]): boolean;
+  removeAllListeners(event?: TRANSPORT_CLIENT_EVENTS): this;
   /**
    * The drop: the socket let go without a handshake and without a `close`, a connect in flight
    * rejecting, a disconnect in flight resolving, its close handed to `dropped`. It is not final: a
@@ -732,11 +731,8 @@ export interface IBrokerTransportClientOptions {
 
 // types
 
-/** A client of a broker's transport: its socket is its connection's peer, the server's participant. */
-export type BrokerTransportClient = ITransportClient<
-  IBrokerPeer,
-  IBrokerTransportClientConnectOptions
->;
+/** A client of a broker's transport. Its socket is an object that stands for its connection. */
+export type BrokerTransportClient = ITransportClient<object, IBrokerTransportClientConnectOptions>;
 
 // ── Memory ────────────────────────────────────────────────────────────────────
 

@@ -45,7 +45,13 @@ import { toError } from '../transport/shared/errors';
 import { gaugesOf } from '../transport/shared/gauges';
 import type { ITransportMessage } from '../transport/shared/types';
 import { healthOf, layerGaugesOf, type ServerGauges } from './health';
-import type { IServer, IServerLayers, IServerOptions, IServerTransportLike } from './types';
+import type {
+  IServer,
+  IServerLayers,
+  IServerLayersInternal,
+  IServerOptions,
+  IServerTransportLike,
+} from './types';
 
 export {
   CLIENT_FAILURES,
@@ -122,8 +128,7 @@ const CONNECTION_SESSION_ENDED = "its connection's session ended";
 /**
  * A server from its layers, bottom up: the transport server, the router built on it, the services
  * built on the router, and the sessions whose tokens the router announces to their connections as
- * they change. The router, the services and the sessions are this package's unless others are
- * given.
+ * they change. The sessions are this package's unless others are given.
  *
  * A session is made by a request: the resolver of the procedure that opens one — with credentials,
  * say — stores it with `sessions.set`, and the others take `requireSession` as their
@@ -159,14 +164,15 @@ const CONNECTION_SESSION_ENDED = "its connection's session ended";
  * void server.transport.start({ port });
  */
 export const createServer = <Transport extends IServerTransportLike, Data = unknown>(
-  {
+  layers: IServerLayers<Transport, Data>,
+  options?: IServerOptions
+): IServer<Transport, Data> => {
+  const {
     router: createRouter = createRouterServer,
     services: createServices = createServiceManager,
     sessions: createSessions = createSessionManager<Data>,
     transport,
-  }: IServerLayers<Transport, Data>,
-  options?: IServerOptions
-): IServer<Transport, Data> => {
+  }: IServerLayersInternal<Transport, Data> = layers;
   const clock = clockOf(
     { beneath: transport.clock, given: options?.clock },
     { below: 'its transport', layer: 'a server' }
@@ -226,9 +232,8 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     sessions.delete(connectionHandle);
   };
 
-  // a close that fails is the router's to report, with the connection, by its `emit`, which tells an
-  // `error` within a guard (spec 15.1); one the transport no longer holds tells no `close`, so what
-  // it left goes now
+  // a close that fails is the router's to report, with the connection; one the transport no longer
+  // holds tells no `close`, so what it left goes now
   const close = (connectionHandle: TransportServerConnectionHandle): void => {
     if (closing.has(connectionHandle)) {
       return;
@@ -244,7 +249,7 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
           }
         },
         (reason: unknown) => {
-          router.emit('error', toError(reason), connectionHandle);
+          router.report(toError(reason), connectionHandle);
         }
       )
       .finally(() => {

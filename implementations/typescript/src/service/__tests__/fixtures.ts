@@ -14,6 +14,7 @@ import { promisify } from 'node:util';
 import { createClient } from '../../client/client';
 import { createWorkerClient } from '../../client/worker-client';
 import { judgeRules } from '../../proto/validate';
+import { notificationsOf } from '../../router/server/__tests__/fixtures';
 import type { IMetricsRegistry } from '../../router/shared/metrics-registry';
 import { PAYLOAD_CODECS } from '../../router/shared/payloads';
 import type { IJudged, IValidateOptions } from '../../router/shared/violations';
@@ -427,7 +428,7 @@ export const openRoom = async () => {
       members.delete(name);
       await expect
         .poll(() => {
-          return server.router.notifications.subscriptions().length;
+          return notificationsOf(server.router).subscriptions().length;
         })
         .toBe(members.size);
     },

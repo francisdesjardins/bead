@@ -34,7 +34,7 @@ import {
   duesOn,
   type TestClock,
 } from '../../../transport/shared/__tests__/fixtures';
-import type { Data, ITransportMessage } from '../../../transport/shared/types';
+import type { Data, IBrokerPeer, ITransportMessage } from '../../../transport/shared/types';
 import { bytesOf } from '../../shared/envelope';
 import type { IMetricsRegistry } from '../../shared/metrics-registry';
 import type { IProcedureAddress, RouterLimitsOptions } from '../../shared/types';
@@ -543,7 +543,7 @@ const createBrokerConnections = (
   };
 
   transport.on('connection', (...[{ socket: peer }, connectionHandle]) => {
-    handles.set(peer.id, connectionHandle);
+    handles.set((peer as IBrokerPeer).id, connectionHandle);
   });
 
   return {

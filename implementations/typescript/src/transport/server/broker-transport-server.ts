@@ -11,12 +11,8 @@ import {
   REFUSE_REASONS,
   CloseCode,
 } from '../shared/broker-parcel';
-import {
-  type IBrokerConnection,
-  type IBrokerParticipant,
-  type IBrokerServing,
-  portOf,
-} from '../shared/broker-participant';
+import { type IBrokerParticipant } from '../shared/broker-participant';
+import { type IBrokerConnection, type IBrokerServing, portOf } from '../shared/participant-port';
 import { assertHeldFinite, type TimeoutId } from '../shared/clock';
 import { CLOSE_EVENT, CONNECTION_EVENT, MESSAGE_EVENT, REFUSAL_EVENT } from '../shared/constants';
 import { createPromise } from '../shared/create-promise';
@@ -27,7 +23,7 @@ import type { IBrokerPeer } from '../shared/types';
 import { assertCount, MAXIMUM_CONNECTIONS, MAXIMUM_CONNECTIONS_PER_ADDRESS } from './server-bounds';
 import type { IProcedureAddress } from '../../router/shared/types';
 import { type IProceduresTaken, proceduresTakenOf } from './shared/procedures-taken';
-import { createTransportServer } from './transport-server';
+import { createTransportServer } from './create-transport-server';
 import type {
   BrokerTransportServer,
   IBrokerTransportServerOptions,

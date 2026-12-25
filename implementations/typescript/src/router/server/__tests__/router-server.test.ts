@@ -68,7 +68,7 @@ import {
   CancelError,
   CLIENT_FAILURES,
   createMetricsRegistry,
-  createRouterServer,
+  createRouterServer as createPublicRouterServer,
   CredentialScheme,
   DisconnectError,
   EnvelopeKind,
@@ -89,10 +89,19 @@ import {
   type IJwtSetKey,
   type IRouterServerTransportLike,
 } from '../router-server';
+import type { IRouterServerInternal, IRouterServerOptions } from '../types';
 
 // helpers
 
 type Handle = TransportServerConnectionHandle;
+
+/** `createRouterServer` with the members its public type leaves out, such as its subscriptions. */
+const createRouterServer = createPublicRouterServer as <
+  Transport extends IRouterServerTransportLike,
+>(
+  transport: Transport,
+  options?: IRouterServerOptions
+) => IRouterServerInternal<Transport>;
 
 interface ISentEnvelope {
   connectionHandle: Handle;

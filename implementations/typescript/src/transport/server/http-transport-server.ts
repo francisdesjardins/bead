@@ -45,13 +45,9 @@ import {
   originOf,
   ownAuthorityOf,
 } from './hosts-and-origins';
-import {
-  createTransportServer,
-  generateHandle,
-  type ITransportServerBound,
-  LOCALHOST,
-  listenOn,
-} from './transport-server';
+import { createTransportServer, generateHandle } from './create-transport-server';
+import { type ITransportServerBound, listenOn } from './listen-on';
+import { LOCALHOST } from './transport-server';
 import {
   answerBeforeClose,
   assertCount,
@@ -143,7 +139,7 @@ export type {
   IHTTPTransportServerOptions,
 } from './types';
 export { ENVELOPE_KINDS, ENVELOPE_PREFIX, HTTP_REFUSALS } from './http-server-fields';
-export { HTTP_POLICY_MEMBERS, httpPolicyOf } from './http-policy';
+export { httpPolicyOf } from './http-policy';
 export type { IHTTPPolicy, IHTTPPolicyOption, IHTTPPolicyOptions } from './http-policy';
 export {
   HEADERS_TIMEOUT,

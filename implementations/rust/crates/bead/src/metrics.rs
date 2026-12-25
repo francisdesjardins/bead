@@ -892,6 +892,13 @@ impl RouterMetrics {
     }
 }
 
+/// What a router of `side` given `registry` counts through, for the conformance player, which
+/// counts with no router.
+#[must_use]
+pub fn router_metrics_of(registry: &MetricsRegistry, side: RouterSide) -> RouterMetrics {
+    registry.attach(side)
+}
+
 // a label's value as 0.0.4 writes one: `\`, `"` and line feed escaped
 fn label_value_of(value: &str) -> String {
     value
@@ -926,7 +933,7 @@ impl MetricsRegistry {
     /// What a router of `side` given the registry counts through, its `_OTHER` series made at 0 as
     /// it is given it; a router calls it as it is built.
     #[must_use]
-    pub fn attach(&self, side: RouterSide) -> RouterMetrics {
+    pub(crate) fn attach(&self, side: RouterSide) -> RouterMetrics {
         let (made, answered) = match side {
             RouterSide::Client => (CallType::Request, CallType::Command),
             RouterSide::Server => (CallType::Command, CallType::Request),

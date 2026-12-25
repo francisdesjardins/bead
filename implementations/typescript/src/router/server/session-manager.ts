@@ -6,7 +6,6 @@ import type { TransportServerConnectionHandle } from '../../transport/server/typ
 import {
   assertHeld,
   guardedClock,
-  type IClock,
   PLATFORM_CLOCK,
   type TimeoutId,
 } from '../../transport/shared/clock';
@@ -32,12 +31,12 @@ import {
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   UPDATED_EVENT,
 } from './constants';
+import { createTimers } from './session-timers';
 import type {
   ISession,
   ISessionManager,
+  ISessionManagerInternal,
   ISessionManagerOptions,
-  ISessionManagerTimers,
-  ISessionTimeoutIds,
   SESSION_MANAGER_EVENTS,
   SessionManagerEventMap,
 } from './types';
@@ -64,8 +63,6 @@ export type {
   ISessionChange,
   ISessionManager,
   ISessionManagerOptions,
-  ISessionManagerTimers,
-  ISessionTimeoutIds,
   SESSION_MANAGER_EVENTS,
   SessionManagerEventMap,
   SessionManagerOnInactivityTimeoutCallback,
@@ -98,85 +95,6 @@ export const DEFAULTS = Object.freeze({
  */
 const resolveTimeout = (timeout: number | undefined, fallback: number): number => {
   return timeout === undefined ? fallback : assertHeld('an inactivity timeout', timeout);
-};
-
-/** Each connection's two timers, on `clock`, in a record made on the first one set. */
-export const createTimers = (clock: IClock): ISessionManagerTimers => {
-  const timeoutIdsByConnection = new Map<TransportServerConnectionHandle, ISessionTimeoutIds>();
-
-  const timeoutIdsOf = (connectionHandle: TransportServerConnectionHandle): ISessionTimeoutIds => {
-    let timeoutIds = timeoutIdsByConnection.get(connectionHandle);
-
-    if (timeoutIds === undefined) {
-      timeoutIds = { connectionTimeoutId: undefined, sessionTimeoutId: undefined };
-      timeoutIdsByConnection.set(connectionHandle, timeoutIds);
-    }
-
-    return timeoutIds;
-  };
-
-  const clearConnectionInactivityTimeout = (
-    connectionHandle: TransportServerConnectionHandle
-  ): void => {
-    clock.clearTimeout(timeoutIdsByConnection.get(connectionHandle)?.connectionTimeoutId);
-  };
-  const clearSessionInactivityTimeout = (
-    connectionHandle: TransportServerConnectionHandle
-  ): void => {
-    clock.clearTimeout(timeoutIdsByConnection.get(connectionHandle)?.sessionTimeoutId);
-  };
-  const clearInactivityTimeout = (connectionHandle: TransportServerConnectionHandle): void => {
-    clearConnectionInactivityTimeout(connectionHandle);
-    clearSessionInactivityTimeout(connectionHandle);
-  };
-
-  return {
-    clearConnectionInactivityTimeout,
-    clearInactivityTimeout,
-    clearSessionInactivityTimeout,
-    create: (connectionHandle) => {
-      clearInactivityTimeout(connectionHandle);
-      timeoutIdsByConnection.set(connectionHandle, {
-        connectionTimeoutId: undefined,
-        sessionTimeoutId: undefined,
-      });
-    },
-    gauges: () => {
-      return gaugesOf({
-        connectionHandles: timeoutIdsByConnection.keys(),
-        counts: { timedConnections: timeoutIdsByConnection.size },
-      });
-    },
-    delete: (connectionHandle) => {
-      if (!timeoutIdsByConnection.has(connectionHandle)) {
-        return false;
-      }
-
-      // stop the timers first, then forget them
-      clearInactivityTimeout(connectionHandle);
-
-      return timeoutIdsByConnection.delete(connectionHandle);
-    },
-    setConnectionInactivityTimeout: (timeoutId, connectionHandle) => {
-      const timeoutIds = timeoutIdsOf(connectionHandle);
-
-      clock.clearTimeout(timeoutIds.connectionTimeoutId);
-      timeoutIds.connectionTimeoutId = timeoutId;
-    },
-    setSessionInactivityTimeout: (timeoutId, connectionHandle) => {
-      const timeoutIds = timeoutIdsOf(connectionHandle);
-
-      clock.clearTimeout(timeoutIds.sessionTimeoutId);
-      timeoutIds.sessionTimeoutId = timeoutId;
-    },
-    [Symbol.dispose]: () => {
-      for (const connectionHandle of timeoutIdsByConnection.keys()) {
-        clearInactivityTimeout(connectionHandle);
-      }
-
-      timeoutIdsByConnection.clear();
-    },
-  };
 };
 
 // definition
@@ -397,7 +315,7 @@ export const createSessionManager = <Data>(
     return storedSession;
   };
 
-  const manager: ISessionManager<Data> = {
+  const manager: ISessionManagerInternal<Data> = {
     ...eventMethods,
 
     get clock() {

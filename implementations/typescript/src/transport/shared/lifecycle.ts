@@ -11,7 +11,7 @@ import {
   isReadyStateReconnecting,
   isReadyStateUninitialized,
 } from './ready-state';
-import type { EmitterEventMap, IEmitter, IEventMethods, IReadyStateMethods } from './types';
+import type { EmitterEventMap, IEmitter, IEventMethodsInternal, IReadyStateMethods } from './types';
 
 // definition
 
@@ -23,7 +23,7 @@ import type { EmitterEventMap, IEmitter, IEventMethods, IReadyStateMethods } fro
 export const createEventMethods = <E extends EmitterEventMap<E>, End>(
   emitter: IEmitter<E>,
   getEnd: () => End
-): IEventMethods<E, End> => {
+): IEventMethodsInternal<E, End> => {
   return {
     emit: (event, ...params) => {
       return event === ERROR_EVENT

@@ -13,7 +13,7 @@ import type { IClock } from '../../shared/clock';
 import { noop } from '../../shared/noop';
 import { ReadyState } from '../../shared/ready-state';
 import type { ITransportMessage } from '../../shared/types';
-import { dispose } from '../transport-client';
+import { dispose } from '../symbols';
 import type { ITransportClientInternal } from '../types';
 import {
   CONNECT_DEFAULTS,
