@@ -397,8 +397,10 @@ Each start script takes an empty list.
     `BEAD_BROKER_CLIENTS`, the same for the client; and `BEAD_BROKER_NAMES`,
     `${BEAD_<KEY>_NAME:-<init.name>}`.
   - Mosquitto's healthcheck is `["CMD", "nc", "-z", "127.0.0.1", "1883"]`, every 2 s, and
-    RabbitMQ's `["CMD", "rabbitmq-diagnostics", "-q", "check_port_listener", "5672"]`. Each broker
-    reads its users before it listens, so a port that listens is a broker that authenticates.
+    RabbitMQ's `["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/5672"]`. Each broker reads its users
+    before it listens, so a port that listens is a broker that authenticates. A healthcheck runs as
+    root, so it runs none of RabbitMQ's own commands: one that came ahead of the server would make
+    the Erlang cookie its own, and the server, which could not read it, would exit.
 - **`broker/mosquitto.conf`** and **`broker/mosquitto-start.sh`**. The script runs before
   Mosquitto starts. It checks each user and name as a token, hashes each password by
   `mosquitto_passwd -b`, and writes the dynamic security plugin's file, spec 15.31's access
