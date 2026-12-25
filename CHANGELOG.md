@@ -132,10 +132,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the trait into scope, as for `stop`. A `dispose` that your transport has beside the trait is not
   called: move it into the `impl`. `JoinedTransportServer` has one, which disposes every transport
   it joined, as on the other sides.
-- **Breaking:** on the TypeScript side, a transport built with `createTransportServer` has its
-  `stop` called also after a start that its server's stop met, whether that start bound or failed,
-  once it ended. Its `start` is always given a `signal`, which aborts as its server stops; one that
-  ignores it makes that stop wait.
+- **Breaking:** on the TypeScript side, a server's transport of your own has its `stop` called also
+  after a start that its server's stop met, whether that start bound or failed, once it ended. Its
+  `start` is always given a `signal`, which aborts as its server stops; one that ignores it makes
+  that stop wait.
 - A WebSocket or HTTP server refuses 503 `busy` a connection that comes before its start settled. On
   the TypeScript and C# sides, it could take one on the first loopback while it bound the second. On
   the Rust side, over HTTP, it closed such a connection unanswered.
