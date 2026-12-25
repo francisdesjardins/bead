@@ -6625,6 +6625,65 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Equal(ReadyState.Closed, server.ReadyState);
     }
 
+    // decision 0003
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stops_as_it_starts_its_start_failed_and_its_port_free_once_the_stop_settled(bool isDisposed)
+    {
+        await using var server = new HttpTransportServer();
+        var bound = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var port = NonEphemeralPorts.Drawn();
+
+        server.Bound = () =>
+        {
+            bound.SetResult();
+
+            return released.Task;
+        };
+
+        var starting = server.Start(new TransportServerStartOptions { Port = port, CancellationToken = Cancelled });
+        Task stopping;
+
+        try
+        {
+            await bound.Task.WaitAsync(Patience, Cancelled);
+            stopping = isDisposed ? server.DisposeAsync().AsTask() : server.Stop();
+            Assert.Equal(ReadyState.Closing, server.ReadyState);
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Cancelled);
+            Assert.False(stopping.IsCompleted, "its start under way");
+        }
+        finally
+        {
+            // ! its stop waits for the start held
+            released.SetResult();
+        }
+
+        await stopping.WaitAsync(Patience, Cancelled);
+        AssertFree(port);
+        Assert.Equal(ReadyState.Closed, server.ReadyState);
+        Assert.Equal("the transport server stopped as it started", (await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return starting.WaitAsync(Patience, Cancelled);
+        })).Message);
+
+        // * past the 2 s of spec 15.12 and Kestrel's heartbeat: a listener that came back is seen
+        await Task.Delay(TimeSpan.FromMilliseconds(2_500), Cancelled);
+        AssertFree(port);
+    }
+
+    // a plain listener binds the port on each loopback, and lets it go
+    private static void AssertFree(int port)
+    {
+        foreach (var address in Addresses.ReachedByLocalhost())
+        {
+            using var listener = new TcpListener(IPAddress.Parse(address), port);
+
+            listener.Start();
+        }
+    }
+
     // spec 9.11: the twin of "an HTTP server transport takes the procedures it is given"
     [Fact]
     public async Task An_HTTP_server_transport_takes_the_procedures_it_is_given()

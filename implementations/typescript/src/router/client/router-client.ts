@@ -2,7 +2,7 @@
 
 // dependencies
 
-import { clockOf, guardedClock, runEach } from '../../transport/shared/clock';
+import { clockOf, createLettingGo, guardedClock } from '../../transport/shared/clock';
 import { createEmitter, createTell, tellError } from '../../transport/shared/emitter';
 import { ProgrammerError, toError } from '../../transport/shared/errors';
 import { createEventMethods } from '../../transport/shared/lifecycle';
@@ -711,8 +711,18 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
       );
   };
 
-  // what its transport threw as it was heard no more, which every dispose gives
-  let failure: Error | undefined;
+  // what its transport threw as it was heard no more, which its first dispose gives, and every awaited one
+  const lettingGo = createLettingGo([
+    () => {
+      transport.off(MESSAGE_EVENT, onMessage);
+    },
+    () => {
+      transport.off(CLOSE_EVENT, onClose);
+    },
+    () => {
+      transport.off(RECONNECT_EVENT, onReconnect);
+    },
+  ]);
 
   // * in two steps (decision 0045): its handle's mark at once, and its transport heard no more;
   // what it holds let go then, or — disposed within a telling — in a later turn, behind what that
@@ -728,35 +738,18 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
     disposed = promise;
     isDisposeMarked = true;
 
-    try {
-      runEach([
-        () => {
-          transport.off(MESSAGE_EVENT, onMessage);
-        },
-        () => {
-          transport.off(CLOSE_EVENT, onClose);
-        },
-        () => {
-          transport.off(RECONNECT_EVENT, onReconnect);
-        },
-      ]);
-    } catch (reason) {
-      failure = toError(reason);
-    }
-
+    lettingGo.unfollow();
     telling.defer(() => {
-      try {
+      lettingGo.attempt(() => {
         sessionToken = undefined;
         core[Symbol.dispose]();
         dropNotifications();
-      } catch (reason) {
-        failure ??= toError(reason);
-      }
+      });
 
-      if (failure === undefined) {
+      if (lettingGo.failure === undefined) {
         resolve();
       } else {
-        reject(failure);
+        reject(lettingGo.failure);
       }
     });
 
@@ -901,13 +894,18 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
       });
     },
     [Symbol.dispose]: () => {
+      // * the first alone throws (decision 0003): a later one has nothing left to do
+      if (disposed !== undefined) {
+        return;
+      }
+
       const disposing = dispose();
 
       // ! thrown to its caller: the promise nobody waits on would end Node's process
-      if (failure !== undefined) {
+      if (lettingGo.failure !== undefined) {
         disposing.catch(noop);
 
-        throw failure;
+        throw lettingGo.failure;
       }
     },
     [Symbol.asyncDispose]: () => {

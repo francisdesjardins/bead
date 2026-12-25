@@ -15,7 +15,7 @@ use std::sync::Arc;
 use socket2::{Domain, Protocol, Socket, Type};
 
 #[cfg(any(feature = "websocket", feature = "http"))]
-use crate::net::loopbacks::{is_absent, is_in_use};
+use crate::net::loopbacks::{is_absent, is_in_use, listener_on};
 #[cfg(any(feature = "websocket", feature = "http"))]
 use crate::router::types::{BoxFuture, RouterError};
 #[cfg(any(feature = "websocket", feature = "http"))]
@@ -47,6 +47,22 @@ pub(crate) async fn blocked_port_listener() -> io::Result<tokio::net::TcpListene
     let addresses = BLOCKED_PORTS.map(|port| SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
 
     tokio::net::TcpListener::bind(&addresses[..]).await
+}
+
+/// `port`, taken on each loopback this machine has by a listener that is no server's; what the
+/// platform refuses the bind with when it is not free.
+#[cfg(any(feature = "websocket", feature = "http"))]
+pub(crate) fn listeners_on(port: u16) -> io::Result<Vec<std::net::TcpListener>> {
+    [
+        IpAddr::from(Ipv4Addr::LOCALHOST),
+        IpAddr::from(Ipv6Addr::LOCALHOST),
+    ]
+    .into_iter()
+    .filter_map(|address| match listener_on(address, port) {
+        Err(error) if address.is_ipv6() && is_absent(&error) => None,
+        listener => Some(listener),
+    })
+    .collect()
 }
 
 fn bound(address: SocketAddr) -> io::Result<Socket> {
