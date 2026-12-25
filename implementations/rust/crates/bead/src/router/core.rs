@@ -1645,7 +1645,7 @@ pub(crate) fn admit<S: Side>(state: &mut S, admitted: Vec<Admitted>) {
         }) {
             let request = request.id;
 
-            crate::router::requester::result_admitted(state, (&call, request));
+            crate::router::requester::request_progress(state, (&call, request));
         }
 
         let core = state.core();

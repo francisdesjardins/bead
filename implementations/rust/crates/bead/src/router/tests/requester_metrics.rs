@@ -184,7 +184,7 @@ fn client_request(options: &ClientOptions) -> CoreRequest<State> {
                     carried: presented.carried.as_deref(),
                     takes: &|_| false,
                     side: RouterSide::Client,
-                    is_secure: options.secure,
+                    is_secure: &|| options.secure,
                 },
             );
             request.refusal = uncarried.map(CallError::Failure).or_else(|| {

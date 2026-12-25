@@ -596,16 +596,8 @@ impl ServerState {
         self.transport.upgrade()
     }
 
-    /// What its transport says of `connection_handle`, asked within the turn: ! the application's
-    /// transport, whose panic is reported with the connection and answers no, as one gone does.
-    pub(crate) fn asked<A: FnOnce(&dyn ServerTransport) -> bool>(
-        &self,
-        asking: (&ConnectionHandle, A),
-    ) -> bool {
-        self.said(asking).unwrap_or(false)
-    }
-
-    // what its transport says, false for one gone; none for one that panics, reported
+    // what its transport says, asked within the turn, false for one gone; none for one that panics,
+    // reported with the connection
     fn said<A: FnOnce(&dyn ServerTransport) -> bool>(
         &self,
         (connection_handle, ask): (&ConnectionHandle, A),
@@ -2572,41 +2564,41 @@ pub(crate) fn request_on(
                 (None, None)
             }
         };
-        // a credential its transport cannot carry fails the call before it goes: nothing was tried,
-        // and its transport is asked of a bearer credential alone, what carries it of an ELSEWHERE
-        let is_bearer = matches!(credential, Some(Credential::Jwt(_) | Credential::Elsewhere));
-        let uncarried = (is_open && is_bearer)
-            .then(|| {
-                let is_secure = state.asked((&named, |transport: &dyn ServerTransport| {
-                    transport.is_secure(&named)
-                }));
-
-                uncarried_of(
-                    credential.as_ref(),
-                    &Carriage {
-                        carried: carried.as_deref(),
-                        takes: &|_carried: &str| {
-                            state.asked((&named, |transport: &dyn ServerTransport| {
-                                transport.carries_credential(&named)
-                            }))
-                        },
-                        side: RouterSide::Server,
-                        is_secure,
-                    },
-                )
-            })
-            .flatten();
 
         if !is_open {
             own_refusal = Some(CallError::Disconnected(format!(
                 "{named} is not an open connection"
             )));
-        } else if own_refusal.is_none()
-            && let Some(uncarried) = uncarried
-        {
-            own_refusal = Some(CallError::Failure(
-                uncarried.of_call(Some(procedure), options.destination_id),
-            ));
+        } else if own_refusal.is_none() {
+            let transport = state.transport();
+            // a credential its transport cannot carry fails the call before it goes: nothing was
+            // tried. So does what the transport panics with; one gone carries nothing
+            let uncarried = caught(("a transport", || {
+                uncarried_of(
+                    credential.as_ref(),
+                    &Carriage {
+                        carried: carried.as_deref(),
+                        takes: &|_carried: &str| {
+                            transport
+                                .as_ref()
+                                .is_some_and(|transport| transport.carries_credential(&named))
+                        },
+                        side: RouterSide::Server,
+                        is_secure: &|| {
+                            transport
+                                .as_ref()
+                                .is_some_and(|transport| transport.is_secure(&named))
+                        },
+                    },
+                )
+            }));
+
+            own_refusal = match uncarried {
+                Ok(uncarried) => uncarried.map(|uncarried| {
+                    CallError::Failure(uncarried.of_call(Some(procedure), options.destination_id))
+                }),
+                Err(panicked) => Some(CallError::Other(Arc::new(panicked))),
+            };
         }
 
         crate::router::requester::request(

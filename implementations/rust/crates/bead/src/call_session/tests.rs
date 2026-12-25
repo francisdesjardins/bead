@@ -98,7 +98,7 @@ fn fails_a_credential_its_transport_cannot_carry_destination_unreachable() {
             carried,
             takes: &takes,
             side: RouterSide::Client,
-            is_secure,
+            is_secure: &|| is_secure,
         };
 
         uncarried_of(Some(&credential), &carriage).and_then(|failure| failure.protocol_code())
@@ -141,19 +141,17 @@ fn fails_a_credential_its_transport_cannot_carry_destination_unreachable() {
 }
 
 #[test]
-fn carriage_diagnostics_name_its_side_and_security_without_its_carried_credential() {
+fn carriage_diagnostics_name_its_side_without_its_carried_credential() {
     for side in [RouterSide::Client, RouterSide::Server] {
-        for is_secure in [false, true] {
-            let carriage = Carriage {
-                carried: Some("private bearer"),
-                takes: &|_| panic!("formatting calls no carriage policy"),
-                side,
-                is_secure,
-            };
-            assert_eq!(
-                format!("{carriage:?}"),
-                format!("Carriage {{ side: {side:?}, is_secure: {is_secure}, .. }}")
-            );
-        }
+        let carriage = Carriage {
+            carried: Some("private bearer"),
+            takes: &|_| panic!("formatting calls no carriage policy"),
+            side,
+            is_secure: &|| panic!("formatting calls no carriage policy"),
+        };
+        assert_eq!(
+            format!("{carriage:?}"),
+            format!("Carriage {{ side: {side:?}, .. }}")
+        );
     }
 }

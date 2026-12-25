@@ -218,7 +218,7 @@ fn fails_an_elsewhere_over_a_transport_that_carries_none_and_a_jwt_or_an_elsewhe
                             .then_some("Interop sub=bob"),
                         takes,
                         side: RouterSide::Client,
-                        is_secure,
+                        is_secure: &|| is_secure,
                     },
                 )
                 .and_then(|failure| failure.protocol_code())
@@ -230,7 +230,7 @@ fn fails_an_elsewhere_over_a_transport_that_carries_none_and_a_jwt_or_an_elsewhe
         carried: Some("Interop sub=ada"),
         takes: &one,
         side: RouterSide::Client,
-        is_secure: true,
+        is_secure: &|| true,
     };
     assert!(uncarried_of(Some(&Credential::Elsewhere), &carriage).is_none());
     carriage.carried = Some("Interop sub=bob");
@@ -244,7 +244,7 @@ fn fails_an_elsewhere_over_a_transport_that_carries_none_and_a_jwt_or_an_elsewhe
     assert!(uncarried_of(Some(&Credential::Elsewhere), &carriage).is_some());
     carriage.carried = Some("Interop sub=ada");
     carriage.takes = &every;
-    carriage.is_secure = false;
+    carriage.is_secure = &|| false;
     for credential in [
         Credential::Jwt(Bytes::from_static(b"a.b.c")),
         Credential::Elsewhere,

@@ -297,14 +297,19 @@ fn wait<S: Side>(state: &mut S, (delay, call, id): (Option<Duration>, &CallAddre
         // no cancel and no call id reserved, as the other sides' requesters throw before their
         // delivery; once it went, the peer is told to cancel it
         Err(error) => {
-            let (is_bounded, is_sent) = state
-                .core()
-                .pending
-                .get(call)
-                .filter(|request| request.id == id)
-                .map_or((false, false), |request| {
-                    (request.timer.is_some(), request.is_sent)
-                });
+            let core = state.core();
+            let (is_bounded, is_sent) =
+                core.pending
+                    .get(call)
+                    .filter(|request| request.id == id)
+                    .map_or((false, false), |request| {
+                        // a result that waits for the budget bounds its call by its wait (spec 12.4)
+                        let waits = request.receiving.as_ref().is_some_and(|receiving| {
+                            core.receivings.is_waiting(receiving.transfer)
+                        });
+
+                        (request.timer.is_some() || waits, request.is_sent)
+                    });
 
             if is_bounded {
                 state.report(
@@ -328,8 +333,9 @@ fn wait<S: Side>(state: &mut S, (delay, call, id): (Option<Duration>, &CallAddre
     }
 }
 
-// arms the wait of a result's opening the budget does not admit yet, in its call's timer: still
-// waiting once it passes, its call ends with the refusal, cancelled, as one past its limit does
+// arms the wait of a result's opening the budget does not admit yet, in its transfer's timer, as a
+// request's is: still waiting once it passes, its call ends with the refusal, cancelled, as one past
+// its limit does
 fn wait_for_budget<S: Side>(
     state: &mut S,
     ((call, id), (transfer, total)): ((&CallAddress, u64), (u64, u64)),
@@ -370,9 +376,15 @@ fn wait_for_budget<S: Side>(
 
     match timer {
         Ok(timer) => {
-            if let Some(request) = state.core().pending.get_mut(call) {
+            let core = state.core();
+
+            // held by its wait alone, which its admission lets go of
+            if let Some(request) = core.pending.get_mut(call) {
                 cancel_timer(&mut request.timer);
-                request.timer = Some(timer);
+            }
+
+            if let Some(receiving) = core.receivings.get_mut(transfer) {
+                receiving.timer = Some(timer);
             } else {
                 timer.cancel();
             }
@@ -382,17 +394,7 @@ fn wait_for_budget<S: Side>(
     }
 }
 
-/// A result the budget admits: its call waits on its inactivity from now on. ! The timer its wait for
-/// the budget had is let go of first: once admitted, it bounds nothing.
-pub(crate) fn result_admitted<S: Side>(state: &mut S, (call, id): (&CallAddress, u64)) {
-    if let Some(request) = state.core().pending.get_mut(call) {
-        cancel_timer(&mut request.timer);
-    }
-
-    request_progress(state, (call, id));
-}
-
-/// A request's transfer progressing: its call waits on its inactivity anew.
+/// A call's transfer progressing, or its result admitted: it waits on its inactivity anew.
 pub(crate) fn request_progress<S: Side>(state: &mut S, (call, id): (&CallAddress, u64)) {
     let inactivity = state.core().limits.transfer_inactivity_timeout;
 
@@ -1081,8 +1083,8 @@ pub(crate) fn receive_answer<S: Side>(
                 });
             }
 
-            // * one that waits for the budget is held by its wait alone, in its call's timer, and
-            // granted nothing until admitted (spec 12.4, 12.8)
+            // * one that waits for the budget is held by its wait alone, in its transfer's timer,
+            // and granted nothing until admitted (spec 12.4, 12.8)
             if !admitted {
                 return wait_for_budget(state, ((&call, id), (transfer, total)));
             }

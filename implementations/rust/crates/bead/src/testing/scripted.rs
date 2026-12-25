@@ -102,6 +102,13 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+// a transport that breaks, on purpose, as it is asked `question`, as an application's might
+fn assert_whole(broken: &Mutex<Option<&'static str>>, question: &str) {
+    let is_broken = *locked(broken) == Some(question);
+
+    assert!(!is_broken, "the transport broke");
+}
+
 // one connection's pause as its router set it, what it holds meanwhile, in order, and whether a
 // task of its own hands that on now
 #[derive(Debug, Default)]
@@ -260,6 +267,7 @@ pub struct ScriptedClient {
     disconnections: Mutex<Vec<TransportClientDisconnectOptions>>,
     reconnections: Mutex<Vec<TransportClientReconnectOptions>>,
     holds_reconnections: AtomicBool,
+    broken: Mutex<Option<&'static str>>,
     // the listeners still holding it as each dispose was called
     disposes: Mutex<Vec<usize>>,
     disposing: Mutex<Disposing>,
@@ -304,6 +312,7 @@ impl ScriptedClient {
             disconnections: Mutex::default(),
             reconnections: Mutex::default(),
             holds_reconnections: AtomicBool::new(false),
+            broken: Mutex::default(),
             disposes: Mutex::default(),
             disposing: Mutex::default(),
         })
@@ -330,6 +339,11 @@ impl ScriptedClient {
     /// Reports whether this connection protects the credentials it carries.
     pub fn secure(&self, secure: bool) {
         self.secure.store(secure, Ordering::SeqCst);
+    }
+
+    /// The question that panics as its router asks it, `is_secure` or `carries`, none by default.
+    pub fn set_broken(&self, question: Option<&'static str>) {
+        *locked(&self.broken) = question;
     }
 
     /// Holds its ready state at `ready` from now on: unless open, each send is refused as every
@@ -555,10 +569,14 @@ impl RouterClientTransport for ScriptedClient {
     }
 
     fn is_secure(&self) -> bool {
+        assert_whole(&self.broken, "is_secure");
+
         self.secure.load(Ordering::SeqCst)
     }
 
     fn carries(&self, _credential: &str) -> bool {
+        assert_whole(&self.broken, "carries");
+
         self.carrying.load(Ordering::SeqCst)
     }
 
@@ -849,11 +867,8 @@ impl ScriptedServer {
         *locked(&self.broken) = question;
     }
 
-    // a transport that breaks, on purpose, as an application's might
     fn asked(&self, question: &str) {
-        let is_broken = *locked(&self.broken) == Some(question);
-
-        assert!(!is_broken, "the transport broke");
+        assert_whole(&self.broken, question);
     }
 
     /// Whether its router holds `connection_handle` paused.

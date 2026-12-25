@@ -1001,7 +1001,7 @@ async fn carries_no_credential_toward_its_client_and_its_command_presenting_else
             carried: None,
             takes: &takes,
             side: RouterSide::Server,
-            is_secure: pair.server.is_secure(&handle),
+            is_secure: &|| pair.server.is_secure(&handle),
         },
     );
 

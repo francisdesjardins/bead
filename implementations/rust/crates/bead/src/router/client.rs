@@ -1253,23 +1253,27 @@ impl RouterClient {
             };
         let address = procedure.address();
         let transport = Arc::clone(&shared.transport);
-        // a credential its transport cannot carry fails the call before it goes
-        let uncarried = uncarried_of(
-            presented.credential.as_ref(),
-            &Carriage {
-                carried: presented.carried.as_deref(),
-                takes: &|credential: &str| transport.carries(credential),
-                side: RouterSide::Client,
-                is_secure: transport.is_secure(),
-            },
-        );
+        // a credential its transport cannot carry fails the call before it goes. ! So does what the
+        // transport panics with, never its caller's panic (decision 0044)
+        let uncarried = caught(("a transport", || {
+            uncarried_of(
+                presented.credential.as_ref(),
+                &Carriage {
+                    carried: presented.carried.as_deref(),
+                    takes: &|credential: &str| transport.carries(credential),
+                    side: RouterSide::Client,
+                    is_secure: &|| transport.is_secure(),
+                },
+            )
+        }));
 
-        if refusal.is_none()
-            && let Some(uncarried) = uncarried
-        {
-            refusal = Some(CallError::Failure(
-                uncarried.of_call(Some(address), options.destination_id),
-            ));
+        if refusal.is_none() {
+            refusal = match uncarried {
+                Ok(uncarried) => uncarried.map(|uncarried| {
+                    CallError::Failure(uncarried.of_call(Some(address), options.destination_id))
+                }),
+                Err(panicked) => Some(CallError::Other(Arc::new(panicked))),
+            };
         }
 
         // a call that would present a default withdrawn fails before it goes, withdrawing nothing

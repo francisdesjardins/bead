@@ -240,6 +240,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its transport throws as it is asked whether a connection is secure or carries a credential.
 - A call under way whose clock refuses its next timer goes on, bounded by the timer it had, and the
   refusal is told on `error`. It failed on the Rust side, and was left with no timer on the others.
+- On the Rust side, a relay whose target is a client's router goes on when that client's transport
+  panics as it is asked what a request needs. The request is answered `PROCEDURE_FAILED` and the panic
+  reported. It ended the whole server.
+- A call of a side's own whose transport throws as it is asked whether it is secure or carries a
+  credential fails with that error, and is counted `error`. On the TypeScript side `request` threw.
+  On the Rust side a server's call failed as `UNREACHABLE`, and a client's panicked in its caller. A
+  client's call that presents no credential no longer asks its transport either question.
+- On the Rust side, a result waits for the transfers' budget half the inactivity timeout at most, as
+  on the other sides. A chunk's credit put off that end.
+- On the C# side, a server's call to a connection that closed fails as a disconnection whatever
+  credential it presents. It failed as `UNREACHABLE` or `SESSION_REQUIRED` for some.
 - On the TypeScript side, a client's `activity` tells a notification that does not decode, as the
   other sides do.
 - A connect ended twice before it settles fails by the first end on every side: its cancel, its

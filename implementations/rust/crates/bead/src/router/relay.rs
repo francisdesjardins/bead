@@ -30,7 +30,7 @@ use crate::router::types::{
     BoxFuture, ConnectionHandle, Gauges, RequestCredential, ResolvedRequestOptions, RouterAnswer,
     RouterError, RouterLimits, RouterRequest,
 };
-use crate::transport::{Panicked, ServerTransport};
+use crate::transport::{Panicked, ServerTransport, caught};
 
 /// How a server's router relays the requests that name a destination.
 #[derive(Debug, Clone, Default)]
@@ -552,14 +552,14 @@ impl Carriage {
             Self::Connection {
                 carries_credential, ..
             } => carries_credential.clone(),
-            Self::Router(router) => Ok(router.carries(credential)),
+            Self::Router(router) => caught(("a transport", || router.carries(credential))),
         }
     }
 
     fn is_secure(&self) -> Result<bool, Panicked> {
         match self {
             Self::Connection { is_secure, .. } => is_secure.clone(),
-            Self::Router(router) => Ok(router.is_secure()),
+            Self::Router(router) => caught(("a transport", || router.is_secure())),
         }
     }
 

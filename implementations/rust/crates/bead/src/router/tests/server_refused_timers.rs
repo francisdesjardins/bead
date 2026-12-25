@@ -8,31 +8,36 @@ use bytes::Bytes;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use super::server::{Served, first, news, request_of, second, subscribing_of};
+use super::server::{
+    Served, counted_of, counted_options, first, news, registry, request_of, second, subscribing_of,
+};
 use super::server_jwt_calls::{AUDIENCE, ISSUER, jwk, jwt_with_kid};
 use super::{answered, cancel_of, locked, options_of, result_of};
 use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
-use crate::constants::RouterSide;
+use crate::constants::{EnvelopeKind, ProcedureKind, ProtocolCode, RouterSide};
 use crate::credentials::{Credentials, ElsewhereSession};
 use crate::duration::{LONGEST_TIMER, NEVER};
 use crate::envelope::{
     ChunkHeader, Credential, CreditHeader, Envelope, EnvelopeHeader, RequestHeader, ResultHeader,
 };
 use crate::errors::{CallError, ProgrammerError, ResolverError};
+use crate::identity::Procedure;
 use crate::jwt_verifier::{JwtAlgorithm, JwtKey};
 use crate::managers::service::{RequestResolverDependencies, Response};
 use crate::payloads::TextCodec;
 use crate::router::admissions::BeforeRequest;
+use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::core::Handler;
 use crate::router::parts::Placement;
 use crate::router::relay::{DestinationOptions, RelayOptions, RelayTarget};
 use crate::router::server::{Call, RouterServerOptions};
 use crate::router::types::{
-    NotifyRequest, RouterAnswer, RouterLimitsOptions, SessionIdentifier, Signal, TransportMessage,
+    NotifyRequest, RequestCredential, RouterAnswer, RouterLimitsOptions, SessionIdentifier, Signal,
+    TransportMessage,
 };
 use crate::testing::SteppingClock;
 use crate::testing::pair::echo;
-use crate::testing::scripted::{ScriptedServer, bytes_of};
+use crate::testing::scripted::{ScriptedClient, ScriptedServer, bytes_of};
 use crate::{NotificationResolverDependencies, RouterRequest};
 
 const REFUSAL: &str = "the clock refuses this timer";
@@ -46,6 +51,7 @@ const TOTAL: u64 = 5_000;
 // a full chunk's payload
 const CHUNK: u64 = 1_024 - 16;
 const BROKE: &str = "a transport panicked: the transport broke first";
+const THREW: &str = "a transport panicked: the transport broke";
 
 type Refuses = Box<dyn Fn(Duration) -> bool + Send + Sync>;
 
@@ -783,11 +789,17 @@ async fn a_call_abandoned_whose_timer_its_clock_refuses_stays_abandoned_until_it
     refusing.dispose().await;
 }
 
-// spec 12.8: a call given no time, so no timer runs before its result's
+// spec 12.8: a call given no time, so no timer runs before its result's; one given some still ends as
+// its wait for the budget is refused
 #[tokio::test]
 async fn a_call_whose_timer_its_clock_refuses_as_its_result_comes_fails_with_the_clock_s_error_and_is_cancelled()
  {
-    for (moment, refusals) in [("opening", 1), ("waiting", 0), ("admitted", 2)] {
+    for (moment, refusals, timeout) in [
+        ("opening", 1, NEVER),
+        ("waiting", 0, NEVER),
+        ("waiting", 0, Duration::from_secs(60)),
+        ("admitted", 2, NEVER),
+    ] {
         let refusing = Refusing::new(&one_transfer());
         let waits = moment == "waiting";
 
@@ -799,7 +811,7 @@ async fn a_call_whose_timer_its_clock_refuses_as_its_result_comes_fails_with_the
             refusing.served.sent_since();
         }
 
-        let call = command(&refusing.served, (Bytes::from_static(b"all"), NEVER));
+        let call = command(&refusing.served, (Bytes::from_static(b"all"), timeout));
 
         refusing.served.settle().await;
 
@@ -846,6 +858,64 @@ async fn a_call_whose_timer_its_clock_refuses_as_its_result_comes_fails_with_the
     }
 }
 
+// spec 12.4, 12.8: its wait bounds it, half the inactivity
+#[tokio::test]
+async fn a_call_whose_result_waits_for_the_budget_ends_with_that_wait_whether_a_credit_of_its_request_sets_a_timer_going_or_its_clock_refuses_it()
+ {
+    for (is_credited, refusals) in [
+        (false, 0),
+        (true, 0),
+        // the credit's, and that of the chunk it lets go
+        (true, 2),
+    ] {
+        let case = format!("credited {is_credited}, refused {refusals}");
+        let refusing = Refusing::new(&one_transfer());
+
+        refusing.echo(RouterAnswer::Result(Bytes::from_static(b"unreached")));
+        refusing.deliver(&opening_of((1, None)));
+        refusing.served.settle().await;
+
+        let call = command(&refusing.served, (zeros(TOTAL), Duration::from_secs(60)));
+
+        refusing.served.settle().await;
+        refusing.deliver(&result_opening());
+        refusing.served.settle().await;
+        refusing.pass(Duration::from_secs(10)).await;
+        refusing.refuse(move |_| refusals > 0);
+
+        if is_credited {
+            refusing.deliver(&credit_of_one_chunk(2, &opening_of((2, None))));
+            refusing.served.settle().await;
+        }
+
+        refusing.refuse(|_| false);
+        assert_eq!(
+            refusing.served.reported(),
+            core::iter::repeat_n(REPORTED, refusals).collect::<Vec<_>>(),
+            "{case}"
+        );
+        refusing
+            .pass(Duration::from_secs(5).saturating_sub(TICK))
+            .await;
+        assert_eq!(refusing.counts(&["pendingCalls"]).await, [1], "{case}");
+        refusing.pass(TICK).await;
+        assert_eq!(refusing.counts(&["pendingCalls"]).await, [0], "{case}");
+        assert!(
+            matches!(
+                answered(call).await,
+                Err(CallError::Failure(failure)) if failure.code() == ProtocolCode::CAPACITY_EXCEEDED.get()
+            ),
+            "{case}"
+        );
+        assert_eq!(
+            refusing.served.sent_since().last().map(String::as_str),
+            Some("first Cancel 2"),
+            "{case}"
+        );
+        refusing.dispose().await;
+    }
+}
+
 // spec 12.8: whichever end of its transfers the call is, it waits on
 #[tokio::test]
 async fn a_call_whose_timer_its_clock_refuses_past_its_first_keeps_the_timer_it_had_the_refusal_reported()
@@ -858,19 +928,40 @@ async fn a_call_whose_timer_its_clock_refuses_past_its_first_keeps_the_timer_it_
         // its own timeout runs still, from its start
         ("result opened", 60, 1),
         ("result received", 40, 1),
+        // its request credited as the result waited; the call abandoned's timer is refused too
+        ("result admitted", 40, 2),
     ] {
         let refusing = Refusing::new(&one_transfer());
-        let is_sending = moment == "request credited";
+        let is_admitted = moment == "result admitted";
+        let is_sending = is_admitted || moment == "request credited";
         let payload = if is_sending {
             zeros(TOTAL)
         } else {
             Bytes::from_static(b"all")
         };
+
+        if is_admitted {
+            refusing.echo(RouterAnswer::Result(Bytes::from_static(b"unreached")));
+            refusing.deliver(&opening_of((1, None)));
+            refusing.served.settle().await;
+        }
+
         let call = command(&refusing.served, (payload, Duration::from_secs(60)));
         let mut elapsed = ten;
 
         refusing.served.settle().await;
+
+        if is_admitted {
+            refusing.deliver(&result_opening());
+            refusing.served.settle().await;
+        }
+
         refusing.pass(ten).await;
+
+        if is_admitted {
+            refusing.deliver(&credit_of_one_chunk(2, &opening_of((2, None))));
+            refusing.served.settle().await;
+        }
 
         if moment == "result received" {
             refusing.deliver(&result_opening());
@@ -884,6 +975,7 @@ async fn a_call_whose_timer_its_clock_refuses_past_its_first_keeps_the_timer_it_
         refusing.deliver(&match moment {
             "request credited" => credit_of_one_chunk(2, &opening_of((2, None))),
             "result opened" => result_opening(),
+            "result admitted" => cancel_of(1),
             _ => result_chunks().remove(0),
         });
         refusing.served.settle().await;
@@ -1045,13 +1137,33 @@ async fn what_a_transport_throws_once_a_credential_resolved_fails_its_call_and_i
     refusing.dispose().await;
 }
 
-// a relay whose transport panics as it is asked `question`, its second connection the destination 9
-async fn relaying_broken(question: &'static str) -> Served {
+// a relay, and a client's router it calls through, with what that one sends on
+struct Relaying {
+    served: Served,
+    client: RouterClient,
+    behind: Arc<ScriptedClient>,
+}
+
+// a relay whose destination 9 has a transport that panics as it is asked `question`: its own, 9 its
+// second connection, or that of a client's router
+async fn relaying_broken((question, is_client): (&'static str, bool)) -> Relaying {
     let clock = SteppingClock::new(super::january_first());
     let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
-    let transport = ScriptedServer::new(shared);
+    let transport = ScriptedServer::new(Arc::clone(&shared));
+    let behind = ScriptedClient::new(shared);
+    let broken = Some(question);
 
-    transport.set_broken(Some(question));
+    if is_client {
+        behind.set_broken(broken);
+    } else {
+        transport.set_broken(broken);
+    }
+
+    let client = RouterClient::new(
+        Arc::<ScriptedClient>::clone(&behind),
+        &RouterClientOptions::default(),
+    )
+    .expect("a client's router");
 
     let served = Served::over(
         (transport, clock),
@@ -1072,31 +1184,42 @@ async fn relaying_broken(question: &'static str) -> Served {
     served
         .router
         .register_destination(
-            RelayTarget::Connection(second()),
+            if is_client {
+                client.as_relay_target()
+            } else {
+                RelayTarget::Connection(second())
+            },
             &DestinationOptions {
                 destination_id: Some(9),
                 audience: Some(AUDIENCE.to_owned()),
                 ..DestinationOptions::default()
             },
         )
-        .expect("the connection registered");
-    served
+        .expect("the destination registered");
+    Relaying {
+        served,
+        client,
+        behind,
+    }
 }
 
 // spec 9.0, 9.11, 14.3: asked before the call's resolver is known, and of a relay's leg B
 #[tokio::test]
 async fn what_a_transport_throws_as_it_is_asked_of_a_procedure_or_of_a_relay_s_target_fails_its_call_and_is_reported()
  {
-    for (question, past, presents) in [
-        ("takes_procedure", 0, false),
+    for (question, past, presents, is_client) in [
+        ("takes_procedure", 0, false, false),
         // a procedure none answers, its service's others asked of
-        ("takes_procedure", 900, false),
-        ("is_two_way", 0, false),
-        ("carries_credential", 0, true),
-        ("is_secure", 0, true),
+        ("takes_procedure", 900, false, false),
+        ("is_two_way", 0, false, false),
+        ("carries_credential", 0, true, false),
+        ("is_secure", 0, true, false),
+        // the target a client's router
+        ("carries", 0, true, true),
+        ("is_secure", 0, true, true),
     ] {
-        let case = format!("{question} {past}");
-        let served = relaying_broken(question).await;
+        let case = format!("{question} {past}, a client's {is_client}");
+        let Relaying { served, client, .. } = relaying_broken((question, is_client)).await;
 
         served
             .services
@@ -1148,6 +1271,7 @@ async fn what_a_transport_throws_as_it_is_asked_of_a_procedure_or_of_a_relay_s_t
             0,
             "{case}"
         );
+        client.dispose().await.expect("the client's disposed");
         served.router.dispose().await.expect("disposed");
     }
 }
@@ -1156,13 +1280,21 @@ async fn what_a_transport_throws_as_it_is_asked_of_a_procedure_or_of_a_relay_s_t
 #[tokio::test]
 async fn a_relayed_request_crosses_though_its_target_s_transport_throws_as_it_is_asked_what_that_request_does_not_need()
  {
-    for (question, is_token) in [
-        ("carries_credential", false),
-        ("is_secure", false),
-        ("carries_credential", true),
+    for (question, is_token, is_client) in [
+        ("carries_credential", false, false),
+        ("is_secure", false, false),
+        ("carries_credential", true, false),
+        // the target a client's router
+        ("carries", false, true),
+        ("is_secure", false, true),
+        ("carries", true, true),
     ] {
-        let case = format!("{question}, a token {is_token}");
-        let served = relaying_broken(question).await;
+        let case = format!("{question}, a token {is_token}, a client's {is_client}");
+        let Relaying {
+            served,
+            client,
+            behind,
+        } = relaying_broken((question, is_client)).await;
         let Envelope::Request { header, payload } = request_of((1, &echo(), "")) else {
             panic!("a request")
         };
@@ -1185,8 +1317,123 @@ async fn a_relayed_request_crosses_though_its_target_s_transport_throws_as_it_is
             &first(),
         );
         served.settle().await;
-        assert_eq!(served.sent_since(), ["second request 2 "], "{case}");
+        assert_eq!(
+            served.sent_since(),
+            if is_client {
+                Vec::new()
+            } else {
+                vec!["second request 2 "]
+            },
+            "{case}"
+        );
+        assert_eq!(
+            behind.calls(),
+            if is_client {
+                vec![(EnvelopeKind::Request, 1)]
+            } else {
+                Vec::new()
+            },
+            "{case}"
+        );
         assert_eq!(served.reported(), Vec::<String>::new(), "{case}");
+        client.dispose().await.expect("the client's disposed");
+        served.router.dispose().await.expect("disposed");
+    }
+}
+
+// debugging 9.3, 9.6: the call started, so what refuses it ends it, and is counted
+#[tokio::test]
+async fn a_server_s_own_call_whose_transport_throws_as_it_is_asked_what_the_call_needs_fails_with_that_throw_counted_an_error_and_reported_nowhere()
+ {
+    let token = RequestCredential::Jwt("a.b.c".to_owned());
+    let carried = RequestCredential::Elsewhere("ada:61000".to_owned());
+    let refused = "outcome=\"failure\",code=\"DESTINATION_UNREACHABLE\"";
+    let threw = "outcome=\"error\"";
+
+    for (credential, (question, carries), ending) in [
+        (&RequestCredential::None, ("carries_credential", true), None),
+        (&RequestCredential::None, ("is_secure", true), None),
+        (&token, ("carries_credential", true), None),
+        (&token, ("is_secure", true), Some(threw)),
+        (&carried, ("carries_credential", true), Some(threw)),
+        (&carried, ("is_secure", true), Some(threw)),
+        // refused already, so asked no more
+        (&carried, ("is_secure", false), Some(refused)),
+    ] {
+        let case = format!("{question}, carries {carries}, expects {ending:?}");
+        let registry = registry();
+        let served = Served::new(&counted_options(&registry));
+
+        served.transport.open(&first(), true);
+        served.transport.carry(&first(), carries);
+        served.transport.secure(&first(), true);
+        served.settle().await;
+        served.transport.set_broken(Some(question));
+
+        let mut options = options_of(NEVER);
+
+        options.connection_handle = Some(first());
+        options.credential = Some(credential.clone());
+
+        let command = Procedure {
+            procedure_kind: Some(ProcedureKind::Command),
+            ..echo()
+        };
+        let series = served
+            .router
+            .declare_requester(&command)
+            .expect("echo declared");
+        let mut request = RouterRequest::new(command, &options);
+
+        request.series = series;
+
+        let call = served
+            .router
+            .request(Bytes::from_static(b"x"), request)
+            .expect("a call");
+
+        served.settle().await;
+        assert_eq!(
+            served.sent_since(),
+            if ending.is_none() {
+                vec!["first request 2 x"]
+            } else {
+                Vec::new()
+            },
+            "{case}"
+        );
+        assert_eq!(served.reported(), Vec::<String>::new(), "{case}");
+        assert_eq!(
+            counted_of((&registry, "echo"))
+                .into_iter()
+                .filter(|line| line.starts_with("bead_client_call_handled"))
+                .collect::<Vec<_>>(),
+            ending
+                .map(|ending| format!(
+                    "bead_client_call_handled_total{{type=\"command\",{ending}}} 1"
+                ))
+                .into_iter()
+                .collect::<Vec<_>>(),
+            "{case}"
+        );
+
+        if ending == Some(threw) {
+            let outcome = answered(call).await;
+
+            assert!(
+                matches!(&outcome, Err(CallError::Other(error)) if error.to_string() == THREW),
+                "{case}: {outcome:?}"
+            );
+        } else if ending == Some(refused) {
+            assert!(
+                matches!(
+                    answered(call).await,
+                    Err(CallError::Failure(failure)) if failure.code() == ProtocolCode::DESTINATION_UNREACHABLE.get()
+                ),
+                "{case}"
+            );
+        }
+
         served.router.dispose().await.expect("disposed");
     }
 }
