@@ -15,10 +15,12 @@ import {
 import { type IViolation, violationsOf } from '@francisdesjardins/bead/service';
 import { createWebSocketClient } from '@francisdesjardins/bead/websocket-client';
 import { HelloClient, HelloFailures } from '../generated/hello/v1/hello_bead.ts';
+import { helloCommandsOf } from './commands/hello.ts';
+import type { ICommandDependencies } from './dependencies.ts';
 
 // constants
 
-/** The name it answers `askName` with, the first time it is asked; an empty one after. */
+/** The one name it has for `askName`: the second time it is asked, it answers an empty one. */
 const NAME = 'Ada';
 
 /** How long each `countDown` callback holds itself, so ticks the window did not pace overlap. */
@@ -90,13 +92,9 @@ export const call = async (port: number): Promise<number> => {
   await using client = createWebSocketClient();
   // at a window of 1: each tick comes once the callback before it settled
   const hello = new HelloClient(client, { windows: { countDown: 1 } });
-  let asked = 0;
+  const dependencies: ICommandDependencies = { names: [NAME] };
 
-  hello.on('askName', (_request, response) => {
-    asked += 1;
-
-    return response({ name: asked === 1 ? NAME : '' });
-  });
+  hello.on('askName', helloCommandsOf(dependencies, hello).askName);
 
   await client.connect({ host: '127.0.0.1', port });
 

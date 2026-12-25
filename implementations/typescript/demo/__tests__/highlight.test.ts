@@ -6,10 +6,10 @@ import { type CodeLanguage, type IToken, tokensOf } from '../highlight';
 
 /** The example the demo's Code view shows, a file a role in each language. */
 const EXAMPLES: Readonly<Record<'csharp' | 'rust' | 'typescript', readonly string[]>> = {
-  csharp: ['dotnet/Resolvers.cs', 'dotnet/Serving.cs', 'dotnet/Calling.cs'],
-  rust: ['rust/src/resolvers.rs', 'rust/src/serving.rs', 'rust/src/calling.rs'],
+  csharp: ['dotnet/Resolvers/Hello/SayHello.cs', 'dotnet/Serving.cs', 'dotnet/Calling.cs'],
+  rust: ['rust/src/resolvers/hello/say_hello.rs', 'rust/src/serving.rs', 'rust/src/calling.rs'],
   typescript: [
-    'typescript/src/resolvers.ts',
+    'typescript/src/resolvers/hello/say-hello.ts',
     'typescript/src/serving.ts',
     'typescript/src/calling.ts',
   ],

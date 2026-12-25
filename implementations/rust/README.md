@@ -242,8 +242,8 @@ or something that should never be, `Warn` when a count reaches 80% of its ceilin
 
 beadc generates a descriptor for each procedure of a `.proto` service, and a struct for each end. [The
 builder's README](../../builder/README.md#rust) names what it writes, and
-[`resolvers.rs`](../../examples/hello/rust/src/resolvers.rs) in `examples/hello` shows a whole service's
-resolvers and its admission hook.
+[`resolvers/hello.rs`](../../examples/hello/rust/src/resolvers/hello.rs) in `examples/hello` shows a whole
+service's resolvers and its admission hook.
 
 A generated server has an `on_…` for each procedure, and `offer` binds the service to one server. A resolver
 is a closure that takes the request and what answers it, and returns a future. It answers with

@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Bead;
 using Bead.Transcoding.Http;
 using Bead.Transport.WebSockets;
+using Hello.Resolvers;
 using Hello.V1;
 
 namespace Hello;
@@ -13,6 +15,27 @@ namespace Hello;
 /// </summary>
 public static class Serving
 {
+    // helpers
+
+    // offers HelloService on `server`, over dependencies made here
+    private static void OfferHello(Server<string> server)
+    {
+        var dependencies = new Dependencies(new ConcurrentDictionary<string, bool>());
+        var hello = new HelloServer(HelloResolversOf.ServerOptions(dependencies));
+        var resolvers = HelloResolversOf.Of(dependencies, hello.Outbound);
+
+        server.Transport.Close += (_, connectionHandle) =>
+        {
+            dependencies.Greeted.TryRemove(connectionHandle, out _);
+        };
+
+        hello.On(HelloProcedures.SayHello, resolvers.SayHello);
+        hello.On(HelloProcedures.CountDown, resolvers.CountDown);
+        hello.Offer(server);
+    }
+
+    // definition
+
     /// <summary>
     /// Serves HelloService on <paramref name="port"/>, any free one when 0, and its gateway on any
     /// free port: its first line on the standard output says both, as <c>{"port":n,"gateway":m}</c>;
@@ -40,7 +63,7 @@ public static class Serving
         {
             Console.Error.Write($"refused {refusal.Status} {refusal.Reason}\n");
         };
-        Resolvers.OfferHello(server);
+        OfferHello(server);
 
         // * the gateway answers each procedure's routes as one more client of this server, one
         // connection an exchange, over the in-memory transport the server takes beside WebSocket

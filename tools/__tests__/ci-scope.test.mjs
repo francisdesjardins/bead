@@ -482,6 +482,10 @@ const CASES = [
     'implementations/typescript/demo/proto/demo/v1/sign_up.proto',
     ['typescript', 'mqtt', 'builder'],
   ],
+  [
+    'implementations/typescript/demo/generated/demo/v1/sign_up_bead.ts',
+    ['typescript', 'mqtt', 'builder'],
+  ],
   ['implementations/typescript/skin/mascot.js', ['typescript', 'mqtt']],
   [
     'implementations/typescript/tools/protobuf-conformance/testee.ts',

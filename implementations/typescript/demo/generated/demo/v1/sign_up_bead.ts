@@ -2,12 +2,12 @@
 // Do not edit: regenerate with beadc.
 // Messages: protoc-gen-es 2.17.0, for @bufbuild/protobuf 2.13.0 or later.
 
-import type { IPatternTable, IViolationRule, IViolationSink } from "../../../../../src/proto/proto";
-import { codePointLength, matchesPattern, protoCodecOf, validatorOf } from "../../../../../src/proto/proto";
+import type { IPatternTable, IViolationRule, IViolationSink } from "../../../../src/proto/proto";
+import { codePointLength, matchesPattern, protoCodecOf, validatorOf } from "../../../../src/proto/proto";
 import type { SignUpRequest } from "./sign_up_pb";
 import { SignUpRequestSchema, SignUpResponseSchema } from "./sign_up_pb";
-import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "../../../../../src/service/service";
-import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf, resolversOf } from "../../../../../src/service/service";
+import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "../../../../src/service/service";
+import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf, resolversOf } from "../../../../src/service/service";
 
 
 // * each request's rules, judged before its resolver, every rule a site of its own (spec 18, decision 0035)

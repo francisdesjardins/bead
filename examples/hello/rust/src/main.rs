@@ -14,6 +14,8 @@ use std::process::ExitCode;
 pub mod generated;
 
 mod calling;
+mod commands;
+mod dependencies;
 mod resolvers;
 mod run;
 mod serving;

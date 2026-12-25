@@ -1,5 +1,5 @@
 import { access } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 // the static host the DevTools extension's tests serve the same build with
 import { PLAYGROUND, serveFolder } from '../../devtools/__tests__/fixtures';
@@ -282,7 +282,7 @@ test.describe('mountSides', () => {
       expect(code.y, at).toBeGreaterThan(below(file));
       // the path whole where it fits, else cut at its head, its file's name kept in view
       expect(
-        await page.locator('.sides-file').evaluate((line) => {
+        await page.locator('.sides-file').evaluate((line, fileName) => {
           const text = line.querySelector('span')?.firstChild;
           const range = document.createRange();
           const end = text?.textContent?.length ?? 0;
@@ -291,14 +291,14 @@ test.describe('mountSides', () => {
             return 'no path';
           }
 
-          range.setStart(text, end - 'resolvers.rs'.length);
+          range.setStart(text, end - fileName.length);
           range.setEnd(text, end);
 
           const name = range.getBoundingClientRect();
           const box = line.getBoundingClientRect();
 
           return name.left >= box.left - 0.5 && name.right <= box.right + 0.5;
-        }),
+        }, basename(SAMPLES.resolvers.rust.file)),
         at
       ).toBe(true);
       // * no scroll inside another on a phone: the file runs down the page, and across alone

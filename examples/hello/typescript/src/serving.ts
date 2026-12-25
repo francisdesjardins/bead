@@ -10,11 +10,30 @@ import { once } from 'node:events';
 import { createHTTPGateway } from '@francisdesjardins/bead/http-gateway';
 import { joinTransports } from '@francisdesjardins/bead/joined-transport-server';
 import { createMemoryTransportServer } from '@francisdesjardins/bead/memory-transport-server';
-import { createServer } from '@francisdesjardins/bead/server';
+import { createServer, type IServer } from '@francisdesjardins/bead/server';
 import { createWebSocketTransportServer } from '@francisdesjardins/bead/websocket-transport-server';
 import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from '../generated/bead_http.ts';
+import { HelloServer } from '../generated/hello/v1/hello_bead.ts';
+import type { IDependencies } from './dependencies.ts';
 import { lineOf } from './lines.ts';
-import { offerHello } from './resolvers.ts';
+import { helloResolversOf, helloServerOptionsOf } from './resolvers/hello.ts';
+
+// helpers
+
+/** Offers HelloService on `server`, over dependencies made here. */
+const offerHello = (server: IServer): void => {
+  const dependencies: IDependencies = { greeted: new Set() };
+  const hello = new HelloServer(helloServerOptionsOf(dependencies));
+  const resolvers = helloResolversOf(dependencies, hello);
+
+  server.transport.on('close', (_wasClean, connectionHandle) => {
+    dependencies.greeted.delete(connectionHandle);
+  });
+
+  hello.on('sayHello', resolvers.sayHello);
+  hello.on('countDown', resolvers.countDown);
+  hello.offer(server);
+};
 
 // definition
 
