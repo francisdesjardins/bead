@@ -9,15 +9,15 @@
 // dependencies
 
 import { codePointLength, type IViolationRule, judgeRules } from '../src/proto/validate';
-import type { IDestinationRegistration } from '../src/router/server/types';
-import { sessionKeyOf } from '../src/router/shared/call-session';
-import { CredentialScheme } from '../src/router/shared/constants';
-import type { ICallSession, SessionIdentifier } from '../src/router/shared/types';
-import type { IJudged, IValidateOptions } from '../src/router/shared/violations';
-import type { IServer, IServerTransportLike } from '../src/server/types';
+import type { IDestinationRegistration } from '../src/router/server-types';
+import { sessionKeyOf } from '../src/credentials/call-session';
+import { CredentialScheme } from '../src/envelope/constants';
+import type { ICallSession, SessionIdentifier } from '../src/router/types';
+import type { IJudged, IValidateOptions } from '../src/failures/violations';
+import type { IServer, IServerTransportLike } from '../src/server-types';
 import { createServiceServer, type IServiceServer, requestOf } from '../src/service/service';
-import type { TransportServerConnectionHandle } from '../src/transport/server/types';
-import { assertHeldFinite } from '../src/transport/shared/clock';
+import type { TransportServerConnectionHandle } from '../src/transport/server-types';
+import { assertHeldFinite } from '../src/runtime/clock';
 import { type InteropClient, InteropFailures, InteropProcedures } from './generated/interop_bead';
 
 // interfaces

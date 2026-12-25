@@ -5,17 +5,17 @@ use super::router_core_requester::quiet;
 use super::router_core_sending_edges::{asked, pattern};
 use super::router_core_sessions::request;
 use super::router_core_transfer_edges::{limits, serving};
-use crate::constants::{ProtocolCode, RouterSide};
 use crate::envelope::Envelope;
-use crate::errors::CallError;
-use crate::failure::FailureOrigin;
+use crate::envelope::constants::{ProtocolCode, RouterSide};
+use crate::failures::errors::CallError;
+use crate::failures::failure::FailureOrigin;
 use crate::router::types::{RouterAnswer, RouterLimitsOptions};
 use crate::testing::core_port::{Peer, completed, request_of};
 use bytes::Bytes;
 use core::time::Duration;
 use std::sync::Arc;
 
-async fn kinds(peer: &Peer) -> Vec<(crate::constants::EnvelopeKind, u32)> {
+async fn kinds(peer: &Peer) -> Vec<(crate::envelope::constants::EnvelopeKind, u32)> {
     peer.sent()
         .await
         .iter()
@@ -56,7 +56,7 @@ async fn last_failure(peer: &Peer, timeout: u64) {
 }
 
 async fn sending_inactivity() {
-    use crate::constants::EnvelopeKind::{Cancel, Failure, Request, Result};
+    use crate::envelope::constants::EnvelopeKind::{Cancel, Failure, Request, Result};
     for dotnet in [false, true] {
         let (peer, handed) = serving(
             false,
@@ -148,7 +148,7 @@ async fn sending_inactivity() {
 async fn receiving_inactivity() {
     use super::router_core_requester::opening as result_opening;
     use super::router_core_transfer_edges::{chunk, opening};
-    use crate::constants::EnvelopeKind::{Cancel, Credit, Failure, Request};
+    use crate::envelope::constants::EnvelopeKind::{Cancel, Credit, Failure, Request};
     for dotnet in [false, true] {
         let options = RouterLimitsOptions {
             transfer_inactivity_timeout: Some(Duration::from_millis(250)),

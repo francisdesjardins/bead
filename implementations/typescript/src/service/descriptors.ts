@@ -6,11 +6,11 @@
 
 // dependencies
 
-import { ProcedureKind } from '../router/shared/constants';
-import type { IPayloadCodec } from '../router/shared/payloads';
-import type { ConnectionHandle, IAdmissionRequest, IProcedure } from '../router/shared/types';
-import type { IJudged, IValidateOptions } from '../router/shared/violations';
-import { ProgrammerError } from '../transport/shared/errors';
+import { ProcedureKind } from '../envelope/constants';
+import type { IPayloadCodec } from '../envelope/payloads';
+import type { ConnectionHandle, IAdmissionRequest, IProcedure } from '../router/types';
+import type { IJudged, IValidateOptions } from '../failures/violations';
+import { ProgrammerError } from '../transport/errors';
 
 // interfaces
 

@@ -11,19 +11,19 @@ use bytes::Bytes;
 
 use super::locked;
 use super::server::{Served, first, header_of};
-use crate::clock::SharedClock;
-use crate::constants::{EnvelopeKind, FailureScope, ProtocolCode};
+use crate::credentials::admissions::BeforeRequest;
 use crate::debug::DebugDirection;
+use crate::envelope::constants::{EnvelopeKind, FailureScope, ProtocolCode};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{CancelHeader, Envelope, FailureHeader, FailureRecord, ResultHeader};
-use crate::failure::Failure;
-use crate::identity::Procedure;
-use crate::managers::service::{RequestResolverDependencies, Response};
-use crate::payloads::TextCodec;
-use crate::router::admissions::BeforeRequest;
+use crate::failures::failure::Failure;
 use crate::router::relay::{Destination, DestinationOptions, RelayOptions};
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{RouterLimitsOptions, SignalReason};
+use crate::runtime::clock::SharedClock;
 use crate::server::ServerOptions;
+use crate::service::identity::Procedure;
+use crate::service::manager::{RequestResolverDependencies, Response};
 use crate::testing::SteppingClock;
 use crate::testing::pair::{Pair, PairOptions, echo};
 

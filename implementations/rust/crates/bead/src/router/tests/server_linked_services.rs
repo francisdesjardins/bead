@@ -3,24 +3,24 @@
 use std::sync::{Arc, Mutex};
 
 use super::locked;
-use crate::clock::SharedClock;
-use crate::constants::{CredentialScheme, EnvelopeKind};
 use crate::debug::DebugDirection;
-use crate::errors::ResolverError;
-use crate::identity::Procedure;
-use crate::managers::service::{
-    CommandOptions, NotificationDependencies, NotificationResolverDependencies, Notifier,
-    NotifyOptions, RegistrationOptions, RequestDependencies, RequestOptions,
-    RequestResolverDependencies, Response, ServiceManager, ServiceManagerOptions, ServiceRouter,
-};
+use crate::envelope::constants::{CredentialScheme, EnvelopeKind};
+use crate::envelope::payloads::TextCodec;
+use crate::failures::errors::ResolverError;
 use crate::memory::{
     MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
     MemoryTransportServer, MemoryTransportServerOptions,
 };
-use crate::payloads::TextCodec;
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::server::{RouterServer, RouterServerOptions};
 use crate::router::types::{CallAddress, ConnectionHandle};
+use crate::runtime::clock::SharedClock;
+use crate::service::identity::Procedure;
+use crate::service::manager::{
+    CommandOptions, NotificationDependencies, NotificationResolverDependencies, Notifier,
+    NotifyOptions, RegistrationOptions, RequestDependencies, RequestOptions,
+    RequestResolverDependencies, Response, ServiceManager, ServiceManagerOptions, ServiceRouter,
+};
 use crate::testing::{SteppingClock, instants};
 use crate::transport::{RouterClientTransport, ServerTransport, TransportClientDisconnectOptions};
 

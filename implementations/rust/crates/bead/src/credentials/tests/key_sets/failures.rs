@@ -58,7 +58,7 @@ async fn fails_every_waiter_on_a_malformed_key_set_answer_and_accepts_a_valid_an
     fixture.clock.settle().await;
     assert_eq!(fixture.count(), 1);
     let mut malformed = key((2, Some("set-1")));
-    malformed.jwk["k"] = serde_json::json!(crate::base64url::encode(&[2; 31]));
+    malformed.jwk["k"] = serde_json::json!(crate::runtime::base64url::encode(&[2; 31]));
     fixture.answer(0, vec![malformed]);
     let first = failed(done(first).await);
     let second = failed(done(second).await);
@@ -70,7 +70,7 @@ async fn fails_every_waiter_on_a_malformed_key_set_answer_and_accepts_a_valid_an
         first
             .source()
             .expect("a cause")
-            .is::<crate::errors::ProgrammerError>()
+            .is::<crate::failures::errors::ProgrammerError>()
     );
     recovers(&fixture).await;
 }

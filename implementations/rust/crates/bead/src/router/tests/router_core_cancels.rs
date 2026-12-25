@@ -7,9 +7,9 @@ use tokio::sync::oneshot;
 
 use super::locked;
 use super::router_core_sessions::{handler, request};
-use crate::constants::RouterSide;
+use crate::envelope::constants::RouterSide;
 use crate::envelope::{CancelHeader, Envelope};
-use crate::errors::ResolverError;
+use crate::failures::errors::ResolverError;
 use crate::router::core as router_core;
 use crate::router::types::{RouterAnswer, RouterLimitsOptions, SignalReason};
 use crate::testing::core_port::{Peer, completed};

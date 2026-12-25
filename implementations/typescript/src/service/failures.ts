@@ -6,10 +6,10 @@
 
 // dependencies
 
-import type { FailureScope } from '../router/shared/constants';
-import { FailureError } from '../router/shared/errors';
-import type { IApplicationFailure, IProcedureAddress, ServiceId } from '../router/shared/types';
-import { ProgrammerError } from '../transport/shared/errors';
+import type { FailureScope } from '../envelope/constants';
+import { FailureError } from '../failures/errors';
+import type { IApplicationFailure, IProcedureAddress, ServiceId } from '../router/types';
+import { ProgrammerError } from '../transport/errors';
 
 // declarations
 

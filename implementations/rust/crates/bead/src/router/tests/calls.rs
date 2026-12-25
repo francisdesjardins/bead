@@ -17,15 +17,13 @@ use tokio_util::sync::CancellationToken;
 use super::server::{Served, counted_options, first, registry, request_of, second};
 use super::{Scripted, answered, locked, options_of, request_of as client_request_of, result_of};
 use crate::RouterRequest;
-use crate::constants::{EnvelopeKind, ProcedureKind, ProtocolCode, RouterSide};
+use crate::credentials::admissions::BeforeRequest;
+use crate::debug::metrics::MetricsRegistry;
 use crate::debug::{DebugDirection, TracedEnvelope};
+use crate::envelope::constants::{EnvelopeKind, ProcedureKind, ProtocolCode, RouterSide};
+use crate::envelope::payloads::RawCodec;
 use crate::envelope::{CreditHeader, Envelope, RequestHeader, ResultHeader};
-use crate::errors::CallError;
-use crate::identity::Procedure;
-use crate::managers::service::{RequestResolverDependencies, Response};
-use crate::metrics::MetricsRegistry;
-use crate::payloads::RawCodec;
-use crate::router::admissions::BeforeRequest;
+use crate::failures::errors::CallError;
 use crate::router::client::RouterClientOptions;
 use crate::router::core::{Handler, RequestResolverProps, Side};
 use crate::router::parts::PendingCalls;
@@ -33,6 +31,8 @@ use crate::router::server::RouterServerOptions;
 use crate::router::types::{
     CallAddress, ConnectionHandle, RouterAnswer, RouterLimitsOptions, TransportMessage,
 };
+use crate::service::identity::Procedure;
+use crate::service::manager::{RequestResolverDependencies, Response};
 use crate::testing::pair::echo;
 use crate::testing::scripted::Sending;
 use crate::transport::RouterClientTransport;
@@ -594,7 +594,7 @@ async fn readings_of(given: Option<&MetricsRegistry>) -> [(usize, usize); 2] {
             Bytes::from_static(&[1]),
             RouterRequest {
                 series,
-                ..client_request_of((None, crate::duration::NEVER))
+                ..client_request_of((None, crate::runtime::duration::NEVER))
             },
         )
         .expect("a call");
@@ -682,7 +682,7 @@ async fn counts_a_call_made_refused_before_it_goes_no_call_id_free_or_payload_to
                 RouterRequest {
                     procedure,
                     series: series.clone(),
-                    ..client_request_of((None, crate::duration::NEVER))
+                    ..client_request_of((None, crate::runtime::duration::NEVER))
                 },
             )
             .expect("a call")
@@ -794,10 +794,10 @@ async fn counts_a_call_made_refused_before_it_goes_no_call_id_free_or_payload_to
 async fn detaches_calls_before_settling_an_incoming_resolver_awaiting_an_outgoing_call_and_counts_its_incoming_close_once()
  {
     use crate::client::ClientOptions;
-    use crate::managers::service::{CommandOptions, RequestDependencies, RequestOptions};
-    use crate::metrics::MetricsRegistryOptions;
-    use crate::payloads::JsonCodec;
+    use crate::debug::metrics::MetricsRegistryOptions;
+    use crate::envelope::payloads::JsonCodec;
     use crate::server::ServerOptions;
+    use crate::service::manager::{CommandOptions, RequestDependencies, RequestOptions};
     use crate::testing::pair::{Pair, PairOptions};
     use crate::transport::TransportClientDisconnectOptions;
 

@@ -1,16 +1,16 @@
 import { expect, test } from '@playwright/test';
-import { createClient } from '../../src/client/client';
+import { createClient } from '../../src/client';
 import {
   CredentialScheme,
   FailureError,
   FailureScope,
   ProtocolCode,
-} from '../../src/client/websocket-client';
-import { createMetricsRegistry } from '../../src/router/shared/metrics-registry';
-import { createServer } from '../../src/server/server';
+} from '../../src/websocket/websocket-client';
+import { createMetricsRegistry } from '../../src/debug/metrics-registry';
+import { createServer } from '../../src/server';
 import { violationsOf } from '../../src/service/service';
-import { createMemoryTransportClient } from '../../src/transport/client/memory-transport-client';
-import { createMemoryTransportServer } from '../../src/transport/server/memory-transport-server';
+import { createMemoryTransportClient } from '../../src/memory/memory-transport-client';
+import { createMemoryTransportServer } from '../../src/memory/memory-transport-server';
 import { SignUpClient } from '../generated/demo/v1/sign_up_bead';
 import { GLYPH_BYTES } from '../glyph';
 import { offer, offerIdentity } from '../offer';

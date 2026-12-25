@@ -5,15 +5,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use crate::client::{Client, ClientOptions};
-use crate::clock::SharedClock;
-use crate::constants::ProcedureKind;
-use crate::identity::Procedure;
+use crate::envelope::constants::ProcedureKind;
 use crate::memory::{
     MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
     MemoryTransportServer, MemoryTransportServerOptions,
 };
 use crate::router::types::{ConnectionHandle, RouterError};
+use crate::runtime::clock::SharedClock;
 use crate::server::{Server, ServerOptions};
+use crate::service::identity::Procedure;
 use crate::testing::SteppingClock;
 use crate::transport::{ServerListener, ServerTransport};
 

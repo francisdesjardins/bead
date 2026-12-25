@@ -5,15 +5,15 @@ use core::num::NonZeroU16;
 use bytes::Bytes;
 
 use super::{request, result};
-use crate::constants::{FailureScope, ProtocolCode, RouterSide};
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::{
     CancelHeader, ChunkHeader, Credential, CreditHeader, Envelope, EnvelopeHeader, FailureHeader,
     FailureRecord, NotificationHeader, Prefix, ReadEnvelopeOptions, RequestHeader, ResultHeader,
     header_bytes_of, read_envelope, read_failure, read_header, read_prefix, write_envelope,
     write_header,
 };
-use crate::failure::FailureOrigin;
-use crate::session_token::SessionToken;
+use crate::failures::failure::FailureOrigin;
 use crate::testing::{hexadecimal, vectors};
 
 fn written(header: &EnvelopeHeader) -> Vec<u8> {
@@ -80,8 +80,10 @@ pub(super) fn writes_the_relays_and_the_scope_of_an_application_failure_scenario
             relays
         );
     }
-    let plain =
-        crate::failure::Failure::protocol(ProtocolCode::PROCEDURE_UNKNOWN, RouterSide::Server);
+    let plain = crate::failures::failure::Failure::protocol(
+        ProtocolCode::PROCEDURE_UNKNOWN,
+        RouterSide::Server,
+    );
     assert_eq!(write_failure(&plain.record(), 1_024)[2], 0);
 }
 

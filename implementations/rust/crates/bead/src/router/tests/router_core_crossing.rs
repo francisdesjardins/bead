@@ -7,9 +7,9 @@ use std::sync::Arc;
 use tokio::sync::oneshot;
 
 use super::router_core_requester::{credit, failed, limits, opening, pattern, pieces, quiet};
-use crate::constants::{EnvelopeKind, FailureScope, RouterSide};
+use crate::envelope::constants::{EnvelopeKind, FailureScope, RouterSide};
 use crate::envelope::{CancelHeader, Envelope};
-use crate::errors::CallError;
+use crate::failures::errors::CallError;
 use crate::router::core as router_core;
 use crate::router::types::{CallAddress, RouterAnswer, RouterLimitsOptions, TransportMessage};
 use crate::testing::core_port::{Peer, State, completed, request_of};

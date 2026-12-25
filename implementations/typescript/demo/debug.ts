@@ -13,12 +13,12 @@
 
 // dependencies
 
-import type { IClient } from '../src/client/types';
-import { filterEnvelopeDebug } from '../src/router/client/router-client';
-import type { IRouterDebugInfo } from '../src/router/client/types';
-import { EnvelopeKind } from '../src/router/shared/constants';
-import { filterDebug } from '../src/router/shared/service-manager';
-import type { IDebugEvent, IProcedure, IProcedureAddress } from '../src/router/shared/types';
+import type { IClient } from '../src/client-types';
+import { filterEnvelopeDebug } from '../src/router/router-client';
+import type { IRouterDebugInfo } from '../src/router/client-types';
+import { EnvelopeKind } from '../src/envelope/constants';
+import { filterDebug } from '../src/service/service-manager';
+import type { IDebugEvent, IProcedure, IProcedureAddress } from '../src/router/types';
 
 // constants
 

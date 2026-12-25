@@ -265,13 +265,13 @@ describe('problemsOf', () => {
   });
 
   test('places a C# method in the class it names, and a class in the project it names', () => {
-    const file = 'implementations/dotnet/tests/Bead.Core.Tests/RouterServerTests.Telling.cs';
+    const file = 'implementations/dotnet/tests/Bead.Core.Tests/Router/RouterServerTests.Telling.cs';
     const pools = poolsWith({
       classes: new Map([
         ['RouterServerTests', [file]],
         [
           'ListenerGuardTests',
-          ['implementations/dotnet/tests/Bead.Core.Tests/ListenerGuardTests.cs'],
+          ['implementations/dotnet/tests/Bead.Core.Tests/Transport/ListenerGuardTests.cs'],
         ],
       ]),
       methods: new Map([['Tells_a_peer_its_fault', [{ file, owner: 'RouterServerTests' }]]]),
@@ -333,7 +333,7 @@ describe('problemsOf', () => {
   });
 
   test('fills a title built at run time only with a literal of its file, an entry or …', () => {
-    const file = 'implementations/typescript/src/client/__tests__/interop.test.ts';
+    const file = 'implementations/typescript/src/__tests__/interop.test.ts';
     const pools = poolsWith({
       templates: [
         { parts: ['over ', ''], file },

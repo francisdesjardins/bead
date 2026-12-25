@@ -4,17 +4,17 @@
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
-use crate::constants::{CredentialScheme, EnvelopeKind, ProcedureKind};
 use crate::debug::DebugDirection;
-use crate::errors::ResolverError;
-use crate::managers::service::{
+use crate::envelope::constants::{CredentialScheme, EnvelopeKind, ProcedureKind};
+use crate::envelope::payloads::TextCodec;
+use crate::failures::errors::ResolverError;
+use crate::router::server::{RouterServer, RouterServerOptions};
+use crate::router::types::CallAddress;
+use crate::service::manager::{
     CommandOptions, NotificationDependencies, NotificationResolverDependencies, Notifier,
     NotifyOptions, RegistrationOptions, RequestDependencies, RequestOptions,
     RequestResolverDependencies, ServiceManagerOptions, ServiceManagerServer,
 };
-use crate::payloads::TextCodec;
-use crate::router::server::{RouterServer, RouterServerOptions};
-use crate::router::types::CallAddress;
 use crate::testing::{Instant, patience, rest};
 use crate::transport::{
     ServerTransport, TransportClientDisconnectOptions, TransportServerStartOptions,
@@ -27,8 +27,8 @@ use crate::{
 use super::server::news;
 use super::{PATIENCE, locked};
 
-fn token() -> crate::session_token::SessionToken {
-    crate::session_token::SessionToken::new([7; 16]).expect("the source's token")
+fn token() -> crate::credentials::session_token::SessionToken {
+    crate::credentials::session_token::SessionToken::new([7; 16]).expect("the source's token")
 }
 use crate::testing::pair::echo;
 
@@ -156,7 +156,7 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
 
     *locked(&notifying) = Some(notifier.clone());
 
-    let unsubscribe = crate::identity::Procedure {
+    let unsubscribe = crate::service::identity::Procedure {
         procedure_id: 6,
         procedure_name: "unsubscribe".to_owned(),
         ..echo()
@@ -176,7 +176,7 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
         }))
         .expect("registered");
 
-    let ping = crate::identity::Procedure {
+    let ping = crate::service::identity::Procedure {
         procedure_id: 40,
         procedure_name: "ping".to_owned(),
         procedure_kind: Some(ProcedureKind::Command),

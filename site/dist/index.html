@@ -2454,9 +2454,9 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
    * it had, and the <span class="tok-keyword">throw</span> reaches the caller or the <span class="tok-string">`error`</span> event.
    */
   setTimeout(callback: () =&gt; <span class="tok-keyword">void</span>, delay: number): TimeoutId;
-}</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/clock.ts"><code>implementations/typescript/src/transport/shared/clock.ts</code></a></figcaption></figure>
+}</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/runtime/clock.ts"><code>implementations/typescript/src/runtime/clock.ts</code></a></figcaption></figure>
     <p class="space">
-      On the Rust side, spawning and time go through one module, <code>crate::platform</code>, and
+      On the Rust side, spawning and time go through one module, <code>crate::runtime::platform</code>, and
       the clock alone. So the core also compiles for a browser's WebAssembly,
       <code>wasm32-unknown-unknown</code>, which CI checks. Running it in a page is ahead. Clippy's
       <code>disallowed-methods</code> and <code>disallowed-types</code> refuse every other path:
@@ -2467,9 +2467,9 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
 <span class="tok-comment"># with its reason, at its root; the platform's clock is built where a stack starts, and handed down</span>
 disallowed-methods = [
 …
-  { path = <span class="tok-string">"tokio::runtime::Handle::spawn"</span>, reason = <span class="tok-string">"spawn through crate::platform"</span> },
+  { path = <span class="tok-string">"tokio::runtime::Handle::spawn"</span>, reason = <span class="tok-string">"spawn through crate::runtime::platform"</span> },
 …
-  { path = <span class="tok-string">"tokio::task::spawn"</span>, reason = <span class="tok-string">"spawn through crate::platform"</span> },
+  { path = <span class="tok-string">"tokio::task::spawn"</span>, reason = <span class="tok-string">"spawn through crate::runtime::platform"</span> },
 …
   { path = <span class="tok-string">"tokio::time::sleep"</span>, reason = <span class="tok-string">"time through the clock"</span> },
 …
@@ -4172,7 +4172,7 @@ offerHello(server);
   }
 
   <span class="tok-keyword">return</span> { callId: view.getUint32(<span class="tok-number">4</span>), kind: view.getUint8(<span class="tok-number">1</span>), layout };
-};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/header.ts"><code>implementations/typescript/src/router/shared/header.ts</code></a></figcaption></figure>
+};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/header.ts"><code>implementations/typescript/src/envelope/header.ts</code></a></figcaption></figure>
   <p class="space">And a header is written field by field, each at its offset:</p>
   <figure class="excerpt"><pre class="snippet" tabindex="0"><code class="language-typescript"><span class="tok-keyword">export</span> <span class="tok-keyword">const</span> writeHeader = (header: EnvelopeHeader, bytes: Uint8Array): number =&gt; {
 …
@@ -4186,9 +4186,9 @@ offerHello(server);
   view.setUint32(<span class="tok-number">4</span>, header.callId);
 …
   <span class="tok-keyword">return</span> headerBytes;
-};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/header.ts"><code>implementations/typescript/src/router/shared/header.ts</code></a></figcaption></figure>
+};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/header.ts"><code>implementations/typescript/src/envelope/header.ts</code></a></figcaption></figure>
   <p class="space">Each of the ten, on GitHub:</p>
-  <ul class="files"><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/constants.ts"><code>constants.ts</code></a><span class="file-label">Layouts, kinds, flags, schemes, codes, limits</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/header.ts"><code>header.ts</code></a><span class="file-label">The header: written and read at fixed offsets</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/envelope.ts"><code>envelope.ts</code></a><span class="file-label">The whole envelope, and a failure's record</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/transfer.ts"><code>transfer.ts</code></a><span class="file-label">Transfers: the chunks sent, placed, and the credit</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/identifiers.ts"><code>identifiers.ts</code></a><span class="file-label">The callIds and the session tokens</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/errors.ts"><code>errors.ts</code></a><span class="file-label">FailureError: a failure received, readable</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/violations.ts"><code>violations.ts</code></a><span class="file-label">A PAYLOAD_INVALID's violations: written as lines of JSON, read back</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/broker-parcel.ts"><code>broker-parcel.ts</code></a><span class="file-label">A broker's parcel: written and read at fixed offsets</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/mqtt-packets.ts"><code>mqtt-packets.ts</code></a><span class="file-label">An MQTT 5 PUBLISH counted to the byte, its topics and its group</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/amqp-messages.ts"><code>amqp-messages.ts</code></a><span class="file-label">An AMQP 1.0 message counted to the byte, its profile, its topics and its addresses</span></li></ul>
+  <ul class="files"><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/constants.ts"><code>constants.ts</code></a><span class="file-label">Layouts, kinds, flags, schemes, codes, limits</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/header.ts"><code>header.ts</code></a><span class="file-label">The header: written and read at fixed offsets</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/envelope.ts"><code>envelope.ts</code></a><span class="file-label">The whole envelope, and a failure's record</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/transfer.ts"><code>transfer.ts</code></a><span class="file-label">Transfers: the chunks sent, placed, and the credit</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/identifiers.ts"><code>identifiers.ts</code></a><span class="file-label">The callIds and the session tokens</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/failures/errors.ts"><code>errors.ts</code></a><span class="file-label">FailureError: a failure received, readable</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/failures/violations.ts"><code>violations.ts</code></a><span class="file-label">A PAYLOAD_INVALID's violations: written as lines of JSON, read back</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/broker/parcel.ts"><code>parcel.ts</code></a><span class="file-label">A broker's parcel: written and read at fixed offsets</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/mqtt/packets.ts"><code>packets.ts</code></a><span class="file-label">An MQTT 5 PUBLISH counted to the byte, its topics and its group</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/amqp/messages.ts"><code>messages.ts</code></a><span class="file-label">An AMQP 1.0 message counted to the byte, its profile, its topics and its addresses</span></li></ul>
 </section>
 
 <section class="closing" aria-labelledby="essayer">
@@ -4881,10 +4881,10 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
    * it had, and the <span class="tok-keyword">throw</span> reaches the caller or the <span class="tok-string">`error`</span> event.
    */
   setTimeout(callback: () =&gt; <span class="tok-keyword">void</span>, delay: number): TimeoutId;
-}</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/clock.ts"><code>implementations/typescript/src/transport/shared/clock.ts</code></a></figcaption></figure>
+}</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/runtime/clock.ts"><code>implementations/typescript/src/runtime/clock.ts</code></a></figcaption></figure>
     <p class="space">
       Côté Rust, lancer une tâche et lire le temps passent par un seul module,
-      <code>crate::platform</code>, et par l'horloge seule. Le cœur se compile donc aussi pour le
+      <code>crate::runtime::platform</code>, et par l'horloge seule. Le cœur se compile donc aussi pour le
       WebAssembly d'un navigateur, <code>wasm32-unknown-unknown</code>, ce que la CI vérifie. Le
       faire tourner dans une page est à venir. Le <code>disallowed-methods</code> et le <code>disallowed-types</code> de Clippy refusent tout
       autre chemin :
@@ -4895,9 +4895,9 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
 <span class="tok-comment"># with its reason, at its root; the platform's clock is built where a stack starts, and handed down</span>
 disallowed-methods = [
 …
-  { path = <span class="tok-string">"tokio::runtime::Handle::spawn"</span>, reason = <span class="tok-string">"spawn through crate::platform"</span> },
+  { path = <span class="tok-string">"tokio::runtime::Handle::spawn"</span>, reason = <span class="tok-string">"spawn through crate::runtime::platform"</span> },
 …
-  { path = <span class="tok-string">"tokio::task::spawn"</span>, reason = <span class="tok-string">"spawn through crate::platform"</span> },
+  { path = <span class="tok-string">"tokio::task::spawn"</span>, reason = <span class="tok-string">"spawn through crate::runtime::platform"</span> },
 …
   { path = <span class="tok-string">"tokio::time::sleep"</span>, reason = <span class="tok-string">"time through the clock"</span> },
 …
@@ -6662,7 +6662,7 @@ offerHello(server);
   }
 
   <span class="tok-keyword">return</span> { callId: view.getUint32(<span class="tok-number">4</span>), kind: view.getUint8(<span class="tok-number">1</span>), layout };
-};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/header.ts"><code>implementations/typescript/src/router/shared/header.ts</code></a></figcaption></figure>
+};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/header.ts"><code>implementations/typescript/src/envelope/header.ts</code></a></figcaption></figure>
   <p class="space">Et un en-tête s'écrit champ par champ, chacun à sa position :</p>
   <figure class="excerpt"><pre class="snippet" tabindex="0"><code class="language-typescript"><span class="tok-keyword">export</span> <span class="tok-keyword">const</span> writeHeader = (header: EnvelopeHeader, bytes: Uint8Array): number =&gt; {
 …
@@ -6676,9 +6676,9 @@ offerHello(server);
   view.setUint32(<span class="tok-number">4</span>, header.callId);
 …
   <span class="tok-keyword">return</span> headerBytes;
-};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/header.ts"><code>implementations/typescript/src/router/shared/header.ts</code></a></figcaption></figure>
+};</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/header.ts"><code>implementations/typescript/src/envelope/header.ts</code></a></figcaption></figure>
   <p class="space">Chacun des dix, sur GitHub :</p>
-  <ul class="files"><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/constants.ts"><code>constants.ts</code></a><span class="file-label">Dispositions, genres, drapeaux, schémas, codes, limites</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/header.ts"><code>header.ts</code></a><span class="file-label">L'en-tête : écrit et lu à positions fixes</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/envelope.ts"><code>envelope.ts</code></a><span class="file-label">L'enveloppe entière, et l'enregistrement d'un échec</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/transfer.ts"><code>transfer.ts</code></a><span class="file-label">Les transferts : les morceaux envoyés, placés, et le crédit</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/identifiers.ts"><code>identifiers.ts</code></a><span class="file-label">Les callId et les jetons de session</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/errors.ts"><code>errors.ts</code></a><span class="file-label">FailureError : un échec reçu, lisible</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/shared/violations.ts"><code>violations.ts</code></a><span class="file-label">Les violations d'un PAYLOAD_INVALID : écrites en lignes de JSON, relues</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/broker-parcel.ts"><code>broker-parcel.ts</code></a><span class="file-label">La parcelle d'un courtier : écrite et lue à positions fixes</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/mqtt-packets.ts"><code>mqtt-packets.ts</code></a><span class="file-label">Une PUBLISH de MQTT 5 comptée à l'octet, ses sujets et son groupe</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/amqp-messages.ts"><code>amqp-messages.ts</code></a><span class="file-label">Un message d'AMQP 1.0 compté à l'octet, son profil, ses sujets et ses adresses</span></li></ul>
+  <ul class="files"><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/constants.ts"><code>constants.ts</code></a><span class="file-label">Dispositions, genres, drapeaux, schémas, codes, limites</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/header.ts"><code>header.ts</code></a><span class="file-label">L'en-tête : écrit et lu à positions fixes</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/envelope.ts"><code>envelope.ts</code></a><span class="file-label">L'enveloppe entière, et l'enregistrement d'un échec</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/router/transfer.ts"><code>transfer.ts</code></a><span class="file-label">Les transferts : les morceaux envoyés, placés, et le crédit</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/envelope/identifiers.ts"><code>identifiers.ts</code></a><span class="file-label">Les callId et les jetons de session</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/failures/errors.ts"><code>errors.ts</code></a><span class="file-label">FailureError : un échec reçu, lisible</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/failures/violations.ts"><code>violations.ts</code></a><span class="file-label">Les violations d'un PAYLOAD_INVALID : écrites en lignes de JSON, relues</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/broker/parcel.ts"><code>parcel.ts</code></a><span class="file-label">La parcelle d'un courtier : écrite et lue à positions fixes</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/mqtt/packets.ts"><code>packets.ts</code></a><span class="file-label">Une PUBLISH de MQTT 5 comptée à l'octet, ses sujets et son groupe</span></li><li><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/amqp/messages.ts"><code>messages.ts</code></a><span class="file-label">Un message d'AMQP 1.0 compté à l'octet, son profil, ses sujets et ses adresses</span></li></ul>
 </section>
 
 <section class="closing" aria-labelledby="essayer">

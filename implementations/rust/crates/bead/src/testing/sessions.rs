@@ -4,9 +4,9 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use crate::clock::Timer;
-use crate::managers::sessions::{Arming, Inactivity};
+use crate::credentials::session_manager::{Arming, Inactivity};
 use crate::router::types::{CallSession, ConnectionHandle, PresentedSession, SessionIdentifier};
+use crate::runtime::clock::Timer;
 
 pub(crate) struct NeverArming;
 
@@ -15,7 +15,7 @@ impl Arming for NeverArming {
         &self,
         _due: Duration,
         _timer: (Inactivity, ConnectionHandle),
-    ) -> Result<Arc<dyn Timer>, crate::errors::ProgrammerError> {
+    ) -> Result<Arc<dyn Timer>, crate::failures::errors::ProgrammerError> {
         panic!("sessions with NEVER timeouts arm no timer")
     }
 }

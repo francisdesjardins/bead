@@ -4,7 +4,7 @@ use core::time::Duration;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
+use crate::runtime::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
 use crate::testing::Activity;
 
 /// A clock whose next wall reading can settle work while its reader is still on the stack.
@@ -69,7 +69,7 @@ impl Clock for ReadingClock {
         &self,
         schedule: Schedule,
         callback: TimerCallback,
-    ) -> Result<Arc<dyn Timer>, crate::errors::ProgrammerError> {
+    ) -> Result<Arc<dyn Timer>, crate::failures::errors::ProgrammerError> {
         self.clock.arm(schedule, callback)
     }
     fn activity(&self) -> Option<Arc<Activity>> {

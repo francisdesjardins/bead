@@ -3,7 +3,7 @@ import {
   CallEnding,
   createMetricsRegistry,
   type IMetricsRegistryInternal,
-} from '../../src/router/shared/metrics-registry';
+} from '../../src/debug/metrics-registry';
 import { answeredOf, metricsOf, quantileOf, samplesOf } from '../exposition';
 
 // helpers

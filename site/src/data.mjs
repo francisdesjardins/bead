@@ -629,61 +629,61 @@ export const STATUS_HEADINGS = Object.freeze([
 
 export const WIRE = Object.freeze([
   [
-    'implementations/typescript/src/router/shared/constants.ts',
+    'implementations/typescript/src/envelope/constants.ts',
     [
       'Layouts, kinds, flags, schemes, codes, limits',
       'Dispositions, genres, drapeaux, schémas, codes, limites',
     ],
   ],
   [
-    'implementations/typescript/src/router/shared/header.ts',
+    'implementations/typescript/src/envelope/header.ts',
     ['The header: written and read at fixed offsets', "L'en-tête : écrit et lu à positions fixes"],
   ],
   [
-    'implementations/typescript/src/router/shared/envelope.ts',
+    'implementations/typescript/src/envelope/envelope.ts',
     [
       "The whole envelope, and a failure's record",
       "L'enveloppe entière, et l'enregistrement d'un échec",
     ],
   ],
   [
-    'implementations/typescript/src/router/shared/transfer.ts',
+    'implementations/typescript/src/router/transfer.ts',
     [
       'Transfers: the chunks sent, placed, and the credit',
       'Les transferts : les morceaux envoyés, placés, et le crédit',
     ],
   ],
   [
-    'implementations/typescript/src/router/shared/identifiers.ts',
+    'implementations/typescript/src/envelope/identifiers.ts',
     ['The callIds and the session tokens', 'Les callId et les jetons de session'],
   ],
   [
-    'implementations/typescript/src/router/shared/errors.ts',
+    'implementations/typescript/src/failures/errors.ts',
     ['FailureError: a failure received, readable', 'FailureError : un échec reçu, lisible'],
   ],
   [
-    'implementations/typescript/src/router/shared/violations.ts',
+    'implementations/typescript/src/failures/violations.ts',
     [
       "A PAYLOAD_INVALID's violations: written as lines of JSON, read back",
       "Les violations d'un PAYLOAD_INVALID : écrites en lignes de JSON, relues",
     ],
   ],
   [
-    'implementations/typescript/src/transport/shared/broker-parcel.ts',
+    'implementations/typescript/src/broker/parcel.ts',
     [
       "A broker's parcel: written and read at fixed offsets",
       "La parcelle d'un courtier : écrite et lue à positions fixes",
     ],
   ],
   [
-    'implementations/typescript/src/transport/shared/mqtt-packets.ts',
+    'implementations/typescript/src/mqtt/packets.ts',
     [
       'An MQTT 5 PUBLISH counted to the byte, its topics and its group',
       "Une PUBLISH de MQTT 5 comptée à l'octet, ses sujets et son groupe",
     ],
   ],
   [
-    'implementations/typescript/src/transport/shared/amqp-messages.ts',
+    'implementations/typescript/src/amqp/messages.ts',
     [
       'An AMQP 1.0 message counted to the byte, its profile, its topics and its addresses',
       "Un message d'AMQP 1.0 compté à l'octet, son profil, ses sujets et ses adresses",

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 
 use super::{Handed, failures_of, keeping, locked, resolving, server};
-use crate::constants::{ProtocolCode, RouterSide};
-use crate::failure::Failure;
+use crate::envelope::constants::{ProtocolCode, RouterSide};
+use crate::failures::failure::Failure;
 use crate::router::types::RouterAnswer;
 use crate::testing::pair::echo;
 

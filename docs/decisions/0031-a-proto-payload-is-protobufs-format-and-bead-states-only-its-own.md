@@ -415,7 +415,7 @@ library: a string holding a surrogate alone, given to a writer.
 **Each side's tests generate `Probe` with their stock generator**: the TypeScript side with
 protoc-gen-es run by buf, both from npm (`@bufbuild/protobuf`, `@bufbuild/protoc-gen-es`,
 `@bufbuild/buf`, development dependencies), its output,
-`src/router/shared/__tests__/codecs_pb.ts`, committed and held to what buf writes by `yarn check`;
+`src/envelope/__tests__/codecs_pb.ts`, committed and held to what buf writes by `yarn check`;
 the C# side with Grpc.Tools' `<Protobuf Include>` in `Bead.Core.Tests`, beside Google.Protobuf,
 generated at each build. Each plays the rows through the runtime codec generated code calls,
 `protoCodecOf` and `ProtoCodecs.Of`, the check of the records, the bound and the required walk

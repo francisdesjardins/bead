@@ -1,7 +1,7 @@
 use super::{HttpMethod, HttpPayload, HttpRouteInit, HttpRouteTemplate, route_of};
-use crate::constants::ProcedureKind;
-use crate::identity::Procedure;
-use crate::payloads::JsonCodec;
+use crate::envelope::constants::ProcedureKind;
+use crate::envelope::payloads::JsonCodec;
+use crate::service::identity::Procedure;
 use crate::service::{AdmissionRule, DescriptorInit, ServiceProcedure, notifying_of, request_of};
 
 fn procedure(name: &str, procedure_id: u16) -> Procedure {

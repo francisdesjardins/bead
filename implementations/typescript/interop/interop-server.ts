@@ -17,13 +17,13 @@
 
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
-import { createHTTPServer } from '../src/server/http-server';
-import { createServer as createBeadServer } from '../src/server/server';
-import { createWebSocketServer } from '../src/server/websocket-server';
-import { createAmqpBrokerAdapter } from '../src/transport/shared/amqp-broker-adapter';
-import { createBrokerParticipant } from '../src/transport/shared/broker-participant';
-import { PLATFORM_CLOCK } from '../src/transport/shared/clock';
-import { createMqttBrokerAdapter } from '../src/transport/shared/mqtt-broker-adapter';
+import { createHTTPServer } from '../src/http/http-server';
+import { createServer as createBeadServer } from '../src/server';
+import { createWebSocketServer } from '../src/websocket/websocket-server';
+import { createAmqpBrokerAdapter } from '../src/amqp/amqp-broker-adapter';
+import { createBrokerParticipant } from '../src/broker/broker-participant';
+import { PLATFORM_CLOCK } from '../src/runtime/clock';
+import { createMqttBrokerAdapter } from '../src/mqtt/mqtt-broker-adapter';
 import { startTranscoding } from '../src/transcoding/__tests__/transcoding-service';
 import { interopCredentialsOf } from './credentials';
 import { offerInterop } from './handlers';

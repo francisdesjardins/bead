@@ -9,28 +9,23 @@
 import { createHash } from 'node:crypto';
 import { createServer as createNodeServer } from 'node:http';
 import { type DescMessage, type Message, toBinary } from '@bufbuild/protobuf';
-import { createClient } from '../client/client';
-import { DisconnectError, FailureError } from '../router/client/router-client';
-import { credentialBytesAt, MAXIMUM_HEADER_BYTES } from '../router/shared/header';
-import {
-  CredentialScheme,
-  EnvelopeKind,
-  FailureScope,
-  ProtocolCode,
-} from '../router/shared/constants';
-import { assertLimitsHoldJwt } from '../router/shared/credentials';
-import { limitsOf } from '../router/shared/router-limits';
+import { createClient } from '../client';
+import { DisconnectError, FailureError } from '../router/router-client';
+import { credentialBytesAt, MAXIMUM_HEADER_BYTES } from '../envelope/header';
+import { CredentialScheme, EnvelopeKind, FailureScope, ProtocolCode } from '../envelope/constants';
+import { assertLimitsHoldJwt } from '../credentials/credentials';
+import { limitsOf } from '../router/limits';
 import type {
   INotificationLike,
   IReceivedFailure,
   RequestCredential,
   RouterLimitsOptions,
-} from '../router/shared/types';
-import { PAYLOAD_CODECS } from '../router/shared/payloads';
-import { createMemoryTransportClient } from '../transport/client/memory-transport-client';
-import { assertHeld, type IClock, PLATFORM_CLOCK, type TimeoutId } from '../transport/shared/clock';
-import { REFUSAL_HEADER } from '../transport/shared/constants';
-import { createEmitter, tellError } from '../transport/shared/emitter';
+} from '../router/types';
+import { PAYLOAD_CODECS } from '../envelope/payloads';
+import { createMemoryTransportClient } from '../memory/memory-transport-client';
+import { assertHeld, type IClock, PLATFORM_CLOCK, type TimeoutId } from '../runtime/clock';
+import { REFUSAL_HEADER } from '../transport/constants';
+import { createEmitter, tellError } from '../runtime/emitter';
 import {
   byteCountOf,
   CancelError,
@@ -38,15 +33,15 @@ import {
   ProgrammerError,
   TimeoutError,
   toError,
-} from '../transport/shared/errors';
-import { HEARTBEAT } from '../transport/shared/heartbeat';
-import { createReadyStateMethods } from '../transport/shared/lifecycle';
+} from '../transport/errors';
+import { HEARTBEAT } from '../transport/heartbeat';
+import { createReadyStateMethods } from '../transport/lifecycle';
 import type {
   EmitterListener,
   IMemoryTransportServerLike,
   IReadyStateMethods,
-} from '../transport/shared/types';
-import { writtenOf } from '../transport/shared/written-of';
+} from '../transport/types';
+import { writtenOf } from '../runtime/written-of';
 import {
   assertHosts,
   assertListeningAddress,
@@ -60,14 +55,14 @@ import {
   isVisibleTarget,
   ownAuthorityOf,
   requestTargetOf,
-} from '../transport/server/hosts-and-origins';
+} from '../screening/hosts-and-origins';
 import {
   httpPolicyOf,
   type IHTTPPolicy,
   type IHTTPPolicyOption,
   type IHTTPPolicyOptions,
   withPolicy,
-} from '../transport/server/http-policy';
+} from '../screening/http-policy';
 import {
   authorityNamedBy,
   closingOf,
@@ -90,7 +85,7 @@ import {
   refuseMalformed,
   RESPONSE_HEADERS,
   routeExpectations,
-} from '../transport/server/http-server-fields';
+} from '../http/server-fields';
 import {
   answerBeforeClose,
   boundHandshakeOf,
@@ -103,19 +98,19 @@ import {
   MINIMUM_SEND_BYTES_PER_SECOND,
   resetOn,
   SEND_GRACE_PERIOD,
-} from '../transport/server/server-bounds';
-import { createTransportServerLife } from '../transport/server/shared/transport-server-life';
-import { type ITransportServerBound, listenOn } from '../transport/server/listen-on';
-import { LOCALHOST } from '../transport/server/transport-server';
-import { clientAddressOf, trustedProxiesOf } from '../transport/server/trusted-proxies';
+} from '../transport/server-bounds';
+import { createTransportServerLife } from '../transport/server-life';
+import { type ITransportServerBound, listenOn } from '../net/listening';
+import { LOCALHOST } from '../transport/transport-server';
+import { clientAddressOf, trustedProxiesOf } from '../screening/trusted-proxies';
 import type {
   HTTPRequestListener,
   IHTTPRequestLike,
   IHTTPResponseLike,
   IHTTPServerLike,
   ITransportServerAddress,
-} from '../transport/server/types';
-import { MAXIMUM_UNSENT_BYTES } from '../transport/server/websocket-transport-server';
+} from '../transport/server-types';
+import { MAXIMUM_UNSENT_BYTES } from '../websocket/websocket-transport-server';
 import { createHTTPBinding } from './binding';
 import { createEventStream, EVENT_STREAM_MEDIA_TYPE, type IEventStream } from './events';
 import { createJsonForm, JsonFormError, responseFieldOf } from './json-form';

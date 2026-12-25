@@ -5,8 +5,8 @@ use std::sync::Arc;
 use super::client::Notified;
 use super::{Scripted, TIMEOUT, answered, failure_of, notification_of, result_of};
 use crate::UnregisterNotificationOptions;
-use crate::constants::ProtocolCode;
 use crate::envelope::Envelope;
+use crate::envelope::constants::ProtocolCode;
 use crate::testing::scripted::Sending;
 
 async fn subscribed(scripted: &Scripted, notification: &Arc<Notified>) {

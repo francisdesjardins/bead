@@ -7,9 +7,9 @@ use bytes::Bytes;
 use super::router_core_requester::{limits, quiet};
 use super::router_core_sessions::{handler, receive};
 use super::{Handed, locked};
-use crate::constants::{EnvelopeKind, ProtocolCode, RouterSide};
 use crate::envelope::Envelope;
-use crate::errors::CallError;
+use crate::envelope::constants::{EnvelopeKind, ProtocolCode, RouterSide};
+use crate::failures::errors::CallError;
 use crate::router::core as router_core;
 use crate::router::types::{RouterAnswer, RouterLimitsOptions};
 use crate::testing::core_port::{Peer, completed, request_of, scripted_header};
@@ -287,7 +287,10 @@ fn places_a_payload_whole_up_to_its_envelope_as_a_transfer_past_it_and_refuses_o
         .expect_err("the payload exceeds its limit");
     assert_eq!(failure.code(), ProtocolCode::PAYLOAD_TOO_LARGE.get());
     assert_eq!(failure.side(), Some(RouterSide::Server));
-    assert_eq!(failure.scope(), crate::constants::FailureScope::Protocol);
+    assert_eq!(
+        failure.scope(),
+        crate::envelope::constants::FailureScope::Protocol
+    );
     assert_eq!(failure.detail(), "a payload is 8 bytes at most, not 9");
     assert_eq!(
         [Some(8), Some(4_096), None].map(|bound| placement.payload_limit_of(bound)),

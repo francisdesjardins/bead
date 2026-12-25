@@ -10,15 +10,15 @@ use tokio_util::sync::CancellationToken;
 use super::server::{Served, first, news, second};
 use super::{cancel_of, locked};
 use crate::NotificationResolverDependencies;
-use crate::constants::{ProtocolCode, RouterSide};
 use crate::debug::DebugDirection;
+use crate::envelope::constants::{ProtocolCode, RouterSide};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{CreditHeader, Envelope, RequestHeader};
-use crate::errors::{CallError, ResolverError};
-use crate::failure::{Failure, FailureOrigin};
-use crate::managers::notification::{NotificationKey, PacingLimitsOptions};
-use crate::managers::service::{Notifier, NotifyOptions, RequestResolverDependencies, Response};
-use crate::payloads::TextCodec;
+use crate::failures::errors::{CallError, ResolverError};
+use crate::failures::failure::{Failure, FailureOrigin};
+use crate::notifications::{NotificationKey, PacingLimitsOptions};
 use crate::router::server::RouterServerOptions;
+use crate::service::manager::{Notifier, NotifyOptions, RequestResolverDependencies, Response};
 use crate::testing::scripted::Sending;
 
 struct Paced {

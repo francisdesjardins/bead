@@ -9,16 +9,15 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use tokio::sync::oneshot;
 
-use crate::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
-use crate::constants::{CredentialScheme, RouterSide};
+use crate::credentials::session_token::SessionToken;
 use crate::debug::{DebugDirection, TracedEnvelope};
+use crate::envelope::constants::{CredentialScheme, RouterSide};
 use crate::envelope::{
     CreditHeader, Envelope, EnvelopeHeader, FailureHeader, FailureRecord, NotificationHeader,
     ReadEnvelopeOptions,
 };
-use crate::errors::{CallError, ProgrammerError};
-use crate::failure::Failure;
-use crate::owner::Owner;
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::failures::failure::Failure;
 use crate::router::core::{
     self as router_core, BeforeAnswer, Core, Dispatch, Handler, Resolution, Resolved,
     SessionRequest, Side, Undo,
@@ -29,7 +28,8 @@ use crate::router::types::{
     ConnectionHandle, RouterAnswer, RouterError, RouterLimitsOptions, RouterResult, Signal,
     TransportMessage, limits_of,
 };
-use crate::session_token::SessionToken;
+use crate::runtime::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
+use crate::runtime::owner::Owner;
 use crate::testing::{SteppingClock, instants, scripted};
 use crate::transport::Sent;
 
@@ -319,7 +319,8 @@ impl Peer {
             armed: Arc::clone(&armed),
             monotonic_readings: Arc::clone(&monotonic_readings),
         });
-        let runtime = crate::platform::runtime_of(None, "a test's core").expect("a runtime");
+        let runtime =
+            crate::runtime::platform::runtime_of(None, "a test's core").expect("a runtime");
         let limits = limits_of(&options.limits.clone().unwrap_or_default())?;
         let owner = Owner::spawn((&runtime, &shared), |owner| State {
             core: Core {

@@ -9,10 +9,7 @@
 
 import type { PreviewNode } from './preview';
 import type { IStackFrame } from './stack';
-import type {
-  IParticipantDebugEvent,
-  IParticipantInspection,
-} from '../src/transport/shared/participant-debug';
+import type { IParticipantDebugEvent, IParticipantInspection } from '../src/debug/participant';
 
 // interfaces
 

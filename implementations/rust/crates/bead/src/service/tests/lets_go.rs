@@ -16,18 +16,18 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::locked;
-use crate::constants::ProtocolCode;
+use crate::envelope::constants::ProtocolCode;
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Envelope, RequestHeader};
-use crate::errors::{CallError, ProgrammerError, ResolverError};
-use crate::identity::Procedure;
-use crate::managers::service::{
+use crate::failures::errors::{CallError, ProgrammerError, ResolverError};
+use crate::router::types::{BoxFuture, RouterError};
+use crate::server::{Server, ServerOptions, SessionManager};
+use crate::service::identity::Procedure;
+use crate::service::manager::{
     CommandOptions, Notifier, NotifyOptions, RequestDependencies, RequestOptions,
     RequestResolverDependencies, ResolverCall, ResolverCallback, Response, ServiceManagerServer,
     resolver_of,
 };
-use crate::payloads::TextCodec;
-use crate::router::types::{BoxFuture, RouterError};
-use crate::server::{Server, ServerOptions, SessionManager};
 use crate::service::{
     AdmissionHook, AdmissionRule, DescriptorInit, NotifyingDescriptor, ServiceClient,
     ServiceClientOptions, ServiceProcedure, ServiceServer, ServiceServerOptions, command_of,

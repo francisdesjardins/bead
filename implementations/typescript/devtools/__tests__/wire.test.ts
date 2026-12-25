@@ -1,11 +1,7 @@
 import { expect, test } from '@playwright/test';
-import {
-  CredentialScheme,
-  FailureScope,
-  ProtocolCode,
-} from '../../src/router/client/router-client';
-import { EnvelopeKind } from '../../src/router/shared/constants';
-import { writeEnvelope } from '../../src/router/shared/envelope';
+import { CredentialScheme, FailureScope, ProtocolCode } from '../../src/router/router-client';
+import { EnvelopeKind } from '../../src/envelope/constants';
+import { writeEnvelope } from '../../src/envelope/envelope';
 import { bytesOfContent, isBeadType, readBody } from '../wire';
 
 // helpers

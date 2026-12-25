@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 use super::router_core_requester::{limits, quiet};
 use super::router_core_sessions::{handler, receive, request, serving, session};
 use super::{Handed, locked};
-use crate::constants::CredentialScheme;
+use crate::envelope::constants::CredentialScheme;
 use crate::envelope::{CancelHeader, Credential, Envelope, RequestHeader};
 use crate::router::core::{self as router_core, Resolution, Resolved, Unresolved};
 use crate::router::types::SignalReason;
@@ -335,11 +335,11 @@ async fn deferred_transfer_opening() {
         };
         // as many bytes as its sender places in it, beside its credential
         let opening = crate::router::parts::Placement::new(
-            crate::constants::RouterSide::Server,
+            crate::envelope::constants::RouterSide::Server,
             crate::router::types::limits_of(&limits()).expect("the limits"),
         )
         .opening_bytes_of(&crate::envelope::EnvelopeHeader::Request(header.clone()));
-        let peer = Peer::new(crate::constants::RouterSide::Server, &limits());
+        let peer = Peer::new(crate::envelope::constants::RouterSide::Server, &limits());
         let handed = Handed::default();
         let admitted = Arc::default();
         let checking = Arc::clone(&admitted);

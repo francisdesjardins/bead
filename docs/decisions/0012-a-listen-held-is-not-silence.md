@@ -71,7 +71,7 @@ transport's replaced listen tells its end once its replacer is told held, and th
 tells the new listen as it takes it, the one it replaces telling its end from a turn of its own, so
 a count of the listens held never falls to 0 as one takes over. Each side's HTTP transport server's
 twin of a listen told, in `http-transport-server.test.ts`, `HttpTransportServerTests` and the Rust
-side's `http/server/tests/listens.rs`, holds the order: held, held, ended.
+side's `http/transport_server/tests/listens.rs`, holds the order: held, held, ended.
 
 **One order differs, and the cases wait it out.** The C# and Rust transports arm a listen's wait
 before they tell the listen, the TypeScript one after; in the transports' file, an `until timer`

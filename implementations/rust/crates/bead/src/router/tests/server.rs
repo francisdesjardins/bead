@@ -8,23 +8,23 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use super::{answered, locked, options_of, request_header_of};
-use crate::clock::SharedClock;
-use crate::constants::{ProcedureKind, ProtocolCode};
+use crate::credentials::admissions::BeforeRequest;
 use crate::debug::DebugDirection;
+use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
+use crate::envelope::constants::{ProcedureKind, ProtocolCode};
+use crate::envelope::payloads::{CodecRefusal, PayloadCodec, TextCodec};
 use crate::envelope::{Envelope, RequestHeader};
-use crate::errors::CallError;
-use crate::identity::Procedure;
-use crate::managers::service::{
-    DebugEvent, NotifyOptions, RequestDependencies, RequestResolverDependencies, Response,
-    ServiceManager, ServiceManagerOptions, ServiceRouter, TracedError,
-};
-use crate::metrics::{MetricsRegistry, MetricsRegistryOptions};
-use crate::payloads::{CodecRefusal, PayloadCodec, TextCodec};
-use crate::router::admissions::BeforeRequest;
+use crate::failures::errors::CallError;
 use crate::router::relay::{DestinationOptions, RelayOptions};
 use crate::router::server::{RouterServer, RouterServerOptions};
 use crate::router::types::{
     ConnectionHandle, RequestCredential, RouterActivity, RouterError, RouterLimitsOptions,
+};
+use crate::runtime::clock::SharedClock;
+use crate::service::identity::Procedure;
+use crate::service::manager::{
+    DebugEvent, NotifyOptions, RequestDependencies, RequestResolverDependencies, Response,
+    ServiceManager, ServiceManagerOptions, ServiceRouter, TracedError,
 };
 use crate::testing::SteppingClock;
 use crate::testing::pair::{Pair, PairOptions, echo};
@@ -227,7 +227,7 @@ impl Served {
     }
 
     // news resolved by answering ok at once: what notifies its subscriptions
-    pub(super) fn news(&self) -> crate::managers::service::Notifier<TextCodec> {
+    pub(super) fn news(&self) -> crate::service::manager::Notifier<TextCodec> {
         self.services
             .get_notification_resolver(
                 &news(),
@@ -401,7 +401,7 @@ async fn counts_a_notification_whose_value_does_not_write_as_failed_for_each_sub
                 response
                     .register_notification()
                     .await
-                    .map_err(crate::errors::ResolverError::other)?;
+                    .map_err(crate::failures::errors::ResolverError::other)?;
                 response.answer("ok".to_owned()).await
             })
         }))

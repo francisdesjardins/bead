@@ -1,6 +1,6 @@
 // dependencies
 
-import type { IParticipantInspection } from '../../src/transport/shared/participant-debug';
+import type { IParticipantInspection } from '../../src/debug/participant';
 import type { IParticipantRecord, ISourceRecord } from '../messages';
 import { bytesOf, clockOf } from '../model/words';
 import { keyOfRecord, currentOf, listen, factsOf, make } from './dom';

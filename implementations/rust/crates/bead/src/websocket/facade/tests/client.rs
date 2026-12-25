@@ -15,22 +15,22 @@ use tungstenite::protocol::frame::CloseFrame;
 use tungstenite::protocol::frame::coding::CloseCode;
 
 use super::*;
-use crate::clock::SharedClock;
-use crate::constants::{FailureScope, ProcedureKind, RouterSide};
+use crate::credentials::session_token::SessionToken;
 use crate::debug::{DebugDirection, TracedEnvelope};
+use crate::envelope::constants::{FailureScope, ProcedureKind, RouterSide};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{
     CancelHeader, Credential, Envelope, FailureHeader, FailureRecord, NotificationHeader,
     ReadEnvelopeOptions, RequestHeader, ResultHeader, read_envelope, write_envelope,
 };
-use crate::errors::{ResolverError, TransportError};
-use crate::failure::{FailureOrigin, ProcedureAddress};
-use crate::managers::service::{
+use crate::failures::errors::{ResolverError, TransportError};
+use crate::failures::failure::{FailureOrigin, ProcedureAddress};
+use crate::router::types::{RouterError, RouterLimitsOptions, TransportMessage};
+use crate::runtime::clock::SharedClock;
+use crate::service::manager::{
     NotificationDependencies, RegistrationOptions, RequestDependencies, RequestOptions,
     RequestResolverDependencies,
 };
-use crate::payloads::TextCodec;
-use crate::router::types::{RouterError, RouterLimitsOptions, TransportMessage};
-use crate::session_token::SessionToken;
 use crate::testing::SteppingClock;
 use crate::testing::closed_port::closed_port;
 use crate::transport::{
@@ -38,7 +38,7 @@ use crate::transport::{
     TransportClientDisconnectOptions, TransportClientReconnectDelay,
     TransportClientReconnectOptions,
 };
-use crate::websocket::client::WebSocketTransportClientOptions;
+use crate::websocket::transport_client::WebSocketTransportClientOptions;
 
 fn asked() -> RequestDependencies<TextCodec, TextCodec> {
     RequestDependencies::new(TextCodec, TextCodec)
@@ -1133,7 +1133,7 @@ async fn each_client_is_an_iclient() {
 
 #[tokio::test]
 async fn calls_the_server_and_reads_its_failures_as_the_peer_s() {
-    use crate::payloads::JsonCodec;
+    use crate::envelope::payloads::JsonCodec;
 
     let server = server_with(&ServerOptions::default());
     let failing = procedure(8, ("fail", Some(ProcedureKind::Request)));
@@ -1213,8 +1213,8 @@ async fn calls_the_server_and_reads_its_failures_as_the_peer_s() {
 
 #[tokio::test]
 async fn answers_the_server_s_command_over_the_socket() {
-    use crate::managers::service::CommandOptions;
-    use crate::payloads::JsonCodec;
+    use crate::envelope::payloads::JsonCodec;
+    use crate::service::manager::CommandOptions;
 
     let server = server_with(&ServerOptions::default());
     let asking = procedure(9, ("ask", Some(ProcedureKind::Request)));

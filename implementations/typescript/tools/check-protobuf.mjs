@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ── The generated protobuf code is what its generator writes ─────────────────
-// `src/router/shared/__tests__/codecs_pb.ts` is committed, as a consumer's generated code is, and
+// `src/envelope/__tests__/codecs_pb.ts` is committed, as a consumer's generated code is, and
 // left out of the formatter, the lint and the comment budget, which judge code this package writes.
 // So this writes it again, apart, from `buf.gen.yaml` and `spec/codecs.proto`, and fails on any
 // difference: a file edited by hand, or a `.proto` or a generator moved without it.
@@ -16,7 +16,7 @@ import { join } from 'node:path';
 
 const ROOT = process.cwd();
 const BUF = join(ROOT, 'node_modules', '@bufbuild', 'buf', 'bin', 'buf');
-const GENERATED = 'src/router/shared/__tests__/codecs_pb.ts';
+const GENERATED = 'src/envelope/__tests__/codecs_pb.ts';
 
 const WRITE = process.argv.includes('--write');
 

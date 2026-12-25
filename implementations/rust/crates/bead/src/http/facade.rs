@@ -9,20 +9,20 @@ use std::sync::Arc;
 
 use crate::client::{Client, ClientOptions};
 use crate::credentials::{assert_limits_hold_jwt, takes_jwt};
-use crate::errors::{ProgrammerError, TransportError};
-use crate::http::client::{
+use crate::failures::errors::{ProgrammerError, TransportError};
+use crate::http::transport_client::{
     HttpTransportClient, HttpTransportClientConnectOptions, HttpTransportClientOptions,
 };
-use crate::http::server::{HttpTransportServer, HttpTransportServerOptions};
-use crate::managers::service::{ServiceManagerClient, ServiceManagerServer};
-use crate::platform;
+use crate::http::transport_server::{HttpTransportServer, HttpTransportServerOptions};
 use crate::router::client::RouterClient;
 use crate::router::server::RouterServer;
 use crate::router::types::RequestCredential;
 use crate::router::types::{
     BoxFuture, RouterError, RouterLimits, RouterLimitsOptions, limits_of, whole_envelope_limits_of,
 };
+use crate::runtime::platform;
 use crate::server::{Health, Server, ServerGauges, ServerOptions, SessionManager};
+use crate::service::manager::{ServiceManagerClient, ServiceManagerServer};
 use crate::transport::{
     Connect, TransportClientDisconnectOptions, TransportClientReconnectOptions,
 };

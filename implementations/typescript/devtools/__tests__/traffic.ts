@@ -1,10 +1,6 @@
 import { readFileSync } from 'node:fs';
-import {
-  CredentialScheme,
-  FailureScope,
-  ProtocolCode,
-} from '../../src/router/client/router-client';
-import { EnvelopeKind } from '../../src/router/shared/constants';
+import { CredentialScheme, FailureScope, ProtocolCode } from '../../src/router/router-client';
+import { EnvelopeKind } from '../../src/envelope/constants';
 import type { ActivityRecord, ICallRecord, IEnvelopeRecord } from '../messages';
 
 // Traffic as a client of the demo's procedures makes it, in the order the hook hears it: a REQUEST

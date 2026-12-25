@@ -6,8 +6,8 @@
 
 use bytes::Bytes;
 
-use crate::errors::ProgrammerError;
-use crate::failure::byte_count_of;
+use crate::failures::errors::ProgrammerError;
+use crate::failures::failure::byte_count_of;
 use crate::transport::is_field_value;
 
 /// The layout this side writes and reads whole: `0xB1`; `0xB2` to `0xBF` are the layouts to come.
@@ -77,7 +77,7 @@ pub(crate) mod flags {
 /// §7.4.1 (a clean end, its end going away, a parcel its end refuses, an envelope's parts past their
 /// bound), and 4000 and 4001 of its private range, Bead's own.
 pub(crate) mod codes {
-    pub(crate) use crate::websocket_frame::{
+    pub(crate) use crate::websocket::frame::{
         GOING_AWAY, MESSAGE_TOO_BIG, NORMAL_CLOSURE, PROTOCOL_ERROR,
     };
 

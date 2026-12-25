@@ -8,9 +8,9 @@ use super::{
     ClientListener, Listened, Listeners, RECONNECT_DEFAULTS, ReadyState, Sent, ServerListener,
     TransportClientReconnectDelay, TransportServerRefusal, is_field_value, tell_server,
 };
-use crate::clock::SharedClock;
-use crate::errors::TransportError;
+use crate::failures::errors::TransportError;
 use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
+use crate::runtime::clock::SharedClock;
 use crate::testing::scripted::{ScriptedClient, ScriptedServer};
 use crate::transport::TransportClientDisconnectOptions;
 
@@ -225,11 +225,11 @@ fn a_transport_offers_no_security_or_carried_credential_unless_it_says_so() {
     );
 
     for address in [
-        crate::failure::ProcedureAddress {
+        crate::failures::failure::ProcedureAddress {
             service_id: 1,
             procedure_id: 1,
         },
-        crate::failure::ProcedureAddress {
+        crate::failures::failure::ProcedureAddress {
             service_id: u16::MAX,
             procedure_id: u16::MAX,
         },
@@ -340,7 +340,7 @@ fn tell_error_tells_error_to_each_listener_within_a_guard_dropping_what_one_thro
     let listeners: Listeners<dyn ServerListener> = Listeners::default();
     let told = Arc::new(Mutex::new(Vec::new()));
     let error: Arc<dyn std::error::Error + Send + Sync> =
-        Arc::new(crate::errors::ProgrammerError::new("told"));
+        Arc::new(crate::failures::errors::ProgrammerError::new("told"));
     let reason = RouterError::Other(Arc::clone(&error));
     let handle = crate::testing::scripted::handle_of(1);
     let tell =

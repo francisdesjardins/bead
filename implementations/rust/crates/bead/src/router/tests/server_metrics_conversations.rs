@@ -8,16 +8,16 @@ use std::sync::Arc;
 use super::metrics::counts_of;
 use super::server::{Served, counted_options, first, registry, request_of, second, subscribing_of};
 use super::{cancel_of, locked};
-use crate::constants::{FailureScope, ProcedureKind, ProtocolCode, RouterSide};
+use crate::debug::metrics::MetricsRegistry;
+use crate::envelope::constants::{FailureScope, ProcedureKind, ProtocolCode, RouterSide};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Envelope, FailureHeader, FailureRecord};
-use crate::errors::ResolverError;
-use crate::failure::Failure;
-use crate::identity::Procedure;
-use crate::managers::service::{
+use crate::failures::errors::ResolverError;
+use crate::failures::failure::Failure;
+use crate::service::identity::Procedure;
+use crate::service::manager::{
     CommandOptions, RequestDependencies, RequestOptions, RequestResolverDependencies, Response,
 };
-use crate::metrics::MetricsRegistry;
-use crate::payloads::TextCodec;
 use crate::testing::pair::{Pair, PairOptions, echo};
 
 fn procedure((id, name): (u16, &str)) -> Procedure {

@@ -775,10 +775,11 @@ panel.
 
 ## Inside the package
 
-`src/` has one folder for each layer: `transport/`, then `router/`, then `client/` and `server/`, which put
-the layers together, then `service/`, `proto/` and `transcoding/`. The first two split into `client/`,
-`server/` and `shared/`, and most of the router is in `shared/`, since both sides send and answer calls.
-`createServer` takes a session manager of your own as `sessions`.
+`src/` has one folder for each subject, under the name every side gives it:
+[decision 0047](../../docs/decisions/0047-every-side-shows-one-public-surface.md) lists them.
+`client.ts` and `server.ts`, at its root, put the layers together. `router/` holds the calls both sides send
+and answer, `service/` the typed services above it, and `transport/` what every transport shares, each
+transport having a folder of its own. `createServer` takes a session manager of your own as `sessions`.
 
 A stack runs on one clock, set at the transport and read upward by the other layers. A test gives
 `@sinonjs/fake-timers`' `createClock()` as `clock` and never touches the globals. What bounds a platform's
@@ -793,24 +794,24 @@ each holds.
 
 A request, from a client to a server and back:
 
-1. `router/shared/service-requester.ts`, `callOf`: every call made starts here. It writes the payload,
+1. `service/requester.ts`, `callOf`: every call made starts here. It writes the payload,
    traces the call, and decodes the answer.
-2. `router/client/router-client.ts`, `request`: binds the notification when the call subscribes.
-3. `router/shared/router-requester.ts`, `request`: draws the call id, waits under it, and hands the envelope
-   to `router-writer.ts`. A payload too large for one goes through `sending-transfers.ts`.
-4. On the server, `router/shared/router-core.ts`: `receive` reads the envelope, and `receiveRequest` opens
+2. `router/router-client.ts`, `request`: binds the notification when the call subscribes.
+3. `router/requester.ts`, `request`: draws the call id, waits under it, and hands the envelope
+   to `router/writer.ts`. A payload too large for one goes through `sending-transfers.ts`.
+4. On the server, `router/core.ts`: `receive` reads the envelope, and `receiveRequest` opens
    the call, finds its resolver, resolves its credential to a session, asks its admission, then calls the
    resolver. What does not read goes to `gate`. A transfer is judged on its opening, then put together in
    `receiving-transfers.ts` before the resolver runs.
-5. `router/shared/service-resolver.ts`, `createResolver`: decodes the payload, runs your callback, and
+5. `service/resolver.ts`, `createResolver`: decodes the payload, runs your callback, and
    answers through the core's `respond`. A large result goes through `sendResult`.
-6. Back on the client, `receiveAnswer` in `router-requester.ts` pairs the answer with its call. A call that
+6. Back on the client, `receiveAnswer` in `router/requester.ts` pairs the answer with its call. A call that
    times out or is cancelled sends a CANCEL, and its call id stays reserved for a while, so a late answer is
    dropped.
 
-A subscription is that same request, left open. `router/shared/notification.ts` registers itself before the
+A subscription is that same request, left open. `notifications/notification.ts` registers itself before the
 request goes, since a notification can arrive with the answer. On the server,
-`router/server/notification-manager.ts` holds who is subscribed, `notification-pacing.ts` the queue of a
+`notifications/manager.ts` holds who is subscribed, `notifications/pacing.ts` the queue of a
 paced subscription, and `subscription-places.ts` the place a connection has for a procedure in one session.
 The first call to subscribe takes the place, and one answered while the first is still in flight waits for
 it:

@@ -3,10 +3,10 @@
 use core::num::NonZeroU16;
 
 use super::{CallError, Failure, ListedFailure, failures_of};
-use crate::constants::{FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::FailureRecord;
-use crate::errors::ProgrammerError;
-use crate::failure::ProcedureAddress;
+use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
+use crate::failures::errors::ProgrammerError;
+use crate::failures::failure::ProcedureAddress;
 
 #[test]
 fn tells_a_failure_of_its_service_by_its_name_and_none_of_another_service() {

@@ -11,7 +11,7 @@ import {
   DEVTOOLS_HOOK_KEY,
   type IDevtoolsHook,
   type IDevtoolsSource,
-} from '../src/client/devtools-hook';
+} from '../src/debug/devtools-hook';
 import {
   type ActivityRecord,
   CHANNEL,

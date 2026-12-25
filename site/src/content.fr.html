@@ -539,10 +539,10 @@
       qu'il appelle, si bien qu'un test lui donne une horloge qu'il avance à la main, et qu'un délai
       expire quand le test le dit :
     </p>
-    {{excerpt path="implementations/typescript/src/transport/shared/clock.ts" lines="export interface IClock -> =}"}}
+    {{excerpt path="implementations/typescript/src/runtime/clock.ts" lines="export interface IClock -> =}"}}
     <p class="space">
       Côté Rust, lancer une tâche et lire le temps passent par un seul module,
-      <code>crate::platform</code>, et par l'horloge seule. Le cœur se compile donc aussi pour le
+      <code>crate::runtime::platform</code>, et par l'horloge seule. Le cœur se compile donc aussi pour le
       WebAssembly d'un navigateur, <code>wasm32-unknown-unknown</code>, ce que la CI vérifie. Le
       faire tourner dans une page est à venir. Le <code>disallowed-methods</code> et le <code>disallowed-types</code> de Clippy refusent tout
       autre chemin :
@@ -2125,9 +2125,9 @@
     Dix fichiers du côté TypeScript écrivent et lisent Bead, sans dépendance. Le préfixe se lit à
     positions fixes, avant tout le reste de l'enveloppe :
   </p>
-  {{excerpt path="implementations/typescript/src/router/shared/header.ts" lines="export const readPrefix = ( -> =};"}}
+  {{excerpt path="implementations/typescript/src/envelope/header.ts" lines="export const readPrefix = ( -> =};"}}
   <p class="space">Et un en-tête s'écrit champ par champ, chacun à sa position :</p>
-  {{excerpt path="implementations/typescript/src/router/shared/header.ts" lines="export const writeHeader -> export const writeHeader ;; const view = viewOf(bytes); -> view.setUint32(4, header.callId); ;; return headerBytes; -> =};"}}
+  {{excerpt path="implementations/typescript/src/envelope/header.ts" lines="export const writeHeader -> export const writeHeader ;; const view = viewOf(bytes); -> view.setUint32(4, header.callId); ;; return headerBytes; -> =};"}}
   <p class="space">Chacun des dix, sur GitHub :</p>
   {{wire}}
 </section>

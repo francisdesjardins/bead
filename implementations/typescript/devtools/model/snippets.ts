@@ -9,8 +9,8 @@
 
 // dependencies
 
-import { EnvelopeFlag, EnvelopeKind } from '../../src/router/shared/constants';
-import { credentialBytesAt } from '../../src/router/shared/header';
+import { EnvelopeFlag, EnvelopeKind } from '../../src/envelope/constants';
+import { credentialBytesAt } from '../../src/envelope/header';
 import type { IWireEnvelope } from '../wire';
 import type { ICall } from './calls';
 import {

@@ -7,8 +7,8 @@
 
 // dependencies
 
-import { FailureScope } from '../../src/router/client/router-client';
-import type { IReadViolations } from '../../src/router/shared/violations';
+import { FailureScope } from '../../src/router/router-client';
+import type { IReadViolations } from '../../src/failures/violations';
 import type { ICall } from '../model/calls';
 import { diffPayloads } from '../model/diff';
 import {

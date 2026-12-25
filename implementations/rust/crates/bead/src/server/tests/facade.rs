@@ -14,22 +14,22 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use crate::NotificationResolverDependencies;
-use crate::clock::SharedClock;
-use crate::constants::{EnvelopeKind, ProcedureKind, ProtocolCode, RouterSide};
+use crate::credentials::admissions::require_session;
+use crate::credentials::session_manager::SessionManagerOptions;
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::{EnvelopeKind, ProcedureKind, ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope, RequestHeader};
-use crate::errors::{CallError, ResolverError};
-use crate::identity::Procedure;
-use crate::managers::service::{
-    Command, CommandOptions, RequestDependencies, RequestResolverDependencies,
-};
-use crate::managers::sessions::SessionManagerOptions;
-use crate::router::admissions::require_session;
+use crate::failures::errors::{CallError, ResolverError};
 use crate::router::core::AdmissionRequest;
 use crate::router::types::{
     BoxFuture, CallSession, ConnectionHandle, RouterError, TransportMessage,
 };
+use crate::runtime::clock::SharedClock;
 use crate::server::{HealthStatus, LayerGauges, Server, ServerOptions};
-use crate::session_token::SessionToken;
+use crate::service::identity::Procedure;
+use crate::service::manager::{
+    Command, CommandOptions, RequestDependencies, RequestResolverDependencies,
+};
 use crate::testing::SteppingClock;
 use crate::testing::acting::{
     ActingServer, BREAKS, BROKEN, Breaking, Heard, ITS_OWN, RefusingClock, UNANSWERED, UNCLEARED,
@@ -158,8 +158,8 @@ impl Fixture {
             .get_request_resolver(
                 &procedure(1),
                 RequestResolverDependencies::new(
-                    crate::payloads::TextCodec,
-                    crate::payloads::TextCodec,
+                    crate::envelope::payloads::TextCodec,
+                    crate::envelope::payloads::TextCodec,
                 ),
             )
             .expect("openSession")
@@ -189,8 +189,8 @@ impl Fixture {
                 RequestResolverDependencies {
                     before_request: Some(require_session()),
                     ..RequestResolverDependencies::new(
-                        crate::payloads::TextCodec,
-                        crate::payloads::TextCodec,
+                        crate::envelope::payloads::TextCodec,
+                        crate::envelope::payloads::TextCodec,
                     )
                 },
             )
@@ -239,7 +239,9 @@ impl Fixture {
         self.clock.advance(Duration::from_millis(ms)).await;
     }
 
-    fn command(&self) -> Command<crate::payloads::TextCodec, crate::payloads::TextCodec> {
+    fn command(
+        &self,
+    ) -> Command<crate::envelope::payloads::TextCodec, crate::envelope::payloads::TextCodec> {
         self.server
             .services()
             .get_command(
@@ -247,13 +249,16 @@ impl Fixture {
                     procedure_kind: Some(ProcedureKind::Command),
                     ..procedure(3)
                 },
-                RequestDependencies::new(crate::payloads::TextCodec, crate::payloads::TextCodec),
+                RequestDependencies::new(
+                    crate::envelope::payloads::TextCodec,
+                    crate::envelope::payloads::TextCodec,
+                ),
             )
             .expect("a command")
             .to(&self.first)
     }
 
-    fn news(&self) -> crate::managers::service::Notifier<crate::payloads::TextCodec> {
+    fn news(&self) -> crate::service::manager::Notifier<crate::envelope::payloads::TextCodec> {
         self.server
             .services()
             .get_notification_resolver(
@@ -265,11 +270,11 @@ impl Fixture {
                     RequestResolverDependencies {
                         before_request: Some(require_session()),
                         ..RequestResolverDependencies::new(
-                            crate::payloads::TextCodec,
-                            crate::payloads::TextCodec,
+                            crate::envelope::payloads::TextCodec,
+                            crate::envelope::payloads::TextCodec,
                         )
                     },
-                    crate::payloads::TextCodec,
+                    crate::envelope::payloads::TextCodec,
                 ),
             )
             .expect("news")
@@ -337,8 +342,8 @@ async fn the_end_of_a_session_is_announced_on_the_next_answer_and_a_session_repl
         .get_request_resolver(
             &procedure(3),
             RequestResolverDependencies::new(
-                crate::payloads::TextCodec,
-                crate::payloads::TextCodec,
+                crate::envelope::payloads::TextCodec,
+                crate::envelope::payloads::TextCodec,
             ),
         )
         .expect("logout")
@@ -1009,8 +1014,8 @@ async fn a_request_runs_in_its_connection_s_session_presenting_none_or_its_token
         .get_request_resolver(
             &procedure(4),
             RequestResolverDependencies::new(
-                crate::payloads::TextCodec,
-                crate::payloads::TextCodec,
+                crate::envelope::payloads::TextCodec,
+                crate::envelope::payloads::TextCodec,
             ),
         )
         .expect("whoami")
@@ -1161,7 +1166,7 @@ async fn a_call_presenting_its_connection_s_opaque_and_one_presenting_none_hold_
     assert_eq!(subscriptions[0].procedure, procedure(5).address());
     news.notify(
         "tick".to_owned(),
-        &crate::managers::service::NotifyOptions::default(),
+        &crate::service::manager::NotifyOptions::default(),
     )
     .await;
     fixture.clock.settle().await;
@@ -1303,7 +1308,7 @@ async fn relays_as_its_options_say_its_own_admission_and_timeout_kept_require_cr
         let fixture = Fixture::new(&ServerOptions {
             relay: Some(RelayOptions {
                 before_route: admits
-                    .then(|| crate::router::admissions::BeforeRequest::new(|_| true, None)),
+                    .then(|| crate::credentials::admissions::BeforeRequest::new(|_| true, None)),
                 timeout: Some(Duration::from_millis(250)),
                 ..RelayOptions::default()
             }),
@@ -1569,8 +1574,8 @@ impl Acting {
             .get_request_resolver(
                 &asked(),
                 RequestResolverDependencies::new(
-                    crate::payloads::TextCodec,
-                    crate::payloads::TextCodec,
+                    crate::envelope::payloads::TextCodec,
+                    crate::envelope::payloads::TextCodec,
                 ),
             )
             .expect("echo")
@@ -1980,8 +1985,8 @@ async fn a_server_whose_clock_throws_as_a_timer_is_cleared_has_each_call_settle_
                 .get_request_resolver(
                     &asked(),
                     RequestResolverDependencies::new(
-                        crate::payloads::TextCodec,
-                        crate::payloads::TextCodec,
+                        crate::envelope::payloads::TextCodec,
+                        crate::envelope::payloads::TextCodec,
                     ),
                 )
                 .expect("echo")

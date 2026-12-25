@@ -9,16 +9,16 @@
 
 // dependencies
 
-import { createClient } from '../src/client/client';
-import type { IClient } from '../src/client/types';
-import type { IMetricsRegistry } from '../src/router/shared/metrics-registry';
-import type { RouterLimitsOptions } from '../src/router/shared/types';
-import { createServer } from '../src/server/server';
-import type { IServerOptions } from '../src/server/types';
-import type { BrokerTransportClient } from '../src/transport/client/types';
-import type { BrokerTransportServer } from '../src/transport/server/types';
-import { createBrokerParticipant } from '../src/transport/shared/broker-participant';
-import { createMqttBrokerAdapter } from '../src/transport/shared/mqtt-broker-adapter';
+import { createClient } from '../src/client';
+import type { IClient } from '../src/client-types';
+import type { IMetricsRegistry } from '../src/debug/metrics-registry';
+import type { RouterLimitsOptions } from '../src/router/types';
+import { createServer } from '../src/server';
+import type { IServerOptions } from '../src/server-types';
+import type { BrokerTransportClient } from '../src/transport/client-types';
+import type { BrokerTransportServer } from '../src/transport/server-types';
+import { createBrokerParticipant } from '../src/broker/broker-participant';
+import { createMqttBrokerAdapter } from '../src/mqtt/mqtt-broker-adapter';
 
 // interfaces
 

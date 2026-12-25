@@ -4,15 +4,16 @@
 use core::fmt;
 use std::sync::{Arc, Mutex};
 
-use crate::constants::{CredentialScheme, EnvelopeKind};
+use crate::envelope::constants::{CredentialScheme, EnvelopeKind};
 use crate::envelope::{Credential, EnvelopeHeader, FailureHeader, RequestHeader, ResultHeader};
-use crate::errors::{ProgrammerError, Refusal};
-use crate::lock::locked;
+use crate::failures::errors::{ProgrammerError, Refusal};
 use crate::router::types::ConnectionHandle;
+use crate::runtime::lock::locked;
 
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod metrics;
 pub(crate) mod participant;
 
 /// Keeps the call steps `source` names, passing their error and event to `listener` as given.
@@ -21,9 +22,9 @@ pub(crate) mod participant;
 ///
 /// A [`ProgrammerError`] for a filter whose first value is not a filter.
 pub fn filter_debug(
-    listener: crate::managers::service::DebugListener,
+    listener: crate::service::manager::DebugListener,
     source: DebugFilterSource,
-) -> Result<crate::managers::service::DebugListener, ProgrammerError> {
+) -> Result<crate::service::manager::DebugListener, ProgrammerError> {
     let keeper = FilterKeeper::new(source)?;
     Ok(Arc::new(move |error, event| {
         if keeper.keeps_call(&CallAsked {

@@ -32,11 +32,11 @@
 
   <ItemGroup>
     <!-- the broker's cases played by the core's own player, over a broker of AMQP 1.0 here, in memory there -->
-    <Compile Include="../Bead.Core.Tests/BrokerCasePlayer.cs" Link="BrokerCasePlayer.cs" />
-    <Compile Include="../Bead.Core.Tests/RecordingAdapter.cs" Link="RecordingAdapter.cs" />
+    <Compile Include="../Bead.Core.Tests/Broker/BrokerCasePlayer.cs" Link="BrokerCasePlayer.cs" />
+    <Compile Include="../Bead.Core.Tests/Broker/RecordingAdapter.cs" Link="RecordingAdapter.cs" />
     <!-- what reads an envelope as a case expects one, and the vectors' bytes -->
-    <Compile Include="../Bead.Core.Tests/ConversationPlayer.cs" Link="ConversationPlayer.cs" />
-    <Compile Include="../Bead.Core.Tests/Vectors.cs" Link="Vectors.cs" />
+    <Compile Include="../Bead.Core.Tests/Router/ConversationPlayer.cs" Link="ConversationPlayer.cs" />
+    <Compile Include="../Bead.Core.Tests/Envelope/Vectors.cs" Link="Vectors.cs" />
     <!-- the clock the conformance files' harnesses give the side under test -->
     <Compile Include="../Shared/SteppingClock.cs" Link="SteppingClock.cs" />
     <!-- the relay a case's lose cuts, as MQTT 5's cases take it -->

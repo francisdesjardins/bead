@@ -16,8 +16,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
-use crate::errors::ProgrammerError;
-use crate::failure::byte_count_of;
+use crate::failures::errors::ProgrammerError;
+use crate::failures::failure::byte_count_of;
 use crate::router::types::BoxFuture;
 
 /// What an adapter's broker gives its publications (spec 15.19).

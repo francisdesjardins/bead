@@ -33,70 +33,56 @@
     // an unmapped one falls through to node resolution and answers from whatever `dist/` happens
     // to exist on the machine.
     "paths": {
-      "@francisdesjardins/bead/amqp-broker-adapter": [
-        "../../src/transport/shared/amqp-broker-adapter.ts"
-      ],
-      "@francisdesjardins/bead/broker-participant": [
-        "../../src/transport/shared/broker-participant.ts"
-      ],
+      "@francisdesjardins/bead/amqp-broker-adapter": ["../../src/amqp/amqp-broker-adapter.ts"],
+      "@francisdesjardins/bead/broker-participant": ["../../src/broker/broker-participant.ts"],
       "@francisdesjardins/bead/broker-transport-client": [
-        "../../src/transport/client/broker-transport-client.ts"
+        "../../src/broker/broker-transport-client.ts"
       ],
       "@francisdesjardins/bead/broker-transport-server": [
-        "../../src/transport/server/broker-transport-server.ts"
+        "../../src/broker/broker-transport-server.ts"
       ],
-      "@francisdesjardins/bead/client": ["../../src/client/client.ts"],
-      "@francisdesjardins/bead/http-client": ["../../src/client/http-client.ts"],
+      "@francisdesjardins/bead/client": ["../../src/client.ts"],
+      "@francisdesjardins/bead/http-client": ["../../src/http/http-client.ts"],
       "@francisdesjardins/bead/http-gateway": ["../../src/transcoding/http-gateway.ts"],
-      "@francisdesjardins/bead/http-server": ["../../src/server/http-server.ts"],
-      "@francisdesjardins/bead/http-transport-client": [
-        "../../src/transport/client/http-transport-client.ts"
-      ],
-      "@francisdesjardins/bead/http-transport-server": [
-        "../../src/transport/server/http-transport-server.ts"
-      ],
+      "@francisdesjardins/bead/http-server": ["../../src/http/http-server.ts"],
+      "@francisdesjardins/bead/http-transport-client": ["../../src/http/http-transport-client.ts"],
+      "@francisdesjardins/bead/http-transport-server": ["../../src/http/http-transport-server.ts"],
       "@francisdesjardins/bead/joined-transport-server": [
-        "../../src/transport/server/joined-transport-server.ts"
+        "../../src/transport/joined-transport-server.ts"
       ],
-      "@francisdesjardins/bead/memory-broker": ["../../src/transport/shared/memory-broker.ts"],
+      "@francisdesjardins/bead/memory-broker": ["../../src/broker/memory-broker.ts"],
       "@francisdesjardins/bead/memory-transport-client": [
-        "../../src/transport/client/memory-transport-client.ts"
+        "../../src/memory/memory-transport-client.ts"
       ],
       "@francisdesjardins/bead/memory-transport-server": [
-        "../../src/transport/server/memory-transport-server.ts"
+        "../../src/memory/memory-transport-server.ts"
       ],
-      "@francisdesjardins/bead/mqtt-broker-adapter": [
-        "../../src/transport/shared/mqtt-broker-adapter.ts"
-      ],
+      "@francisdesjardins/bead/mqtt-broker-adapter": ["../../src/mqtt/mqtt-broker-adapter.ts"],
       "@francisdesjardins/bead/proto": ["../../src/proto/proto.ts"],
-      "@francisdesjardins/bead/router-client": ["../../src/router/client/router-client.ts"],
-      "@francisdesjardins/bead/router-server": ["../../src/router/server/router-server.ts"],
+      "@francisdesjardins/bead/router-client": ["../../src/router/router-client.ts"],
+      "@francisdesjardins/bead/router-server": ["../../src/router/router-server.ts"],
       "@francisdesjardins/bead/service": ["../../src/service/service.ts"],
       "@francisdesjardins/bead/transcoding": ["../../src/transcoding/transcoding.ts"],
-      "@francisdesjardins/bead/service-manager": ["../../src/router/shared/service-manager.ts"],
-      "@francisdesjardins/bead/session-manager": ["../../src/router/server/session-manager.ts"],
-      "@francisdesjardins/bead/server": ["../../src/server/server.ts"],
-      "@francisdesjardins/bead/transport-client": [
-        "../../src/transport/client/transport-client.ts"
-      ],
-      "@francisdesjardins/bead/transport-server": [
-        "../../src/transport/server/transport-server.ts"
-      ],
-      "@francisdesjardins/bead/worker-client": ["../../src/client/worker-client.ts"],
-      "@francisdesjardins/bead/worker-server": ["../../src/server/worker-server.ts"],
+      "@francisdesjardins/bead/service-manager": ["../../src/service/service-manager.ts"],
+      "@francisdesjardins/bead/session-manager": ["../../src/credentials/session-manager.ts"],
+      "@francisdesjardins/bead/server": ["../../src/server.ts"],
+      "@francisdesjardins/bead/transport-client": ["../../src/transport/transport-client.ts"],
+      "@francisdesjardins/bead/transport-server": ["../../src/transport/transport-server.ts"],
+      "@francisdesjardins/bead/worker-client": ["../../src/worker/worker-client.ts"],
+      "@francisdesjardins/bead/worker-server": ["../../src/worker/worker-server.ts"],
       "@francisdesjardins/bead/worker-transport-client": [
-        "../../src/transport/client/worker-transport-client.ts"
+        "../../src/worker/worker-transport-client.ts"
       ],
       "@francisdesjardins/bead/worker-transport-server": [
-        "../../src/transport/server/worker-transport-server.ts"
+        "../../src/worker/worker-transport-server.ts"
       ],
-      "@francisdesjardins/bead/websocket-client": ["../../src/client/websocket-client.ts"],
-      "@francisdesjardins/bead/websocket-server": ["../../src/server/websocket-server.ts"],
+      "@francisdesjardins/bead/websocket-client": ["../../src/websocket/websocket-client.ts"],
+      "@francisdesjardins/bead/websocket-server": ["../../src/websocket/websocket-server.ts"],
       "@francisdesjardins/bead/websocket-transport-client": [
-        "../../src/transport/client/websocket-transport-client.ts"
+        "../../src/websocket/websocket-transport-client.ts"
       ],
       "@francisdesjardins/bead/websocket-transport-server": [
-        "../../src/transport/server/websocket-transport-server.ts"
+        "../../src/websocket/websocket-transport-server.ts"
       ]
     }
   },

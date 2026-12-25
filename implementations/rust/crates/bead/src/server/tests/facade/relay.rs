@@ -5,8 +5,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 
 use super::{Envelope, Fixture, ProtocolCode, RequestHeader, ServerOptions, handle_of};
-use crate::constants::RouterSide;
-use crate::router::admissions::{BeforeRequest, require_credential};
+use crate::credentials::admissions::{BeforeRequest, require_credential};
+use crate::envelope::constants::RouterSide;
 use crate::router::relay::{DestinationOptions, RelayOptions, RelayTarget};
 
 fn relayed(call_id: u32, destination_id: u32) -> Envelope {

@@ -8,7 +8,7 @@ use bytes::Bytes;
 
 use super::router_core_transfer_edges::serving;
 use super::{Handed, locked};
-use crate::constants::RouterSide;
+use crate::envelope::constants::RouterSide;
 use crate::envelope::{CancelHeader, Envelope, RequestHeader};
 use crate::router::core::{self as router_core, Dispatch, Handler};
 use crate::router::types::{CallAddress, ConnectionHandle, RouterAnswer, RouterLimitsOptions};

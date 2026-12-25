@@ -14,7 +14,7 @@
 // dependencies
 
 import * as ws from 'ws';
-import { createFrameMeter } from '../../src/transport/shared/websocket-frame-meter';
+import { createFrameMeter } from '../../src/websocket/frame-meter';
 import { hexadecimalOf } from './refusal';
 
 // interfaces

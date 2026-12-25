@@ -3,8 +3,8 @@
 
 use bytes::{Bytes, BytesMut};
 
-use crate::constants::{ProtocolCode, RouterSide};
-use crate::failure::{Failure, byte_count_of};
+use crate::envelope::constants::{ProtocolCode, RouterSide};
+use crate::failures::failure::{Failure, byte_count_of};
 
 /// One chunk to send: its bytes, where they start in the whole payload, and whether they end it.
 #[derive(Debug, Clone, PartialEq, Eq)]

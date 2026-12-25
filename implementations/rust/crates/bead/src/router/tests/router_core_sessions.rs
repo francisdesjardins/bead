@@ -6,10 +6,10 @@ use bytes::Bytes;
 use tokio::sync::oneshot;
 
 use super::{Handed, locked, token};
-use crate::constants::{CredentialScheme, ProtocolCode, RouterSide};
+use crate::envelope::constants::{CredentialScheme, ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope, RequestHeader};
-use crate::errors::CapacityError;
-use crate::failure::Failure;
+use crate::failures::errors::CapacityError;
+use crate::failures::failure::Failure;
 use crate::router::core::{
     self as router_core, AdmissionRequest, Handler, Resolution, Resolved, Unresolved,
 };

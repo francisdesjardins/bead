@@ -31,7 +31,7 @@ import {
   ValueSchema,
 } from '@bufbuild/protobuf/wkt';
 import { expect, test } from '@playwright/test';
-import { type Probe, ProbeSchema, type Shade } from '../../router/shared/__tests__/codecs_pb';
+import { type Probe, ProbeSchema, type Shade } from '../../envelope/__tests__/codecs_pb';
 import { EdgesSchema, RequiringSchema } from '../../transcoding/__tests__/generated/transcoding_pb';
 import {
   NeedsSchema,

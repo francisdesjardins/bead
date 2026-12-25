@@ -9,7 +9,7 @@ namespace Bead.Tests;
 /// Seeded mutations of the conformance files' bytes (decision 0006): one generator, the same on
 /// every side, its seeds ordered by their SHA-1, so a seed draws the same inputs wherever it runs,
 /// which each twin proves by the seeds' count and digests. The TypeScript side's twin is
-/// <c>router/shared/__tests__/mutations.ts</c>, the Rust side's <c>bead::testing::mutations</c>.
+/// <c>envelope/__tests__/mutations.ts</c>, the Rust side's <c>bead::testing::mutations</c>.
 /// </summary>
 internal static class Mutations
 {

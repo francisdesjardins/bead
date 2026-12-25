@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex};
 use bytes::{Bytes, BytesMut};
 
 use crate::broker::parcel::{PREFIX_BYTES, codes};
-use crate::clock::{Schedule, SharedClock, Timer};
-use crate::failure::byte_count_of;
-use crate::lock::locked;
+use crate::failures::failure::byte_count_of;
+use crate::runtime::clock::{Schedule, SharedClock, Timer};
+use crate::runtime::lock::locked;
 
 /// What a parcel taken in one direction is to its sequence (spec 15.19).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -381,7 +381,7 @@ impl Parts {
 
     /// The one timer, armed at the grace first, then at the deadline the parts so far give, from
     /// now.
-    pub(crate) fn rearm(&mut self) -> Result<(), crate::errors::ProgrammerError> {
+    pub(crate) fn rearm(&mut self) -> Result<(), crate::failures::errors::ProgrammerError> {
         let Some(first) = self.first_at else {
             return Ok(());
         };
@@ -395,7 +395,7 @@ impl Parts {
         let due = deadline
             .saturating_sub(elapsed)
             .max(Duration::from_millis(1))
-            .min(crate::duration::LONGEST_TIMER);
+            .min(crate::runtime::duration::LONGEST_TIMER);
         let late = Arc::clone(&self.late);
         let fired = Arc::new(Mutex::new(Some(())));
 

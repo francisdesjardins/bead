@@ -8,10 +8,10 @@
 
 import { createServer as createNodeServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { EnvelopeKind, FailureScope } from '../../router/shared/constants';
-import { createServer } from '../../server/server';
-import { joinTransports } from '../../transport/server/joined-transport-server';
-import { createMemoryTransportServer } from '../../transport/server/memory-transport-server';
+import { EnvelopeKind, FailureScope } from '../../envelope/constants';
+import { createServer } from '../../server';
+import { joinTransports } from '../../transport/joined-transport-server';
+import { createMemoryTransportServer } from '../../memory/memory-transport-server';
 import { createHTTPGateway, type IHTTPGateway, type IHTTPGatewayOptions } from '../http-gateway';
 import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';
 import { TranscodingFailures, TranscodingServer } from './generated/transcoding_bead';

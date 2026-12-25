@@ -53,13 +53,13 @@ async fn opened(
 
 // `socket` metered as a server's, within `bounds`, holding no budget
 fn metered(socket: DuplexStream, bounds: &ConnectionBounds) -> Meter<DuplexStream> {
-    let mut frames = crate::websocket::meter::FrameMeterOptions::new(true);
+    let mut frames = crate::websocket::frame_meter::FrameMeterOptions::new(true);
 
     frames.maximum_message_bytes = Some(bounds.maximum_message_bytes);
 
     Meter::new(
         socket,
-        crate::websocket::meter::Metering {
+        crate::websocket::frame_meter::Metering {
             read: Vec::new(),
             reads: crate::websocket::heartbeat::Reads::new(Arc::clone(&bounds.platform)),
             frames,

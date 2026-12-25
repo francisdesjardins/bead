@@ -17,10 +17,10 @@ use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
 
-use crate::clock::{Schedule, SharedClock, Timer};
-use crate::duration::{LONGEST_TIMER, NEVER, hold};
-use crate::errors::ProgrammerError;
-use crate::lock::locked;
+use crate::failures::errors::ProgrammerError;
+use crate::runtime::clock::{Schedule, SharedClock, Timer};
+use crate::runtime::duration::{LONGEST_TIMER, NEVER, hold};
+use crate::runtime::lock::locked;
 
 #[cfg(test)]
 mod tests;

@@ -7,13 +7,13 @@ use bytes::Bytes;
 use super::{
     Scripted, TIMEOUT, answered, failure_of, request_header_of, request_of, result_of, token,
 };
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope};
-use crate::errors::CallError;
-use crate::failure::FailureOrigin;
+use crate::failures::errors::CallError;
+use crate::failures::failure::FailureOrigin;
 use crate::router::server::Call;
 use crate::router::types::{RequestCredential, RouterAnswer, TransportMessage};
-use crate::session_token::SessionToken;
 
 fn ask(scripted: &Scripted, credential: Option<RequestCredential>) -> Call {
     let mut request = request_of((None, TIMEOUT));
@@ -183,8 +183,8 @@ async fn dispose_lets_go_of_the_transport_rejects_what_still_waits_and_sends_not
     scripted
         .router
         .register_resolver((
-            &crate::identity::Procedure {
-                procedure_kind: Some(crate::constants::ProcedureKind::Command),
+            &crate::service::identity::Procedure {
+                procedure_kind: Some(crate::envelope::constants::ProcedureKind::Command),
                 ..crate::testing::pair::echo()
             },
             crate::router::core::Handler {

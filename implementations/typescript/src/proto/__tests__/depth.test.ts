@@ -8,7 +8,7 @@
 import { create } from '@bufbuild/protobuf';
 import { ValueSchema } from '@bufbuild/protobuf/wkt';
 import { expect, test } from '@playwright/test';
-import { NeedsSchema, type Probe, ProbeSchema } from '../../router/shared/__tests__/codecs_pb';
+import { NeedsSchema, type Probe, ProbeSchema } from '../../envelope/__tests__/codecs_pb';
 import { EdgesSchema } from '../../transcoding/__tests__/generated/transcoding_pb';
 import { assertProtoDepth, jsonNestsPast } from '../depth';
 import { nestsPastOf } from '../records';

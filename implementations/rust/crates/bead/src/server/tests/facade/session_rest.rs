@@ -4,8 +4,8 @@ use core::time::Duration;
 use std::sync::Arc;
 
 use super::{Credential, Envelope, Fixture, ProtocolCode, ServerOptions, locked};
+use crate::credentials::session_manager::SessionEvent;
 use crate::envelope::FailureHeader;
-use crate::managers::sessions::SessionEvent;
 use crate::{Clock, NotifyOptions};
 
 fn milliseconds(count: u64) -> Duration {
@@ -30,7 +30,7 @@ impl Clock for RecordedClock {
     fn arm(
         &self,
         schedule: crate::Schedule,
-        callback: crate::clock::TimerCallback,
+        callback: crate::runtime::clock::TimerCallback,
     ) -> Result<Arc<dyn crate::Timer>, crate::ProgrammerError> {
         let (crate::Schedule::Once(due) | crate::Schedule::Every(due)) = schedule;
         locked(&self.arms).push(due);
@@ -56,7 +56,10 @@ fn recording(options: &ServerOptions) -> (Fixture, Arc<RecordedClock>) {
 #[tokio::test]
 async fn a_session_unused_past_its_timeout_ends_and_its_connection_stays() {
     let fixture = Fixture::new(&ServerOptions::default());
-    fixture.sessions((Some(crate::duration::NEVER), Some(milliseconds(40))));
+    fixture.sessions((
+        Some(crate::runtime::duration::NEVER),
+        Some(milliseconds(40)),
+    ));
     fixture.ask(1, (1, None)).await;
     assert!(
         fixture
@@ -110,7 +113,10 @@ async fn a_session_that_ended_leaves_its_connection_the_servers_own_timeout_coun
 #[tokio::test]
 async fn a_session_that_ended_takes_its_connections_subscriptions_nothing_more_reaches_it() {
     let fixture = Fixture::new(&ServerOptions::default());
-    fixture.sessions((Some(crate::duration::NEVER), Some(milliseconds(30))));
+    fixture.sessions((
+        Some(crate::runtime::duration::NEVER),
+        Some(milliseconds(30)),
+    ));
     let news = fixture.news();
     fixture.ask(1, (1, None)).await;
     fixture.subscribe(3, None).await;
