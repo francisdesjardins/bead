@@ -104,9 +104,9 @@ const overOf = (
   });
 };
 
-/** The light theme's grounds, from the skin's root: the page's and its bar's. */
+/** The light theme's grounds, from the overrides' root: the page's and its bar's. */
 const lightGroundsOf = (): Record<string, string> => {
-  const sheet = readFileSync(new URL('../tokens.skin.css', import.meta.url), 'utf8');
+  const sheet = readFileSync(new URL('../tokens.overrides.css', import.meta.url), 'utf8');
   const root = sheet.slice(sheet.indexOf(':root {'), sheet.indexOf('}', sheet.indexOf(':root {')));
   return Object.fromEntries(
     ['--app-bg', '--app-paper'].map((token) => {

@@ -178,6 +178,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   resolver over the application's dependencies, on every side.
 - On the Rust side, `RequestOptions`, `CommandOptions`, `RegistrationOptions` and `NotifyOptions` have
   a setter beside each field: `&RequestOptions::default().timeout(two_seconds)`.
+- The demo's wire panel links the DevTools extension on the Chrome Web Store.
 
 ### Fixed
 
