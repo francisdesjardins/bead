@@ -19,7 +19,7 @@ import {
 import { readEnvelope } from '../envelope';
 import { presentedCredentialOf, uncarriedOf } from '../call-session';
 import { DisconnectError, FailureError } from '../errors';
-import { createMetricsRegistry } from '../metrics-registry';
+import { createMetricsRegistry, type IMetricsRegistryInternal } from '../metrics-registry';
 import { createPayloadPlacement } from '../payload-placement';
 import { createReceivingTransfers } from '../receiving-transfers';
 import { createRouterCore } from '../router-core';
@@ -2306,7 +2306,7 @@ test.describe('createRouterCore', () => {
 
     // debugging 9.3, 9.6.3 and 9.6.4
     test("counts a call made refused before it goes, no call id free or PAYLOAD_TOO_LARGE, as started and ended in the turn it started, and a programmer's error or an aborted signal as nothing", async () => {
-      const registry = createMetricsRegistry();
+      const registry = createMetricsRegistry() as IMetricsRegistryInternal;
       const metrics = registry.attach('server');
       const { port } = createPort();
       // one call id alone, 2, and chunks of 64 bytes
@@ -2379,7 +2379,7 @@ test.describe('createRouterCore', () => {
       core.receive(resultOf(2), 'a');
       await Promise.all([tooLarge, noOpening, waiting, noCallId]);
 
-      const clientRegistry = createMetricsRegistry();
+      const clientRegistry = createMetricsRegistry() as IMetricsRegistryInternal;
       const clientMetrics = clientRegistry.attach('client');
       const client = createPort({ failures: CLIENT_FAILURES });
       using clientCore = createRouterCore(client.port, {
@@ -2498,7 +2498,7 @@ test.describe('createRouterCore', () => {
     });
 
     test('count a call it makes as its router settles it, timed to that instant', async () => {
-      const registry = createMetricsRegistry();
+      const registry = createMetricsRegistry() as IMetricsRegistryInternal;
       const metrics = registry.attach('server');
       const clock = createTestClock();
       const { control, port } = createPort();

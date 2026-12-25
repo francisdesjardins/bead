@@ -45,8 +45,6 @@ export const createWorkerServer = <Data = unknown>(
 ): WorkerServer<Data> => {
   return createServer<WorkerTransportServer, Data>(
     {
-      router: options.router,
-      services: options.services,
       sessions: options.sessions,
       transport: createWorkerTransportServer(options.transport),
     },

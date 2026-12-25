@@ -3,7 +3,7 @@ using System.Text;
 namespace Bead.Transcoding;
 
 /// <summary>What a segment of a template is: a literal, <c>*</c>, one segment, or <c>**</c>, zero or more.</summary>
-public enum HttpSegmentKind
+internal enum HttpSegmentKind
 {
     /// <summary>A literal, matched by its text exactly.</summary>
     Literal,
@@ -18,19 +18,19 @@ public enum HttpSegmentKind
 /// <summary>A segment of a template: its kind, and a literal's text.</summary>
 /// <param name="Kind">What it is.</param>
 /// <param name="Text">A literal's text; none for <c>*</c> and <c>**</c>.</param>
-public readonly record struct HttpSegment(HttpSegmentKind Kind, string? Text);
+internal readonly record struct HttpSegment(HttpSegmentKind Kind, string? Text);
 
 /// <summary>A variable of a template: its field path, and the segments it takes, from <paramref name="Start"/> up to <paramref name="End"/>.</summary>
 /// <param name="FieldPath">The field path it binds, by proto names.</param>
 /// <param name="Start">The index of its first segment.</param>
 /// <param name="End">The index past its last segment.</param>
-public sealed record HttpVariable(string FieldPath, int Start, int End);
+internal sealed record HttpVariable(string FieldPath, int Start, int End);
 
 /// <summary>
 /// A request's path, raw, split as transcoding 3.6 and 3.7 split one: its segments, and its verb,
 /// what follows the last <c>:</c> of its last segment, which is matched without it.
 /// </summary>
-public sealed record HttpPath
+internal sealed record HttpPath
 {
     /// <summary>Its segments, raw: nothing decoded.</summary>
     public required IReadOnlyList<string> Segments { get; init; }
@@ -83,7 +83,7 @@ public sealed record HttpPath
 /// its segments or none, <c>}</c>; its <c>**</c> last but its verb. Its matching takes a raw path,
 /// its precedence orders the templates that match one (3.5), and its values decode as 3.8 has them.
 /// </summary>
-public sealed class HttpTemplate
+internal sealed class HttpTemplate
 {
     // a segment's rank under 3.5's precedence: a literal, then `*`, then `**`; a template that ends
     // where the path ends before a `**` that takes none

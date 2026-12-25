@@ -114,7 +114,7 @@ fn exposes_the_runtime_types_its_options_name_and_owns_a_draws_error() {
 fn seals_an_answerer_types_a_listed_code_and_exposes_each_refusal_as_an_error() {
     let consumer = Consumer::new();
 
-    consumer.accepts("fn error<E: std::error::Error>() {} pub fn check() { error::<bead::DurationRefusal>(); error::<bead::IdentityRefusal>(); error::<bead::FilterRefusal>(); error::<bead::JwtRefusal>(); let _failure = bead::ListedFailure::new(\"CODE\", core::num::NonZeroU16::MIN); }");
+    consumer.accepts("fn error<E: std::error::Error>() {} pub fn check() { error::<bead::DurationRefusal>(); error::<bead::IdentityRefusal>(); error::<bead::FilterRefusal>(); error::<bead::internal::JwtRefusal>(); let _failure = bead::ListedFailure::new(\"CODE\", core::num::NonZeroU16::MIN); }");
     consumer.refuses(
         "pub fn check() { let _failure = bead::ListedFailure::new(\"CODE\", 0); }",
         ("E0308", "mismatched types"),

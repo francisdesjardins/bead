@@ -1461,7 +1461,7 @@ build.
  */
 export interface IServiceManagerClient<Handle extends string = ConnectionHandle> {
   readonly isDebugging: boolean;
-  // emit, events, off, on, once and removeAllListeners, over SERVICE_MANAGER_EVENTS
+  // events, off, on and once, over SERVICE_MANAGER_EVENTS
   // getNotification, getCommandResolver and getRequest
 }
 
@@ -1476,7 +1476,7 @@ export interface IServiceManagerServer<Handle extends string = ConnectionHandle>
     event: K,
     listener: EmitterListener<ServiceManagerEventMap[K]>
   ): this;
-  // emit, events, off, once and removeAllListeners alike
+  // events, off and once alike
   // getNotificationResolver, getCommand and getRequestResolver
 }
 
@@ -1486,14 +1486,14 @@ export interface IServiceManagerServer<Handle extends string = ConnectionHandle>
  */
 export interface IServiceManager<Handle extends string = ConnectionHandle>
   extends IServiceManagerClient<Handle>, IServiceManagerServer<Handle> {
-  // the six event members again, over SERVICE_MANAGER_EVENTS: two bases whose `on` differ are TS2320
+  // the four event members again, over SERVICE_MANAGER_EVENTS: two bases whose `on` differ are TS2320
 }
 
 // IClient.services: IServiceManagerClient<RouterClientConnectionHandle>
 // IServer.services: IServiceManagerServer<TransportServerConnectionHandle>
 ```
 
-The server's six event members take `Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>` written inline: a
+The server's four event members take `Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>` written inline: a
 named alias would be a public name no other side has. `createServiceManager` keeps its signature,
 and its result is assignable to either type, as `Array<T>` is to `ReadonlyArray<T>`; `on(…)` gives
 the narrowed type back. No factory per side: it would build the same object, which still carries six
@@ -1840,11 +1840,11 @@ one option for a connect's credential
 resolvers over the application's dependencies, here and in what `beadc init` writes
 ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)),
 a TypeScript server that finds `node:http` and `ws` itself
-([0047](0047-every-side-shows-one-public-surface.md)), and a disposed Rust router that lets go of
-its resolvers
-([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)). The names
-each side stops exporting are ahead, and the answers say which. The first round's objections, each
-with its answer:
+([0047](0047-every-side-shows-one-public-surface.md)), a disposed Rust router that lets go of its
+resolvers
+([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)), and what only a
+side's inside uses internal on every side ([0047](0047-every-side-shows-one-public-surface.md)). The
+first round's objections, each with its answer:
 
 | Objection                                                                                                                                                                                                         | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -26,7 +26,8 @@ import type {
   ITransportMessage,
 } from '../../shared/types';
 import { createMemoryTransportClient } from '../memory-transport-client';
-import { dispose } from '../transport-client';
+import { dispose } from '../symbols';
+import type { ITransportServerInternal } from '../../server/types';
 import type { ITransportClientInternal } from '../types';
 import {
   closesOf,
@@ -1364,7 +1365,7 @@ test('a dispose as its connect opens leaves no connection open behind it', async
       heard.push(wasClean);
     };
 
-    server.removeAllListeners('close');
+    (server as ITransportServerInternal & MemoryTransportServer).removeAllListeners('close');
     server.on('close', hear);
 
     return Promise.resolve({

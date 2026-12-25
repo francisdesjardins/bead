@@ -777,8 +777,8 @@ panel.
 
 `src/` has one folder for each layer: `transport/`, then `router/`, then `client/` and `server/`, which put
 the layers together, then `service/`, `proto/` and `transcoding/`. The first two split into `client/`,
-`server/` and `shared/`, and most of the router is in `shared/`, since both sides send and answer calls. You
-can replace one layer: `createClient` and `createServer` take a router or services of your own.
+`server/` and `shared/`, and most of the router is in `shared/`, since both sides send and answer calls.
+`createServer` takes a session manager of your own as `sessions`.
 
 A stack runs on one clock, set at the transport and read upward by the other layers. A test gives
 `@sinonjs/fake-timers`' `createClock()` as `clock` and never touches the globals. What bounds a platform's

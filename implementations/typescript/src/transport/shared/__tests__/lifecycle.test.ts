@@ -1,4 +1,9 @@
 import { expect, test } from '@playwright/test';
+import type { ITransportClient } from '../../client/transport-client';
+import { createMemoryTransportClient } from '../../client/memory-transport-client';
+import type { IJoinedTransportServer } from '../../server/joined-transport-server';
+import { createMemoryTransportServer } from '../../server/memory-transport-server';
+import type { ITransportServer } from '../../server/transport-server';
 import type { IReadyStateMethods } from '../types';
 import { createEmitter } from '../emitter';
 import { createEventMethods, createReadyStateMethods } from '../lifecycle';
@@ -10,6 +15,54 @@ import {
   setReadyStateReconnecting,
   setReadyStateUninitialized,
 } from '../ready-state';
+
+test("a transport's listeners are taken off one by one: no emit, no removeAllListeners", async () => {
+  await using server = createMemoryTransportServer();
+  await using client = createMemoryTransportClient();
+  const heard: string[] = [];
+  const first = () => {
+    heard.push('first');
+  };
+  const second = () => {
+    heard.push('second');
+  };
+
+  server.on('connection', first).on('connection', second).off('connection', first);
+  await server.start();
+  await client.connect({ server });
+
+  expect(heard).toEqual(['second']);
+
+  // held by the type check, none of them called
+  const refused = [
+    (transport: ITransportClient): unknown => {
+      // @ts-expect-error: a client alone tells its events
+      return transport.emit;
+    },
+    (transport: ITransportClient): unknown => {
+      // @ts-expect-error: whoever adds a listener takes off its own
+      return transport.removeAllListeners;
+    },
+    (transport: ITransportServer): unknown => {
+      // @ts-expect-error: a server alone tells its events
+      return transport.emit;
+    },
+    (transport: ITransportServer): unknown => {
+      // @ts-expect-error: whoever adds a listener takes off its own
+      return transport.removeAllListeners;
+    },
+    (transport: IJoinedTransportServer): unknown => {
+      // @ts-expect-error: a joined server alone tells its events
+      return transport.emit;
+    },
+    (transport: IJoinedTransportServer): unknown => {
+      // @ts-expect-error: whoever adds a listener takes off its own
+      return transport.removeAllListeners;
+    },
+  ];
+
+  expect(refused).toHaveLength(6);
+});
 
 test.describe('createEventMethods', () => {
   test('emits through the emitter and chains on whatever the getter returns', () => {

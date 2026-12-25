@@ -30,7 +30,6 @@
     "./memory-transport-client": "./src/transport/client/memory-transport-client.ts",
     "./memory-transport-server": "./src/transport/server/memory-transport-server.ts",
     "./mqtt-broker-adapter": "./src/transport/shared/mqtt-broker-adapter.ts",
-    "./notification-manager": "./src/router/server/notification-manager.ts",
     "./proto": "./src/proto/proto.ts",
     "./router-client": "./src/router/client/router-client.ts",
     "./router-server": "./src/router/server/router-server.ts",
@@ -112,10 +111,6 @@
       "./mqtt-broker-adapter": {
         "types": "./dist/transport/shared/mqtt-broker-adapter.d.ts",
         "default": "./dist/transport/shared/mqtt-broker-adapter.js"
-      },
-      "./notification-manager": {
-        "types": "./dist/router/server/notification-manager.d.ts",
-        "default": "./dist/router/server/notification-manager.js"
       },
       "./proto": {
         "types": "./dist/proto/proto.d.ts",

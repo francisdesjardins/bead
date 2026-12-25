@@ -4,7 +4,10 @@ import type { TransportServerConnectionHandle } from '../../../transport/server/
 import { createTestClock, delaysOn } from '../../../transport/shared/__tests__/fixtures';
 import { LONGEST_TIMER } from '../../../transport/shared/clock';
 import { CredentialScheme } from '../../shared/constants';
-import { createMetricsRegistry } from '../../shared/metrics-registry';
+import {
+  createMetricsRegistry,
+  type IMetricsRegistryInternal,
+} from '../../shared/metrics-registry';
 import type { ICredentialSession, SessionIdentifier } from '../../shared/types';
 import { createCredentialSessions } from '../credential-sessions';
 import { createNotificationManager } from '../notification-manager';
@@ -56,7 +59,7 @@ test.describe('createCredentialSessions', () => {
     const { sessions: created } = createSessions();
     using sessions = created;
     const { notifications } = sessions;
-    const registry = createMetricsRegistry();
+    const registry = createMetricsRegistry() as IMetricsRegistryInternal;
     const series = registry
       .attach('server')
       .declareResolver(

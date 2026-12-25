@@ -10,11 +10,8 @@ import {
   ParcelFlag,
   REFUSE_REASONS,
 } from '../shared/broker-parcel';
-import {
-  type IBrokerConnection,
-  type IBrokerParticipant,
-  portOf,
-} from '../shared/broker-participant';
+import { type IBrokerParticipant } from '../shared/broker-participant';
+import { type IBrokerConnection, portOf } from '../shared/participant-port';
 import { BROKER_PUBLISHED, CLOSE_EVENT, MESSAGE_EVENT } from '../shared/constants';
 import { createPromise } from '../shared/create-promise';
 import {
@@ -40,7 +37,8 @@ import { transferableOf } from '../shared/transferable';
 import type { IBrokerPeer, ITransportMessage } from '../shared/types';
 import { assertCount } from '../server/server-bounds';
 import { dispose } from './symbols';
-import { createTransportClient, DISCONNECT_DEFAULTS, isFieldValue } from './transport-client';
+import { createTransportClient } from './create-transport-client';
+import { DISCONNECT_DEFAULTS, isFieldValue } from './transport-client';
 import type {
   BrokerTransportClient,
   IBrokerRefusal,

@@ -18,7 +18,7 @@ import {
   SERVER_FAILURES,
 } from '../constants';
 import { CapacityError, DisconnectError, FailureError } from '../errors';
-import { createMetricsRegistry } from '../metrics-registry';
+import { createMetricsRegistry, type IMetricsRegistryInternal } from '../metrics-registry';
 import { toSessionToken } from '../identifiers';
 import { connectionSessionOf } from '../call-session';
 import * as routerClient from '../../client/router-client';
@@ -3429,7 +3429,7 @@ test.describe('createRouterCore', () => {
     // own held for credit: the gauges at each counted end, as the core reads its clock, and what
     // each resolver hears
     const closeAwaiting = async ({ forward, incoming }: { forward: boolean; incoming: number }) => {
-      const registry = createMetricsRegistry();
+      const registry = createMetricsRegistry() as IMetricsRegistryInternal;
       const metrics = registry.attach('server');
       const clock = createTestClock();
       const { port, reported, sent } = createPort();
@@ -5913,7 +5913,7 @@ test.describe('createRouterCore', () => {
 
     // debugging 9.2 and 9.4.21
     test('count a call answered whose answer its transport throws on as an error, and one its transport rejects once it has it as answered', async () => {
-      const registry = createMetricsRegistry();
+      const registry = createMetricsRegistry() as IMetricsRegistryInternal;
       const metrics = registry.attach('server');
       const refusal = { isThrown: true };
       const { port } = createPort({
@@ -5957,7 +5957,9 @@ test.describe('createRouterCore', () => {
       const readingsOf = async (isCounted: boolean): Promise<number[][]> => {
         const clock = createTestClock();
         const { port } = createPort();
-        const metrics = isCounted ? createMetricsRegistry().attach('server') : undefined;
+        const metrics = isCounted
+          ? (createMetricsRegistry() as IMetricsRegistryInternal).attach('server')
+          : undefined;
         using core = createRouterCore(port, { clock, metrics });
         const read = () => {
           return [clock.readings.monotonic, clock.readings.wall];
@@ -6009,7 +6011,7 @@ test.describe('createRouterCore', () => {
 
     test('counts an unreadable request once when its refusal transport throws or rejects', async () => {
       for (const isThrown of [true, false]) {
-        const registry = createMetricsRegistry();
+        const registry = createMetricsRegistry() as IMetricsRegistryInternal;
         const { port, reported, sent } = createPort();
         const failure = new Error('the refusal transport failed');
         const failed = Promise.withResolvers<void>();
@@ -6075,7 +6077,7 @@ test.describe('createRouterCore', () => {
     });
 
     test('count a call that carries no series under _OTHER, and a router given no registry counts nothing', async () => {
-      const registry = createMetricsRegistry();
+      const registry = createMetricsRegistry() as IMetricsRegistryInternal;
       const metrics = registry.attach('server');
       using counted = createRouterCore(createPort().port, { clock: createTestClock(), metrics });
       using uncounted = createRouterCore(createPort().port, { clock: createTestClock() });
@@ -6536,7 +6538,7 @@ test('sends nothing of a call whose timer its clock cannot arm, no request and n
 });
 
 test("holds a duration in whole microseconds, its fraction dropped, a TimeSpan's ticks over 10", async () => {
-  const registry = createMetricsRegistry();
+  const registry = createMetricsRegistry() as IMetricsRegistryInternal;
   const metrics = registry.attach('client');
   const series = metrics.declareRequester(echo);
   const { port, reported } = createPort({ failures: CLIENT_FAILURES });

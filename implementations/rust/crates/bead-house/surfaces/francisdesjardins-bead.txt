@@ -73,14 +73,11 @@ crate
   use debug::participant::ParcelVerdict
   use debug::participant::ParticipantDebugEvent
   use debug::participant::ParticipantDebugListener
-  use debug::CallAsked
   use debug::DebugDirection
   use debug::DebugFilter
   use debug::DebugFilterSource
   use debug::DebugType
-  use debug::EnvelopeAsked
   use debug::FilterGiven
-  use debug::FilterKeeper
   use debug::FilterRefusal
   use debug::GivenFilter
   use debug::TracedEnvelope
@@ -165,12 +162,8 @@ crate
   use joined::JoinedTransportServer
   use judgement::handshake::WEBSOCKET_REFUSALS
   use judgement::handshake::WebSocketRefusals
-  use jwt_verifier::JwtAgainst
   use jwt_verifier::JwtAlgorithm
   use jwt_verifier::JwtKey
-  use jwt_verifier::JwtRefusal
-  use jwt_verifier::JwtSessionIdentifier
-  use jwt_verifier::JwtVerdict
   use managers::notification::NotificationKey
   use managers::notification::PACING_DEFAULTS
   use managers::notification::PacingLimits
@@ -226,16 +219,12 @@ crate
   use memory::MemoryTransportServer
   use memory::MemoryTransportServerOptions
   use memory::TRANSPORT_MEMORY
-  use metrics::CallEnding
   use metrics::METRICS_CONTENT_TYPE
   use metrics::METRICS_REGISTRY_DEFAULTS
   use metrics::MetricsExposition
   use metrics::MetricsRegistry
   use metrics::MetricsRegistryOptions
-  use metrics::NotificationSeries
   use metrics::ProcedureSeries
-  use metrics::ResolverSeries
-  use metrics::RouterMetrics
   use mqtt::adapter::KEEP_ALIVE #[cfg(feature = "mqtt")]
   use mqtt::adapter::MQTT_CONNECT_TIMEOUT #[cfg(feature = "mqtt")]
   use mqtt::adapter::MqttBrokerAdapter #[cfg(feature = "mqtt")]
@@ -1938,7 +1927,6 @@ crate::metrics
     derives Clone, Debug, Eq, PartialEq
   struct MetricsRegistry
     fn new(options: &MetricsRegistryOptions) -> Result<Self, ProgrammerError>
-    fn attach(&self, side: RouterSide) -> RouterMetrics
     fn exposition(&self) -> MetricsExposition
     implements Debug
     derives Clone
@@ -1965,6 +1953,7 @@ crate::metrics
     fn declare_resolver(&self, procedure: &Procedure, notifies: bool) -> Result<ResolverSeries, ProgrammerError>
     fn declare_notification(&self, procedure: &Procedure) -> Result<NotificationSeries, ProgrammerError>
     derives Clone, Debug
+  fn router_metrics_of(registry: &MetricsRegistry, side: RouterSide) -> RouterMetrics
 crate::mqtt::adapter
   const MQTT_CONNECT_TIMEOUT: Duration #[cfg(feature = "mqtt")]
   const KEEP_ALIVE: Duration #[cfg(feature = "mqtt")]
@@ -3094,6 +3083,9 @@ crate::websocket::server
     derives Clone #[cfg(feature = "websocket")]
 crate::internal
   use crate::credentials::JWT_LIMIT_BYTES
+  use crate::debug::CallAsked
+  use crate::debug::EnvelopeAsked
+  use crate::debug::FilterKeeper
   use crate::duration::hold
   use crate::duration::hold_finite
   use crate::envelope::Envelope
@@ -3119,9 +3111,18 @@ crate::internal
   use crate::judgement::security
   use crate::judgement::url_host
   use crate::judgement::url_path
+  use crate::jwt_verifier::JwtAgainst
+  use crate::jwt_verifier::JwtRefusal
+  use crate::jwt_verifier::JwtSessionIdentifier
+  use crate::jwt_verifier::JwtVerdict
   use crate::jwt_verifier::ReadJwt
   use crate::jwt_verifier::read_jwt
   use crate::jwt_verifier::verify_jwt
+  use crate::metrics::CallEnding
+  use crate::metrics::NotificationSeries
+  use crate::metrics::ResolverSeries
+  use crate::metrics::RouterMetrics
+  use crate::metrics::router_metrics_of
   use crate::mqtt::packets::LARGEST_PACKET_SIZE #[cfg(feature = "mqtt")]
   use crate::mqtt::packets::LARGEST_REMAINING_LENGTH #[cfg(feature = "mqtt")]
   use crate::mqtt::packets::MqttAcknowledgement #[cfg(feature = "mqtt")]

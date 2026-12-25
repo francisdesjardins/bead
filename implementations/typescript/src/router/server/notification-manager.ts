@@ -23,27 +23,6 @@ import type {
   ISubscription,
 } from './types';
 
-export { ProgrammerError } from '../../transport/shared/errors';
-export type { IGauges } from '../../transport/shared/types';
-export { PACING_DEFAULTS } from './notification-pacing';
-export type {
-  CallId,
-  IProcedureAddress,
-  ProcedureId,
-  ServiceId,
-  SessionIdentifier,
-} from '../shared/types';
-export type {
-  INotificationManager,
-  INotificationManagerOptions,
-  IPacing,
-  ISubscribingCall,
-  ISubscription,
-  NotificationCandidates,
-  Notifications,
-  PacingLimitsOptions,
-} from './types';
-
 // interfaces
 
 /**
@@ -98,8 +77,6 @@ const subscriptionOfTarget = ({
  * be paced holds its pacing, which goes with it, queue and all, however it goes.
  *
  * @example
- * import { createNotificationManager } from '@francisdesjardins/bead/notification-manager';
- *
  * const notifications = createNotificationManager();
  *
  * notifications.register(

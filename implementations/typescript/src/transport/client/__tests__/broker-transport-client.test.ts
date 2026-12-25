@@ -28,7 +28,7 @@ import {
 import type { IClock } from '../../shared/clock';
 import { noop } from '../../shared/noop';
 import { ReadyState } from '../../shared/ready-state';
-import type { BrokerTopic, IBrokerAdapter } from '../../shared/types';
+import type { BrokerTopic, IBrokerAdapter, IBrokerPeer } from '../../shared/types';
 import { createTestClock, sendRefusalOf } from '../../shared/__tests__/fixtures';
 import { heldStartOf } from '../../shared/__tests__/held-adapter';
 import {
@@ -284,7 +284,11 @@ test.describe('createBrokerTransportClient', () => {
         return server.clients.length;
       })
     ).toEqual([0, 1]);
-    expect([client.isOpen(), client.isSecure, client.socket?.id]).toEqual([true, true, 'two']);
+    expect([client.isOpen(), client.isSecure, (client.socket as IBrokerPeer).id]).toEqual([
+      true,
+      true,
+      'two',
+    ]);
 
     await client.disconnect();
     await Promise.all([one.stop(), two.stop(), ada.stop()]);

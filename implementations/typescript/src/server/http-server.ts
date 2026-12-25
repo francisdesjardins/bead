@@ -83,8 +83,6 @@ export const createHTTPServer = <Data = unknown>(
 
   return createServer<HTTPTransportServer, Data>(
     {
-      router: options.router,
-      services: options.services,
       sessions: options.sessions,
       transport: createHTTPTransportServer({
         ...options.transport,

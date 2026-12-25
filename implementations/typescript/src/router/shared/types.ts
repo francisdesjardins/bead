@@ -1680,11 +1680,6 @@ export interface IServiceManagerClient<Handle extends string = ConnectionHandle>
   readonly isDebugging: boolean;
 
   /**
-   * Tells `event` to its listeners. What one throws reaches the caller, as with Node's
-   * `EventEmitter`.
-   */
-  emit<K extends SERVICE_MANAGER_EVENTS>(event: K, ...params: ServiceManagerEventMap[K]): boolean;
-  /**
    * Every `event` from now on, as its arguments, for `for await`; the signal, a `break` or a throw
    * ends it.
    */
@@ -1748,7 +1743,6 @@ export interface IServiceManagerClient<Handle extends string = ConnectionHandle>
     event: K,
     listener: EmitterListener<ServiceManagerEventMap[K]>
   ): this;
-  removeAllListeners(event?: SERVICE_MANAGER_EVENTS): this;
 }
 
 /**
@@ -1763,14 +1757,6 @@ export interface IServiceManagerServer<Handle extends string = ConnectionHandle>
    */
   readonly isDebugging: boolean;
 
-  /**
-   * Tells `event` to its listeners. What one throws reaches the caller, as with Node's
-   * `EventEmitter`.
-   */
-  emit<K extends Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>>(
-    event: K,
-    ...params: ServiceManagerEventMap[K]
-  ): boolean;
   /**
    * Every `event` from now on, as its arguments, for `for await`; the signal, a `break` or a throw
    * ends it.
@@ -1846,7 +1832,6 @@ export interface IServiceManagerServer<Handle extends string = ConnectionHandle>
     event: K,
     listener: EmitterListener<ServiceManagerEventMap[K]>
   ): this;
-  removeAllListeners(event?: Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>): this;
 }
 
 /**
@@ -1856,7 +1841,6 @@ export interface IServiceManagerServer<Handle extends string = ConnectionHandle>
  */
 export interface IServiceManager<Handle extends string = ConnectionHandle>
   extends IServiceManagerClient<Handle>, IServiceManagerServer<Handle> {
-  emit<K extends SERVICE_MANAGER_EVENTS>(event: K, ...params: ServiceManagerEventMap[K]): boolean;
   events<K extends SERVICE_MANAGER_EVENTS>(
     event: K,
     options?: IEventIteratorOptions
@@ -1873,6 +1857,17 @@ export interface IServiceManager<Handle extends string = ConnectionHandle>
     event: K,
     listener: EmitterListener<ServiceManagerEventMap[K]>
   ): this;
+}
+
+/** The manager with its `emit` and its `removeAllListeners`, which no application is given. */
+export interface IServiceManagerInternal<
+  Handle extends string = ConnectionHandle,
+> extends IServiceManager<Handle> {
+  /**
+   * Tells `event` to its listeners. What one throws reaches the caller, as with Node's
+   * `EventEmitter`.
+   */
+  emit<K extends SERVICE_MANAGER_EVENTS>(event: K, ...params: ServiceManagerEventMap[K]): boolean;
   removeAllListeners(event?: SERVICE_MANAGER_EVENTS): this;
 }
 

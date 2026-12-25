@@ -51,6 +51,7 @@ import type {
   BrokerTopic,
   IBrokerAdapter,
   IBrokerMessage,
+  IBrokerPeer,
   IBrokerSubscription,
 } from '../../shared/types';
 import { BROKER_PUBLISHED, createMemoryBroker } from '../../shared/memory-broker';
@@ -1582,7 +1583,7 @@ const playBrokerCase = async (
         errors.push({ connectionHandle, error });
       });
       transportServer.on('connection', (...[{ socket: peer }, connectionHandle]) => {
-        addresses.set(connectionHandle, peer.id);
+        addresses.set(connectionHandle, (peer as IBrokerPeer).id);
       });
       transportServer.on('close', (wasClean, connectionHandle) => {
         closes.push({ address: addresses.get(connectionHandle), wasClean });

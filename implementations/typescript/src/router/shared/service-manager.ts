@@ -28,6 +28,7 @@ import type {
   IRequestResolverDependencies,
   IRouterLike,
   IServiceManager,
+  IServiceManagerInternal,
   IServiceManagerOptions,
   NotificationResolverCallback,
   Recipients,
@@ -474,7 +475,7 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
     };
   };
 
-  const manager: IServiceManager<Handle> = {
+  const manager: IServiceManagerInternal<Handle> = {
     ...createEventMethods(emitter, () => {
       return manager;
     }),
@@ -631,5 +632,5 @@ export type {
   SessionToken,
 } from './types';
 
-export { REQUEST_DEFAULTS, resolveRequestOptions } from './service-requester';
+export { REQUEST_DEFAULTS } from './service-requester';
 export type { RequestDefaults } from './service-requester';

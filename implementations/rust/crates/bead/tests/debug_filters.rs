@@ -5,10 +5,11 @@
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bead::internal::{CallAsked, EnvelopeAsked, FilterKeeper};
 use bead::testing::files;
 use bead::{
-    CallAsked, DebugDirection, DebugFilterSource, DebugType, EnvelopeAsked, EnvelopeKind,
-    FilterGiven, FilterKeeper, GivenFilter, Refusal, parse_debug_filter,
+    DebugDirection, DebugFilterSource, DebugType, EnvelopeKind, FilterGiven, GivenFilter, Refusal,
+    parse_debug_filter,
 };
 use libtest_mimic::{Arguments, Failed, Trial};
 use serde::Deserialize;

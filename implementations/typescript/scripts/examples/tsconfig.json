@@ -68,9 +68,6 @@
       "@francisdesjardins/bead/mqtt-broker-adapter": [
         "../../src/transport/shared/mqtt-broker-adapter.ts"
       ],
-      "@francisdesjardins/bead/notification-manager": [
-        "../../src/router/server/notification-manager.ts"
-      ],
       "@francisdesjardins/bead/proto": ["../../src/proto/proto.ts"],
       "@francisdesjardins/bead/router-client": ["../../src/router/client/router-client.ts"],
       "@francisdesjardins/bead/router-server": ["../../src/router/server/router-server.ts"],

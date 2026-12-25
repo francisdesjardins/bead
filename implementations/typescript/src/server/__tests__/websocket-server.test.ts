@@ -5,6 +5,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { createWebSocketClient } from '../../client/websocket-client';
 import { createRouterServer } from '../../router/server/router-server';
 import { createSessionManager } from '../../router/server/session-manager';
+import { notificationsOf } from '../../router/server/__tests__/fixtures';
 import { createServiceManager } from '../../router/shared/service-manager';
 import { EnvelopeKind, LIMIT_DEFAULTS } from '../../router/shared/constants';
 import { bytesOf } from '../../router/shared/envelope';
@@ -98,8 +99,8 @@ test("WebSocketServer runs every layer on its transport's clock and refuses anot
   expect(server.sessions.clock).toBe(clock);
   expect(() => {
     return createWebSocketServer({
-      router: (transport, options) => {
-        return createRouterServer(transport, { ...options, clock: createTestClock() });
+      sessions: () => {
+        return createSessionManager({ clock: createTestClock() });
       },
       transport: { clock, WebSocketServer },
     });
@@ -109,21 +110,9 @@ test("WebSocketServer runs every layer on its transport's clock and refuses anot
 test('WebSocket server builds on a WebSocket transport server, not yet started, with its layers and the limits given', async () => {
   const sessions = createSessionManager();
   const built: string[] = [];
-  const limits: unknown[] = [];
 
   await using server = createWebSocketServer({
     limits: { maximumPayloadBytes: 8 },
-    router: (transport, options) => {
-      built.push('router');
-      limits.push(options.limits);
-
-      return createRouterServer(transport, options);
-    },
-    services: (router, options) => {
-      built.push('services');
-
-      return createServiceManager(router, options);
-    },
     sessions: () => {
       built.push('sessions');
 
@@ -135,8 +124,8 @@ test('WebSocket server builds on a WebSocket transport server, not yet started, 
   expect(server.transport.isUninitialized()).toBe(true);
   expect(server.router.transport).toBe(server.transport);
   expect(server.sessions).toBe(sessions);
-  expect(built).toEqual(['sessions', 'router', 'services']);
-  expect(limits).toEqual([{ ...LIMIT_DEFAULTS, maximumPayloadBytes: 8 }]);
+  expect(built).toEqual(['sessions']);
+  expect(server.router.limits).toEqual({ ...LIMIT_DEFAULTS, maximumPayloadBytes: 8 });
 });
 
 test('takes a message of an envelope at most, more when the transport says so, and never less', async () => {
@@ -878,11 +867,11 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
             return heard;
           })
           .toEqual(['ahead']);
-        expect(server.router.notifications.subscriptions()).toMatchObject([{ callId: 1 }]);
+        expect(notificationsOf(server.router).subscriptions()).toMatchObject([{ callId: 1 }]);
 
         await registration.unregister();
 
-        expect(server.router.notifications.subscriptions()).toEqual([]);
+        expect(notificationsOf(server.router).subscriptions()).toEqual([]);
       } finally {
         await client[Symbol.asyncDispose]();
         await expectAtRest(server);
@@ -916,7 +905,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         await first.unregister();
         await expect
           .poll(() => {
-            return server.router.notifications.subscriptions();
+            return notificationsOf(server.router).subscriptions();
           })
           .toEqual([]);
 
@@ -1070,7 +1059,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         expect(client.router.sessionToken).toBeDefined();
         await expect(dropped.promise).resolves.toEqual(news);
         expect(client.router.sessionToken).toBeUndefined();
-        expect(server.router.notifications.subscriptions()).toEqual([]);
+        expect(notificationsOf(server.router).subscriptions()).toEqual([]);
 
         // without a session, the next registration asks anew, and is refused
         await expect(
@@ -1127,7 +1116,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
             return heard;
           })
           .toEqual(['still']);
-        expect(server.router.notifications.subscriptions()).toMatchObject([{ callId: 1 }]);
+        expect(notificationsOf(server.router).subscriptions()).toMatchObject([{ callId: 1 }]);
       } finally {
         await client[Symbol.asyncDispose]();
         await expectAtRest(server);

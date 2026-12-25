@@ -9,18 +9,17 @@ import * as readyState from '../../shared/ready-state';
 import * as entry from '../transport-server';
 import { createTestClock } from '../../shared/__tests__/fixtures';
 import { noop } from '../../shared/noop';
+import { createTransportServer, generateHandle } from '../create-transport-server';
 import { createHTTPTransportServer } from '../http-transport-server';
+import { listenOn } from '../listen-on';
 import { createMemoryTransportServer } from '../memory-transport-server';
 import {
-  createTransportServer,
-  generateHandle,
-  listenOn,
   ProgrammerError,
   type ITransportServer,
   type ITransportServerAddress,
-  type ITransportServerDefineOptions,
   type TransportServerConnectionHandle,
 } from '../transport-server';
+import type { ITransportServerDefineOptions } from '../types';
 import { createWebSocketTransportServer } from '../websocket-transport-server';
 import { createWorkerTransportServer } from '../worker-transport-server';
 
@@ -334,20 +333,8 @@ test.describe('@francisdesjardins/bead/transport-server', () => {
       expect(entry[name]).toBe(errors[name]);
     }
     for (const name of [
-      'getReadyState',
-      'isReadyStateClosed',
-      'isReadyStateClosing',
-      'isReadyStateConnecting',
-      'isReadyStateOpen',
-      'isReadyStateReconnecting',
       'isReadyStateUninitialized',
-      'READY_STATE_NAMES',
-      'setReadyStateClosed',
-      'setReadyStateClosing',
-      'setReadyStateConnecting',
       'ReadyState',
-      'setReadyStateOpen',
-      'setReadyStateReconnecting',
       'setReadyStateUninitialized',
     ] as const) {
       expect(entry[name]).toBe(readyState[name]);
