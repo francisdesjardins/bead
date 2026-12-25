@@ -3235,10 +3235,11 @@ public sealed class BrokerParticipantTests
 
         var stopping = participant.Stop();
 
+        // ! at least one: the PONG its third leg asks goes after `Connection` is told, so it may throw too
         await BrokerPair.Until(
             () =>
             {
-                return Volatile.Read(ref thrown) == 1;
+                return Volatile.Read(ref thrown) >= 1;
             },
             "its parcel");
         _ = calling.GrantName();
