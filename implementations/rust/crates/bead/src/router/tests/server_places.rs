@@ -86,7 +86,7 @@ async fn places(check: impl FnOnce(&mut ServerState) + Send + 'static) {
         .run(check)
         .await
         .expect("places checked in their owner");
-    router.dispose().await;
+    router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -378,7 +378,7 @@ async fn a_call_that_waited_cancelled_or_unsubscribed_waits_no_more() {
         })
         .await
         .expect("neither waiter takes the place");
-    router.dispose().await;
+    router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -408,7 +408,7 @@ async fn unsubscribe_takes_a_subscription_away_and_says_whether_the_connection_h
         })
         .await
         .expect("the subscription is removed");
-    router.dispose().await;
+    router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]

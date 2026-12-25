@@ -134,7 +134,7 @@ async fn keeps_a_notification_refused_by_its_registry_unregistered_and_accepts_t
             declaring.transport.sent(),
             Vec::<crate::router::types::TransportMessage>::new()
         );
-        scripted.router.dispose().await;
-        declaring.router.dispose().await;
+        scripted.router.dispose().await.expect("disposed");
+        declaring.router.dispose().await.expect("disposed");
     }
 }

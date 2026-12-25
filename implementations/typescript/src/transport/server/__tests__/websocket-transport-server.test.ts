@@ -20,7 +20,8 @@ import {
 } from '../../client/websocket-transport-client';
 import * as constants from '../../shared/constants';
 import { LONGEST_TIMER, PLATFORM, PLATFORM_CLOCK } from '../../shared/clock';
-import { CancelError, ConnectError } from '../../shared/errors';
+import { CancelError, ConnectError, GenericError } from '../../shared/errors';
+import { nextTask } from '../../shared/later-task';
 import { noop } from '../../shared/noop';
 import {
   allClosed,
@@ -54,6 +55,7 @@ import {
   bindError,
   drawnNonEphemeral,
   hasIPv6Loopback,
+  holdIPv6Listen,
   holdIPv6Loopback,
   isFreeOn,
   LISTENING_ADDRESSES,
@@ -67,7 +69,12 @@ import {
   type IFakeSocket,
 } from './fake-websocket-server';
 import { frameOf, OPCODES, openExchange } from './http-peer';
-import { closedAfter, closingAnswerOf, expectIdleEnd } from './http-transport-server-fixtures';
+import {
+  closedAfter,
+  closingAnswerOf,
+  expectIdleEnd,
+  rawAnswerOf,
+} from './http-transport-server-fixtures';
 
 type ServerEvents = TransportServerEventMap<IServerSocketLike, IDrawingRequest>;
 
@@ -466,20 +473,102 @@ test('names a connection to its listeners by its handle and nothing of its crede
   expect(JSON.stringify(started.server.clients)).not.toContain('secret');
 });
 
-test('refuses a stop while starting and stops once started', async () => {
-  const fake = createFakeWebSocketServer();
-  await using server = createWebSocketTransportServer({
-    WebSocketServer: fake.FakeWebSocketServer,
-  });
-  const starting = server.start(SCRIPTED);
+/**
+ * `ws`'s own server, whose HTTP server's `listen` on the IPv6 loopback waits for the test's release:
+ * a start of it then stands with the first loopback listening.
+ */
+const heldOnIPv6Loopback = () => {
+  const holding = holdIPv6Listen();
 
-  await expect(server.stop()).rejects.toThrow(
-    new ProgrammerError('the transport server is starting')
-  );
-  fake.instances[0]?.emit('listening');
+  return {
+    ...holding,
+    HeldWebSocketServer: class extends WebSocketServer {
+      constructor(options: ServerOptions) {
+        if (options.server instanceof Server) {
+          holding.hold(options.server);
+        }
+
+        super(options);
+      }
+    },
+  };
+};
+
+test('stops as it starts, its start failed and its port free once the stop settled', async () => {
+  const loopbacks = (await hasIPv6Loopback()) ? ['127.0.0.1', '::1'] : ['127.0.0.1'];
+
+  for (const how of ['stop', 'dispose'] as const) {
+    const { asked, HeldWebSocketServer, release } = heldOnIPv6Loopback();
+    const server = createWebSocketTransportServer({ WebSocketServer: HeldWebSocketServer });
+    const port = await drawnNonEphemeral();
+    const starting = expect(server.start({ port }), how).rejects.toThrow(
+      new GenericError('the transport server stopped as it started')
+    );
+    let isStopped = false;
+
+    await asked;
+
+    const stopping = (how === 'stop' ? server.stop() : server[Symbol.asyncDispose]()).then(() => {
+      isStopped = true;
+    });
+
+    expect(server.isClosing(), how).toBe(true);
+    await nextTask();
+    expect(isStopped, `${how}, its bind under way`).toBe(false);
+    release();
+    await stopping;
+
+    const isFree = async (): Promise<boolean[]> => {
+      const free: boolean[] = [];
+
+      for (const address of loopbacks) {
+        free.push(await isFreeOn(address, port));
+      }
+
+      return free;
+    };
+    const everyOne = loopbacks.map(() => {
+      return true;
+    });
+
+    expect(await isFree(), `${how}, at once`).toEqual(everyOne);
+    expect(server.isClosed(), how).toBe(true);
+    await starting;
+    // * past the 2 s of spec 15.12 and Node's one-second check: a listener that came back is seen
+    await sleep(2_500);
+    expect(await isFree(), `${how}, later`).toEqual(everyOne);
+  }
+});
+
+test('refuses an upgrade that comes before its start settled, 503 busy, told when to come back', async () => {
+  const { asked, HeldWebSocketServer, release } = heldOnIPv6Loopback();
+  await using server = createWebSocketTransportServer({ WebSocketServer: HeldWebSocketServer });
+  const port = await drawnNonEphemeral();
+  const starting = server.start({ port });
+  const connections: string[] = [];
+  const upgrade =
+    `GET / HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n` +
+    `Sec-WebSocket-Key: ${randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\n\r\n`;
+
+  server.on('connection', (...[, connectionHandle]) => {
+    connections.push(connectionHandle);
+  });
+  await asked;
+
+  try {
+    const { answer, fields } = await rawAnswerOf(port, upgrade);
+
+    expect([...answer, fields.get('retry-after')]).toEqual([503, 'busy', '1']);
+    // * a connection told late would be told by now
+    await sleep(2_500);
+    expect([connections, server.clients, server.isConnecting()]).toEqual([[], [], true]);
+  } finally {
+    // ! its stop would wait for the bind held
+    release();
+  }
+
   await starting;
-  await server.stop();
-  expect(server.isClosed()).toBe(true);
+  expect((await rawAnswerOf(port, upgrade)).answer).toEqual([101, null]);
 });
 
 test('a stop reentered from a close listener shares the stop in progress', async () => {

@@ -1,13 +1,16 @@
 // dependencies
 
+import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
 import { createRouterClient } from '../../../router/client/router-client';
 import { FailureError } from '../../../router/server/router-server';
 import { createRouterServer } from '../../../router/server/router-server';
+import { outcomeOf } from '../../../router/shared/__tests__/acting';
 import { CredentialScheme, ProtocolCode } from '../../../router/shared/constants';
 import { PAYLOAD_CODECS } from '../../../router/shared/payloads';
 import { createServiceManager } from '../../../router/shared/service-manager';
 import type { IProcedure, IProcedureAddress } from '../../../router/shared/types';
+import { createServer } from '../../../server/server';
 import {
   encodeParcel,
   type IParcel,
@@ -17,10 +20,11 @@ import {
   writeParcel,
 } from '../../shared/broker-parcel';
 import { BROKER_PUBLISHED, createBrokerParticipant } from '../../shared/broker-participant';
-import { ProgrammerError } from '../../shared/errors';
+import { CancelError, ProgrammerError } from '../../shared/errors';
 import { createMemoryBroker } from '../../shared/memory-broker';
 import type { BrokerTopic, IBrokerAdapter } from '../../shared/types';
 import { createTestClock } from '../../shared/__tests__/fixtures';
+import { heldStartOf } from '../../shared/__tests__/held-adapter';
 import {
   askedOf,
   createNameControl,
@@ -42,6 +46,9 @@ const echo: IProcedure = {
   serviceId: 2,
   serviceRevision: 1,
 };
+
+/** What a start its server's stop met fails with. */
+const OVERTAKEN = 'the transport server stopped as it started';
 
 // helpers
 
@@ -1432,6 +1439,215 @@ test.describe('createBrokerTransportServer', () => {
       control.isHoldingSubscribes = false;
       await Promise.all([participant.stop(), peer.adapter.stop()]);
     }
+  });
+
+  test("gives up its own wait as it stops while its participant links, its participant's link and its sibling's start kept (spec 15.21)", async () => {
+    const { asked, held, release } = heldStartOf(createMemoryBroker().adapter({ id: 'server' }));
+    const participant = createBrokerParticipant({ adapter: held });
+    const server = participant.transportServer({ names: ['interop'] });
+    const sibling = participant.transportServer({ names: ['echo'] });
+    const starting = startOf(server.start());
+    const opening = sibling.start();
+
+    await until(() => {
+      return asked.includes('start');
+    });
+    expect(await outcomeOf(server.stop()), 'its stop').toBe('settled');
+    await turn();
+    expect([starting.said, server.isClosed()], 'its start ended').toEqual([OVERTAKEN, true]);
+    expect([participant.isLinked, sibling.isConnecting()], 'its adapter starting still').toEqual([
+      false,
+      true,
+    ]);
+
+    release();
+    expect(await outcomeOf(opening), "its sibling's start").toBe('settled');
+    // * how long a name that must not be asked is waited for
+    await sleep(2_500);
+    expect([sibling.isOpen(), server.isClosed()]).toEqual([true, true]);
+    expect(
+      asked.filter((what) => {
+        return what === 'start';
+      }),
+      'its adapter started once'
+    ).toHaveLength(1);
+    expect(asked, 'its name never asked').not.toContain('subscribe bead/s/interop');
+    await participant.stop();
+  });
+
+  // a server's start takes a signal on this side alone, over a broker
+  test("gives up its own wait as its start's signal aborts, its sibling's start going on", async () => {
+    const { asked, held, release } = heldStartOf(createMemoryBroker().adapter({ id: 'server' }));
+    const participant = createBrokerParticipant({ adapter: held });
+    const server = participant.transportServer({ names: ['interop'] });
+    const sibling = participant.transportServer({ names: ['echo'] });
+    const giving = new AbortController();
+    const starting = server.start({ signal: giving.signal });
+    const cancelled = expect(starting).rejects.toBeInstanceOf(CancelError);
+    const opening = sibling.start();
+
+    await until(() => {
+      return asked.includes('start');
+    });
+    giving.abort();
+    expect(await outcomeOf(cancelled), 'its start').toBe('settled');
+    expect(server.isClosed()).toBe(true);
+
+    release();
+    expect(await outcomeOf(opening), "its sibling's start").toBe('settled');
+    await sleep(2_500);
+    expect([sibling.isOpen(), server.isClosed()]).toEqual([true, true]);
+    expect(
+      asked.filter((what) => {
+        return what === 'start';
+      }),
+      'its adapter started once'
+    ).toHaveLength(1);
+    expect(asked, 'its name never asked').not.toContain('subscribe bead/s/interop');
+    await participant.stop();
+  });
+
+  test('lets go of its names as it stops while its broker has them to grant, and settles once each let-go is answered (spec 15.21)', async () => {
+    const { answers, held } = holdingOf(createMemoryBroker().adapter({ id: 'server' }));
+    const participant = createBrokerParticipant({ adapter: held });
+    const sibling = participant.transportServer({ names: ['echo'] });
+    const server = participant.transportServer({ names: ['interop'] });
+    const names: unknown[] = [];
+
+    participant.on('debug', ({ event, isHeld, name }) => {
+      if (event === 'names') {
+        names.push([name, isHeld]);
+      }
+    });
+
+    const opening = sibling.start();
+
+    await until(() => {
+      return answers.length === 1;
+    });
+    answers.shift()?.settle();
+    await opening;
+
+    const starting = startOf(server.start());
+
+    await until(() => {
+      return answers.length === 1;
+    });
+
+    const stopping = startOf(server.stop());
+
+    await until(() => {
+      return answers.length === 2;
+    });
+    await turn();
+    expect(
+      answers.map(({ what }) => {
+        return what;
+      })
+    ).toEqual(['subscribe bead/s/interop', 'unsubscribe bead/s/interop']);
+    expect(stopping.said, "awaiting its broker's word").toBeUndefined();
+
+    const [granting, leaving] = answers.splice(0);
+
+    leaving?.settle();
+    await until(() => {
+      return starting.said !== undefined;
+    });
+    expect([stopping.said, starting.said], 'its subscription unanswered still').toEqual([
+      'started',
+      OVERTAKEN,
+    ]);
+
+    // * answered once its server stopped: held by none
+    granting?.settle();
+    await sleep(2_500);
+    expect(names, 'its name never told held').toEqual([['echo', true]]);
+    expect([server.isClosed(), server.gauges().counts['names'], sibling.isOpen()]).toEqual([
+      true,
+      0,
+      true,
+    ]);
+    expect(answers, 'nothing asked again').toEqual([]);
+
+    const ending = participant.stop();
+
+    await until(() => {
+      return answers.length === 1;
+    });
+    answers.shift()?.settle();
+    await ending;
+
+    // * a let-go answered at once is asked once too, by the stop alone
+    const control = createNameControl();
+
+    control.isHoldingSubscribes = true;
+    control.isLettingGoAtOnce = true;
+
+    const quick = createBrokerParticipant({
+      adapter: control.wrap(createMemoryBroker().adapter({ id: 'server' })),
+    });
+    const quickly = quick.transportServer({ names: ['interop'] });
+    const overtaken = startOf(quickly.start());
+
+    await untilHolds(() => {
+      return control.subscribes.length === 1;
+    });
+    await quickly.stop();
+    await turn();
+    expect(overtaken.said).toBe(OVERTAKEN);
+    expect(askedOf(control, 'unsubscribe')).toBe(1);
+    control.subscribes[0]?.grant();
+    await quick.stop();
+  });
+
+  test("settles a dispose its participant's start awaits", async () => {
+    const adapter = createMemoryBroker().adapter({ id: 'server' });
+    const disposing = Promise.withResolvers<void>();
+    // * its adapter's start, its application's code, disposes of the server and awaits it
+    const held = Object.assign(Object.create(adapter) as IBrokerAdapter, {
+      start: async (options?: Parameters<IBrokerAdapter['start']>[0]) => {
+        const disposed = server[Symbol.asyncDispose]();
+
+        disposed.then(disposing.resolve, disposing.reject);
+        await disposed;
+        await adapter.start(options);
+      },
+    });
+    const participant = createBrokerParticipant({ adapter: held });
+    const server = participant.transportServer({ names: ['interop'] });
+    const starting = startOf(server.start());
+
+    expect(await outcomeOf(disposing.promise), 'its dispose').toBe('settled');
+    await until(() => {
+      return participant.isLinked;
+    });
+    expect([starting.said, server.isClosed(), participant.isLinked]).toEqual([
+      OVERTAKEN,
+      true,
+      true,
+    ]);
+    await participant.stop();
+  });
+
+  // spec 15.16
+  test('refuses a name again while the disposed server transport that served it is held', async () => {
+    const participant = createBrokerParticipant({
+      adapter: createMemoryBroker().adapter({ id: 'server' }),
+    });
+    const transport = participant.transportServer({ names: ['interop'] });
+    const server = createServer({ transport });
+
+    await transport.start();
+    await server[Symbol.asyncDispose]();
+    expect(transport.isClosed()).toBe(true);
+    expect(() => {
+      return participant.transportServer({ names: ['interop'] });
+    }).toThrow(
+      new ProgrammerError(
+        'the name interop is served already by a server transport of this participant'
+      )
+    );
+    await participant.stop();
   });
 
   // spec 15.21

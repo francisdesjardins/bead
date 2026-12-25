@@ -6,7 +6,7 @@ import type {
   TransportServerConnectionHandle,
   TransportServerEventMap,
 } from '../../transport/server/types';
-import { clockOf } from '../../transport/shared/clock';
+import { clockOf, createLettingGo, guardedClock } from '../../transport/shared/clock';
 import { createEmitter, createTell, tellError } from '../../transport/shared/emitter';
 import { CancelError, ProgrammerError, toError } from '../../transport/shared/errors';
 import { CLOSE_EVENT, CONNECTION_EVENT, MESSAGE_EVENT } from '../../transport/shared/constants';
@@ -35,6 +35,7 @@ import type {
   SessionIdentifier,
   SessionOf,
 } from '../shared/types';
+import { DISPOSE_FAILURE } from './constants';
 import { createCredentialSessions } from './credential-sessions';
 import { createNotificationManager } from './notification-manager';
 import { createRelay } from './relay';
@@ -237,12 +238,17 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   const metrics = options?.metricsRegistry?.attach('server');
   // the series of each notification's resolver, which its subscriptions count into
   const notifyings = createProcedureMap<INotifyingSeries>();
+  // ! each of its timers is armed and cleared on this one, never on `clock`: one armed there would
+  // fire once its clear failed (decision 0011)
+  const timing = guardedClock(clock, (reason) => {
+    report(reason);
+  });
   // what resolves a JWT and an ELSEWHERE, on the router's clock: a key not shaped, a key set without
   // an issuer, and keys without an audience, whatever its relay does, are refused here
-  const credentials = createCredentialResolver(options?.credentials, { clock });
+  const credentials = createCredentialResolver(options?.credentials, { clock: timing });
   // the credentials' sessions its connections keep, each while it holds a subscription
   const credentialSessions = createCredentialSessions({
-    clock,
+    clock: timing,
     notifications: createNotificationManager({ pacing: options?.pacing }),
     onEnd: (subscriber) => {
       return endSession(subscriber, {
@@ -456,11 +462,25 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         tell('debug', [{ connectionHandle, direction, header }], { connectionHandle });
       },
     },
-    { clock, intake: options?.intake, limits, metrics, telling }
+    { clock: timing, intake: options?.intake, limits, metrics, telling }
   );
+
+  // what its disposes threw first, kept for its server, and its listeners still to take off
+  const lettingGo = createLettingGo([
+    () => {
+      transport.off(CONNECTION_EVENT, onConnection);
+    },
+    () => {
+      transport.off(MESSAGE_EVENT, onMessage);
+    },
+    () => {
+      transport.off(CLOSE_EVENT, onClose);
+    },
+  ]);
 
   // the handle's mark, set at once by its dispose: a call or an answer made after it fails unsent
   let isDisposeMarked = false;
+  let isFirstEnded = false;
 
   // one notification to one subscription, counted into its subscription's series; a connection
   // that cannot take it keeps none of the others from getting theirs
@@ -558,6 +578,10 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     message: ITransportMessage,
     connectionHandle: TransportServerConnectionHandle
   ): void => {
+    if (isDisposeMarked) {
+      return;
+    }
+
     // a connection that speaks is open, even one opened before the router was built
     connections.set(connectionHandle, connectionHandle);
     core.receive(message, connectionHandle);
@@ -566,6 +590,10 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   const onConnection = (
     ...[, connectionHandle]: TransportServerEventMap[CONNECTION_EVENT]
   ): void => {
+    if (isDisposeMarked) {
+      return;
+    }
+
     connections.set(connectionHandle, connectionHandle);
   };
 
@@ -942,39 +970,59 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     unsubscribe: (call) => {
       return places.unsubscribe(call);
     },
+    // ! a function its server calls, never a value: a wrapper made by a spread would copy the value
+    // as it was then
+    [DISPOSE_FAILURE]: () => {
+      return lettingGo.failure;
+    },
     [Symbol.dispose]: () => {
+      const isFirst = !isDisposeMarked;
+
       // * in two steps (decision 0045): its handle's mark at once, and its transport heard no more;
       // what it holds let go then, or — disposed within a telling — in a later turn, behind what
       // that turn sends and what was made before it
       isDisposeMarked = true;
-      transport.off(CLOSE_EVENT, onClose);
-      transport.off(CONNECTION_EVENT, onConnection);
-      transport.off(MESSAGE_EVENT, onMessage);
-      telling.defer(() => {
-        const followed = [...connections.values()];
 
-        // what each connection held, answered, is dropped with the router
-        for (const connectionHandle of followed) {
-          dropWith(connectionHandle);
-        }
+      // ! while the first one runs, each removal is its own to ask for; once it ended, a later one
+      // takes off a listener whose removal threw
+      if (isFirst || isFirstEnded) {
+        lettingGo.unfollow();
+      }
 
-        // no connection is followed any more, before any call hears of it: none is asked,
-        // subscribed or notified again
-        connections.clear();
-        places.clear();
-        credentialSessions[Symbol.dispose]();
-        core[Symbol.dispose]();
+      lettingGo.attempt(() => {
+        telling.defer(() => {
+          const followed = [...connections.values()];
 
-        for (const connectionHandle of followed) {
-          notifications.clean(connectionHandle);
-        }
+          // what each connection held, answered, is dropped with the router
+          for (const connectionHandle of followed) {
+            dropWith(connectionHandle);
+          }
+
+          // no connection is followed any more, before any call hears of it: none is asked,
+          // subscribed or notified again
+          connections.clear();
+          places.clear();
+          credentialSessions[Symbol.dispose]();
+          core[Symbol.dispose]();
+
+          for (const connectionHandle of followed) {
+            notifications.clean(connectionHandle);
+          }
+        });
       });
+
+      isFirstEnded ||= isFirst;
+
+      // * the first alone (decision 0003): its server reads the port
+      if (isFirst && lettingGo.failure !== undefined) {
+        throw lettingGo.failure;
+      }
     },
   };
 
-  transport.on(CLOSE_EVENT, onClose);
   transport.on(CONNECTION_EVENT, onConnection);
   transport.on(MESSAGE_EVENT, onMessage);
+  transport.on(CLOSE_EVENT, onClose);
 
   return router;
 };

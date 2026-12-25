@@ -1621,7 +1621,9 @@ impl BrokerTransportServer {
     /// else (spec 15.21), then once it is disposed itself (decision 0003); then unless
     /// Uninitialized or Closed, a second start even while the first is under way. What its
     /// participant's start fails with, or the first name its broker refused, no other's answer
-    /// awaited: it ends Closed, each name its broker holds or was asked to hold for it let go.
+    /// awaited: it ends Closed, each name its broker holds or was asked to hold for it let go. A
+    /// stop or a dispose that meets it, told once that settled: `the transport server stopped as it
+    /// started`, its participant's own start going on.
     pub fn start(&self) -> BoxFuture<Result<TransportServerAddress, RouterError>> {
         // ! its participant disposed: its application's misuse, its state kept (spec 15.21)
         if self.inner.participant.is_disposed() {
@@ -1653,19 +1655,6 @@ impl BrokerTransportServer {
                     .map_err(|error| RouterError::Other(Arc::new(error)))
             })
         })
-    }
-
-    /// Stops it, as its stop does, then ends it for good: a start after it is its application's
-    /// misuse (decision 0003); a later dispose settles with the first. Its participant is its
-    /// application's to dispose.
-    ///
-    /// # Errors
-    ///
-    /// What its stop is refused with: a dispose while it starts, say.
-    pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
-        let server = Arc::clone(&self.inner);
-
-        self.inner.life.dispose(move || server.stopping())
     }
 
     /// The connections its router was told of, in the order they came: each its handle, its peer
@@ -1863,6 +1852,19 @@ impl ServerTransport for BrokerTransportServer {
         let server = Arc::clone(&self.inner);
 
         self.inner.life.stop(move || server.stopping())
+    }
+
+    /// Stops it, as its stop does, then ends it for good: a start after it is its application's
+    /// misuse (decision 0003); a later dispose settles with the first. Its participant is its
+    /// application's to dispose.
+    ///
+    /// # Errors
+    ///
+    /// What its stop fails with.
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        let server = Arc::clone(&self.inner);
+
+        self.inner.life.dispose(move || server.stopping())
     }
 
     fn gauges(&self) -> Option<Gauges> {

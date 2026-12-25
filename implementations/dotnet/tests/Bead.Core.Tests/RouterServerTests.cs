@@ -2316,6 +2316,40 @@ public sealed partial class RouterServerTests : IDisposable
         Assert.Empty(await SubscribedTo(News));
     }
 
+    [Theory]
+    [InlineData(int.MaxValue)]
+    [InlineData(1)]
+    public async Task A_server_s_router_with_no_server_lets_go_of_all_it_holds_though_its_transport_throws_as_it_is_let_go_of_and_gives_the_throw(int times)
+    {
+        var scheduler = new SerialScheduler();
+        var transport = new ActingServerTransport();
+        var router = new RouterServer(transport, new RouterServerOptions { ResolverScheduler = scheduler, Scheduler = scheduler });
+        var errors = new List<string>();
+
+        router.Error += (reason, _) =>
+        {
+            errors.Add(reason.Message);
+        };
+        transport.Open(First);
+        await scheduler.WhenIdle();
+
+        var waiting = Acting.CallOf(router, (First, TimeSpan.FromHours(1), []));
+
+        await scheduler.WhenIdle();
+        transport.Removing = Acting.Refusing(times);
+        Assert.Equal((Acting.ItsOwn, Acting.Settled), (Acting.ThrownBy(router.Dispose), Acting.ThrownBy(router.Dispose)));
+        Assert.Equal(Acting.Unanswered, await Acting.OutcomeOf(waiting));
+        await scheduler.WhenIdle();
+        Assert.Empty(errors);
+        Assert.All((await router.Gauges()).Counts, (count) =>
+        {
+            Assert.Equal(0, count.Value);
+        });
+
+        // * a later dispose takes off again the listener whose removal threw
+        Assert.Equal(times == 1 ? 0 : 3, transport.Listeners);
+    }
+
     [Fact]
     public async Task A_callback_that_subscribes_as_the_router_is_disposed_hears_a_disconnect_error()
     {

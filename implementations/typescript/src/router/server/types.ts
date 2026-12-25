@@ -43,6 +43,7 @@ import type {
   CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   CREATED_EVENT,
   DELETED_EVENT,
+  DISPOSE_FAILURE,
   REPORT_TO,
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   UPDATED_EVENT,
@@ -354,7 +355,7 @@ export interface ISessionManager<Data> {
    * @internal
    */
   [REPORT_TO]?(
-    report: (error: Error, connectionHandle: TransportServerConnectionHandle) => void
+    report: (error: Error, connectionHandle?: TransportServerConnectionHandle) => void
   ): void;
   /**
    * What `using` calls: stops every timer and forgets every session, without events. A `set` after
@@ -562,11 +563,20 @@ export interface IRouterServer<
    */
   unsubscribe(subscription: ICallAddress<TransportServerConnectionHandle>): boolean;
   /**
+   * What its disposes threw first, which its server's own dispose fails with; a router without it
+   * gives its server what its dispose throws, and no more.
+   *
+   * @internal
+   */
+  [DISPOSE_FAILURE]?(): Error | undefined;
+  /**
    * What `using` calls: stops listening to the transport, forgets every connection and what it
    * subscribed to, rejects every request still waiting with a {@link DisconnectError}, and aborts
    * the signal of each call still being answered with one. Nothing more goes out, not even a
    * cancel: a request or an answer after it is a {@link DisconnectError}, and a notification
-   * reaches no one.
+   * reaches no one. What its transport throws as it is let go of is thrown once the rest is let go
+   * of too, by the first dispose alone. One made while the first runs returns. A later one takes
+   * off the listeners whose removal failed, and returns.
    */
   [Symbol.dispose](): void;
 }

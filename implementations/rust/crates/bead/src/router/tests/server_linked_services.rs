@@ -341,7 +341,7 @@ async fn a_client_and_a_server_ask_answer_subscribe_notify_unsubscribe_and_comma
         .run(|state| assert_eq!(state.notifications.subscriptions(None), []))
         .await
         .expect("the close removes its subscription");
-    link.client.dispose().await;
-    link.server.dispose().await;
+    link.client.dispose().await.expect("disposed");
+    link.server.dispose().await.expect("disposed");
     link.memory.stop().await.expect("the link stops");
 }

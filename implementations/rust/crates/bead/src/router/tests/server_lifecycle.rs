@@ -217,7 +217,7 @@ async fn dispose_lets_go_of_the_transport_rejects_what_waits_forgets_every_conne
     served.settle().await;
     assert_eq!(served.sent_since(), ["first request 2 "]);
     assert_eq!(served.transport.listener_count(), 1);
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     assert!(matches!(
         answered(waiting).await,
         Err(CallError::Disconnected(_))
@@ -328,7 +328,7 @@ async fn server_trace() {
     );
     assert!(!format!("{seen:?}").contains(&token().to_string()));
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]

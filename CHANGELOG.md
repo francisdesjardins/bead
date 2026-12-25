@@ -67,6 +67,40 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   beadc. `messages: external` is built and played over hello's own sources by
   `tools/hello-external.mjs`, from a project under each side's `tools/`, and beadc's README says what a
   project's own build writes in each language.
+- **Breaking:** a transport server's stop or dispose that comes as it starts ends that start. The
+  start fails, "the transport server stopped as it started", what it bound is let go, and the server
+  may start again after a stop. The stop was refused, "the transport server is starting", and a
+  dispose, a server's own among them, failed with those words and left the transport listening.
+  Handle the failure of a start you do not await.
+- **Breaking:** a server's dispose disposes its transport, as a client's does: a start of that
+  transport after it is refused, "the transport server is disposed". It stopped the transport, which
+  could start again with no server behind it. A later dispose settles with the first and gives its
+  outcome. To start the transport later, stop it and keep its server. A transport of your own that
+  has a dispose is disposed and no longer stopped, so its dispose stops it first; one that has none
+  is stopped, as before. On the TypeScript and C# sides, a broker participant keeps the names of a
+  disposed server. To serve one again, dispose the participant too, or give the server a transport
+  object with no dispose. A transport of your own that awaits its server's dispose from its own
+  dispose never settles: give the server a transport object with no dispose.
+- **Breaking:** on the Rust side, `dispose` is a method of `ServerTransport`, which calls `stop`
+  unless a transport gives its own. The four servers' own `dispose` moves there, so a caller brings
+  the trait into scope, as for `stop`. A `dispose` that your transport has beside the trait is not
+  called: move it into the `impl`. `JoinedServerTransport` has one, which disposes every transport
+  it joined, as on the other sides.
+- **Breaking:** on the TypeScript side, a transport built with `createTransportServer` has its
+  `stop` called also after a start that its server's stop met, whether that start bound or failed,
+  once it ended. Its `start` is always given a `signal`, which aborts as its server stops; one that
+  ignores it makes that stop wait.
+- A WebSocket or HTTP server refuses 503 `busy` a connection that comes before its start settled. On
+  the TypeScript and C# sides, it could take one on the first loopback while it bound the second. On
+  the Rust side, over HTTP, it closed such a connection unanswered.
+- **Breaking:** on the Rust side, `RouterClient::dispose` and `RouterServer::dispose` give
+  `Result<(), RouterError>`, as every other dispose of a layer does. The error is what the transport
+  panicked with as the router let go of it, and each dispose gives it. Handle it where you awaited
+  the future alone. The router's `error` no longer hears that panic, so a dispose whose future you
+  drop tells it nowhere.
+- **Breaking:** a gateway's start that its stop or its dispose meets fails, "the gateway stopped as
+  it started", where it gave its address. Its own listener takes nothing once its stop began, and a
+  second dispose settles with the first.
 
 ### Fixed
 
@@ -154,6 +188,72 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# side, a client in memory goes from open to closed as it closes, never through closing.
 - On the TypeScript side, an AMQP link that ends as it starts says that it ended before its OPEN and
   sessions.
+- On the TypeScript side, a signal given to a broker server's start, or to a broker client's
+  connect, gives up that start or that connect alone, with a `CancelError`. It ended the link its
+  participant shares with its other servers and clients, which failed too.
+- The stop and the dispose of a joined transport ask every transport it joined, and fail with what
+  one threw as it was asked. The transports after that one stayed open.
+- On the C# side, a later dispose of a joined transport settles with the first and gives its outcome,
+  as on the other sides. It asked each transport again, and stopped twice one that has no dispose.
+- On the TypeScript side, a transport that disposes of its join within its own dispose is asked once.
+  Each of those disposes asked every transport again, until the stack overflowed.
+- On the TypeScript side, a broker participant that its adapter stops or disposes of while it stops
+  asks that adapter once. It let go of its names and stopped the adapter twice.
+- A server's dispose lets go of all it holds when its transport throws as its listeners are taken
+  off, and fails with that throw. The TypeScript and C# sides stopped there, the router, the
+  sessions and the transport left as they were. The Rust side said nothing of it.
+- On the TypeScript and C# sides, a server disposed as its transport tells it a connection or a
+  message arms no timer, and neither it nor its router keeps that connection. The router's count
+  stayed, and the server's health failed for good.
+- On the C# and Rust sides, a server disposed on one thread as its transport tells a connection on
+  another keeps nothing of that connection.
+- A message that a transport hands to a router, a server's or a client's, ahead of its dispose and
+  that the router takes behind it opens no call. The router kept that call, and on the TypeScript
+  and Rust sides its resolver ran though the router was disposed.
+- On the TypeScript side, a server disposed by a listener as a session's end ends its subscription
+  arms no timer.
+- A client's dispose lets go of all it holds when its transport throws as its listeners are taken
+  off, and gives that throw. On the TypeScript and C# sides, a later dispose of its router never
+  settled, its calls waited for their timeouts and the transport was never disposed of. On the Rust
+  side the client's router ended, and the dispose gave no failure. On the TypeScript and C# sides,
+  its router's synchronous dispose throws on the first call alone, and its awaited dispose gives the
+  throw each time, one made while the first runs included.
+- On the TypeScript and C# sides, a server's router whose transport throws as its listeners are
+  taken off lets go of all it holds, and its first dispose throws. A later one tries again to take
+  off the listeners that stayed, and returns. One made while the first runs returns as well, and
+  leaves each listener to the first. A server whose router was disposed so, or is being disposed
+  so, fails its own dispose with that first throw, where it settled.
+- On the TypeScript and C# sides, a server's router disposed cleanly throws nothing on a later
+  dispose, though its transport refuses a listener's removal since.
+- On the Rust side, a server's router whose transport panics as its listener is taken off tries
+  again on a later dispose, whether it has a server or not. The listener stayed on that transport.
+- On the C# side, a server's dispose disposes its router before it takes its own listeners off its
+  transport, as on the TypeScript side. A connection that closed in between was lost to its server,
+  and the end of its session was told to nobody.
+- On the TypeScript side, a broker participant refuses a start that its adapter, or a listener of a
+  connection's close, makes within its stop. That start settled with the link down.
+- On the Rust side, a dispose that meets a panic whose payload panics as it is dropped gives an
+  error. It gave `Ok`.
+- On the TypeScript and C# sides, a clock that throws as a timer is cleared no longer leaves a call
+  waiting for good. The throw is reported on the router's `error`, and the timer left on that clock
+  does nothing when it fires.
+- On the Rust side, what a transport panics with as it is paused, or as a dispose resumes it, is
+  reported on the router's `error`, as on the other sides.
+- On the Rust side, a turn that panics is reported, and its transport let go of, though a clock
+  panics again as the router ends.
+- On the Rust side, a server whose router alone was disposed goes on hearing its transport until its
+  own dispose, as the other sides do. It kept the session of a connection that closed, and never
+  timed one that opened (spec 13.7). Such a server is no longer let go of when you drop it, and it
+  goes on closing silent connections, those of another server over the same transport among them:
+  dispose of the server. To keep its transport for another, give it a transport of your own that
+  gives no dispose and whose `stop` does nothing.
+- A gateway's stop and its dispose end every exchange under way, its own listener's and those its
+  application routes to it, as the Rust side did. Over HTTP/1.1 the client's connection is closed,
+  and over HTTP/2 its stream is reset with `INTERNAL_ERROR`. On the TypeScript side, a mounted
+  gateway left a call unanswered and its connection open, ended a stream by a `failure` event, and
+  made the call of a request whose body was still coming. On the C# side, a gateway mapped with
+  `MapBeadGateway` ended none, and a gateway on its own listener took 30 seconds to stop with an
+  exchange under way or half a request received. It takes about a second at most.
 
 ### Security
 

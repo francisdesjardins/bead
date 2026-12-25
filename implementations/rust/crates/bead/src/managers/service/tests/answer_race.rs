@@ -181,5 +181,5 @@ async fn tells_once_the_failure_its_router_answered_in_its_place_as_its_answer_w
             (DebugDirection::Tx, DebugType::Request, false),
         ]
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }

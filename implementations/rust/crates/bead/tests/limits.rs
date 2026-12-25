@@ -41,7 +41,7 @@ async fn plays_every_limit_case_but_those_a_row_of_the_support_matrix_excuses_th
                     match bead::RouterServer::new(Arc::new(transport), &options) {
                         Ok(router) => {
                             let held = router.limits();
-                            router.dispose().await;
+                            router.dispose().await.expect("disposed");
                             Ok(held)
                         }
                         Err(reason) => Err(reason),

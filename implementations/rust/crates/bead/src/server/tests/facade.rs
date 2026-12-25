@@ -6,6 +6,7 @@ mod refused_timers;
 mod relay;
 mod session_rest;
 
+use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -24,10 +25,16 @@ use crate::managers::service::{
 use crate::managers::sessions::SessionManagerOptions;
 use crate::router::admissions::require_session;
 use crate::router::core::AdmissionRequest;
-use crate::router::types::{CallSession, ConnectionHandle, RouterError, TransportMessage};
-use crate::server::{HealthStatus, Server, ServerOptions};
+use crate::router::types::{
+    BoxFuture, CallSession, ConnectionHandle, RouterError, TransportMessage,
+};
+use crate::server::{HealthStatus, LayerGauges, Server, ServerOptions};
 use crate::session_token::SessionToken;
 use crate::testing::SteppingClock;
+use crate::testing::acting::{
+    ActingServer, BREAKS, BROKEN, Breaking, Heard, ITS_OWN, RefusingClock, UNANSWERED, UNCLEARED,
+    UNSENT, answer_of, asked, call_of_server, holding_one, request_of, settled, text_frame,
+};
 use crate::testing::scripted::{ClosingOptions, ScriptedServer, handle_of};
 use crate::transport::{ServerListener, ServerTransport, TransportServerRefusal};
 
@@ -1479,5 +1486,823 @@ async fn a_connection_that_closes_takes_its_session_and_a_close_that_fails_is_re
             0
         );
         fixture.server.dispose().await.expect("disposed");
+    }
+}
+
+// ── Its dispose, made once (decisions 0003 and 0045) ──────────────────────────────────────────
+
+const IDLE: Duration = Duration::from_secs(5);
+
+type Disposing = BoxFuture<Result<(), RouterError>>;
+
+// a dispose made within an event, for its test to wait on
+type Within = Arc<Mutex<Option<Disposing>>>;
+
+fn timed() -> ServerOptions {
+    ServerOptions {
+        connection_inactivity_timeout: Some(IDLE),
+        ..ServerOptions::default()
+    }
+}
+
+fn is_empty(gauges: &LayerGauges) -> bool {
+    gauges.counts.values().all(|count| *count == 0)
+}
+
+// a server over a transport that acts as its test tells it, on a clock whose cancels panic once
+// told, its intake holding one envelope untaken
+struct Acting {
+    clock: Arc<RefusingClock>,
+    transport: Arc<ActingServer>,
+    server: Server,
+    heard: Heard,
+    first: ConnectionHandle,
+}
+
+impl Acting {
+    async fn opened(options: &ServerOptions) -> Self {
+        let clock = RefusingClock::new();
+        let transport = ActingServer::new(Arc::<RefusingClock>::clone(&clock));
+        let server = Server::new(
+            Arc::<ActingServer>::clone(&transport),
+            &ServerOptions {
+                intake: Some(holding_one()),
+                ..options.clone()
+            },
+        )
+        .expect("a server");
+        let heard = Heard::of_server(server.router());
+        let first = handle_of(1);
+
+        transport.inner.open(&first, true);
+        clock.stepping.settle().await;
+
+        Self {
+            clock,
+            transport,
+            server,
+            heard,
+            first,
+        }
+    }
+
+    async fn store_a_session(&self) {
+        let sessions = self.server.sessions();
+        let mut session = sessions.create(Arc::clone(&self.first));
+
+        session.connection_inactivity_timeout = Some(IDLE);
+        session.session_inactivity_timeout = Some(IDLE);
+        sessions
+            .set(session)
+            .expect("a session")
+            .await
+            .expect("stored");
+    }
+
+    // counts each time its echo is asked
+    fn counting_echoes(&self) -> Arc<AtomicUsize> {
+        let ran = Arc::new(AtomicUsize::new(0));
+        let running = Arc::clone(&ran);
+
+        self.server
+            .services()
+            .get_request_resolver(
+                &asked(),
+                RequestResolverDependencies::new(
+                    crate::payloads::TextCodec,
+                    crate::payloads::TextCodec,
+                ),
+            )
+            .expect("echo")
+            .on(Arc::new(move |request, response| {
+                running.fetch_add(1, Ordering::SeqCst);
+                response.result(request.payload)
+            }))
+            .expect("registered");
+
+        ran
+    }
+
+    // its transport disposes of it as it pauses, then does `then`; the dispose made there is kept.
+    // ! alone: a second one would let go again of what the first left behind
+    fn dispose_as_it_pauses<F: Fn() + Send + Sync + 'static>(&self, then: F) -> Within {
+        let within = Within::default();
+        let kept = Arc::clone(&within);
+        let server = self.server.clone();
+
+        self.transport.pausing.does(move || {
+            let disposing = server.dispose();
+
+            locked(&kept).get_or_insert(disposing);
+            then();
+        });
+
+        within
+    }
+
+    async fn settle(&self) {
+        self.clock.stepping.settle().await;
+    }
+}
+
+async fn settled_within(within: &Within) -> Result<(), String> {
+    let disposing = locked(within).take().expect("disposed within the event");
+
+    settled(disposing).await
+}
+
+#[tokio::test]
+async fn a_server_s_second_dispose_settles_with_the_first_its_transport_disposed_once() {
+    const FAILED: &str = "the transport would not close";
+
+    let acting = Acting::opened(&ServerOptions::default()).await;
+    let gate = CancellationToken::new();
+    let held = gate.clone();
+
+    acting.transport.disposed.gives(move || {
+        let held = held.clone();
+
+        Box::pin(async move {
+            held.cancelled().await;
+
+            Err(RouterError::Disconnected(FAILED.to_owned()))
+        })
+    });
+
+    let order: Arc<Mutex<Vec<String>>> = Arc::default();
+    let settling = |disposing: Disposing| {
+        let order = Arc::clone(&order);
+
+        crate::testing::spawn(async move {
+            let outcome = settled(disposing).await.expect_err("failed");
+
+            locked(&order).push(outcome);
+        })
+    };
+    let first = settling(acting.server.dispose());
+    let second = settling(acting.server.dispose());
+
+    crate::testing::patience(Duration::from_secs(10), async {
+        while acting.transport.disposed.asked() == 0 {
+            crate::testing::yield_now().await;
+        }
+    })
+    .await
+    .expect("its transport's dispose asked");
+
+    // * on this runtime of one thread, what is ready runs before this test goes on
+    for _ in 0..20 {
+        crate::testing::yield_now().await;
+    }
+
+    locked(&order).push("released".to_owned());
+    gate.cancel();
+    first.await.expect("joined");
+    second.await.expect("joined");
+
+    assert_eq!(*locked(&order), ["released", FAILED, FAILED]);
+    assert_eq!(
+        settled(acting.server.dispose()).await,
+        Err(FAILED.to_owned()),
+        "one made once it settled"
+    );
+    assert_eq!(acting.transport.disposed.asked(), 1, "asked once");
+}
+
+// what disposes of its server as its transport tells `at`
+#[derive(Default)]
+struct DisposingAt {
+    at: &'static str,
+    server: Mutex<Option<Server>>,
+    within: Within,
+}
+
+impl DisposingAt {
+    fn tell(&self, what: &str) {
+        if self.at == what
+            && let Some(server) = locked(&self.server).take()
+        {
+            *locked(&self.within) = Some(server.dispose());
+        }
+    }
+}
+
+impl ServerListener for DisposingAt {
+    fn on_connection(&self, _connection_handle: &ConnectionHandle) {
+        self.tell("connection");
+    }
+
+    fn on_message(&self, _message: TransportMessage, _connection_handle: &ConnectionHandle) {
+        self.tell("message");
+    }
+}
+
+#[tokio::test]
+async fn a_server_disposed_as_its_transport_tells_a_connection_or_a_message_keeps_nothing_and_arms_nothing()
+ {
+    for at in ["connection", "message"] {
+        let clock = SteppingClock::new(crate::testing::instants::new_year());
+        let transport = ScriptedServer::new(Arc::<SteppingClock>::clone(&clock));
+        let disposing = Arc::new(DisposingAt {
+            at,
+            ..DisposingAt::default()
+        });
+
+        // * told ahead of the server, which listens behind it
+        transport.listen(Arc::<DisposingAt>::clone(&disposing));
+
+        let server =
+            Server::new(Arc::<ScriptedServer>::clone(&transport), &timed()).expect("a server");
+
+        *locked(&disposing.server) = Some(server.clone());
+
+        if at == "connection" {
+            transport.open(&handle_of(1), true);
+        } else {
+            transport.deliver(&request_of(1), &handle_of(1));
+        }
+
+        assert_eq!(settled_within(&disposing.within).await, Ok(()), "{at}");
+
+        let gauges = server.gauges().await.expect("gauges");
+
+        assert_eq!(
+            (
+                gauges.server.counts["idle"],
+                gauges.server.counts["connections"],
+                gauges.router.counts["connections"],
+                gauges.router.orphans
+            ),
+            (0, 0, 0, 0),
+            "{at}"
+        );
+        assert_eq!(
+            server.health().await.expect("health").status,
+            HealthStatus::Pass,
+            "{at}"
+        );
+        clock.advance(IDLE * 2).await;
+        assert!(transport.closed().is_empty(), "{at}");
+    }
+}
+
+#[tokio::test]
+async fn a_server_disposes_of_all_it_holds_though_its_transport_throws_as_it_is_let_go_of_and_fails_with_it()
+ {
+    let its_own = || Err(ITS_OWN.to_owned());
+    let acting = Acting::opened(&timed()).await;
+
+    acting.store_a_session().await;
+
+    let waiting = call_of_server(acting.server.router());
+
+    acting.settle().await;
+    acting.transport.unlistening.panics("its own");
+    // * the last to fail, which the dispose does not give
+    acting.transport.disposed.gives(|| panic!("the close"));
+
+    let (first, second) = (acting.server.dispose(), acting.server.dispose());
+
+    assert_eq!(
+        (settled(first).await, settled(second).await),
+        (its_own(), its_own())
+    );
+    assert_eq!(acting.transport.disposed.asked(), 1, "disposed once");
+    assert_eq!(settled(waiting).await, Err(UNANSWERED.to_owned()));
+
+    let gauges = acting.server.gauges().await.expect("gauges");
+
+    assert!(
+        is_empty(&gauges.server) && is_empty(&gauges.router) && is_empty(&gauges.sessions),
+        "{gauges:?}"
+    );
+
+    // its clock panics too as a timer is cancelled, a silence timer held or not: the transport's
+    // panic is the one given
+    for (options, is_refusing_once) in [
+        (ServerOptions::default(), false),
+        (timed(), false),
+        (ServerOptions::default(), true),
+    ] {
+        let is_timed = options.connection_inactivity_timeout.is_some();
+        let acting = Acting::opened(&options).await;
+        let waiting = call_of_server(acting.server.router());
+        let refused = AtomicUsize::new(0);
+
+        acting.settle().await;
+        acting.transport.unlistening.does(move || {
+            assert!(
+                is_refusing_once && refused.fetch_add(1, Ordering::SeqCst) > 0,
+                "its own"
+            );
+        });
+        acting.clock.refuse(true);
+
+        let (first, second) = (acting.server.dispose(), acting.server.dispose());
+
+        assert_eq!(
+            (settled(first).await, settled(second).await),
+            (its_own(), its_own()),
+            "timed {is_timed}"
+        );
+        settled(waiting).await.expect_err("failed");
+        acting.settle().await;
+        assert_eq!(acting.heard.words(), [UNCLEARED], "timed {is_timed}");
+        // * tried again as the router's owner ends
+        assert_eq!(
+            acting.transport.inner.listener_count(),
+            usize::from(!is_refusing_once),
+            "refusing once {is_refusing_once}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_server_disposed_as_a_session_s_end_ends_its_subscription_arms_nothing() {
+    const SESSION: Duration = Duration::from_secs(2);
+
+    let fixture = Fixture::new(&timed());
+
+    fixture.sessions((None, Some(SESSION)));
+
+    let _news = fixture.news();
+
+    fixture.open().await;
+    fixture.ask(1, (1, None)).await;
+    fixture.subscribe(3, None).await;
+
+    // * the first envelope out from now on is the end of its subscription, told as its session ends
+    let within = Within::default();
+    let kept = Arc::clone(&within);
+    let server = fixture.server.clone();
+
+    fixture
+        .server
+        .router()
+        .on_debug(Arc::new(move |_direction, _envelope| {
+            let disposing = server.dispose();
+
+            locked(&kept).get_or_insert(disposing);
+        }));
+    fixture.clock.advance(SESSION).await;
+    assert_eq!(settled_within(&within).await, Ok(()));
+
+    let gauges = fixture.server.gauges().await.expect("gauges");
+
+    assert!(is_empty(&gauges.server), "{gauges:?}");
+    fixture.clock.advance(IDLE * 2).await;
+    assert!(fixture.transport.closed().is_empty(), "nothing closed");
+}
+
+#[tokio::test]
+async fn a_call_made_once_a_second_dispose_returned_the_first_letting_go_of_its_transport_fails_unsent()
+ {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+    let made: Arc<Mutex<Option<crate::router::server::Call>>> = Arc::default();
+    let kept = Arc::clone(&made);
+    let server = acting.server.clone();
+
+    acting.transport.unlistening.does(move || {
+        drop(server.dispose());
+        locked(&kept).get_or_insert_with(|| call_of_server(server.router()));
+    });
+    assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+
+    let call = locked(&made).take().expect("a call made");
+
+    assert_eq!(settled(call).await, Err(UNSENT.to_owned()));
+    assert!(acting.transport.inner.sent().is_empty(), "nothing went");
+}
+
+#[tokio::test]
+async fn a_server_disposed_as_its_transport_pauses_a_connection_opens_no_call_for_the_message_taken_behind()
+ {
+    let acting = Acting::opened(&timed()).await;
+    let ran = acting.counting_echoes();
+    let within = acting.dispose_as_it_pauses(|| {});
+
+    acting
+        .transport
+        .inner
+        .deliver(&request_of(1), &acting.first);
+    assert_eq!(settled_within(&within).await, Ok(()));
+    acting.settle().await;
+
+    let gauges = acting.server.gauges().await.expect("gauges");
+
+    assert_eq!(
+        (
+            gauges.router.counts["answeringCalls"],
+            gauges.router.orphans,
+            ran.load(Ordering::SeqCst)
+        ),
+        (0, 0, 0),
+        "no call opened, no resolver run"
+    );
+    assert_eq!(
+        acting.server.health().await.expect("health").status,
+        HealthStatus::Pass
+    );
+
+    // a text frame, whose refusal is told nowhere then
+    let acting = Acting::opened(&timed()).await;
+    let within = acting.dispose_as_it_pauses(|| {});
+
+    acting
+        .transport
+        .inner
+        .deliver_message(&text_frame(), &acting.first);
+    assert_eq!(settled_within(&within).await, Ok(()));
+    acting.settle().await;
+    assert!(acting.heard.words().is_empty(), "{:?}", acting.heard);
+}
+
+#[tokio::test]
+async fn what_a_transport_throws_as_a_server_s_dispose_resumes_a_connection_is_told_on_error_the_dispose_settling()
+ {
+    let acting = Acting::opened(&timed()).await;
+    let within = acting.dispose_as_it_pauses(|| {});
+
+    acting.transport.resuming.panics("no resume");
+    acting
+        .transport
+        .inner
+        .deliver(&request_of(1), &acting.first);
+    assert_eq!(settled_within(&within).await, Ok(()));
+    acting.settle().await;
+    assert_eq!(
+        acting.heard.reports(),
+        [(
+            "a transport panicked: no resume".to_owned(),
+            Some(acting.first)
+        )]
+    );
+}
+
+#[tokio::test]
+async fn what_a_transport_throws_as_it_pauses_a_connection_is_told_on_error_though_its_server_is_disposed_meanwhile()
+ {
+    let acting = Acting::opened(&timed()).await;
+    let within = acting.dispose_as_it_pauses(|| panic!("no pause"));
+
+    acting
+        .transport
+        .inner
+        .deliver(&request_of(1), &acting.first);
+    assert_eq!(settled_within(&within).await, Ok(()));
+    acting.settle().await;
+    assert_eq!(
+        acting.heard.reports(),
+        [(
+            "a transport panicked: no pause".to_owned(),
+            Some(acting.first)
+        )]
+    );
+}
+
+// decision 0044: the clock's panic, within a turn, ends the router
+#[tokio::test]
+async fn a_server_whose_clock_throws_as_a_timer_is_cleared_has_each_call_settle_the_throw_told_on_error()
+ {
+    for has_session in [false, true] {
+        for ending in ["answers", "close", "dispose"] {
+            let acting = Acting::opened(&timed()).await;
+            let said = format!("{ending}, a session {has_session}");
+
+            if has_session {
+                acting.store_a_session().await;
+            }
+
+            // one call it answers, which waits on its signal
+            acting
+                .server
+                .services()
+                .get_request_resolver(
+                    &asked(),
+                    RequestResolverDependencies::new(
+                        crate::payloads::TextCodec,
+                        crate::payloads::TextCodec,
+                    ),
+                )
+                .expect("echo")
+                .on(Arc::new(|request, response| {
+                    Box::pin(async move {
+                        request.signal.token().cancelled().await;
+                        response.result(String::new()).await
+                    })
+                }))
+                .expect("registered");
+            acting
+                .transport
+                .inner
+                .deliver(&request_of(1), &acting.first);
+
+            let calls: Vec<_> = (0..3)
+                .map(|_| call_of_server(acting.server.router()))
+                .collect();
+
+            acting.settle().await;
+            acting.clock.refuse(true);
+
+            match ending {
+                "answers" => {
+                    for envelope in acting.transport.inner.envelopes(&acting.first) {
+                        acting
+                            .transport
+                            .inner
+                            .deliver(&answer_of(envelope.call_id()), &acting.first);
+                    }
+                }
+                "close" => acting.transport.inner.close_connection(&acting.first),
+                _ => assert_eq!(settled(acting.server.dispose()).await, Ok(()), "{said}"),
+            }
+
+            acting.settle().await;
+
+            for call in calls {
+                settled(call).await.expect_err("failed as its router ended");
+            }
+
+            assert_eq!(acting.heard.words(), [UNCLEARED], "{said}");
+            assert_eq!(acting.transport.inner.listener_count(), 0, "{said}");
+            assert_eq!(settled(acting.server.dispose()).await, Ok(()), "{said}");
+        }
+    }
+}
+
+// decision 0044; its listener is its server's, which its router's own dispose leaves on
+#[tokio::test]
+async fn a_server_whose_own_router_was_disposed_first_gives_what_its_transport_throws_as_it_is_let_go_of()
+ {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+
+    acting.transport.unlistening.panics("its own");
+    assert_eq!(settled(acting.server.router().dispose()).await, Ok(()));
+
+    for _ in 0..2 {
+        assert_eq!(
+            settled(acting.server.dispose()).await,
+            Err(ITS_OWN.to_owned())
+        );
+    }
+
+    // * its router gives it too from then on
+    assert_eq!(
+        settled(acting.server.router().dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+
+    acting.settle().await;
+    assert!(acting.heard.words().is_empty(), "{:?}", acting.heard);
+}
+
+#[tokio::test]
+async fn a_dispose_made_while_its_router_s_first_one_runs_gives_what_that_one_threw() {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+    let (own, whole) = (Within::default(), Within::default());
+    let (kept_own, kept_whole) = (Arc::clone(&own), Arc::clone(&whole));
+    let server = acting.server.clone();
+
+    acting.transport.unlistening.does(move || {
+        locked(&kept_own).get_or_insert_with(|| server.router().dispose());
+        locked(&kept_whole).get_or_insert_with(|| server.dispose());
+        panic!("its own")
+    });
+
+    // * the server's own router lets go of nothing until its server does: both are made then
+    assert_eq!(settled(acting.server.router().dispose()).await, Ok(()));
+    assert_eq!(
+        settled(acting.server.dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+    assert_eq!(settled_within(&own).await, Err(ITS_OWN.to_owned()));
+    assert_eq!(settled_within(&whole).await, Err(ITS_OWN.to_owned()));
+}
+
+// decision 0003; its listener is the one its server put on, which a later dispose of the server
+// leaves on
+#[tokio::test]
+async fn a_server_s_router_tries_again_on_a_later_dispose_the_listener_its_server_s_dispose_left() {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+
+    acting.transport.unlistening.panics("its own");
+    assert_eq!(
+        settled(acting.server.dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+    acting.transport.unlistening.does(|| {});
+    assert_eq!(
+        settled(acting.server.dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+    assert_eq!(acting.transport.inner.listener_count(), 1, "left on");
+    assert_eq!(
+        settled(acting.server.router().dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+    assert_eq!(acting.transport.inner.listener_count(), 0, "taken off");
+
+    let asked = Arc::new(AtomicUsize::new(0));
+    let asking = Arc::clone(&asked);
+
+    acting.transport.unlistening.does(move || {
+        asking.fetch_add(1, Ordering::SeqCst);
+    });
+    assert_eq!(
+        settled(acting.server.router().dispose()).await,
+        Err(ITS_OWN.to_owned())
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "asked no more");
+}
+
+// decision 0003
+#[tokio::test]
+async fn a_server_s_router_disposed_ahead_of_its_server_leaves_the_listener_they_share_to_it() {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+
+    for _ in 0..2 {
+        assert_eq!(settled(acting.server.router().dispose()).await, Ok(()));
+        assert_eq!(acting.transport.inner.listener_count(), 1, "its server's");
+    }
+
+    assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+    assert_eq!(acting.transport.inner.listener_count(), 0, "taken off");
+}
+
+// decision 0045
+// ! on several threads: its owner's turn blocks its own, what the disposes let go of behind it
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a turn that blocks its thread, as an application's listener may"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_server_disposed_while_its_router_s_first_dispose_runs_asks_its_transport_once_what_that_router_held_was_let_go()
+ {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+    let waiting = call_of_server(acting.server.router());
+
+    acting.settle().await;
+    assert!(
+        !acting.clock.stepping.dues().is_empty(),
+        "its call's timeout"
+    );
+
+    let left = Arc::new(Mutex::new(None));
+    let (kept, clock) = (Arc::clone(&left), Arc::clone(&acting.clock.stepping));
+
+    acting.transport.disposed.gives(move || {
+        *locked(&kept) = Some(clock.dues().len());
+
+        Box::pin(async { Ok(()) })
+    });
+
+    let turn = acting.server.router().owner().run(|_state| {
+        std::thread::sleep(Duration::from_millis(150));
+    });
+    let own = acting.server.router().dispose();
+
+    assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+    turn.await.expect("its turn ran");
+    assert_eq!(settled(own).await, Ok(()));
+    assert_eq!(*locked(&left), Some(0), "its timers, as it is asked");
+    assert_eq!(settled(waiting).await, Err(UNANSWERED.to_owned()));
+}
+
+// decision 0045: what a transport tells waits for a later turn, which finds the server disposed
+#[tokio::test]
+async fn a_close_told_as_a_server_s_listener_is_taken_off_ends_no_session_of_it() {
+    for (is_within, told) in [(false, 1), (true, 0)] {
+        let acting = Acting::opened(&ServerOptions::default()).await;
+        let ended = Arc::new(AtomicUsize::new(0));
+        let ending = Arc::clone(&ended);
+
+        acting.store_a_session().await;
+        acting.server.sessions().on(Arc::new(move |event| {
+            if matches!(event, crate::SessionEvent::Deleted(_)) {
+                ending.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+
+        let (transport, first) = (
+            Arc::clone(&acting.transport.inner),
+            Arc::clone(&acting.first),
+        );
+        let close = move || transport.close_connection(&first);
+
+        if is_within {
+            acting.transport.unlistening.does(close);
+        } else {
+            close();
+            acting.settle().await;
+        }
+
+        assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+        acting.settle().await;
+        assert_eq!(ended.load(Ordering::SeqCst), told, "within {is_within}");
+    }
+}
+
+#[tokio::test]
+async fn a_router_disposed_cleanly_gives_nothing_on_a_later_dispose_though_its_transport_throws_since()
+ {
+    let acting = Acting::opened(&ServerOptions::default()).await;
+
+    assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+    acting.transport.unlistening.panics("its own");
+    assert_eq!(settled(acting.server.router().dispose()).await, Ok(()));
+    assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+    acting.settle().await;
+    assert_eq!(
+        (
+            acting.transport.inner.listener_count(),
+            acting.transport.disposed.asked()
+        ),
+        (0, 1)
+    );
+}
+
+// decision 0044
+#[tokio::test]
+async fn a_dispose_gives_a_panic_whose_payload_panics_as_it_is_dropped() {
+    const NAMELESS: &str = "a transport panicked: a panic of no message";
+
+    for is_unlistening in [false, true] {
+        let acting = Acting::opened(&ServerOptions::default()).await;
+
+        if is_unlistening {
+            acting
+                .transport
+                .unlistening
+                .does(|| std::panic::panic_any(Breaking));
+        } else {
+            acting
+                .transport
+                .disposed
+                .gives(|| std::panic::panic_any(Breaking));
+        }
+
+        for _ in 0..2 {
+            assert_eq!(
+                settled(acting.server.dispose()).await,
+                Err(NAMELESS.to_owned()),
+                "unlistening {is_unlistening}"
+            );
+        }
+
+        assert_eq!(
+            acting.transport.disposed.asked(),
+            1,
+            "disposed all the same"
+        );
+        acting.settle().await;
+        assert!(acting.heard.words().is_empty(), "{:?}", acting.heard);
+    }
+}
+
+// decision 0044: its owner over, no later job of a dispose's runs, so it lets go of its transport
+// as it ends, over a clock whose cancels panic too
+#[tokio::test]
+async fn a_server_whose_turn_panicked_is_let_go_of_by_its_transport_and_its_dispose_settles() {
+    for is_refusing in [false, true] {
+        let acting = Acting::opened(&timed()).await;
+        let waiting = call_of_server(acting.server.router());
+
+        acting.settle().await;
+        acting.clock.refuse(is_refusing);
+        acting
+            .server
+            .router()
+            .owner()
+            .offer(Box::new(|_state| panic!("{BREAKS}")));
+        // * its message counted ahead of the turn that panics, its connection paused
+        acting
+            .transport
+            .inner
+            .deliver(&answer_of(77), &acting.first);
+        acting.settle().await;
+
+        assert_eq!(
+            acting.transport.inner.pauses(),
+            [
+                (true, Arc::clone(&acting.first)),
+                (false, Arc::clone(&acting.first))
+            ],
+            "its connection resumed, refusing {is_refusing}"
+        );
+        assert_eq!(
+            acting.transport.inner.listener_count(),
+            0,
+            "let go of, refusing {is_refusing}"
+        );
+        assert_eq!(
+            acting.heard.words(),
+            [BROKEN],
+            "told once, refusing {is_refusing}"
+        );
+        assert_eq!(settled(acting.server.dispose()).await, Ok(()));
+        assert_eq!(
+            settled(waiting).await,
+            Err(if is_refusing { UNSENT } else { BROKEN }.to_owned())
+        );
     }
 }

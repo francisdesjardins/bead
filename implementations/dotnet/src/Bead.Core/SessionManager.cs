@@ -119,6 +119,7 @@ public sealed class SessionManager<TData> : IDisposable
     private readonly TimeSpan _connectionTimeoutDefault;
     private readonly TimeSpan _sessionTimeoutDefault;
     private readonly TimeProvider _clock;
+    private readonly TimeProvider _timing;
     private readonly Action<Span<byte>> _fill;
     private readonly System.Collections.IEqualityComparer? _dataComparer;
     private readonly ListenerGuard _listeners;
@@ -149,6 +150,11 @@ public sealed class SessionManager<TData> : IDisposable
         _dataComparer = options?.DataComparer;
 
         var report = options?.Report;
+
+        _timing = new GuardedClock(_clock, (reason) =>
+        {
+            report?.Invoke(reason, null);
+        });
 
         _listeners = new ListenerGuard((reason, connectionHandle) =>
         {
@@ -782,7 +788,7 @@ public sealed class SessionManager<TData> : IDisposable
 
         ITimer? armed = null;
 
-        armed = _clock.CreateTimer(
+        armed = _timing.CreateTimer(
             (_) =>
             {
                 Session<TData>? reached;

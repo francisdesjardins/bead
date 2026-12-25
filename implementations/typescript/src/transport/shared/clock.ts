@@ -2,7 +2,7 @@
 
 // dependencies
 
-import { ProgrammerError } from './errors';
+import { ProgrammerError, toError } from './errors';
 import { writtenOf } from './written-of';
 
 // interfaces
@@ -24,6 +24,7 @@ export interface IClock {
   clearInterval(timer: TimeoutId | undefined): void;
   clearTimeout(timer: TimeoutId | undefined): void;
   setInterval(callback: () => void, delay: number): TimeoutId;
+  /** Calls `callback` once, `delay` milliseconds later, never within this call. */
   setTimeout(callback: () => void, delay: number): TimeoutId;
 }
 
@@ -102,6 +103,120 @@ export const clockOf = (
   throw new ProgrammerError(
     `${layer} runs on the clock of ${below}, ${nameOf(beneath)}, and was given another, ${nameOf(given)}`
   );
+};
+
+/** Runs each of `steps`, whatever one before it threw, then throws the first of what they threw. */
+export const runEach = (steps: readonly (() => void)[]): void => {
+  const failures: unknown[] = [];
+
+  for (const step of steps) {
+    try {
+      step();
+    } catch (reason) {
+      failures.push(reason);
+    }
+  }
+
+  if (failures.length > 0) {
+    throw failures[0];
+  }
+};
+
+/** What a router lets go of as it is disposed, and the first throw of it. */
+export interface ILettingGo {
+  /** The first of what its steps threw, kept as it came. */
+  readonly failure: Error | undefined;
+  /** Runs `step`, and keeps what it throws: whether it threw nothing. */
+  attempt: (step: () => void) => boolean;
+  /** Takes off each listener still on its transport: one whose removal throws stays for the next. */
+  unfollow: () => void;
+}
+
+/** What a router's disposes share, `removals` each taking one of its listeners off its transport. */
+export const createLettingGo = (removals: readonly (() => void)[]): ILettingGo => {
+  const left = new Set(removals);
+  let failure: Error | undefined;
+
+  const lettingGo: ILettingGo = {
+    get failure() {
+      return failure;
+    },
+    attempt: (step) => {
+      try {
+        step();
+
+        return true;
+      } catch (reason) {
+        // ! kept as it comes: a dispose made before the next step reads it
+        failure ??= toError(reason);
+
+        return false;
+      }
+    },
+    unfollow: () => {
+      for (const remove of removals) {
+        // ! out before it is asked: a transport that disposes of its router within a removal would
+        // be asked for that one again, without end
+        if (left.delete(remove) && !lettingGo.attempt(remove)) {
+          left.add(remove);
+        }
+      }
+    },
+  };
+
+  return lettingGo;
+};
+
+/**
+ * `clock`, whose `clearTimeout` never throws: what it throws goes to `report`, in a turn of its own,
+ * and what let the timer go carries on. A timer cleared does nothing should it still fire. One armed
+ * on `clock` itself is none of its own: what clears a timer is the guard that armed it.
+ */
+export const guardedClock = (clock: IClock, report: (error: Error) => void): IClock => {
+  const armed = new Set<TimeoutId>();
+
+  return {
+    get Date() {
+      return clock.Date;
+    },
+    get performance() {
+      return clock.performance;
+    },
+    clearInterval: (timer) => {
+      clock.clearInterval(timer);
+    },
+    clearTimeout: (timer) => {
+      // ! it leaves before its clock is asked: one the clock would not clear finds nothing to do as
+      // it fires
+      if (timer !== undefined) {
+        armed.delete(timer);
+      }
+
+      try {
+        clock.clearTimeout(timer);
+      } catch (reason) {
+        // ! never within the clear: what lets the timer go is half done, and a listener that
+        // disposes of the server there would leave it a timer to record
+        queueMicrotask(() => {
+          report(toError(reason));
+        });
+      }
+    },
+    setInterval: (callback, delay) => {
+      return clock.setInterval(callback, delay);
+    },
+    setTimeout: (callback, delay) => {
+      const timer = clock.setTimeout(() => {
+        if (armed.delete(timer)) {
+          callback();
+        }
+      }, delay);
+
+      armed.add(timer);
+
+      return timer;
+    },
+  };
 };
 
 // the one refusal of a duration, which offers what its place takes besides — 0, a delay's, and

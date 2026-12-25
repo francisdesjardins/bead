@@ -103,7 +103,7 @@ async fn a_deprecated_listener_that_throws_is_reported_through_the_router_the_li
         ],
         "each panic reaches the router once"
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 fn command() -> Procedure {
@@ -132,7 +132,7 @@ async fn is_named_after_its_procedure_and_carries_it() {
         assert_eq!(request.procedure(), &procedure);
     }
     assert_eq!(fixture.transport.envelopes(), []);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -188,7 +188,7 @@ async fn declares_its_requester_to_its_router_as_it_is_made_and_hands_each_of_it
     }
     assert_eq!(*locked(&declarations), ["echo"]);
     assert_eq!(*locked(&calls), [true, true]);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 async fn command_timeout_policy() {
@@ -285,7 +285,7 @@ async fn command_timeout_policy() {
             usize::from(closes),
             "{ending}, default {default}, own {own:?}"
         );
-        fixture.router.dispose().await;
+        fixture.router.dispose().await.expect("disposed");
     }
     assert_eq!(*locked(&closed), [handle_of(1), handle_of(1)]);
 }
@@ -376,7 +376,7 @@ async fn fills_what_the_options_leave_out_and_passes_a_destination_as_it_is() {
             (handle_of(1), destination, timeout, own_close)
         );
     }
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 // decision 0047: a command's connection is required by its type, `CommandOptions::new`'s; the
@@ -409,7 +409,7 @@ async fn a_command_names_the_connection_it_goes_to() {
             .expect("result"),
         "a"
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -443,7 +443,7 @@ async fn sends_the_encoded_payload_with_the_resolved_options_and_decodes_the_ans
             .expect("decoded"),
         serde_json::json!({ "text": "hello" })
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 async fn manager_request_defaults() {
@@ -529,7 +529,7 @@ async fn manager_request_defaults() {
         "pub fn check(mut defaults: bead::RequestDefaults) { defaults.destination_id = Some(4); }",
         ("E0609", "no field `destination_id`"),
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -583,7 +583,7 @@ async fn a_deprecated_procedure_raises_deprecated_at_each_call_and_only_a_deprec
             .expect("result");
     }
     assert_eq!(*locked(&seen), [old.clone(), old, empty]);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 async fn command_request_trace() {
@@ -620,7 +620,7 @@ async fn command_request_trace() {
             (DebugDirection::Rx, DebugType::Command)
         ]
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 async fn command_timeout_trace() {
@@ -668,7 +668,7 @@ async fn command_timeout_trace() {
             .expect("result");
     }
     assert_eq!(*locked(&seen), [Some(true), Some(false)]);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 // decision 0047: a command's options are a request's and its own, its connection and its close; the
@@ -834,7 +834,7 @@ async fn requester_sides(source_case: bool) {
         assert_ne!(registry.exposition().text, declared, "the command declared");
     }
     assert_eq!(*locked(&made), [of_kind(None)]);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 
     // on a client's router
     let registry = MetricsRegistry::new(&MetricsRegistryOptions::default()).expect("a registry");
@@ -930,7 +930,7 @@ async fn requester_sides(source_case: bool) {
             }
         ]
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 // a request names no connection, so it has none to close, whatever its manager's defaults say
@@ -978,7 +978,7 @@ async fn a_client_request_resolves_no_close_on_timeout() {
         (seen[0].close_on_timeout, seen[0].connection_handle.clone()),
         (None, None)
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 // what the other sides' types hold, this side's types hold too: a request's options and a
@@ -1141,7 +1141,7 @@ async fn an_answer_that_does_not_decode_fails_its_call_and_tells_debug_its_failu
         Some(&failure.record()),
         "its record as what came"
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1198,5 +1198,5 @@ async fn a_command_unanswered_in_time_closes_its_connection_then_tells_debug_why
             "Rx no answer came in 10 milliseconds None".to_owned(),
         ]
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }

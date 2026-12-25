@@ -130,7 +130,10 @@ dispose settles with the first.
 | ---------- | ---------------------------------------------------------------------------------------- |
 | TypeScript | `IRouterClient[Symbol.asyncDispose](): Promise<void>`, required                          |
 | C#         | `RouterClient.DisposeAsync()`, `RouterClient` being `IDisposable` and `IAsyncDisposable` |
-| Rust       | `RouterClient::dispose()`'s future                                                       |
+| Rust       | `RouterClient::dispose()`'s future, which gives `Result<(), RouterError>`                |
+
+That dispose gives what its transport threw as the router let go of it, once the rest ran, and so
+does a second.
 
 **A client's dispose takes its layers apart in reverse**, in this order:
 
@@ -138,7 +141,10 @@ dispose settles with the first.
 2. On the TypeScript side, it withdraws what it handed the page's DevTools hook.
 3. It disposes its router, awaited: the mark is set at once, and the call returns once the
    router's job has run.
-4. It disposes its transport, awaited, and gives what that dispose failed with.
+4. It disposes its transport, awaited.
+
+Each step runs whatever the one before it threw, and the dispose gives the first failure: what the
+transport threw as the router let go of it, or what its own dispose failed with.
 
 On the Rust side the work runs on a task of its own, so dropping the future cancels nothing
 ([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)). A panic in

@@ -1712,6 +1712,7 @@ src/router/server/types.ts IRouterServer
     registerDestination(target: RelayTarget, options?: IDestinationOptions): IDestinationRegistration
     request(payload: Uint8Array, request: IRouterRequest): Promise<IRouterResult>
     unsubscribe(subscription: ICallAddress<TransportServerConnectionHandle>): boolean
+    [DISPOSE_FAILURE]?(): Error | undefined
     [Symbol.dispose](): void
     readonly clock: IClock
     readonly failures: IRouterFailures
@@ -1797,7 +1798,7 @@ src/router/server/types.ts ISessionManager
     touch(connectionHandle: TransportServerConnectionHandle): boolean
     updateLastActivity(session: ISession<Data>): ISession<Data> | undefined
     updateSessionInactivityTimeout(session: ISession<Data>): ISession<Data> | undefined
-    [REPORT_TO]?(report: (error: Error, connectionHandle: TransportServerConnectionHandle) => void): void
+    [REPORT_TO]?(report: (error: Error, connectionHandle?: TransportServerConnectionHandle) => void): void
     [Symbol.dispose](): void
 src/router/server/types.ts ISessionManagerOptions
   interface ISessionManagerOptions
@@ -3948,7 +3949,7 @@ src/transport/shared/broker-participant.ts IBrokerParticipantPort
     awaitAnswers(opener: Uint8Array, answers: IBrokerAnswers): () => void
     connect(pair: {acceptor: Uint8Array; isOpener: boolean; opener: Uint8Array; peer: IBrokerPeer}, options: {isSecure?: boolean | undefined; maximumUnsentBytes: number; owner: IBrokerConnectionOwner}): IBrokerConnection
     drawHalf(): Uint8Array
-    linked(options?: {isStart?: boolean | undefined; signal?: AbortSignal | undefined}): Promise<void>
+    linked(options?: {isStart?: boolean | undefined}): Promise<void>
     open(name: string, {expiresAfter, opener}: {expiresAfter?: number | undefined; opener: Uint8Array}): Promise<BrokerPublished>
     refuse(open: IParcel, status: number): void
     release(name: string): void

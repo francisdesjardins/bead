@@ -517,7 +517,10 @@ throws. **A panic past those sites**, within a turn â€” a custom clock's, say â€
 state half changed with nothing to undo it: the owner ends at once, each call it waits on failed
 now with that panic for its reason, the panic reported, nothing queued run, and a call made after
 refused at once, never going on over that state, where the C# scheduler goes on past a job's
-exception. Held by `a_hook_that_panics_fails_its_own_call_and_the_router_answers_the_next`,
+exception. The panic is reported first, then the transport is let go of, each connection the router
+paused resumed ahead of it, and the calls fail last. A clock that panics again as their timers are
+cancelled leaves them to fail as the router disposed, and takes nothing from the rest. Held by
+`a_hook_that_panics_fails_its_own_call_and_the_router_answers_the_next`,
 `a_request_whose_send_panics_fails_as_its_transport_s_throw_would_and_the_router_answers_the_next`,
 `a_request_whose_codec_panics_as_it_reads_is_answered_procedure_failed_with_no_detail_and_reported_never_reaching_the_callback`
 and

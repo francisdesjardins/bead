@@ -231,7 +231,8 @@ export interface IBrokerParticipant {
    * CLOSEs before it ends the link, so its broker publishes no will. Its transports, their routers
    * and its listeners are kept, and its next start, a server's start or a client's connect over it
    * links it anew, resetting each peer whose CLOSE its broker did not take. A stop called again
-   * settles with the first; a participant no longer in use is disposed (spec 15.18, 15.21).
+   * settles with the first; a participant no longer in use is disposed (spec 15.18, 15.21). An
+   * adapter that awaits its participant's stop from within one of its own calls waits on itself.
    */
   stop(): Promise<void>;
   /** A client's transport over it, one connection at a time through a server's name. */
@@ -242,7 +243,7 @@ export interface IBrokerParticipant {
    * Stops it, then ends it for good: its adapter's listeners let go, its DevTools announcement
    * withdrawn. A start, and a client's connect or reconnect or a server's start over it, made
    * after it, is a {@link ProgrammerError}; a stop or a dispose after it settles with it (spec
-   * 15.21).
+   * 15.21). An adapter that awaits it from within one of its own calls waits on itself.
    */
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -366,12 +367,11 @@ export interface IBrokerParticipantPort {
    * links anew a participant whose link was taken over, which nothing else does. While its stop is
    * under way a start is refused as a misuse, and a connect fails, stopped as it connected, as it
    * does at once once a stop overtakes it; once disposed, either is a misuse. A connect's misuse its
-   * adapter meets fails it as a {@link ConnectError}, which another attempt may mend.
+   * adapter meets fails it as a {@link ConnectError}, which another attempt may mend. It takes no
+   * signal: the link is one every server and client of the participant shares, and a caller gives up
+   * its own wait.
    */
-  linked(options?: {
-    isStart?: boolean | undefined;
-    signal?: AbortSignal | undefined;
-  }): Promise<void>;
+  linked(options?: { isStart?: boolean | undefined }): Promise<void>;
   /**
    * Publishes an OPEN of `opener`'s half to a server's name, living `expiresAfter` milliseconds in
    * its broker where its adapter offers a message's life (spec 15.18). A word that fails is a
@@ -2432,8 +2432,21 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   // settled and its broker let each name go, which sends each CLOSE first; shared until its next
   // link starts (spec 15.21)
   const stopInPlace = (): Promise<void> => {
-    stopped ??= (async () => {
-      const record = current;
+    if (stopped !== undefined) {
+      return stopped;
+    }
+
+    const { promise, reject, resolve } = Promise.withResolvers<void>();
+
+    // ! kept before its adapter is asked anything: a stop its adapter makes meanwhile shares this one
+    stopped = promise;
+
+    const record = current;
+
+    const stopping = async (): Promise<void> => {
+      // ! before its adapter or a listener is called: a start either makes meanwhile is a misuse
+      record.isMarked = true;
+
       const ended = isDebugging()
         ? [...connections.values()].map((each) => {
             return each.ordinal;
@@ -2476,7 +2489,6 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       endHeld({ isRefused: isAdapterUp });
       isNamesQuiet = !isLinked;
       isAdapterUp = false;
-      record.isMarked = true;
       epoch += 1;
       isLinked = false;
       isLettingAll = false;
@@ -2521,9 +2533,16 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         // ! renewed as it settles, never at the next start: a call made since reads a fresh one
         current = stopRecordOf();
       }
-    })();
+    };
 
-    return stopped;
+    const settling = stopping();
+
+    // ! its signals are aborted within that call. What threw ahead of them ended nothing: its link
+    // stands, or still comes up, and its mark, which that link reads too, is taken back at once
+    record.isMarked = record.ending.signal.aborted;
+    settling.then(resolve, reject);
+
+    return promise;
   };
 
   adapter.on('message', take);
@@ -2747,15 +2766,26 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     [PARTICIPANT_PORT]: port,
     // ! final: stopped first, then its adapter's listeners and its announcement let go, once
     [Symbol.asyncDispose]: () => {
-      disposed ??= (async () => {
+      if (disposed !== undefined) {
+        return disposed;
+      }
+
+      const { promise, reject, resolve } = Promise.withResolvers<void>();
+
+      // ! kept first, as its stop is
+      disposed = promise;
+
+      const disposing = async (): Promise<void> => {
         isDisposed = true;
         await stopInPlace();
         withdraw();
         adapter.off('message', take);
         adapter.off('down', down);
-      })();
+      };
 
-      return disposed;
+      disposing().then(resolve, reject);
+
+      return promise;
     },
   };
 

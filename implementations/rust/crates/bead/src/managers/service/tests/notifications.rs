@@ -618,7 +618,7 @@ async fn conflicting_notification() {
         &held.as_like(),
         &notification(&fixture).as_like()
     ));
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using Bead.Interop;
@@ -22,6 +23,15 @@ public sealed class ServerTests : IAsyncLifetime
 
     // how long a command waits for its answer here
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromMilliseconds(10);
+
+    // how long a connection may stay silent, in the tests of a dispose
+    private static readonly TimeSpan Silence = TimeSpan.FromSeconds(5);
+
+    // how long a call waits that no test means to time out
+    private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
+
+    // an intake whose first envelope untaken pauses its connection
+    private static readonly IntakeLimits One = new() { MaximumUntakenEnvelopes = 1 };
 
     private readonly FakeTimeProvider _time = new();
     private readonly SerialScheduler _scheduler = new();
@@ -118,6 +128,132 @@ public sealed class ServerTests : IAsyncLifetime
     {
         _time.Advance(by);
         await _scheduler.WhenIdle();
+    }
+
+    // a server of the test's schedulers over a transport that acts as its test tells it, and what its
+    // router's `Error` heard
+    private (Server<string> Server, List<(string Message, string? ConnectionHandle)> Errors) ServerOver(ActingServerTransport transport, ServerOptions? options = null)
+    {
+        var server = new Server<string>(transport, (options ?? new ServerOptions()) with { ResolverScheduler = _scheduler, Scheduler = _scheduler });
+        var errors = new List<(string, string?)>();
+
+        server.Router.Error += (reason, connectionHandle) =>
+        {
+            errors.Add((reason.Message, connectionHandle));
+        };
+
+        return (server, errors);
+    }
+
+    // what the schedulers of a server hold, run, and what that queued behind it
+    private async Task Settle()
+    {
+        for (var round = 0; round < 3; round += 1)
+        {
+            await _scheduler.WhenIdle();
+        }
+    }
+
+    // a server over a clock that throws as a timer is let go of once told to, a connection open and a
+    // call it answers, waiting on its signal; the connection in a session that has both timeouts when asked
+    private async Task<Timing> StartTiming(bool hasSession = false)
+    {
+        var clock = new UnclearingClock(_time);
+        var transport = new ActingServerTransport { Clock = clock };
+        var (server, errors) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence });
+        var signals = new List<CancellationToken>();
+
+        server.Router.RegisterResolver(new UnansweringResolver(signals.Add));
+        transport.Open(Handle);
+
+        if (hasSession)
+        {
+            server.Sessions.Set(server.Sessions.Create(Handle) with { ConnectionInactivityTimeout = Silence, SessionInactivityTimeout = Silence * 10 });
+        }
+
+        transport.Deliver(Acting.RequestOf(1), Handle);
+        await Settle();
+        Assert.Single(signals);
+
+        return new Timing(clock, transport, server) { Errors = errors, Signals = signals };
+    }
+
+    private sealed record Timing(UnclearingClock Clock, ActingServerTransport Transport, Server<string> Server)
+    {
+        public required List<(string Message, string? ConnectionHandle)> Errors { get; init; }
+
+        public required List<CancellationToken> Signals { get; init; }
+    }
+
+    // three calls of the server's, ended as told once its clock throws as each timer is let go of
+    private async Task EndsEachCall(string ending, bool hasSession)
+    {
+        var timing = await StartTiming(hasSession);
+        var (transport, server) = (timing.Transport, timing.Server);
+        var timeout = TimeSpan.FromMilliseconds(200);
+        var callIds = new List<uint>();
+        var calls = Enumerable.Range(0, 3).Select((_) =>
+        {
+            return Acting.CallOf(server.Router, (Handle, ending == "timeouts" ? timeout : Hour, callIds));
+        }).ToList();
+        Task? disposed = null;
+
+        await Settle();
+        Assert.Equal(3, callIds.Count);
+        timing.Clock.Refuse();
+
+        switch (ending)
+        {
+            case "answers":
+                foreach (var callId in callIds)
+                {
+                    transport.Deliver(Acting.ResultOf(callId), Handle);
+                }
+
+                break;
+            case "close":
+                transport.CloseFromPeer(Handle);
+                break;
+            case "dispose":
+                disposed = server.DisposeAsync().AsTask();
+                break;
+            default:
+                _time.Advance(timeout);
+                break;
+        }
+
+        var outcomes = await Task.WhenAll(calls.Select(Acting.OutcomeOf));
+
+        await Settle();
+        Assert.All(outcomes, (outcome) =>
+        {
+            Assert.Contains(
+                ending switch
+                {
+                    "answers" => Acting.Settled,
+                    "close" => "the connection closed before the answer",
+                    "dispose" => Acting.Unanswered,
+                    _ => "200 milliseconds",
+                },
+                outcome,
+                StringComparison.Ordinal);
+        });
+        Assert.Equal([Acting.Uncleared], timing.Errors.Select((error) =>
+        {
+            return error.Message;
+        }).Distinct());
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(disposed ?? Task.CompletedTask));
+
+        if (ending is "close" or "dispose")
+        {
+            var gauges = await server.Gauges();
+
+            Assert.True(timing.Signals[0].IsCancellationRequested);
+            Assert.Empty(Acting.Kept(gauges.Server, gauges.Sessions));
+        }
+
+        // ! gone before the next play moves the clock they share
+        await server.DisposeAsync();
     }
 
     private static Envelope RequestOf(uint callId, (string ProcedureName, bool OpensSubscription) call)
@@ -1408,6 +1544,768 @@ public sealed class ServerTests : IAsyncLifetime
         {
             return server.Sessions.Set(server.Sessions.Create(Handle));
         });
+    }
+
+    [Fact]
+    public async Task A_server_s_second_dispose_settles_with_the_first_its_transport_disposed_once()
+    {
+        const string Unclosed = "the transport would not close";
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new ActingServerTransport
+        {
+            Clock = _time,
+            Ending = async () =>
+            {
+                await gate.Task;
+
+                throw new IOException(Unclosed);
+            },
+        };
+        var (server, _) = ServerOver(transport);
+        var order = new ConcurrentQueue<string>();
+        var settling = Enumerable.Range(0, 2).Select((_) =>
+        {
+            return Settling(server.DisposeAsync().AsTask());
+        }).ToList();
+
+        await transport.Asked.WaitAsync(Patience, TestContext.Current.CancellationToken);
+        await _scheduler.WhenIdle();
+        await Task.Yield();
+        order.Enqueue("released");
+        gate.SetResult();
+        await Task.WhenAll(settling);
+
+        Assert.Equal(["released", Unclosed, Unclosed], order);
+        Assert.Equal(Unclosed, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        Assert.Equal(1, transport.Ended);
+
+        async Task Settling(Task disposed)
+        {
+            order.Enqueue(await Acting.OutcomeOf(disposed));
+        }
+    }
+
+    [Theory]
+    [InlineData("a connection")]
+    [InlineData("a message")]
+    public async Task A_server_disposed_as_its_transport_tells_a_connection_or_a_message_keeps_nothing_and_arms_nothing(string told)
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        Server<string>? server = null;
+        Task? disposed = null;
+
+        // * heard ahead of the server's own listeners, which hear the event all the same
+        transport.Connection += (_) =>
+        {
+            DisposeAt("a connection");
+        };
+        transport.Message += (_, _) =>
+        {
+            DisposeAt("a message");
+        };
+        (server, _) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence });
+
+        if (told == "a connection")
+        {
+            transport.Open(Handle);
+        }
+        else
+        {
+            transport.Deliver(Acting.RequestOf(1), Handle);
+        }
+
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(disposed)));
+
+        var gauges = await server.Gauges();
+
+        Assert.Equal((0, 0), (gauges.Server.Counts["idle"], gauges.Server.Counts["connections"]));
+        Assert.Equal((0, 0), (gauges.Router.Counts["connections"], gauges.Router.Orphans));
+        Assert.Equal(HealthStatus.Pass, (await server.Health()).Status);
+        await Advance(Silence * 2);
+        Assert.Empty(transport.Closed);
+
+        void DisposeAt(string what)
+        {
+            if (what == told)
+            {
+                disposed ??= server?.DisposeAsync().AsTask();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task A_server_disposes_of_all_it_holds_though_its_transport_throws_as_it_is_let_go_of_and_fails_with_it()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence });
+
+        transport.Open(Handle);
+        server.Sessions.Set(server.Sessions.Create(Handle));
+
+        var waiting = Acting.CallOf(server.Router, (Handle, Hour, []));
+
+        await Settle();
+        transport.Removing = Acting.Refusing();
+        // * the last to fail, which the dispose does not give
+        transport.Ending = () =>
+        {
+            return Task.FromException(new IOException("the close"));
+        };
+
+        var first = server.DisposeAsync().AsTask();
+        var second = server.DisposeAsync().AsTask();
+
+        Assert.Equal((Acting.ItsOwn, Acting.ItsOwn), (await Acting.OutcomeOf(first), await Acting.OutcomeOf(second)));
+        Assert.Equal(1, transport.Ended);
+        Assert.Equal(Acting.Unanswered, await Acting.OutcomeOf(waiting));
+
+        var gauges = await server.Gauges();
+
+        Assert.Empty(Acting.Kept(gauges.Server, gauges.Router, gauges.Sessions));
+
+        // * one removal that throws leaves its own listener on the transport, and no other
+        var once = new ActingServerTransport { Clock = _time };
+        var (other, _) = ServerOver(once);
+
+        once.Removing = Acting.Refusing(1);
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(other.DisposeAsync().AsTask()));
+        Assert.Equal((1, 1), (once.Listeners, once.Ended));
+    }
+
+    [Fact]
+    public async Task A_server_disposed_as_a_session_s_end_ends_its_subscription_arms_nothing()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence });
+        var sessionTimeout = TimeSpan.FromSeconds(1);
+        Task? disposed = null;
+
+        InteropHandlers.Offer(server);
+        transport.Open(Handle);
+        server.Sessions.Set(server.Sessions.Create(Handle) with { SessionInactivityTimeout = sessionTimeout });
+        transport.Deliver(Acting.MessageOf(RequestOf(1, ("ticks", true))), Handle);
+        await Settle();
+        server.Router.Debug += (_, _) =>
+        {
+            disposed ??= server.DisposeAsync().AsTask();
+        };
+        await Advance(sessionTimeout);
+
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(disposed)));
+        Assert.Empty(Acting.Kept((await server.Gauges()).Server));
+        await Advance(Silence * 2);
+        Assert.Empty(transport.Closed);
+    }
+
+    [Fact]
+    public async Task A_call_made_once_a_second_dispose_returned_the_first_letting_go_of_its_transport_fails_unsent()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+        Task? call = null;
+        Task? second = null;
+
+        transport.Open(Handle);
+        await Settle();
+        transport.Removing = () =>
+        {
+            if (call is not null)
+            {
+                return;
+            }
+
+            // ! set first: this second dispose may take listeners off within its call too
+            call = Task.CompletedTask;
+            second = server.DisposeAsync().AsTask();
+            call = Acting.CallOf(server.Router, (Handle, Hour, []));
+        };
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(second)));
+        Assert.Equal(1, transport.Ended);
+        await Settle();
+
+        Assert.Equal((Acting.Unsent, 0), (await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(call)), transport.Sent));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_server_disposed_as_its_transport_pauses_a_connection_opens_no_call_for_the_message_taken_behind(bool isText)
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, errors) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence, Intake = One });
+        var ran = 0;
+        Task? disposed = null;
+
+        server.Router.RegisterResolver(new UnansweringResolver((_) =>
+        {
+            ran += 1;
+        }));
+        transport.Open(Handle);
+        await Settle();
+
+        // ! one dispose alone: a second, made to wait, would let go again of what the first left
+        transport.Pausing = () =>
+        {
+            disposed ??= server.DisposeAsync().AsTask();
+        };
+        transport.Deliver(isText ? Acting.Text : Acting.RequestOf(1), Handle);
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(disposed)));
+        await Settle();
+
+        var gauges = await server.Gauges();
+
+        Assert.Equal((0, 0, 0), (gauges.Router.Counts["answeringCalls"], gauges.Router.Orphans, ran));
+        Assert.Equal(HealthStatus.Pass, (await server.Health()).Status);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
+    public async Task What_a_transport_throws_as_a_server_s_dispose_resumes_a_connection_is_told_on_error_the_dispose_settling()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, errors) = ServerOver(transport, new ServerOptions { Intake = One });
+        Task? disposed = null;
+
+        transport.Open(Handle);
+        await Settle();
+        transport.Pausing = () =>
+        {
+            disposed ??= server.DisposeAsync().AsTask();
+        };
+        transport.Resuming = () =>
+        {
+            throw new InvalidOperationException("no resume");
+        };
+        transport.Deliver(Acting.RequestOf(1), Handle);
+
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(disposed)));
+        await Settle();
+        Assert.Equal([("no resume", Handle)], errors);
+    }
+
+    [Fact]
+    public async Task What_a_transport_throws_as_it_pauses_a_connection_is_told_on_error_though_its_server_is_disposed_meanwhile()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, errors) = ServerOver(transport, new ServerOptions { Intake = One });
+        Task? disposed = null;
+
+        transport.Open(Handle);
+        await Settle();
+        transport.Pausing = () =>
+        {
+            disposed ??= server.DisposeAsync().AsTask();
+
+            throw new InvalidOperationException("no pause");
+        };
+        transport.Deliver(Acting.RequestOf(1), Handle);
+
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(disposed)));
+        await Settle();
+        Assert.Equal([("no pause", Handle)], errors);
+    }
+
+    [Fact]
+    public async Task A_server_whose_clock_throws_as_a_timer_is_cleared_has_each_call_settle_the_throw_told_on_error()
+    {
+        foreach (var hasSession in new[] { false, true })
+        {
+            foreach (var ending in new[] { "answers", "close", "dispose", "timeouts" })
+            {
+                await EndsEachCall(ending, hasSession);
+            }
+        }
+
+        // * a silence timer it did not let go of closes no connection that spoke since, and one that
+        // goes silent is closed once
+        var speaking = await StartTiming();
+
+        speaking.Clock.Refuse(1);
+
+        for (var spoken = 0u; spoken < 8; spoken += 1)
+        {
+            speaking.Transport.Deliver(Acting.ResultOf(900 + (spoken * 2)), Handle);
+            await Settle();
+            await Advance(Silence / 4);
+        }
+
+        Assert.Contains(speaking.Errors, (error) =>
+        {
+            return error.Message == Acting.Uncleared;
+        });
+        Assert.Empty(speaking.Transport.Closed);
+        await Advance(Silence * 2);
+        Assert.Equal([Handle], speaking.Transport.Closed);
+        await speaking.Server.DisposeAsync();
+
+        // * nor does it once its server is disposed
+        var silent = await StartTiming();
+
+        silent.Clock.Refuse();
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(silent.Server.DisposeAsync().AsTask()));
+        await Advance(Silence * 2);
+        Assert.Empty(silent.Transport.Closed);
+
+        // * a listener of `Error` that disposes of the server as it hears the clock leaves it nothing
+        var hearing = await StartTiming();
+        Task? disposed = null;
+
+        hearing.Server.Router.Error += (_, _) =>
+        {
+            disposed ??= hearing.Server.DisposeAsync().AsTask();
+        };
+        hearing.Clock.Refuse(1);
+        hearing.Transport.Deliver(Acting.ResultOf(900), Handle);
+        await Settle();
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(disposed)));
+        Assert.Empty(Acting.Kept((await hearing.Server.Gauges()).Server));
+        await Advance(Silence * 2);
+        Assert.Empty(hearing.Transport.Closed);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(int.MaxValue)]
+    public async Task A_server_whose_own_router_was_disposed_first_gives_what_its_transport_throws_as_it_is_let_go_of(int times)
+    {
+        var transport = new ActingServerTransport { Clock = _time, Removing = Acting.Refusing(times) };
+        var (server, errors) = ServerOver(transport);
+
+        Assert.Equal(Acting.ItsOwn, Acting.ThrownBy(server.Router.Dispose));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        await Settle();
+        Assert.Empty(errors);
+        Assert.Equal(1, transport.Ended);
+    }
+
+    // * its inner disposes made within the second removal, the first one having thrown, or within the
+    // first, ahead of its throw; on the same thread, or on another
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    public async Task A_dispose_made_while_its_router_s_first_one_runs_gives_what_that_one_threw(bool isThreaded, bool isAhead, bool isThrowingAtOnce)
+    {
+        var transport = new ActingServerTransport
+        {
+            Clock = _time,
+            // * a later failure, which no dispose gives, thrown as it is asked or given by its task
+            Ending = () =>
+            {
+                var failure = new IOException("the close");
+
+                return isThrowingAtOnce ? throw failure : Task.FromException(failure);
+            },
+        };
+        var (server, _) = ServerOver(transport);
+        var refusing = Acting.Refusing(1);
+        string? own = null;
+        Task<string>? whole = null;
+        var isServers = false;
+
+        transport.Removing = () =>
+        {
+            // * the server's own listeners alone are left: what they throw is not what it gives
+            if (isServers)
+            {
+                throw new InvalidOperationException(Acting.NextOne);
+            }
+
+            if (isAhead && own is null)
+            {
+                Within();
+                // ! time for a server that waits for no router's dispose to settle ahead of the throw
+                transport.Asked.Wait(TimeSpan.FromMilliseconds(200), Cancelled);
+
+                throw new InvalidOperationException(Acting.ItsOwn);
+            }
+
+            if (!isAhead)
+            {
+                refusing();
+            }
+
+            if (own is null)
+            {
+                Within();
+            }
+        };
+
+        Assert.Equal(Acting.ItsOwn, Acting.ThrownBy(server.Router.Dispose));
+        // * the router's own is a later one, which returns
+        Assert.Equal(Acting.Settled, own);
+        Assert.Equal(Acting.ItsOwn, await Assert.IsAssignableFrom<Task<string>>(whole));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+
+        void Within()
+        {
+            // ! set first: these disposes take listeners off too
+            own = "not made";
+
+            if (isThreaded)
+            {
+                Task.Run(Dispose, Cancelled).Wait(Patience, Cancelled);
+            }
+            else
+            {
+                Dispose();
+            }
+        }
+
+        void Dispose()
+        {
+            own = Acting.ThrownBy(server.Router.Dispose);
+            isServers = true;
+            whole = Acting.OutcomeOf(server.DisposeAsync().AsTask());
+        }
+    }
+
+    // decision 0003
+    [Fact]
+    public async Task A_later_synchronous_dispose_of_a_server_s_router_returns_in_silence_trying_again_the_listeners_that_stayed()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+        var asked = 0;
+
+        transport.Removing = Acting.Refusing();
+        Assert.Equal((Acting.ItsOwn, Acting.Settled), (Acting.ThrownBy(server.Router.Dispose), Acting.ThrownBy(server.Router.Dispose)));
+        transport.Removing = () =>
+        {
+            asked += 1;
+        };
+
+        // * its three listeners, then none left
+        Assert.Equal((Acting.Settled, 3), (Acting.ThrownBy(server.Router.Dispose), asked));
+        Assert.Equal((Acting.Settled, 3), (Acting.ThrownBy(server.Router.Dispose), asked));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+
+        // * a dispose made within a removal takes none off: each is the first dispose's
+        var acting = new ActingServerTransport { Clock = _time };
+        var (next, _) = ServerOver(acting);
+        var within = new List<string>();
+        var removals = 0;
+
+        acting.Removing = () =>
+        {
+            removals += 1;
+
+            // ! bounded, and counted ahead of the dispose: asked again, each would make another without end
+            if (removals <= 10)
+            {
+                within.Add(Acting.ThrownBy(next.Router.Dispose));
+            }
+        };
+        next.Router.Dispose();
+        Assert.Equal(3, removals);
+        Assert.Equal([Acting.Settled, Acting.Settled, Acting.Settled], within);
+        acting.Removing = null;
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(next.DisposeAsync().AsTask()));
+    }
+
+    // decision 0003
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Leaves_its_router_s_listeners_to_the_first_dispose_while_that_one_runs_which_gives_the_first_throw(bool isServers)
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+
+        transport.Removing = () =>
+        {
+            var count = transport.Removals.Count;
+
+            // * the router's own three, its first dispose under way. ! Bounded: a later dispose that took
+            // a listener off would make another within it
+            if (count <= 3)
+            {
+                Acting.ThrownBy(server.Router.Dispose);
+            }
+
+            throw new InvalidOperationException($"{count}");
+        };
+
+        // * each asked once: the router's three, then its server's own four
+        Assert.Equal("1", isServers ? await Acting.OutcomeOf(server.DisposeAsync().AsTask()) : Acting.ThrownBy(server.Router.Dispose));
+        Assert.Equal(isServers ? 7 : 3, transport.Removals.Count);
+        Assert.Equal(7, transport.Listeners);
+    }
+
+    // * the second removal alone throws: a later dispose that held it past the end of the first would
+    // tell it to nobody
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Leaves_its_router_s_listeners_to_the_first_dispose_though_another_thread_makes_a_later_one(bool isServers)
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+        using var isLaterOver = new ManualResetEventSlim();
+        using var isFirstOver = new ManualResetEventSlim();
+        Task<string>? later = null;
+        int? laters = null;
+
+        transport.Removing = () =>
+        {
+            var count = transport.Removals.Count;
+
+            if (count == 1)
+            {
+                later = Task.Run(
+                    () =>
+                    {
+                        laters = Environment.CurrentManagedThreadId;
+
+                        var thrown = Acting.ThrownBy(server.Router.Dispose);
+
+                        isLaterOver.Set();
+
+                        return thrown;
+                    },
+                    Cancelled);
+                isLaterOver.Wait(Patience, Cancelled);
+            }
+            else if (Environment.CurrentManagedThreadId == laters)
+            {
+                isLaterOver.Set();
+                isFirstOver.Wait(Patience, Cancelled);
+            }
+
+            if (count == 2)
+            {
+                throw new InvalidOperationException(Acting.ItsOwn);
+            }
+        };
+
+        var given = isServers ? await Acting.OutcomeOf(server.DisposeAsync().AsTask()) : Acting.ThrownBy(server.Router.Dispose);
+
+        isFirstOver.Set();
+        Assert.Equal((Acting.ItsOwn, Acting.Settled), (given, await Assert.IsAssignableFrom<Task<string>>(later).WaitAsync(Patience, Cancelled)));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+    }
+
+    // decision 0045
+    [Fact]
+    public async Task A_server_disposed_while_its_router_s_first_dispose_runs_asks_its_transport_once_what_that_router_held_was_let_go()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+        using var turn = new ManualResetEventSlim();
+        Task? whole = null;
+
+        transport.Open(Handle);
+
+        var waiting = Acting.CallOf(server.Router, (Handle, Hour, []));
+
+        await Settle();
+        // * a turn under way, which what the router lets go of waits behind
+        server.Router.Post(() =>
+        {
+            turn.Wait(Patience, Cancelled);
+        });
+        transport.Removing = () =>
+        {
+            if (whole is null)
+            {
+                // ! set first: this dispose takes listeners off too
+                whole = Task.CompletedTask;
+                whole = server.DisposeAsync().AsTask();
+            }
+        };
+        server.Router.Dispose();
+
+        // ! past the two seconds of spec 15.12, Node's one-second check and Kestrel's heartbeat
+        await Task.WhenAny(transport.Asked, Task.Delay(TimeSpan.FromSeconds(2.5), Cancelled));
+        Assert.Equal((0, false), (transport.Ended, waiting.IsCompleted));
+        turn.Set();
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(whole)));
+        Assert.Equal((Acting.Unanswered, 1), (await Acting.OutcomeOf(waiting), transport.Ended));
+    }
+
+    // decision 0003
+    [Fact]
+    public async Task Takes_its_router_s_listeners_off_its_transport_first_then_its_own_and_gives_the_first_refusal()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+
+        transport.Removing = () =>
+        {
+            throw new InvalidOperationException($"no {transport.Removals.Last()}");
+        };
+        Assert.Equal("no connection", await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        Assert.Equal(["connection", "message", "close", "connection", "message", "listen", "close"], transport.Removals);
+    }
+
+    // spec 13.7
+    [Fact]
+    public async Task Hears_a_connection_close_as_any_listener_is_taken_off_its_transport_and_tells_its_session_ended()
+    {
+        for (var which = 1; which <= 7; which += 1)
+        {
+            var transport = new ActingServerTransport { Clock = _time };
+            var (server, _) = ServerOver(transport);
+            var ended = 0;
+            var closing = which;
+
+            transport.Open(Handle);
+            server.Sessions.Set(server.Sessions.Create(Handle));
+            server.Sessions.Deleted += (_) =>
+            {
+                ended += 1;
+            };
+            transport.Removing = () =>
+            {
+                if (transport.Removals.Count == closing)
+                {
+                    transport.CloseFromPeer(Handle);
+                }
+            };
+            Assert.Equal(Acting.Settled, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+            Assert.Equal((which, 1), (closing, ended));
+        }
+    }
+
+    [Fact]
+    public async Task A_router_disposed_cleanly_gives_nothing_on_a_later_dispose_though_its_transport_throws_since()
+    {
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport);
+        var refusing = Acting.Refusing();
+        var asked = 0;
+
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+
+        // * counted, since a later dispose returns whatever its transport throws
+        transport.Removing = () =>
+        {
+            asked += 1;
+            refusing();
+        };
+        Assert.Equal((Acting.Settled, 0), (Acting.ThrownBy(server.Router.Dispose), asked));
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+        Assert.Equal((0, 1), (transport.Listeners, transport.Ended));
+    }
+
+    // spec 13.7
+    [Fact]
+    public async Task What_a_server_whose_router_alone_was_disposed_hears_of_its_transport()
+    {
+        const string second = "type=WS;ip=127.0.0.1;port=50002;ordinal=1";
+        var transport = new ActingServerTransport { Clock = _time };
+        var (server, _) = ServerOver(transport, new ServerOptions { ConnectionInactivityTimeout = Silence });
+        var deleted = new List<string>();
+
+        server.Sessions.Deleted += (session) =>
+        {
+            deleted.Add(session.ConnectionHandle);
+        };
+        transport.Open(Handle);
+        server.Sessions.Set(server.Sessions.Create(Handle));
+        server.Router.Dispose();
+        await Settle();
+        transport.CloseFromPeer(Handle);
+        await Settle();
+
+        var gauges = await server.Gauges();
+
+        Assert.Equal((0, 0), (gauges.Server.Counts["connections"], gauges.Sessions.Counts["sessions"]));
+        Assert.Equal([Handle], deleted);
+
+        transport.Open(second);
+        await Settle();
+        gauges = await server.Gauges();
+        Assert.Equal((1, 1), (gauges.Server.Counts["connections"], gauges.Server.Counts["idle"]));
+
+        // * a message puts its close off, a listen held stops it, and that listen's end counts it afresh
+        await Advance(Silence * 0.75);
+        transport.Deliver(Acting.RequestOf(1), second);
+        await Advance(Silence * 0.75);
+        Assert.Empty(transport.Closed);
+        transport.TellListen(true, second);
+        await Advance(Silence * 2);
+        Assert.Empty(transport.Closed);
+        transport.TellListen(false, second);
+        await Advance(Silence * 2);
+        Assert.Equal([second], transport.Closed);
+
+        transport.CloseFromPeer(second);
+        await Settle();
+        gauges = await server.Gauges();
+        Assert.Empty(Acting.Kept(gauges.Server));
+        await server.DisposeAsync();
+    }
+
+    // spec 15.21
+    [Fact]
+    public async Task Ends_its_transport_s_start_as_it_is_disposed()
+    {
+        var calling = new CallingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" })) { HoldsStart = 0 };
+        await using var participant = new BrokerParticipant(calling);
+        var transport = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var server = new Server<string>(transport);
+        var starting = transport.Start();
+
+        try
+        {
+            await BrokerPair.Until(
+                () =>
+                {
+                    return calling.Holding == 1;
+                },
+                "its adapter starting");
+
+            // * its adapter's start held still
+            Assert.Equal(Acting.Settled, await Acting.OutcomeOf(server.DisposeAsync().AsTask()));
+            Assert.Equal(ReadyState.Closed, transport.ReadyState);
+            Assert.Equal("the transport server stopped as it started", (await Assert.ThrowsAsync<IOException>(() =>
+            {
+                return starting.WaitAsync(BrokerPair.Patience, Cancelled);
+            })).Message);
+        }
+        finally
+        {
+            // ! a test that fails first would wait on it for good, its participant's dispose awaiting it
+            calling.Release();
+        }
+    }
+
+    // decision 0003
+    [Fact]
+    public async Task Disposes_its_transport_for_good_a_start_after_it_refused()
+    {
+        var transport = new Bead.Transport.WebSockets.WebSocketTransportServer();
+
+        await new Server<string>(transport).DisposeAsync();
+        Assert.Equal("the transport server is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+        {
+            return transport.Start();
+        })).Message);
+        Assert.Equal(ReadyState.Uninitialized, transport.ReadyState);
+
+        // * one that has no dispose is stopped, once
+        var stopped = new ScriptedTransport();
+
+        await new Server<string>(stopped).DisposeAsync();
+        Assert.Equal(1, stopped.Shutdowns);
+
+        // * what a dispose throws within its call is what the server's fails with
+        var throwing = new ActingServerTransport
+        {
+            Ending = () =>
+            {
+                throw new IOException("thrown at once");
+            },
+        };
+
+        Assert.Equal("thrown at once", await Acting.OutcomeOf(new Server<string>(throwing).DisposeAsync().AsTask()));
     }
 
     [Fact]

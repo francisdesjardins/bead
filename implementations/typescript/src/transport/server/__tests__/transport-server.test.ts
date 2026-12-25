@@ -578,23 +578,6 @@ test.describe('createTransportServer', () => {
     expect(calls).toEqual(['start', 'stop']);
   });
 
-  test('rejects a stop while starting', async () => {
-    const gate = Promise.withResolvers<ITransportServerAddress>();
-    const { server } = createStubServer({ gate: gate.promise });
-
-    const starting = server.start();
-    const refused = server.stop();
-
-    await expect(refused).rejects.toBeInstanceOf(ProgrammerError);
-    expect(server.isConnecting()).toBe(true);
-
-    gate.resolve({ address: '0.0.0.0', port: 80 });
-    await starting;
-    await server.stop();
-    expect(server.isClosed()).toBe(true);
-    await expect(refused).rejects.toHaveProperty('message', 'the transport server is starting');
-  });
-
   test('a transport stop that throws still ends CLOSED, as a rejection', async () => {
     const { server } = createStubServer({
       onStop: () => {

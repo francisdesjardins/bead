@@ -7,6 +7,7 @@ import { createEmitter } from '../../../transport/shared/emitter';
 import { notOpenOf } from '../../../transport/shared/errors';
 import { createHold } from '../../../transport/shared/hold';
 import { nextTask } from '../../../transport/shared/later-task';
+import { noop } from '../../../transport/shared/noop';
 import { ReadyState } from '../../../transport/shared/ready-state';
 import type { ITransportMessage } from '../../../transport/shared/types';
 import { bytesOf, readEnvelope } from '../../shared/envelope';
@@ -31,6 +32,19 @@ import {
   timersUntil,
   trapUncaught,
 } from '../../../transport/shared/__tests__/fixtures';
+import {
+  callOf,
+  createActingClient,
+  ECHO,
+  heardBy,
+  ITS_OWN,
+  outcomeOf,
+  requestOf,
+  resultOf as answerOf,
+  thrownBy,
+  UNANSWERED,
+  UNCLEARED,
+} from '../../shared/__tests__/acting';
 import { countedOf, createPipedTransports, envelopeOf } from '../../shared/__tests__/fixtures';
 import { createRouterServer } from '../../server/router-server';
 import {
@@ -145,6 +159,13 @@ const text = {
   encode: (value: string) => {
     return encoder.encode(value);
   },
+};
+
+/** The words of what {@link heardBy} heard. */
+const messagesOf = (heard: ReturnType<typeof heardBy>): string[] => {
+  return heard.map(([message]) => {
+    return message;
+  });
 };
 
 const TOKEN = toSessionToken(new Uint8Array(16).fill(1));
@@ -3989,6 +4010,276 @@ test.describe('createRouterClient', () => {
     expect(hold.isPaused).toBe(false);
     expect(pauses).toEqual([true, false]);
     expect(hold.size).toBe(0);
+  });
+
+  test('a client disposed as its router pauses its transport opens no call for the message taken behind', async () => {
+    for (const what of ['request', 'text'] as const) {
+      const { control, deliver, transport } = createActingClient();
+      const router = createRouterClient(transport, { intake: { maximumUntakenEnvelopes: 1 } });
+      const errors = heardBy(router);
+      let disposed: Promise<void> | undefined;
+      let ran = 0;
+
+      router.registerResolver(
+        Object.assign(() => {
+          ran += 1;
+
+          return new Promise<void>(noop);
+        }, ECHO)
+      );
+      control.pausing = () => {
+        disposed ??= router[Symbol.asyncDispose]();
+      };
+      deliver(what === 'text' ? 'text' : requestOf(2));
+
+      expect(disposed, what).toBeDefined();
+      expect(await outcomeOf(disposed), what).toBe('settled');
+      // the message's turn, queued by now, has run
+      await nextTask();
+      expect([ran, control.sent, errors], what).toEqual([0, 0, []]);
+    }
+  });
+
+  test("what a transport throws as a client's dispose resumes it is told on error, the dispose settling", async () => {
+    const { control, deliver, transport } = createActingClient();
+    const router = createRouterClient(transport, { intake: { maximumUntakenEnvelopes: 1 } });
+    const errors = heardBy(router);
+    let disposed: Promise<void> | undefined;
+
+    control.pausing = () => {
+      disposed ??= router[Symbol.asyncDispose]();
+    };
+    control.resuming = () => {
+      throw new Error('no resume');
+    };
+    deliver(
+      envelopeOf({ header: { callId: 2, kind: EnvelopeKind.CANCEL }, kind: EnvelopeKind.CANCEL })
+    );
+
+    expect(disposed).toBeDefined();
+    expect(await outcomeOf(disposed)).toBe('settled');
+    await nextTask();
+    expect(messagesOf(errors)).toEqual(['no resume']);
+  });
+
+  test('what a transport throws as it is paused is told on error though its client is disposed meanwhile', async () => {
+    const { control, deliver, transport } = createActingClient();
+    const router = createRouterClient(transport, { intake: { maximumUntakenEnvelopes: 1 } });
+    const errors = heardBy(router);
+    let disposed: Promise<void> | undefined;
+
+    control.pausing = () => {
+      disposed ??= router[Symbol.asyncDispose]();
+
+      throw new Error('no pause');
+    };
+    deliver(requestOf(2));
+
+    expect(disposed).toBeDefined();
+    expect(await outcomeOf(disposed)).toBe('settled');
+    await nextTask();
+    expect(messagesOf(errors)).toEqual(['no pause']);
+  });
+
+  test('a client whose clock throws as a timer is cleared has each call settle, the throw told on error', async () => {
+    for (const ending of ['answers', 'close', 'dispose', 'timeouts'] as const) {
+      const { clock, close, control, deliver, transport } = createActingClient();
+      const router = createRouterClient(transport);
+      const errors = heardBy(router);
+      const ids: CallId[] = [];
+      const calls = [1, 2, 3].map(() => {
+        return callOf(router, { ids, ...(ending === 'timeouts' ? { timeout: 200 } : {}) });
+      });
+      let disposed: Promise<void> | undefined;
+
+      await nextTask();
+      expect(ids, ending).toHaveLength(3);
+      control.uncleared = Infinity;
+
+      if (ending === 'answers') {
+        for (const id of ids) {
+          deliver(answerOf(id));
+        }
+      } else if (ending === 'close') {
+        close();
+      } else if (ending === 'dispose') {
+        disposed = router[Symbol.asyncDispose]();
+      } else {
+        await clock.tickAsync(200);
+      }
+
+      const outcomes = await Promise.all(calls);
+
+      await nextTask();
+      expect(outcomes, ending).toEqual(
+        Array<unknown>(3).fill(
+          {
+            answers: 'settled',
+            close: 'the connection closed before the answer',
+            dispose: UNANSWERED,
+            timeouts: expect.stringContaining('200 milliseconds'),
+          }[ending]
+        )
+      );
+      expect(new Set(messagesOf(errors)), ending).toEqual(new Set([UNCLEARED]));
+      expect(await outcomeOf(disposed), ending).toBe('settled');
+    }
+
+    // * an answer in pieces under its silence's bound, one clear refused, then each
+    const total = 412;
+    const payload = new Uint8Array(total).fill(7);
+    const limits = {
+      bufferedBytesBudget: 1_024,
+      chunkBytes: 64,
+      maximumEnvelopeBytes: 64,
+      maximumPayloadBytes: 1_024,
+      transferInactivityTimeout: 250,
+      windowBytes: 1_024,
+    };
+
+    for (const uncleared of [1, Infinity]) {
+      const { clock, control, deliver, transport } = createActingClient();
+      const router = createRouterClient(transport, { limits });
+      const errors = heardBy(router);
+      const ids: CallId[] = [];
+      const answered = callOf(router, { ids });
+
+      await nextTask();
+
+      const [callId = 0] = ids;
+
+      deliver(
+        envelopeOf({
+          header: { callId, kind: EnvelopeKind.RESULT, total },
+          kind: EnvelopeKind.RESULT,
+          payload: payload.subarray(0, 28),
+        })
+      );
+      await clock.tickAsync(100);
+      control.uncleared = uncleared;
+
+      for (let offset = 28; offset < total; offset += 48) {
+        const piece = payload.subarray(offset, offset + 48);
+
+        deliver(
+          envelopeOf({
+            header: {
+              callId,
+              isLast: offset + piece.length === total,
+              kind: EnvelopeKind.CHUNK,
+              offset,
+            },
+            kind: EnvelopeKind.CHUNK,
+            payload: piece,
+          })
+        );
+        await clock.tickAsync(100);
+      }
+
+      expect(await answered, String(uncleared)).toBe('settled');
+      expect(new Set(messagesOf(errors)), String(uncleared)).toEqual(new Set([UNCLEARED]));
+    }
+  });
+
+  test("a client's router lets go of all it holds though its transport throws as it is let go of, and gives the throw", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+
+    process.on('unhandledRejection', onUnhandled);
+
+    try {
+      for (const forms of [
+        ['synchronous', 'asynchronous'],
+        ['asynchronous', 'synchronous'],
+        ['synchronous', 'synchronous'],
+      ]) {
+        const what = forms.join(', ');
+        const { refuse, transport } = createActingClient();
+        const router = createRouterClient(transport);
+        const errors = heardBy(router);
+        const waiting = callOf(router);
+
+        await nextTask();
+        refuse();
+
+        for (const [index, form] of forms.entries()) {
+          const given =
+            form === 'synchronous'
+              ? thrownBy(() => {
+                  router[Symbol.dispose]();
+                })
+              : await outcomeOf(router[Symbol.asyncDispose]());
+
+          // * a later synchronous one returns: the first told the throw
+          expect(given, what).toBe(index > 0 && form === 'synchronous' ? 'returned' : ITS_OWN);
+        }
+
+        expect(await waiting, what).toBe(UNANSWERED);
+        expect(errors, what).toEqual([]);
+      }
+
+      // Node tells a rejection nobody waits on once the microtasks behind it ran
+      await nextTask();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  test("a dispose made while a client's router's first one runs gives what that one threw", async () => {
+    const { control, refuse, transport } = createActingClient();
+    const router = createRouterClient(transport);
+    const within: (Promise<string> | string)[] = [];
+
+    refuse(1);
+
+    const { removing } = control;
+
+    control.removing = () => {
+      removing?.();
+
+      if (within.length === 0) {
+        within.push(
+          thrownBy(() => {
+            router[Symbol.dispose]();
+          }),
+          outcomeOf(router[Symbol.asyncDispose]())
+        );
+      }
+    };
+
+    expect(
+      thrownBy(() => {
+        router[Symbol.dispose]();
+      })
+    ).toBe(ITS_OWN);
+    expect([within[0], await within[1]]).toEqual(['returned', ITS_OWN]);
+  });
+
+  // decision 0003
+  test("a later synchronous dispose of a client's router returns in silence, its awaited one giving the throw each time", async () => {
+    const { control, refuse, transport } = createActingClient();
+    const router = createRouterClient(transport);
+    const dispose = (): string => {
+      return thrownBy(() => {
+        router[Symbol.dispose]();
+      });
+    };
+    let asked = 0;
+
+    refuse();
+    expect(dispose()).toBe(ITS_OWN);
+    control.removing = () => {
+      asked += 1;
+    };
+    expect([dispose(), dispose()]).toEqual(['returned', 'returned']);
+    expect(await outcomeOf(router[Symbol.asyncDispose]())).toBe(ITS_OWN);
+    expect(await outcomeOf(router[Symbol.asyncDispose]())).toBe(ITS_OWN);
+    expect(dispose()).toBe('returned');
+    // * its one dispose is kept, and its transport asked no more
+    expect(asked).toBe(0);
   });
 
   // spec 15.12.17

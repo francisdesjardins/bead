@@ -92,7 +92,7 @@ async fn without_an_unsubscribe_the_router_is_told_to_cancel() {
         }]
     );
     assert!(!fixture.router.has_notification(&notification.as_like()));
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -113,7 +113,7 @@ async fn a_drop_tells_the_manager_the_failure_the_other_end_ended_its_subscripti
 
     assert_eq!(*locked(&dropped), [(procedure(), Some(failure.record()))]);
     assert_eq!(fixture.transport.envelopes(), []);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -171,5 +171,5 @@ async fn a_trigger_never_registered_is_a_programmer_error_a_payload_that_does_no
         .unregister()
         .await
         .expect("the registration leaves");
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }

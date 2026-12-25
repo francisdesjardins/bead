@@ -8,7 +8,8 @@ namespace Bead.Tests;
 /// <see cref="Secure"/> says when given; each start after its first <see cref="Starts"/> refused as
 /// it returns when given; its first <see cref="Refuses"/> starts refused as a misuse, as an adapter
 /// whose link is up already refuses one, when given; each start waiting for its stop's token, then
-/// failing, where <see cref="GivesUp"/> says so; each start after its first
+/// failing, where <see cref="GivesUp"/> says so; each start awaiting what <see cref="AtStart"/> does
+/// first, when given; each start after its first
 /// <see cref="HoldsStart"/> held, heeding no token, until the test releases it, when given, and each
 /// one while <see cref="HoldingStarts"/> holds; and each
 /// start refused as a misuse while <see cref="Refusing"/> holds, as its broker would refuse one while
@@ -25,8 +26,9 @@ namespace Bead.Tests;
 /// it names one, held, never handed on, until the test settles it, refused or taken by no subscriber;
 /// each parcel of a kind <see cref="HoldsKinds"/> names held so too, each of a kind
 /// <see cref="RefusesKinds"/> names refused at once and written down in <see cref="Refused"/>, each
-/// of a kind <see cref="UnheardKinds"/> names taken by no subscriber at once, and
-/// <see cref="AtPing"/> called as a PING goes.
+/// of a kind <see cref="UnheardKinds"/> names taken by no subscriber at once,
+/// <see cref="AtPing"/> called as a PING goes, and <see cref="AtUnsubscribe"/> as an unsubscription
+/// is asked.
 /// </summary>
 internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 {
@@ -82,6 +84,9 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     public int? Refuses { get; init; }
 
     public bool GivesUp { get; init; }
+
+    /// <summary>What each start awaits first, as an adapter's own code; none when null.</summary>
+    public Func<Task>? AtStart { get; init; }
 
     public int? HoldsStart { get; init; }
 
@@ -191,6 +196,15 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 
     /// <summary>What it calls as a PING goes, before it holds, refuses or hands it on.</summary>
     public Action? AtPing { get; init; }
+
+    /// <summary>What it calls as an unsubscription is asked, before it holds or makes it; set by the test from its own thread.</summary>
+    public Action? AtUnsubscribe { get; set; }
+
+    /// <summary>What it calls as a publication is asked, before it holds, refuses or hands it on; set by the test from its own thread.</summary>
+    public Action? AtPublish { get; set; }
+
+    /// <summary>What each stop fails with, its link ended; none when null.</summary>
+    public Exception? StopFailure { get; init; }
 
     /// <summary>The kind of each parcel it held, in the order it held them.</summary>
     public ConcurrentQueue<byte> HeldKinds { get; } = new();
@@ -361,6 +375,11 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
             return GivingUp(start);
         }
 
+        if (AtStart is { } first)
+        {
+            return Behind(first, start);
+        }
+
         if ((HoldsStart is { } holds && started > holds) || _holdingStarts)
         {
             return Held(start);
@@ -502,6 +521,14 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
         throw new IOException("the adapter gave up its start");
     }
 
+    // it does what it is told first, then starts
+    private async Task Behind(Func<Task> first, BrokerStart? start)
+    {
+        await first();
+        Interlocked.Increment(ref _generation);
+        await inner.Start(start);
+    }
+
     // * held as it is asked, its token unheard: it goes on once the test releases it
     private async Task Held(BrokerStart? start)
     {
@@ -562,6 +589,7 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     public Task Unsubscribe(IReadOnlyList<string> topic)
     {
         Calls.Enqueue($"unsubscribe {string.Join('/', topic)}");
+        AtUnsubscribe?.Invoke();
 
         if (HoldsUnsubscribes && topic is [_, "s", _])
         {
@@ -614,6 +642,7 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     public Task<BrokerPublished> Publish(BrokerPublication publication)
     {
         Calls.Enqueue($"publish {string.Join('/', publication.Topic)}");
+        AtPublish?.Invoke();
 
         var read = BrokerParcels.Read(publication.Payload).Parcel;
         var kind = read?.Kind;
@@ -693,7 +722,14 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
             return Task.CompletedTask;
         }
 
-        return HoldsStops ? HeldStop() : inner.Stop();
+        return StopFailure is { } stopFailure ? FailedStop(stopFailure) : HoldsStops ? HeldStop() : inner.Stop();
+    }
+
+    private async Task FailedStop(Exception failure)
+    {
+        await inner.Stop();
+
+        throw failure;
     }
 
     // a subscription to a server's name it holds: the test's grant, and what its participant awaits,

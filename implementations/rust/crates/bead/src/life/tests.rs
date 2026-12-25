@@ -267,38 +267,277 @@ async fn shares_a_stop_already_in_progress() {
     assert_eq!(life.ready_state(), ReadyState::Closed, "closed");
 }
 
-#[tokio::test]
-async fn rejects_a_stop_while_starting() {
-    let (open, gate) = oneshot::channel::<()>();
-    let life = life();
-    let starting_first = life.start(move || {
+// what tells `calls` that the start's body holding it ended, its future dropped
+struct Ending(Calls);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        call(&self.0, "the start's body ended");
+    }
+}
+
+// what a start's body does until it is let go of
+fn starting_forever(
+    calls: &Calls,
+) -> impl FnOnce() -> BoxFuture<Result<TransportServerAddress, RouterError>> + use<> {
+    let ending = Ending(Arc::clone(calls));
+
+    move || {
         Box::pin(async move {
-            gate.await.ok();
+            let _ending = ending;
+
+            core::future::pending().await
+        })
+    }
+}
+
+const STOPPED: &str = "the transport server stopped as it started";
+
+fn failure_of<T: core::fmt::Debug>(settled: Result<T, RouterError>) -> String {
+    settled.expect_err("failed").to_string()
+}
+
+// decision 0003
+#[tokio::test]
+async fn ends_a_start_its_stop_or_its_dispose_meets_and_settles_once_it_let_go_of_what_that_start_bound()
+ {
+    for is_dispose in [false, true] {
+        let calls = calls();
+        let life = life();
+        let begun = life.start(starting_forever(&calls));
+        let (told, observed) = (Arc::clone(&calls), Arc::clone(&life));
+        let starting_first = spawn(async move {
+            let outcome = begun.await;
+
+            call(&told, "the start failed");
+
+            (outcome, observed.ready_state())
+        });
+
+        // * its body under way, held
+        crate::testing::yield_now().await;
+        crate::testing::yield_now().await;
+        assert_eq!(life.ready_state(), ReadyState::Connecting);
+
+        let ran = Arc::clone(&calls);
+        let ending = move || -> BoxFuture<Result<(), RouterError>> {
+            call(&ran, "the stop's body ran");
+
+            Box::pin(async { Ok(()) })
+        };
+        let ended = if is_dispose {
+            life.dispose(ending)
+        } else {
+            life.stop(ending)
+        };
+
+        assert_eq!(
+            life.ready_state(),
+            ReadyState::Closing,
+            "closing at the call"
+        );
+
+        let told = Arc::clone(&calls);
+        let ended = spawn(async move {
+            let outcome = ended.await;
+
+            call(&told, "the stop settled");
+
+            outcome
+        });
+
+        within(ended).await.expect("joined").expect("stopped");
+
+        let (outcome, ready) = within(starting_first).await.expect("joined");
+        let failure = outcome.expect_err("ended by its stop");
+
+        assert!(
+            matches!(&failure, RouterError::Other(error) if error.is::<std::io::Error>()),
+            "as its participant's start fails: {failure:?}"
+        );
+        assert_eq!(failure.to_string(), STOPPED);
+        assert_eq!(ready, ReadyState::Closed, "closed as its start fails");
+        assert_eq!(
+            taken(&calls),
+            [
+                "the start's body ended",
+                "the stop's body ran",
+                "the stop settled",
+                "the start failed"
+            ],
+            "dispose {is_dispose}"
+        );
+
+        let again = life.start(starting(&calls)).await;
+
+        if is_dispose {
+            assert_eq!(failure_of(again), "the transport server is disposed");
+        } else {
+            again.expect("started again");
+            assert_eq!(life.ready_state(), ReadyState::Open);
+        }
+    }
+}
+
+#[tokio::test]
+async fn runs_its_stop_over_a_start_that_failed_as_its_stop_met_it() {
+    let calls = calls();
+    let life = life();
+    let (fail, failing) = oneshot::channel::<()>();
+    let begun = life.start(move || {
+        Box::pin(async move {
+            failing.await.ok();
+
+            Err(failed("taken"))
+        })
+    });
+
+    // * its body polled, waiting
+    crate::testing::yield_now().await;
+
+    let stopped = life.stop(stopping(&calls));
+
+    // * it fails in the very turn its stop would end it in
+    fail.send(()).expect("its body under way");
+    within(stopped).await.expect("stopped");
+    assert_eq!(taken(&calls), ["stop"], "its stop ran once");
+    assert_eq!(failure_of(within(begun).await), STOPPED);
+    assert_eq!(life.ready_state(), ReadyState::Closed);
+}
+
+// a life whose cover runs on `runtime`, which its test lets go
+fn life_on(runtime: &tokio::runtime::Runtime) -> Arc<Life> {
+    let handle = runtime.handle().clone();
+
+    Arc::new(Life::new(Box::new(move |future| {
+        drop(crate::platform::spawn(&handle, future));
+    })))
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .build()
+        .expect("a runtime")
+}
+
+#[tokio::test]
+async fn ends_closed_a_start_or_a_stop_its_runtime_let_go() {
+    const LET_GO: &str = "the transport server's runtime let its start go";
+
+    // as it starts
+    let calls = calls();
+    let own = runtime();
+    let life = life_on(&own);
+    let begun = life.start(starting_forever(&calls));
+
+    own.shutdown_background();
+    assert_eq!(failure_of(within(begun).await), LET_GO);
+    assert_eq!(life.ready_state(), ReadyState::Closed);
+    within(life.dispose(stopping(&calls)))
+        .await
+        .expect("disposed");
+
+    // as its stop, which met a start, is under way
+    let own = runtime();
+    let life = life_on(&own);
+    let begun = life.start(starting_forever(&calls));
+    let stopped = life.stop(|| Box::pin(core::future::pending()));
+
+    own.shutdown_background();
+    within(stopped).await.expect("let go, nothing to tell");
+    failure_of(within(begun).await);
+    assert_eq!(life.ready_state(), ReadyState::Closed);
+    within(life.dispose(stopping(&calls)))
+        .await
+        .expect("disposed");
+}
+
+async fn within<F: Future>(future: F) -> F::Output {
+    crate::testing::patience(core::time::Duration::from_secs(10), future)
+        .await
+        .expect("settled in time")
+}
+
+// decision 0003
+// ! on several threads: a bind may block its own, and end after its stop is asked
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a bind that blocks its thread, as the platform's may"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn lets_go_of_what_the_start_it_met_bound_once_that_start_s_body_ended() {
+    let calls = calls();
+    let life = life();
+    let (entered, under_way) = oneshot::channel::<()>();
+    let binding = Arc::clone(&calls);
+    let begun = life.start(move || {
+        Box::pin(async move {
+            entered.send(()).ok();
+            std::thread::sleep(core::time::Duration::from_millis(150));
+            call(&binding, "bound");
 
             Ok(bound())
         })
     });
 
-    let refused = life
-        .stop(stopping(&calls()))
-        .await
-        .expect_err("refused while starting");
+    within(under_way).await.expect("under way");
+    within(life.stop(stopping(&calls))).await.expect("stopped");
+    assert_eq!(taken(&calls), ["bound", "stop"]);
+    assert_eq!(failure_of(within(begun).await), STOPPED);
+}
 
-    assert!(
-        matches!(&refused, RouterError::Other(error) if error.is::<ProgrammerError>()),
-        "a programmer error: {refused:?}"
-    );
+// decision 0003
+#[tokio::test]
+async fn a_start_its_stop_met_fails_once_that_stop_settled() {
+    let calls = calls();
+    let life = life();
+    let begun = life.start(starting_forever(&calls));
+
+    crate::testing::yield_now().await;
+
+    let observed = Arc::clone(&life);
+    let told = spawn(async move {
+        let outcome = begun.await;
+
+        (failure_of(outcome), observed.ready_state())
+    });
+    // a stop that takes a few turns to let go
+    let stopped = life.stop(|| {
+        Box::pin(async {
+            for _ in 0..5 {
+                crate::testing::yield_now().await;
+            }
+
+            Ok(())
+        })
+    });
+
     assert_eq!(
-        refused.to_string(),
-        "the transport server is starting",
-        "its refusal"
+        within(told).await.expect("joined"),
+        (STOPPED.to_owned(), ReadyState::Closed)
     );
-    assert_eq!(life.ready_state(), ReadyState::Connecting, "still starting");
+    within(stopped).await.expect("stopped");
+}
 
-    open.send(()).ok();
-    starting_first.await.expect("started");
-    life.stop(stopping(&calls())).await.expect("stopped");
-    assert_eq!(life.ready_state(), ReadyState::Closed, "closed");
+// ! on several threads: the start its stop met may still hold its guard as the next one begins
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn starts_again_as_soon_as_its_stop_settled() {
+    let calls = calls();
+    let life = life();
+
+    for round in 0..200 {
+        let met = life.start(starting_forever(&calls));
+
+        within(life.stop(stopping(&calls))).await.expect("stopped");
+        within(life.start(starting(&calls)))
+            .await
+            .unwrap_or_else(|error| panic!("round {round}: {error}"));
+        assert_eq!(failure_of(within(met).await), STOPPED);
+        // * the first start told: its guard is gone by now, whatever it did
+        assert_eq!(life.ready_state(), ReadyState::Open, "round {round}");
+        within(life.stop(stopping(&calls))).await.expect("stopped");
+    }
 }
 
 #[tokio::test]
@@ -309,9 +548,14 @@ async fn reports_a_stop_failure_from_dispose_and_shares_that_failure() {
     let again = life.dispose(stopping(&calls()));
 
     for disposed in [first, again] {
-        let reason = disposed.await.expect_err("the dispose failed");
-        assert_eq!(reason.to_string(), "stop failed");
+        assert_eq!(failure_of(within(disposed).await), "stop failed");
     }
+
+    // * once it settled too
+    assert_eq!(
+        failure_of(within(life.dispose(stopping(&calls()))).await),
+        "stop failed"
+    );
 
     assert_eq!(life.ready_state(), ReadyState::Closed);
 }

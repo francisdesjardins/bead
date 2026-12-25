@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Net.Http.Headers;
 
@@ -57,6 +58,11 @@ public sealed class HttpGateway : IAsyncDisposable
     // what a socket closed in stages reads of what still comes at once, and drops
     private const int LingerReadBytes = 65_536;
 
+    // how long its stop lets Kestrel write out the answers already whole before it cuts what is left,
+    // as the HTTP transport's does: with no time left, Kestrel resets the connection over the last
+    // bytes of one. A connection that sent half a head takes it whole
+    private static readonly TimeSpan StopGrace = TimeSpan.FromSeconds(1);
+
     private readonly HttpGatewayOptions _options;
     // the router limits of each exchange's client, judged as it is built
     private readonly RouterLimits _limits;
@@ -78,12 +84,12 @@ public sealed class HttpGateway : IAsyncDisposable
     private int _streams;
     private long _bodyBytes;
 
-    // where it listens, under a lock of its own: its listener, the start that binds one, settled
-    // once that start ends, and whether it was disposed
-    private readonly Lock _listening = new();
+    // every exchange under way, whichever listener brought it, which a stop ends
+    private readonly HashSet<UnderWay> _live = [];
+
+    // where it listens: its listener's life, a server's transport's, and what its start bound
+    private readonly TransportServerLife _life = new("the gateway", "a gateway listens once");
     private WebApplication? _application;
-    private Task<TransportServerAddress>? _starting;
-    private bool _isDisposed;
 
     /// <summary>
     /// A gateway, not yet listening, its options held: its router limits judged first, by spec
@@ -225,27 +231,39 @@ public sealed class HttpGateway : IAsyncDisposable
     // durations' harness reads back
     internal TimeSpan Timeout { get; }
 
+    // the exchanges under way, which the tests wait on: one its answer ended has left
+    internal int UnderWayCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _live.Count;
+            }
+        }
+    }
+
     // what a start awaits before it binds: the tests' way to hold a start as it binds
     internal Func<Task>? Binding { get; set; }
+
+    // what a start awaits once it bound, before it settles: the tests' way to hold it as it listens
+    internal Func<Task>? Bound { get; set; }
 
     /// <summary>
     /// Starts its own listener, as an HTTP transport builds its own, and gives where it listens: an IP
     /// literal, or <c>localhost</c>, both loopbacks. Judged in this order: once disposed, an
     /// <see cref="ObjectDisposedException"/>; an address off those, an <see cref="ArgumentException"/>;
-    /// while it listens, or a start binds, an <see cref="InvalidOperationException"/>, as a gateway
-    /// listens once. A stop or a dispose that comes as it binds waits for it.
+    /// while it listens, starts or stops, an <see cref="InvalidOperationException"/>, as a gateway
+    /// listens once. A stop or a dispose that comes as it starts ends it: it fails with an
+    /// <see cref="IOException"/>, "the gateway stopped as it started", and listens on none.
     /// </summary>
     public Task<TransportServerAddress> Start(HttpGatewayStartOptions? options = null)
     {
         var start = options ?? new HttpGatewayStartOptions();
 
-        lock (_listening)
+        // once disposed, its life refuses it, whatever its address
+        if (!_life.IsDisposed)
         {
-            if (_isDisposed)
-            {
-                return Task.FromException<TransportServerAddress>(new ObjectDisposedException(null, "the gateway is disposed"));
-            }
-
             try
             {
                 HostsAndOrigins.AssertAddress(start.Address, nameof(HttpGatewayStartOptions.Address));
@@ -254,116 +272,157 @@ public sealed class HttpGateway : IAsyncDisposable
             {
                 return Task.FromException<TransportServerAddress>(reason);
             }
-
-            if (_application is not null || _starting is not null)
-            {
-                return Task.FromException<TransportServerAddress>(new InvalidOperationException("a gateway listens once"));
-            }
-
-            // ! the start's own task, which a stop that comes as it binds awaits: the start settles
-            // before that stop, never after it
-            _starting = Listening(start);
-
-            return _starting;
         }
+
+        return _life.Start((ending) =>
+        {
+            return Listening((start, ending));
+        }, start.CancellationToken);
     }
 
-    // binds its listener once its start holds it, off the start's lock
-    private async Task<TransportServerAddress> Listening(HttpGatewayStartOptions start)
+    // binds its listener, its life's start under way
+    private async Task<TransportServerAddress> Listening((HttpGatewayStartOptions Options, CancellationToken Ending) start)
     {
-        var cancellationToken = start.CancellationToken;
+        var (options, ending) = start;
 
-        await Task.Yield();
-
-        try
+        if (Binding is { } binding)
         {
-            if (Binding is { } binding)
-            {
-                await binding();
-            }
-
-            var ((application, port), address) = start.Address == Loopbacks.Localhost
-                ? await Loopbacks.Bind(
-                    (listening) =>
-                    {
-                        return Serving(listening, cancellationToken);
-                    },
-                    new LoopbackBinding { Port = start.Port, FindOpenPort = start.FindOpenPort })
-                : (await Serving(([IPAddress.Parse(start.Address)], start.FindOpenPort ? 0 : start.Port), cancellationToken), start.Address);
-
-            lock (_listening)
-            {
-                _application = application;
-                _starting = null;
-            }
-
-            return new TransportServerAddress(address, port);
+            await binding();
         }
-        catch
+
+        var ((application, port), address) = options.Address == Loopbacks.Localhost
+            ? await Loopbacks.Bind(
+                (listening) =>
+                {
+                    return Serving(listening, ending);
+                },
+                new LoopbackBinding { Port = options.Port, FindOpenPort = options.FindOpenPort })
+            : (await Serving(([IPAddress.Parse(options.Address)], options.FindOpenPort ? 0 : options.Port), ending), options.Address);
+
+        // * from here it is its stop's to let go of, whatever comes of this start
+        _application = application;
+
+        if (Bound is { } held)
         {
-            // a bind that failed leaves nothing to stop, and a start after it binds anew
-            lock (_listening)
-            {
-                _starting = null;
-            }
-
-            throw;
+            await held();
         }
+
+        return new TransportServerAddress(address, port);
     }
 
     /// <summary>
-    /// Stops its own listener, each exchange under way closed with it, once a start that binds settled;
-    /// it settles at once when it listens on none and none binds.
+    /// Ends every exchange under way, those its application routes to it among them, each call
+    /// cancelled and its client's connection cut, or its stream reset over HTTP/2; then stops its own
+    /// listener, which takes nothing once the stop began. What the application's own server routes to
+    /// the gateway once the stop settled is answered. It settles at once when it listens on none and
+    /// none starts; a start it meets fails. Its own listener takes about a second at most, for a
+    /// connection that still sends its request's head.
     /// </summary>
-    public async Task Stop()
+    public Task Stop()
     {
-        Task? starting;
+        EndLive();
 
-        lock (_listening)
-        {
-            starting = _starting;
-        }
+        return _life.Stop(Stopping);
+    }
 
-        // * a start under way gives its address, then its listener stops here; its outcome is its own
-        if (starting is not null)
-        {
-            await Task.WhenAny(starting);
-        }
+    /// <summary>
+    /// Stops it, as <see cref="Stop"/>, and ends it for good: a start after it is an
+    /// <see cref="ObjectDisposedException"/>, and a second dispose settles with the first. What the
+    /// application's own server routes to the gateway once that settled is answered.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        EndLive();
+        await _life.Dispose(Stopping);
+    }
 
-        WebApplication? application;
+    // its stop's body, once the start it met, if any, ended
+    private async Task Stopping()
+    {
+        // * what that start's listener took meanwhile
+        EndLive();
 
-        lock (_listening)
-        {
-            application = _application;
-            _application = null;
-        }
-
-        if (application is not null)
+        if (Interlocked.Exchange(ref _application, null) is { } application)
         {
             await application.StopAsync();
             await application.DisposeAsync();
         }
     }
 
-    /// <summary>Stops it, as <see cref="Stop"/>, and ends it for good: a start after it is an <see cref="ObjectDisposedException"/>.</summary>
-    public async ValueTask DisposeAsync()
-    {
-        lock (_listening)
-        {
-            _isDisposed = true;
-        }
-
-        await Stop();
-    }
-
     /// <summary>
     /// Answers one exchange, as its listener or the endpoint an application maps hands it on: each
     /// gate of transcoding 10.1 in its order, then its binding, its reading, and its call.
     /// </summary>
-    public async Task Answer(HttpContext context)
+    public Task Answer(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
 
+        return Held((context, false));
+    }
+
+    // an exchange of its own listener's, which takes nothing once its stop began
+    private Task AnswerOwn(HttpContext context)
+    {
+        return Held((context, true));
+    }
+
+    // holds an exchange from its first moment to its last, whichever listener brought it
+    private async Task Held((HttpContext Context, bool IsOwn) taken)
+    {
+        var (context, isOwn) = taken;
+        var exchange = new UnderWay(context);
+
+        lock (_gate)
+        {
+            _live.Add(exchange);
+        }
+
+        try
+        {
+            // ! read once it is among those a stop ends: a stop that missed it there is seen here
+            if (isOwn && _life.ReadyState is ReadyState.Closing or ReadyState.Closed)
+            {
+                context.Abort();
+
+                return;
+            }
+
+            await Answering(context);
+        }
+        finally
+        {
+            // ! before its host has its context back, which Kestrel uses again: a stop that came late
+            // would abort another request
+            exchange.End();
+
+            lock (_gate)
+            {
+                _live.Remove(exchange);
+            }
+        }
+    }
+
+    // ends every exchange under way. ! Each outside the gate: HTTP.sys and TestServer run the
+    // application's callbacks within the abort, and one that waits on a thread that hands this gateway
+    // a request would wait for good
+    private void EndLive()
+    {
+        List<UnderWay> live;
+
+        lock (_gate)
+        {
+            live = [.. _live];
+        }
+
+        foreach (var exchange in live)
+        {
+            exchange.Abort();
+        }
+    }
+
+    // an exchange's answer, its linger behind it included
+    private async Task Answering(HttpContext context)
+    {
         // a host may recycle its HttpContext; each exchange owns its drop guard
         _drops.Remove(context);
         _drops.Add(context, new DropState());
@@ -2029,6 +2088,10 @@ public sealed class HttpGateway : IAsyncDisposable
             var builder = WebApplication.CreateSlimBuilder();
 
             builder.Logging.ClearProviders();
+            builder.Services.Configure<HostOptions>((host) =>
+            {
+                host.ShutdownTimeout = StopGrace;
+            });
             builder.WebHost.ConfigureKestrel((kestrel) =>
             {
                 kestrel.AddServerHeader = false;
@@ -2052,7 +2115,7 @@ public sealed class HttpGateway : IAsyncDisposable
                 }
             });
             application = builder.Build();
-            application.Run(Answer);
+            application.Run(AnswerOwn);
             await application.StartAsync(cancellationToken);
 
             var addresses = application.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()
@@ -2068,6 +2131,32 @@ public sealed class HttpGateway : IAsyncDisposable
             }
 
             throw;
+        }
+    }
+
+    // an exchange under way: what a stop aborts, until it ended
+    private sealed class UnderWay(HttpContext context)
+    {
+        private readonly Lock _own = new();
+        private bool _isEnded;
+
+        public void Abort()
+        {
+            lock (_own)
+            {
+                if (!_isEnded)
+                {
+                    context.Abort();
+                }
+            }
+        }
+
+        public void End()
+        {
+            lock (_own)
+            {
+                _isEnded = true;
+            }
         }
     }
 

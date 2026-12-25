@@ -157,9 +157,7 @@ impl ClientListeners {
     fn report(&self, error: &RouterError) {
         for listener in self.error.all() {
             // ! a listener of errors that panics would loop: its panic is dropped (spec 15.1)
-            let called = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| listener(error)));
-
-            drop(called);
+            caught(("a listener", || listener(error))).ok();
         }
     }
 
@@ -229,25 +227,39 @@ impl ClientState {
     fn dispose(&mut self) {
         self.core.mark_disposed();
 
-        // * a transport outlives its router: resumed before it hears no more, and never paused
-        // after (decision 0046)
+        let unlistened = self.unlisten();
+
+        self.core.disposal.keep(unlistened);
+        *locked(&self.session_token) = None;
+        crate::router::core::dispose(self);
+        self.drop_notifications();
+    }
+
+    // takes its listener off its transport, and gives what that transport panicked with.
+    // * a transport outlives its router: resumed before it hears no more, and never paused after
+    // (decision 0046)
+    fn unlisten(&mut self) -> Result<(), Panicked> {
         let transport = self.transport.upgrade();
+        let mut unresumed = None;
 
         self.intake.end(|_server| {
             if let Some(transport) = &transport {
-                caught(("a transport", || transport.resume())).ok();
+                unresumed = caught(("a transport", || transport.resume())).err();
             }
         });
+
+        // ! told once the count's lock is let go of: a listener of errors is the application's
+        if let Some(panicked) = unresumed {
+            self.report_error(&panicked.into());
+        }
 
         if let Some(listener) = self.listener.take().and_then(|listener| listener.upgrade())
             && let Some(transport) = transport
         {
-            transport.unlisten(&listener);
+            return caught(("a transport", || transport.unlisten(&listener)));
         }
 
-        *locked(&self.session_token) = None;
-        crate::router::core::dispose(self);
-        self.drop_notifications();
+        Ok(())
     }
 
     // a paced subscription credits as far as its window reaches past what settled, once that is
@@ -567,11 +579,20 @@ impl Side for ClientState {
             .unwrap_or_else(|panicked| Err(panicked.into()))
     }
 
-    // its calls failed with the panic, then let go of as its dispose does, the panic reported
+    // the panic told, its transport let go of, then its calls failed with that panic, and the rest
+    // let go of as its dispose does.
+    // ! what its transport panicked with is told here and kept nowhere: the disposes to come give
+    // none
     fn ended(&mut self, panicked: &Panicked) {
+        self.core.mark_ended();
+        self.report_error(&panicked.clone().into());
+
+        if let Err(panicked) = self.unlisten() {
+            self.report_error(&panicked.into());
+        }
+
         crate::router::core::end(self, panicked);
         self.dispose();
-        self.report_error(&panicked.clone().into());
     }
 
     // a command runs in the session this client learned; one presenting a JWT or an ELSEWHERE, in
@@ -665,9 +686,10 @@ impl ClientListener for Bridge {
             broken = paced(&self.transport, true);
         });
 
-        // what its transport panicked with as it paused, reported in a turn of its own
+        // what its transport panicked with as it paused, reported in a turn of its own, whether or
+        // not the router was disposed meanwhile
         if let Some(panicked) = broken {
-            self.offer(Box::new(move |state: &mut ClientState| {
+            self.owner.offer(Box::new(move |state: &mut ClientState| {
                 state.report_error(&panicked.into());
             }));
         }
@@ -1362,16 +1384,25 @@ impl RouterClient {
     /// Disposes of it: every call ends, and nothing more goes out. Disposed at once, a call made
     /// after it fails unsent; what it holds is let go in a later turn, behind what came before it,
     /// a call made before it among it, and a listener's dispose too (spec 9.0, 9.1).
-    pub fn dispose(&self) -> BoxFuture<()> {
+    ///
+    /// # Errors
+    ///
+    /// What its transport panicked with as it is let go of, once the rest is let go of too.
+    pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
         self.shared.disposal.set();
 
         let disposed = self
             .shared
             .owner
             .run(|state: &mut ClientState| state.dispose());
+        let disposal = self.shared.disposal.clone();
 
         Box::pin(async move {
+            // * an owner that is gone has nothing more to tell: the panic that ended it was
+            // reported on `error`
             disposed.await.ok();
+
+            disposal.outcome()
         })
     }
 

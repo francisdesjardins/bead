@@ -264,7 +264,7 @@ async fn requester_diagnostics_name_their_procedure_without_sending_a_second_cal
     );
     fixture.clock.settle().await;
     assert_eq!(fixture.transport.envelopes().len(), 1);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
     let refused = call.await.expect_err("the in-flight call is disposed");
     assert!(
         matches!(&refused, CallError::Disconnected(reason) if reason == "the router was disposed before the answer"),
@@ -302,7 +302,7 @@ async fn resolver_and_command_diagnostics_name_their_procedure_without_registeri
         format!("{resolver:?}"),
         format!("ResolverOf {{ procedure: {procedure:?}, .. }}")
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -331,7 +331,7 @@ async fn notification_diagnostics_name_their_procedure_and_registration_without_
         "NotificationRegistration { id: 1, .. }"
     );
     registration.unregister().await.expect("unregistered");
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -354,8 +354,8 @@ async fn a_server_service_port_holds_no_notification_and_refuses_its_registratio
     )
     .await;
     assert!(!port.has_notification(&notification));
-    server.router.dispose().await;
-    client.router.dispose().await;
+    server.router.dispose().await.expect("disposed");
+    client.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -452,7 +452,7 @@ async fn a_request_is_answered_once_a_second_answer_is_a_programmer_error_and_se
         );
         assert_eq!(recording.attempts.lock().expect("attempts").len(), 1);
     }
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -480,5 +480,5 @@ async fn notification_resolver_diagnostics_name_its_codecs_and_procedure_without
             "NotificationResolverOf {{ resolver: ResolverOf {{ procedure: {procedure:?}, .. }}, .. }}"
         )
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }

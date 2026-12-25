@@ -6,21 +6,25 @@
 //! of the transport that drew it, known by its handle's type, and the join names procedures when
 //! one of its transports does; its pause and its resume of the transport whose events told it (spec
 //! 15.12). Each transport's events are told on, with its handle, in the order that transport told
-//! them, each listener within the join's guard; its stop stops every one, and settles once all
-//! have; its gauges are their sum. It starts nothing: an application starts each
-//! transport it joined, and the join serves no port of its own, one port for two coming from a
-//! proxy in front of them.
+//! them, each listener within the join's guard; its stop stops every one, and its dispose disposes
+//! each, both within a guard, settling once all have; its gauges are their sum. It starts nothing:
+//! an application starts each transport it joined, and the join serves no port of its own, one port
+//! for two coming from a proxy in front of them.
 
 use core::fmt;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, Weak};
+
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::clock::SharedClock;
 use crate::errors::ProgrammerError;
 use crate::failure::ProcedureAddress;
 use crate::lock::locked;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
-use crate::transport::{Listeners, Sent, ServerListener, ServerTransport, TransportServerRefusal};
+use crate::transport::{
+    Listeners, Sent, ServerListener, ServerTransport, TransportServerRefusal, asked,
+};
 
 #[cfg(test)]
 mod tests;
@@ -39,9 +43,41 @@ struct JoinedInner {
     // each transport's connections as its events told them, what it is counted by when it counts
     // nothing itself
     told: Vec<Mutex<BTreeSet<ConnectionHandle>>>,
+    // its dispose, which every later one shares
+    disposed: Mutex<Option<Arc<AsyncMutex<Disposing>>>>,
+}
+
+// a join's dispose as it goes. A join has no runtime to run it on, so whichever dispose waits on it
+// drives it, and one whose future is dropped leaves it to the next
+enum Disposing {
+    Asked(BoxFuture<Result<(), RouterError>>),
+    Ended(Result<(), RouterError>),
 }
 
 impl JoinedInner {
+    // every transport it joined asked at once, each within its guard, one that panics keeping no
+    // other from its end; settled once all have, failing as the first that failed
+    fn ask_each<C>(&self, call: C) -> BoxFuture<Result<(), RouterError>>
+    where
+        C: Fn(&dyn ServerTransport) -> BoxFuture<Result<(), RouterError>>,
+    {
+        let ending: Vec<BoxFuture<Result<(), RouterError>>> = self
+            .transports
+            .iter()
+            .map(|transport| asked(|| call(&**transport)))
+            .collect();
+
+        Box::pin(async move {
+            let mut outcome = Ok(());
+
+            for end in ending {
+                outcome = outcome.and(end.await);
+            }
+
+            outcome
+        })
+    }
+
     // each listener of the join's within its guard: what one panics is reported through its errors,
     // with its connection
     fn tell<C: Fn(&dyn ServerListener)>(
@@ -176,6 +212,10 @@ impl ServerListener for Forwarding {
 
 /// One server transport over several (spec 15.14), so that one server takes its connections from
 /// each of them.
+///
+/// Its dispose disposes each transport it joined, once, and whoever awaits it drives it: a transport
+/// whose dispose is an `async` block is not disposed when every future of the join's dispose is
+/// dropped. A transport whose own dispose awaits its join's waits on itself.
 #[derive(Clone)]
 pub struct JoinedServerTransport {
     inner: Arc<JoinedInner>,
@@ -284,6 +324,7 @@ impl JoinedServerTransport {
             names_procedures,
             listeners: Listeners::default(),
             told,
+            disposed: Mutex::default(),
         });
 
         for (index, transport) in inner.transports.iter().enumerate() {
@@ -385,25 +426,35 @@ impl ServerTransport for JoinedServerTransport {
             .is_some_and(|owner| owner.takes_procedure(connection_handle, address))
     }
 
-    // every transport it joined, settled once all have, failing as the first that refused its stop
     fn stop(&self) -> BoxFuture<Result<(), RouterError>> {
-        let stopping: Vec<BoxFuture<Result<(), RouterError>>> = self
-            .inner
-            .transports
-            .iter()
-            .map(|transport| transport.stop())
-            .collect();
+        self.inner.ask_each(|transport| transport.stop())
+    }
+
+    // a later one settles with the first and gives its outcome
+    fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
+        let made = Arc::new(AsyncMutex::new(Disposing::Ended(Ok(()))));
+        // ! held before it is kept: a dispose made as a transport is asked waits for what that gives
+        let mut first = Arc::clone(&made).try_lock_owned();
+        let kept =
+            Arc::clone(locked(&self.inner.disposed).get_or_insert_with(|| Arc::clone(&made)));
+
+        if let Ok(disposing) = &mut first
+            && Arc::ptr_eq(&kept, &made)
+        {
+            **disposing = Disposing::Asked(self.inner.ask_each(|transport| transport.dispose()));
+        }
+
+        drop(first);
 
         Box::pin(async move {
-            let mut outcome = Ok(());
+            let mut disposing = kept.lock().await;
+            let outcome = match &mut *disposing {
+                Disposing::Asked(ending) => ending.await,
+                Disposing::Ended(outcome) => outcome.clone(),
+            };
 
-            for stop in stopping {
-                let stopped = stop.await;
-
-                if outcome.is_ok() {
-                    outcome = stopped;
-                }
-            }
+            *disposing = Disposing::Ended(outcome.clone());
+            drop(disposing);
 
             outcome
         })

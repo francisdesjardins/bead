@@ -27,7 +27,8 @@ import {
 } from '../../../router/shared/constants';
 import { healthOf, layerGaugesOf } from '../../../server/health';
 import { createHTTPTransportClient } from '../../client/http-transport-client';
-import { CancelError, ProgrammerError } from '../../shared/errors';
+import { outcomeOf } from '../../../router/shared/__tests__/acting';
+import { CancelError, GenericError, ProgrammerError } from '../../shared/errors';
 import {
   createTestClock,
   tcpSocketsClosed,
@@ -67,7 +68,9 @@ import { type IHeadBoundServerLike, LINGER_MILLISECONDS } from '../server-bounds
 import { createWebSocketTransportServer } from '../websocket-transport-server';
 import {
   bindError,
+  drawnNonEphemeral,
   hasIPv6Loopback,
+  holdIPv6Listen,
   holdIPv6Loopback,
   isFreeOn,
   LISTENING_ADDRESSES,
@@ -1403,6 +1406,80 @@ test.describe('createHTTPTransportServer', () => {
     } finally {
       await server.stop();
     }
+  });
+
+  test('stops as it starts, its start failed and its port free once the stop settled', async () => {
+    for (const how of ['stop', 'dispose'] as const) {
+      const { asked, hold, release } = holdIPv6Listen();
+      const server = createHTTPTransportServer({
+        createServer: (listener) => {
+          const instance = createServer(listener);
+
+          hold(instance);
+
+          return instance;
+        },
+      });
+      const port = await drawnNonEphemeral();
+      const starting = expect(server.start({ port }), how).rejects.toThrow(
+        new GenericError('the transport server stopped as it started')
+      );
+      let isStopped = false;
+
+      await asked;
+
+      const stopping = (how === 'stop' ? server.stop() : server[Symbol.asyncDispose]()).then(() => {
+        isStopped = true;
+      });
+
+      expect(server.isClosing(), how).toBe(true);
+      await sleep(100);
+      expect(isStopped, `${how}, its bind under way`).toBe(false);
+      release();
+      expect(await outcomeOf(stopping), how).toBe('settled');
+      expect(await isFreeOn('127.0.0.1', port), `${how}, at once`).toBe(true);
+      await starting;
+      // * past the 2 s of spec 15.12 and Node's one-second check
+      await sleep(2_500);
+      expect(await isFreeOn('127.0.0.1', port), `${how}, later`).toBe(true);
+    }
+  });
+
+  test('refuses a connect that comes before its start settled, busy, told when to come back, drawing nothing', async () => {
+    const { asked, hold, release } = holdIPv6Listen();
+    await using server = createHTTPTransportServer({
+      createServer: (listener) => {
+        const instance = createServer(listener);
+
+        hold(instance);
+
+        return instance;
+      },
+    });
+    const port = await drawnNonEphemeral();
+    const starting = server.start({ port });
+    const connections: string[] = [];
+
+    server.on('connection', (...[, connectionHandle]) => {
+      connections.push(connectionHandle);
+    });
+    await asked;
+
+    try {
+      const { answer, fields } = await rawAnswerOf(port, rawConnectOf(host));
+
+      expect([...answer, fields.get('retry-after')]).toEqual([503, HTTP_REFUSALS.BUSY, '1']);
+      // * a connection told late would be told by now
+      await sleep(2_500);
+      expect([connections, server.clients, server.isConnecting()]).toEqual([[], [], true]);
+      expect(server.gauges().counts['connections']).toBe(0);
+    } finally {
+      // ! its stop would wait for the bind held
+      release();
+    }
+
+    await starting;
+    expect((await rawAnswerOf(port, rawConnectOf(host))).answer).toEqual([201, null]);
   });
 
   test('refuses a connect that comes as it stops, busy, told when to come back, drawing nothing', async () => {

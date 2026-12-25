@@ -29,6 +29,7 @@ import { createPromise } from '../shared/create-promise';
 import { byteCountOf, GenericError, ProgrammerError } from '../shared/errors';
 import { gaugesOf } from '../shared/gauges';
 import { createHold, type IHold } from '../shared/hold';
+import { noop } from '../shared/noop';
 import type { Data } from '../shared/types';
 import { pathnameOf, pathnameRefusalOf } from '../shared/url-path';
 import {
@@ -778,10 +779,10 @@ export const createHTTPTransportServer = (
           return (finish(exchange, { reason: HTTP_REFUSALS.MALFORMED, status: 400 }), undefined);
         }
 
-        // none is drawn once a stop began, as none past the bounds: busy, told when to come back
+        // none is drawn before its start settled, nor once a stop began, as none past the bounds:
+        // busy, told when to come back
         if (
-          server.isClosing() ||
-          server.isClosed() ||
+          !server.isOpen() ||
           drawn.size >= maximumConnections ||
           heldBy(address) >= maximumConnectionsPerAddress
         ) {
@@ -1135,10 +1136,9 @@ export const createHTTPTransportServer = (
           return (finish(exchange, { reason: HTTP_REFUSALS.MALFORMED, status: 400 }), undefined);
         }
 
-        // none is held once a stop began: an exchange learns its connection is gone, as the stop's
-        // close would tell it, nothing of it handed on
-        const connection =
-          server.isClosing() || server.isClosed() ? undefined : byToken.get(connectionToken);
+        // none is held but while it is open: an exchange that comes as it stops learns its connection
+        // is gone, as the stop's close would tell it, nothing of it handed on
+        const connection = server.isOpen() ? byToken.get(connectionToken) : undefined;
 
         if (connection === undefined) {
           return (finish(exchange, UNKNOWN_CONNECTION), undefined);
@@ -1270,14 +1270,23 @@ export const createHTTPTransportServer = (
             });
           };
 
+          let binding: Promise<ITransportServerAddress> | undefined;
+
           try {
             return await createPromise<ITransportServerAddress>(
               (resolve, reject) => {
-                listenOn(bind, { address, findOpenPort, port, signal }).then(resolve, reject);
+                binding = listenOn(bind, { address, findOpenPort, port, signal });
+                binding.then(resolve, reject);
               },
               { signal }
             );
           } catch (reason) {
+            // ! its stop met it: a bind begun ends first, or its port would go on accepting once that
+            // stop settled; its caller's own cancel waits for none
+            if (server.isClosing()) {
+              await binding?.then(noop, noop);
+            }
+
             // an error before listening, or an abort: close what was opened, listening or not
             for (const instance of httpServers) {
               instance.close();

@@ -4490,6 +4490,225 @@ test.describe('broker participant', () => {
     expect(links, 'its stop told once').toEqual(['up', 'stopped']);
   });
 
+  // decision 0003
+  test('asks its adapter once for a stop or a dispose its adapter makes of it meanwhile, every one settling', async () => {
+    for (const how of ['stop', 'dispose'] as const) {
+      const broker = createMemoryBroker();
+      const ada = broker.adapter({ id: 'ada' });
+      const asked = { stop: 0, unsubscribe: 0 };
+      let within: Promise<void> | undefined;
+      const end = (): Promise<void> => {
+        return how === 'stop' ? participant.stop() : participant[Symbol.asyncDispose]();
+      };
+      const adapter = Object.assign(Object.create(ada) as IBrokerAdapter, {
+        stop: () => {
+          asked.stop += 1;
+
+          return ada.stop();
+        },
+        unsubscribe: (topic: BrokerTopic) => {
+          asked.unsubscribe += 1;
+          // ! once alone: with nothing kept, each would make another
+          within ??= asked.unsubscribe === 1 ? end() : undefined;
+
+          return ada.unsubscribe(topic);
+        },
+      });
+      const participant = createBrokerParticipant({ adapter });
+
+      await participant.transportServer({ names: ['interop'] }).start();
+
+      const first = end();
+
+      // * the one promise, so what settles one settles the other
+      expect(within, how).toBe(first);
+
+      const settling = outcomeOf(first);
+
+      await expect
+        .poll(() => {
+          return settling.isSettled;
+        }, how)
+        .toBe(true);
+      expect(settling.error, how).toBeUndefined();
+      expect(asked, how).toEqual({ stop: 1, unsubscribe: 1 });
+      await participant[Symbol.asyncDispose]();
+    }
+  });
+
+  test('refuses a start made within its stop, by its adapter as a name is let go or by a listener told of a close (spec 15.21)', async () => {
+    for (const where of ['unsubscribe', 'close'] as const) {
+      const broker = createMemoryBroker();
+      const ada = broker.adapter({ id: 'ada' });
+      let isArmed = false;
+      let starts = 0;
+      let within: Promise<void> | undefined;
+      const startWithin = (): void => {
+        if (isArmed) {
+          isArmed = false;
+          within = participant.start();
+          within.catch(noop);
+        }
+      };
+      const adapter = Object.assign(Object.create(ada) as IBrokerAdapter, {
+        start: (startOptions?: Parameters<IBrokerAdapter['start']>[0]) => {
+          starts += 1;
+
+          return ada.start(startOptions);
+        },
+        unsubscribe: (topic: BrokerTopic) => {
+          if (where === 'unsubscribe') {
+            startWithin();
+          }
+
+          return ada.unsubscribe(topic);
+        },
+      });
+      const participant = createBrokerParticipant({ adapter });
+      const server = participant.transportServer({ names: ['interop'] });
+
+      await server.start();
+
+      const peer = createBrokerParticipant({ adapter: broker.adapter({ id: 'bob' }) });
+
+      await peer.transportClient().connect({ server: 'interop' });
+      server.on('close', () => {
+        if (where === 'close') {
+          startWithin();
+        }
+      });
+      isArmed = true;
+      await participant.stop();
+      expect(isArmed, `made within ${where}`).toBe(false);
+
+      const refused = outcomeOf(within ?? Promise.resolve());
+
+      await settled();
+      expect(refused.error, where).toBeInstanceOf(ProgrammerError);
+      expect(refused.error?.message, where).toBe('the participant ada is stopping');
+      expect([participant.isLinked, starts], where).toEqual([false, 1]);
+      await participant[Symbol.asyncDispose]();
+      await peer[Symbol.asyncDispose]();
+    }
+  });
+
+  // spec 15.21
+  test('lets a start be made once a stop of it settled, its adapter throwing at once as a parcel of that stop is handed to it', async () => {
+    // * a link that is up, one whose name awaits its broker's word, then one a number of microtasks
+    // past that word, which reads the stop's mark at one of them
+    for (const at of ['up', 'as it links anew', ...Array.from({ length: 16 }).keys()]) {
+      const when = String(at);
+      const broker = createMemoryBroker();
+      const ada = broker.adapter({ id: 'ada' });
+      const granted = Promise.withResolvers<void>();
+      let isHeld = false;
+      let isHolding = false;
+      let isThrowing = false;
+      let thrown = 0;
+      const adapter = Object.assign(Object.create(ada) as IBrokerAdapter, {
+        publish: (publication: Parameters<IBrokerAdapter['publish']>[0]) => {
+          if (isThrowing) {
+            thrown += 1;
+
+            throw new Error('no publish');
+          }
+
+          return ada.publish(publication);
+        },
+        subscribe: async (
+          topic: BrokerTopic,
+          subscribeOptions?: Parameters<IBrokerAdapter['subscribe']>[1]
+        ) => {
+          await ada.subscribe(topic, subscribeOptions);
+
+          if (isHolding && topic.includes('interop')) {
+            isHeld = true;
+            await granted.promise;
+          }
+        },
+      });
+      const participant = createBrokerParticipant({ adapter, reconnect: { delay: 0 } });
+      const peer = createBrokerParticipant({ adapter: broker.adapter({ id: 'bob' }) });
+
+      await participant.transportServer({ names: ['interop'] }).start();
+      await peer.start();
+
+      // * its CLOSE handed over by a link that is up; by one that comes up, the REFUSE of an OPEN held
+      if (at !== 'up') {
+        isHolding = true;
+        ada.lose();
+        await until(() => {
+          return isHeld;
+        }, 'its name asked again');
+      }
+
+      const connected = outcomeOf(peer.transportClient().connect({ server: 'interop' }));
+
+      if (at === 'up') {
+        await until(() => {
+          return connected.isSettled;
+        }, 'its connection');
+      }
+
+      await settled();
+
+      if (typeof at === 'number') {
+        granted.resolve();
+
+        for (let count = 0; count < at; count += 1) {
+          await Promise.resolve();
+        }
+      }
+
+      isThrowing = true;
+
+      const stopping = participant.stop();
+
+      // ! within the same turn: a link up by now would throw of its own
+      isThrowing = false;
+      await stopping.catch(noop);
+      granted.resolve();
+      await settled();
+
+      const started = outcomeOf(participant.start());
+
+      await settled();
+      expect(thrown, when).toBe(1);
+      expect(started.error, when).toBeUndefined();
+      expect([started.isSettled, participant.isLinked], when).toEqual([true, true]);
+      await peer[Symbol.asyncDispose]();
+    }
+  });
+
+  // decision 0003
+  test("gives what its adapter's stop fails with, by a stop and by a dispose, each time", async () => {
+    for (const how of ['stop', 'dispose'] as const) {
+      const ada = createMemoryBroker().adapter({ id: 'ada' });
+      const adapter = Object.assign(Object.create(ada) as IBrokerAdapter, {
+        stop: async () => {
+          await ada.stop();
+
+          throw new Error('no stop');
+        },
+      });
+      const participant = createBrokerParticipant({ adapter });
+      const end = (): Promise<void> => {
+        return how === 'stop' ? participant.stop() : participant[Symbol.asyncDispose]();
+      };
+
+      await participant.start();
+
+      for (const settling of [outcomeOf(end()), outcomeOf(end())]) {
+        await expect
+          .poll(() => {
+            return settling.isSettled;
+          }, how)
+          .toBe(true);
+        expect(settling.error?.message, how).toBe('no stop');
+      }
+    }
+  });
+
   test('attributes to its stop what that stop ended, though a start follows it at once, and lets the next link stand (spec 15.21)', async () => {
     const broker = createMemoryBroker();
     const serving = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });

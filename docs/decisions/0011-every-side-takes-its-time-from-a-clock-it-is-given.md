@@ -145,6 +145,12 @@ every side alike. The round that settled the first of these rules is
 [0004](0004-one-behaviour-in-every-language.md)'s, on the converse twins' six divergences, and the
 one on a timer a server restarts is
 [0023](0023-a-transport-goes-on-through-its-listeners-throw-and-takes-nothing-new-as-it-stops.md)'s.
+What a clock throws as a router, its server or its sessions clear a timer is reported on the
+router's `error`, and what cleared it carries on: a call settles, a connection that closed is
+forgotten, a dispose ends. A timer it did not clear does nothing when it fires. A Rust router ends
+there, as on any panic of a turn
+([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)). A session
+manager with no server has nowhere to report it.
 
 **`advance` steps.** It settles the side; takes the earliest timer due by now plus its milliseconds;
 sets both readings to that due; fires it; settles; and so on, then sets the readings to now plus its

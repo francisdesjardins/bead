@@ -62,7 +62,7 @@ async fn runs_on_its_transports_clock_and_refuses_another() {
         "a server's router runs on the clock of its transport, the platform's, and was given another, one of its own"
     );
     for router in [on_transport, same] {
-        router.dispose().await;
+        router.dispose().await.expect("disposed");
     }
     assert_eq!(transport.listener_count(), 0);
 }

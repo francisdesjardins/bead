@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace Bead.Tests;
 
 /// <summary>
@@ -10,12 +12,19 @@ public sealed class TransportServerLifeTests
 
     private static readonly TransportServerAddress Bound = new("127.0.0.1", 50_000);
 
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
     // helpers
 
-    // a start that listens at once, counting each time it is reached
-    private static Func<Task<TransportServerAddress>> Starting(List<string> calls)
+    private static Task<TransportServerAddress> Start(TransportServerLife life, Func<CancellationToken, Task<TransportServerAddress>> starting)
     {
-        return () =>
+        return life.Start(starting, TestContext.Current.CancellationToken);
+    }
+
+    // a start that listens at once, counting each time it is reached
+    private static Func<CancellationToken, Task<TransportServerAddress>> Starting(List<string> calls)
+    {
+        return (_) =>
         {
             calls.Add("start");
 
@@ -34,13 +43,20 @@ public sealed class TransportServerLifeTests
         };
     }
 
+    // settles once a start's token is cancelled
+    private static async Task Ended(CancellationToken ending)
+    {
+        await Task.Delay(Patience, ending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Assert.True(ending.IsCancellationRequested, "its start's token cancelled");
+    }
+
     // definition
 
     [Fact]
     public async Task Reports_a_stop_failure_from_dispose_and_shares_that_failure()
     {
         var life = new TransportServerLife();
-        await life.Start(Starting([]));
+        await Start(life, Starting([]));
         var reason = new IOException("the transport could not finish its stop");
         var disposing = life.Dispose(() =>
         {
@@ -63,12 +79,12 @@ public sealed class TransportServerLifeTests
         var life = new TransportServerLife();
 
         Assert.Equal(ReadyState.Uninitialized, life.ReadyState);
-        var bound = await life.Start(Starting([]));
+        var bound = await Start(life, Starting([]));
 
         Assert.Equal(Bound, bound);
         Assert.Equal(("127.0.0.1", 50_000), (bound.Address, bound.Port));
         Assert.Equal(ReadyState.Open, life.ReadyState);
-        Assert.False(life.IsStopping);
+        Assert.True(life.IsOpen);
     }
 
     // decision 0003
@@ -78,7 +94,7 @@ public sealed class TransportServerLifeTests
         var calls = new List<string>();
         var life = new TransportServerLife();
 
-        await life.Start(Starting(calls));
+        await Start(life, Starting(calls));
 
         // * two disposes: one stop, shared
         await Task.WhenAll(life.Dispose(Stopping(calls)), life.Dispose(Stopping(calls)));
@@ -89,7 +105,7 @@ public sealed class TransportServerLifeTests
         // * a start after it: its application's misuse, refused before the transport is reached
         Assert.Equal("the transport server is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(() =>
         {
-            return life.Start(Starting(calls));
+            return Start(life, Starting(calls));
         })).Message);
         Assert.Equal(["start", "stop"], calls);
         Assert.Equal(ReadyState.Closed, life.ReadyState);
@@ -101,11 +117,11 @@ public sealed class TransportServerLifeTests
         var calls = new List<string>();
         var life = new TransportServerLife();
 
-        await life.Start(Starting(calls));
+        await Start(life, Starting(calls));
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
         {
-            return life.Start(Starting(calls));
+            return Start(life, Starting(calls));
         });
 
         Assert.Equal("the transport server is already open", refused.Message);
@@ -119,7 +135,7 @@ public sealed class TransportServerLifeTests
 
         var failed = await Assert.ThrowsAsync<IOException>(() =>
         {
-            return life.Start(() =>
+            return Start(life, (_) =>
             {
                 return Task.FromException<TransportServerAddress>(new IOException("taken"));
             });
@@ -128,11 +144,11 @@ public sealed class TransportServerLifeTests
         Assert.Equal("taken", failed.Message);
         Assert.Equal(ReadyState.Closed, life.ReadyState);
 
-        await life.Start(Starting([]));
+        await Start(life, Starting([]));
         Assert.Equal(ReadyState.Open, life.ReadyState);
 
         await life.Stop(Stopping([]));
-        await life.Start(Starting([]));
+        await Start(life, Starting([]));
         Assert.Equal(ReadyState.Open, life.ReadyState);
     }
 
@@ -143,7 +159,7 @@ public sealed class TransportServerLifeTests
         var gate = new TaskCompletionSource<TransportServerAddress>(TaskCreationOptions.RunContinuationsAsynchronously);
         var life = new TransportServerLife();
 
-        var starting = life.Start(() =>
+        var starting = Start(life, (_) =>
         {
             calls.Add("start");
 
@@ -152,7 +168,7 @@ public sealed class TransportServerLifeTests
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
         {
-            return life.Start(Starting(calls));
+            return Start(life, Starting(calls));
         });
 
         Assert.Equal("the transport server is already connecting", refused.Message);
@@ -169,13 +185,13 @@ public sealed class TransportServerLifeTests
         var life = new TransportServerLife();
 
         await life.Stop(Stopping(calls));
-        await life.Start(Starting(calls));
+        await Start(life, Starting(calls));
         await life.Stop(Stopping(calls));
         await life.Stop(Stopping(calls));
 
         Assert.Equal(["start", "stop"], calls);
         Assert.Equal(ReadyState.Closed, life.ReadyState);
-        Assert.True(life.IsStopping);
+        Assert.False(life.IsOpen);
     }
 
     [Fact]
@@ -185,7 +201,7 @@ public sealed class TransportServerLifeTests
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var life = new TransportServerLife();
 
-        await life.Start(Starting(calls));
+        await Start(life, Starting(calls));
 
         var first = life.Stop(() =>
         {
@@ -197,7 +213,7 @@ public sealed class TransportServerLifeTests
 
         Assert.Same(first, second);
         Assert.Equal(ReadyState.Closing, life.ReadyState);
-        Assert.True(life.IsStopping);
+        Assert.False(life.IsOpen);
 
         gate.SetResult();
         await first;
@@ -205,28 +221,108 @@ public sealed class TransportServerLifeTests
         Assert.Equal(ReadyState.Closed, life.ReadyState);
     }
 
-    [Fact]
-    public async Task Rejects_a_stop_while_starting()
+    // decision 0003
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ends_a_start_its_stop_or_its_dispose_meets_and_settles_once_it_let_go_of_what_that_start_bound(bool isDisposed)
     {
-        var gate = new TaskCompletionSource<TransportServerAddress>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var steps = new ConcurrentQueue<string>();
         var life = new TransportServerLife();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? stopping = null;
+        (ReadyState State, bool IsStopped)? found = null;
 
-        var starting = life.Start(() =>
+        // * its body binds all the same, as a bind begun does, and ends by its token alone
+        var starting = Failing(Start(life, async (ending) =>
         {
-            return gate.Task;
-        });
+            await Ended(ending);
+            await held.Task;
+            steps.Enqueue("its body ended");
 
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-        {
-            return life.Stop(Stopping([]));
-        });
+            return Bound;
+        }));
 
-        Assert.Equal("the transport server is starting", refused.Message);
         Assert.Equal(ReadyState.Connecting, life.ReadyState);
+        Assert.False(life.IsOpen);
 
-        gate.SetResult(Bound);
-        await starting;
-        await life.Stop(Stopping([]));
+        var ending = isDisposed ? life.Dispose(Letting) : life.Stop(Letting);
+
+        Assert.Equal(ReadyState.Closing, life.ReadyState);
+
+        // * a later stop shares it
+        stopping = life.Stop(Letting);
+        Assert.Same(stopping, life.Stop(Letting));
+        held.SetResult();
+        await ending;
+
+        var failed = await starting;
+
+        Assert.Equal(["its body ended", "its stop ran", "its start failed"], steps);
+        Assert.Equal((ReadyState.Closed, true), found);
+        Assert.Equal("the transport server stopped as it started", failed.Message);
+        Assert.Null(failed.InnerException);
+
+        if (isDisposed)
+        {
+            await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+            {
+                return Start(life, Starting([]));
+            });
+            Assert.Equal(ReadyState.Closed, life.ReadyState);
+        }
+        else
+        {
+            Assert.Equal(Bound, await Start(life, Starting([])));
+            Assert.Equal(ReadyState.Open, life.ReadyState);
+        }
+
+        Task Letting()
+        {
+            steps.Enqueue("its stop ran");
+
+            return Task.CompletedTask;
+        }
+
+        async Task<IOException> Failing(Task start)
+        {
+            var reason = await Assert.ThrowsAsync<IOException>(() =>
+            {
+                return start;
+            });
+
+            found = (life.ReadyState, stopping is { IsCompleted: true });
+            steps.Enqueue("its start failed");
+
+            return reason;
+        }
+    }
+
+    // decision 0003
+    [Fact]
+    public async Task Runs_its_stop_over_a_start_that_failed_as_its_stop_met_it()
+    {
+        var calls = new List<string>();
+        var life = new TransportServerLife();
+        var failure = new IOException("its bind failed");
+        var starting = Start(life, async (ending) =>
+        {
+            await Ended(ending);
+
+            throw failure;
+        });
+
+        await life.Stop(Stopping(calls)).WaitAsync(Patience, TestContext.Current.CancellationToken);
+
+        var failed = await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return starting;
+        });
+
+        // * its own failure told inside
+        Assert.Equal("the transport server stopped as it started", failed.Message);
+        Assert.Same(failure, failed.InnerException);
+        Assert.Equal(["stop"], calls);
         Assert.Equal(ReadyState.Closed, life.ReadyState);
     }
 
@@ -235,7 +331,7 @@ public sealed class TransportServerLifeTests
     {
         var life = new TransportServerLife();
 
-        await life.Start(Starting([]));
+        await Start(life, Starting([]));
 
         var failed = await Assert.ThrowsAsync<IOException>(() =>
         {
@@ -256,7 +352,7 @@ public sealed class TransportServerLifeTests
         var stops = new List<Task>();
         var life = new TransportServerLife();
 
-        await life.Start(Starting(calls));
+        await Start(life, Starting(calls));
 
         var stopping = life.Stop(() =>
         {

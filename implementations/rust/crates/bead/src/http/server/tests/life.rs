@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use super::super::{Answered, HttpTransportServer, HttpTransportServerOptions, judged};
@@ -14,10 +15,13 @@ use crate::NEVER;
 use crate::failure::ProcedureAddress;
 use crate::http::fields::{BEAD_MEDIA_TYPE, CONNECTION_TOKEN_HEADER, HTTP_REFUSALS};
 use crate::http::peer::*;
-use crate::router::types::{ConnectionHandle, RouterError};
-use crate::testing::closed_port::drawn_non_ephemeral;
-use crate::testing::{SteppingClock, rest};
-use crate::transport::{ReadyState, ServerListener, ServerTransport, TransportServerStartOptions};
+use crate::router::types::{BoxFuture, ConnectionHandle, RouterError};
+use crate::testing::closed_port::{drawn_non_ephemeral, listeners_on};
+use crate::testing::{SteppingClock, patience, rest};
+use crate::transport::{
+    ReadyState, ServerListener, ServerTransport, TransportServerAddress,
+    TransportServerStartOptions,
+};
 
 // a server listening at `address`, on a port the system drew
 async fn started_at(
@@ -420,6 +424,132 @@ async fn closes_a_connection_idle_past_its_timeout_though_a_close_listener_throw
         (0, 0),
         "none kept"
     );
+    started.stop().await;
+}
+
+// a start of `server`'s life at `options`, listening, then held until its gate is let go of
+fn started_and_held(
+    server: &HttpTransportServer,
+    options: &TransportServerStartOptions,
+) -> (
+    BoxFuture<Result<TransportServerAddress, RouterError>>,
+    oneshot::Receiver<u16>,
+    oneshot::Sender<()>,
+) {
+    let (inner, options) = (Arc::clone(&server.inner), options.clone());
+    let (listening, listened) = oneshot::channel();
+    let (release, gate) = oneshot::channel::<()>();
+    let starting = server.inner.life.start(move || {
+        Box::pin(async move {
+            let bound = inner.listen(&options)?;
+
+            listening.send(bound.port).ok();
+            gate.await.ok();
+
+            Ok(bound)
+        })
+    });
+
+    (starting, listened, release)
+}
+
+// decision 0003, spec 15.12: read 2.5 s later too, past the 2 s of a bind tried again
+#[tokio::test]
+async fn stops_as_it_starts_its_start_failed_and_its_port_free_once_the_stop_settled() {
+    for (is_dispose, is_listening) in [(false, false), (true, false), (false, true), (true, true)] {
+        let said = format!("dispose {is_dispose}, listening {is_listening}");
+        let server = HttpTransportServer::new(&HttpTransportServerOptions::default()).unwrap();
+        let port = drawn_non_ephemeral().unwrap();
+        let options = TransportServerStartOptions {
+            port: Some(port),
+            ..TransportServerStartOptions::default()
+        };
+        // * its start called and not yet polled, or held once each loopback listens
+        let mut held = None;
+        let starting = if is_listening {
+            let (starting, listened, release) = started_and_held(&server, &options);
+
+            patience(PATIENCE, listened).await.unwrap().unwrap();
+            held = Some(release);
+
+            starting
+        } else {
+            server.start(&options)
+        };
+        let ending = if is_dispose {
+            server.dispose()
+        } else {
+            server.stop()
+        };
+
+        assert_eq!(server.ready_state(), ReadyState::Closing, "{said}");
+        patience(PATIENCE, ending).await.unwrap().unwrap();
+
+        let listeners = listeners_on(port).unwrap();
+
+        assert_eq!(server.ready_state(), ReadyState::Closed, "{said}");
+        assert_eq!(
+            patience(PATIENCE, starting)
+                .await
+                .unwrap()
+                .unwrap_err()
+                .to_string(),
+            "the transport server stopped as it started",
+            "{said}"
+        );
+        drop(listeners);
+        rest(Duration::from_millis(2_500)).await;
+        drop(listeners_on(port).unwrap());
+        drop(held);
+    }
+}
+
+// spec 15.1, 15.6
+#[tokio::test]
+async fn refuses_a_connect_that_comes_before_its_start_settled_busy_told_when_to_come_back_drawing_nothing()
+ {
+    let server = HttpTransportServer::new(&HttpTransportServerOptions::default()).unwrap();
+    let recorder = Arc::new(Recorder::default());
+
+    server.listen(Arc::<Recorder>::clone(&recorder));
+
+    let (starting, listened, release) = started_and_held(
+        &server,
+        &TransportServerStartOptions {
+            address: Some(HOST.to_owned()),
+            find_open_port: Some(true),
+            ..TransportServerStartOptions::default()
+        },
+    );
+    let port = patience(PATIENCE, listened).await.unwrap().unwrap();
+
+    assert_eq!(server.ready_state(), ReadyState::Connecting, "starting");
+
+    let refused = posted(port, &Post::default()).await;
+
+    assert_eq!(
+        (
+            refusal_of(&refused.head),
+            refused.head.fields.get("retry-after").map(String::as_str)
+        ),
+        ((503, Some(HTTP_REFUSALS.busy.to_owned())), Some("1")),
+        "busy"
+    );
+    // * a connection told late would be told by now
+    rest(Duration::from_millis(2_500)).await;
+    assert!(recorder.told().connections.is_empty(), "none told");
+    assert!(server.clients().is_empty(), "none drawn");
+
+    release.send(()).unwrap();
+    patience(PATIENCE, starting).await.unwrap().unwrap();
+
+    let started = Started {
+        server,
+        recorder,
+        port,
+    };
+
+    connect(&started).await;
     started.stop().await;
 }
 
@@ -1301,11 +1431,11 @@ async fn serves_every_address_it_binds_by_one_configuration() {
 #[tokio::test]
 async fn refuses_to_start_on_localhost_when_another_socket_holds_the_other_loopback_s_port_ending_closed()
  {
-    let Ok(holder) = std::net::TcpListener::bind(("::1", 0)) else {
+    let port = drawn_non_ephemeral().unwrap();
+    let Ok(_holder) = std::net::TcpListener::bind(("::1", port)) else {
         // no IPv6 loopback here: nothing holds its port
         return;
     };
-    let port = holder.local_addr().unwrap().port();
     let server = HttpTransportServer::new(&HttpTransportServerOptions::default()).unwrap();
     let refused = server
         .start(&TransportServerStartOptions {
@@ -1619,7 +1749,7 @@ async fn lets_its_port_go_once_its_last_handle_is_dropped_idle_without_its_stop(
     drop(started);
 
     assert!(
-        crate::testing::patience(PATIENCE, async {
+        patience(PATIENCE, async {
             while std::net::TcpListener::bind(("127.0.0.1", port)).is_err() {
                 rest(Duration::from_millis(10)).await;
             }

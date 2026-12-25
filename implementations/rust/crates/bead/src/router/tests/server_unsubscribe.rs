@@ -39,7 +39,7 @@ async fn unsubscribe_takes_a_connections_own_subscription_away_by_its_call_id_an
         .expect("no subscription remains");
     assert_eq!(served.sent_since(), ["first result 11 ok"]);
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     assert!(
         !served
             .router

@@ -240,13 +240,14 @@ export interface ITransportServer<
   /**
    * Listens. Rejects with a {@link ProgrammerError} unless UNINITIALIZED or CLOSED, or once
    * disposed, its state kept; a {@link CancelError}, or the system's own error — `EADDRINUSE` for a
-   * port taken — ending CLOSED.
+   * port taken — ending CLOSED. A stop or a dispose that meets it ends it: it rejects with a
+   * {@link GenericError}, stopped as it started, once that stop or that dispose settled.
    */
   start(options?: ITransportServerStartOptions): Promise<ITransportServerAddress>;
   /**
    * Closes every connection, each emitting its `close`, then stops listening. Resolves at once when
-   * never started or already stopped, shares a stop in progress, and rejects with a
-   * {@link ProgrammerError} while starting.
+   * never started or already stopped, and shares a stop in progress. One that comes as it starts
+   * ends that start.
    */
   stop(): Promise<void>;
   /**
@@ -303,9 +304,18 @@ export interface ITransportServerImplementation<Socket = unknown> {
   /** Resumes a connection it holds, as {@link ITransportServer.resume} says. */
   resume(connection: ITransportServerClientAware<Socket>): void;
   send(message: ITransportMessage, connection: ITransportServerClientAware<Socket>): Promise<void>;
+  /**
+   * Listens. Its `signal` aborts as its caller gives it up or as its server stops; a start that
+   * ignores it makes that stop wait for its end. One that awaits its own server's stop or dispose
+   * waits on itself.
+   */
   start(
     options: TransportServerResolvedStartOptions & { signal?: AbortSignal | undefined }
   ): Promise<ITransportServerAddress>;
+  /**
+   * Stops listening. Also called once a start that a stop met has ended, whether it bound or
+   * failed: it lets go of whatever there is.
+   */
   stop(): Promise<void>;
   /**
    * Whether a connection takes a procedure, as {@link ITransportServer.takesProcedure} says: given
@@ -1234,7 +1244,8 @@ export interface IJoinedTransportServer<
   /**
    * What `await using` calls: disposes every transport it joins, each final, or stops one that
    * cannot be disposed, and settles as {@link IJoinedTransportServer.stop} does; a later dispose
-   * settles with the first (decision 0003).
+   * settles with the first (decision 0003). A transport whose own dispose awaits its join's waits
+   * on itself.
    */
   [Symbol.asyncDispose](): Promise<void>;
 }

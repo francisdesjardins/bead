@@ -2442,6 +2442,293 @@ public sealed partial class RouterClientTests
         Assert.Equal(0, transport.Listeners);
     }
 
+    // a client's router whose work and resolver share one scheduler, and what its `Error` heard
+    private static (RouterClient Router, List<string> Errors) RouterOver(ActingClientTransport transport, RouterClientOptions? options = null)
+    {
+        var scheduler = new SerialScheduler();
+        var router = new RouterClient(transport, (options ?? new RouterClientOptions()) with { ResolverScheduler = scheduler, Scheduler = scheduler });
+        var errors = new List<string>();
+
+        router.Error += (reason) =>
+        {
+            errors.Add(reason.Message);
+        };
+
+        return (router, errors);
+    }
+
+    // what a router's scheduler holds, run, and what that queued behind it
+    private static async Task Settle(RouterClient router)
+    {
+        for (var round = 0; round < 3; round += 1)
+        {
+            await router.Core.Loop.WhenIdle().WaitAsync(Patience, Cancelled);
+        }
+    }
+
+    [Fact]
+    public async Task A_client_whose_clock_throws_as_a_timer_is_cleared_has_each_call_settle_the_throw_told_on_error()
+    {
+        var timeout = TimeSpan.FromMilliseconds(200);
+
+        foreach (var ending in new[] { "answers", "close", "dispose", "timeouts" })
+        {
+            var time = new FakeTimeProvider();
+            var clock = new UnclearingClock(time);
+            var transport = new ActingClientTransport { Clock = clock };
+            var (router, errors) = RouterOver(transport);
+            var callIds = new List<uint>();
+            var calls = Enumerable.Range(0, 3).Select((_) =>
+            {
+                return Acting.CallOf(router, (ending == "timeouts" ? timeout : TimeSpan.FromHours(1), callIds));
+            }).ToList();
+            var disposed = Task.CompletedTask;
+
+            await Settle(router);
+            Assert.Equal(3, callIds.Count);
+            clock.Refuse();
+
+            switch (ending)
+            {
+                case "answers":
+                    foreach (var callId in callIds)
+                    {
+                        transport.Deliver(Acting.ResultOf(callId));
+                    }
+
+                    break;
+                case "close":
+                    transport.CloseFromPeer();
+                    break;
+                case "dispose":
+                    disposed = router.DisposeAsync().AsTask();
+                    break;
+                default:
+                    time.Advance(timeout);
+                    break;
+            }
+
+            var outcomes = await Task.WhenAll(calls.Select(Acting.OutcomeOf));
+
+            await Settle(router);
+            Assert.All(outcomes, (outcome) =>
+            {
+                Assert.Contains(
+                    ending switch
+                    {
+                        "answers" => Acting.Settled,
+                        "close" => "the connection closed before the answer",
+                        "dispose" => Acting.Unanswered,
+                        _ => "200 milliseconds",
+                    },
+                    outcome,
+                    StringComparison.Ordinal);
+            });
+            Assert.Equal([Acting.Uncleared], errors.Distinct());
+            Assert.Equal(Acting.Settled, await Acting.OutcomeOf(disposed));
+        }
+
+        // * nor is an answer in pieces cut short by the silence timer of a piece before
+        foreach (var times in new[] { 1, int.MaxValue })
+        {
+            await TakesAnAnswerInPieces(times);
+        }
+    }
+
+    // an answer in pieces 100 ms apart, under a silence of 250 ms, its clock refusing to let go of as
+    // many timers as told
+    private static async Task TakesAnAnswerInPieces(int times)
+    {
+        const int First = 28;
+        const int Piece = 48;
+        const int Total = First + (Piece * 8);
+
+        var apart = TimeSpan.FromMilliseconds(100);
+        var time = new FakeTimeProvider();
+        var clock = new UnclearingClock(time);
+        var transport = new ActingClientTransport { Clock = clock };
+        var (router, errors) = RouterOver(transport, new RouterClientOptions
+        {
+            Limits = new RouterLimits
+            {
+                BufferedBytesBudget = 1_024,
+                ChunkBytes = 64,
+                MaximumEnvelopeBytes = 64,
+                MaximumPayloadBytes = 1_024,
+                TransferInactivityTimeout = TimeSpan.FromMilliseconds(250),
+                WindowBytes = 1_024,
+            },
+        });
+        var callIds = new List<uint>();
+        var answered = Acting.CallOf(router, (TimeSpan.FromHours(1), callIds));
+
+        await Settle(router);
+        await Told(new ResultHeader { CallId = callIds[0], Total = Total }, First);
+        clock.Refuse(times);
+
+        for (var at = First; at < Total; at += Piece)
+        {
+            await Told(new ChunkHeader { CallId = callIds[0], Offset = (uint)at, IsLast = at + Piece == Total }, Piece);
+        }
+
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(answered));
+        Assert.Equal([Acting.Uncleared], errors.Distinct());
+
+        async Task Told(IEnvelopeHeader header, int length)
+        {
+            transport.Deliver(Acting.MessageOf(new Envelope { Header = header, Payload = new byte[length] }));
+            await Settle(router);
+            time.Advance(apart);
+            await Settle(router);
+        }
+    }
+
+    [Fact]
+    public async Task A_client_s_router_lets_go_of_all_it_holds_though_its_transport_throws_as_it_is_let_go_of_and_gives_the_throw()
+    {
+        // * its two forms of dispose, whichever comes first
+        foreach (var forms in new[] { new[] { false, true }, [true, false], [false, false] })
+        {
+            var transport = new ActingClientTransport();
+            var (router, errors) = RouterOver(transport);
+            var waiting = Acting.CallOf(router, (TimeSpan.FromHours(1), []));
+
+            await Settle(router);
+            transport.Removing = Acting.Refusing();
+
+            foreach (var (index, isAwaited) in forms.Index())
+            {
+                // * a later synchronous one returns: the first told the throw
+                Assert.Equal(
+                    index > 0 && !isAwaited ? Acting.Settled : Acting.ItsOwn,
+                    isAwaited ? await Acting.OutcomeOf(router.DisposeAsync().AsTask()) : Acting.ThrownBy(router.Dispose));
+            }
+
+            Assert.Equal(Acting.Unanswered, await Acting.OutcomeOf(waiting));
+            await Settle(router);
+            Assert.Empty(errors);
+        }
+
+        // * its synchronous form gave the throw to its caller: no task keeps it for nobody
+        const string Unobserved = "its own, unobserved";
+
+        var heard = 0;
+
+        TaskScheduler.UnobservedTaskException += Hear;
+
+        try
+        {
+            Assert.Equal(Unobserved, await DisposedAtOnce(Unobserved));
+
+            for (var round = 0; round < 3; round += 1)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                await Task.Yield();
+            }
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= Hear;
+        }
+
+        Assert.Equal(0, Volatile.Read(ref heard));
+
+        void Hear(object? sender, UnobservedTaskExceptionEventArgs told)
+        {
+            if (told.Exception.InnerException?.Message == Unobserved)
+            {
+                Interlocked.Increment(ref heard);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_dispose_made_while_a_client_s_router_s_first_one_runs_gives_what_that_one_threw(bool isThreaded)
+    {
+        var transport = new ActingClientTransport();
+        var (router, _) = RouterOver(transport);
+        var refusing = Acting.Refusing(1);
+        string? own = null;
+        Task<string>? awaited = null;
+
+        transport.Removing = () =>
+        {
+            refusing();
+
+            // * the second removal: the first one threw by now
+            if (own is not null)
+            {
+                return;
+            }
+
+            // ! set first: these disposes may take listeners off too
+            own = "not made";
+
+            if (isThreaded)
+            {
+                Task.Run(Dispose).Wait(TimeSpan.FromSeconds(10));
+            }
+            else
+            {
+                Dispose();
+            }
+        };
+
+        Assert.Equal(Acting.ItsOwn, Acting.ThrownBy(router.Dispose));
+        Assert.Equal(Acting.Settled, own);
+        Assert.Equal(Acting.ItsOwn, await Assert.IsAssignableFrom<Task<string>>(awaited));
+
+        void Dispose()
+        {
+            own = Acting.ThrownBy(router.Dispose);
+            awaited = Acting.OutcomeOf(router.DisposeAsync().AsTask());
+        }
+    }
+
+    // decision 0003
+    [Fact]
+    public async Task A_later_synchronous_dispose_of_a_client_s_router_returns_in_silence_its_awaited_one_giving_the_throw_each_time()
+    {
+        var transport = new ActingClientTransport { Removing = Acting.Refusing() };
+        var (router, _) = RouterOver(transport);
+        var asked = 0;
+
+        Assert.Equal(Acting.ItsOwn, Acting.ThrownBy(router.Dispose));
+        transport.Removing = () =>
+        {
+            asked += 1;
+        };
+        Assert.Equal((Acting.Settled, Acting.Settled), (Acting.ThrownBy(router.Dispose), Acting.ThrownBy(router.Dispose)));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(router.DisposeAsync().AsTask()));
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(router.DisposeAsync().AsTask()));
+        Assert.Equal(Acting.Settled, Acting.ThrownBy(router.Dispose));
+
+        // * its one dispose is kept, and its transport asked no more
+        Assert.Equal(0, asked);
+    }
+
+    // ! in a frame of its own: what its router kept is garbage once it returned
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<string> DisposedAtOnce(string words)
+    {
+        var transport = new ActingClientTransport();
+        var (router, _) = RouterOver(transport);
+
+        transport.Removing = () =>
+        {
+            throw new InvalidOperationException(words);
+        };
+
+        var thrown = Acting.ThrownBy(router.Dispose);
+
+        await Settle(router);
+
+        return thrown;
+    }
+
     // spec 9.1; decision 0045, rule 4: its handle's mark at the call, its awaited dispose settled
     // once its own job ran, behind a call made before it
     [Fact]
@@ -2804,6 +3091,11 @@ public sealed partial class RouterClientTests
             });
         };
 
+        // what runs as its router paused it, and as it resumes it, before it hands on what it holds
+        public Action? Pausing { get; set; }
+
+        public Action? Resuming { get; set; }
+
         public void Pause()
         {
             lock (Pauses)
@@ -2812,6 +3104,7 @@ public sealed partial class RouterClientTests
             }
 
             Hold.Pause();
+            Pausing?.Invoke();
         }
 
         public void Resume()
@@ -2820,6 +3113,8 @@ public sealed partial class RouterClientTests
             {
                 Pauses.Add(false);
             }
+
+            Resuming?.Invoke();
 
             if (Hold.Resume())
             {

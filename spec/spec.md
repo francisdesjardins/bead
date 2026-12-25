@@ -1403,11 +1403,13 @@ handle, which its router, its sessions and its relays name the connection by, an
 address alone, which another connection may share
 ([RFC 9293 §3.4.1](https://www.rfc-editor.org/rfc/rfc9293#section-3.4.1)), and gives none twice: no
 two connections it holds are one, and its bounds, its gauges and its stop reach each. A server's
-transport stops when its application stops it: from then on it takes nothing new (sections 15.2,
-15.7) and it closes each connection it holds (sections 15.3, 15.7). A handle is no secret, and
-carries none (section 15.4); its form is its implementation's, written for a reader of a trace, and
-an application compares a handle whole. A transport reads nothing of an envelope but what this
-section says; what it refuses of its own is no envelope, and the router never sees it.
+transport takes a connection once its start settled, and stops when its application stops it: from
+then on it takes nothing new (sections 15.2, 15.7) and it closes each connection it holds
+(sections 15.3, 15.7). A stop that comes as it starts ends that start: the start fails, and what it
+bound is let go before the stop settles. A handle is no secret, and carries none (section 15.4); its
+form is its implementation's, written for a reader of a trace, and an application compares a handle
+whole. A transport reads nothing of an envelope but what this section says; what it refuses of its
+own is no envelope, and the router never sees it.
 A transport sends an envelope as bytes: a text message given to it to send is refused before it
 goes, as a misuse, its connection kept. A server's transport refuses it whichever connection it is
 given for. A join (section 15.14) gives it to the transport that drew the connection, and lets go of
@@ -1580,8 +1582,8 @@ request at its WebSocket's address in this order, and answers the first that app
    by; no same-origin policy guards an upgrade, and a page of any origin may ask for one
    ([RFC 6455 §10.2](https://www.rfc-editor.org/rfc/rfc6455#section-10.2)).
 8. Past `maximumConnections` or `maximumConnectionsPerAddress` (section 15.12), the client's
-   address read as section 15.12 reads it, or once its stop began, a server takes no upgrade: one
-   it would take is refused 503, `busy`, its `Retry-After` 1
+   address read as section 15.12 reads it, before its start settled, or once its stop began, a
+   server takes no upgrade: one it would take is refused 503, `busy`, its `Retry-After` 1
    ([RFC 9110 §15.6.4](https://www.rfc-editor.org/rfc/rfc9110#section-15.6.4),
    [§10.2.3](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3)). An upgrade takes its place
    as it is judged, before its handshake completes, and holds it until its connection closes, so
@@ -1730,7 +1732,7 @@ the request ran: the client counts the exchange lost.
 | 415    | `type-refused`                        | not `application/prs.bead` in one field line, or encoded                                                                                                                                                                                                                     |
 | 426    | `upgrade-required`, `version-refused` | at a WebSocket's address, a request that asks no WebSocket, `Upgrade: websocket`; an upgrade of a version but 13, or of none, `Sec-WebSocket-Version: 13` beside it                                                                                                          |
 | 429    | `busy`                                | too many requests waiting on one connection, or exchanges under way; `Retry-After` 1                                                                                                                                                                                         |
-| 503    | `busy`                                | too many connections — all, or one address's —, over HTTP or at a WebSocket's address; bytes of body being read; or a connect or a WebSocket's upgrade once the server's stop began; `Retry-After`                                                                           |
+| 503    | `busy`                                | too many connections — all, or one address's —, over HTTP or at a WebSocket's address; bytes of body being read; or a connect or a WebSocket's upgrade before the server's start settled or once its stop began; `Retry-After`                                               |
 
 Every response on the path carries `cache-control: no-store`, `x-content-type-options: nosniff`
 and `vary: Origin`, since which one a request gets turns on its `Origin`
@@ -1752,10 +1754,11 @@ recognizes beyond the path's methods is its HTTP parser's, which no two platform
 `Allow` tells a client what to send where 501 tells nothing; a WebSocket's address compares alike
 (section 15.2, step 3). A `POST` that presents no token connects: no type, a type in more than one
 field line or another than `application/prs.bead`, or a body encoded, 415; the connect's own 400;
-then, once its stop began, or past `maximumConnections` or `maximumConnectionsPerAddress`, 503. Any
-other request is judged by its token: none, or one of another form, 400; once the server's stop
-began, the 404 marked `connection-unknown`, the token not looked up; a token it does not hold, the
-same 404. A `DELETE` then ends its connection. A listen is refused 409 when its client did not say
+then, before its start settled, once its stop began, or past `maximumConnections` or
+`maximumConnectionsPerAddress`, 503. Any other request is judged by its token: none, or one of
+another form, 400; before the server's start settled or once its stop began, the 404 marked
+`connection-unknown`, the token not looked up; a token it does not hold, the same 404. A `DELETE`
+then ends its connection. A listen is refused 409 when its client did not say
 it listens, then 400 for a body or its counts (section 15.9). A `POST` is refused 415 for its type
 or its encoding, then 400 for two `Authorization` fields, 413 for a length it declares past
 `maximumBodyBytes`, and 429 past what its connection has under way, each before its body is read;
@@ -1783,8 +1786,8 @@ exchange lost, which its client counts so. A connection with no exchange under w
 inactivity timeout, 5 minutes by default, closes.
 
 A server that stops closes every connection it holds, as lost: what was under way on each learns it
-is gone as this section says. Once its stop began it draws no connection and holds none: a connect
-it would take is refused 503, `busy`, its `Retry-After` 1
+is gone as this section says. Before its start settled, and once its stop began, it draws no
+connection and holds none: a connect it would take is refused 503, `busy`, its `Retry-After` 1
 ([RFC 9110 §15.6.4](https://www.rfc-editor.org/rfc/rfc9110#section-15.6.4),
 [§10.2.3](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3)), and an exchange it would look up
 by a well-formed token is answered the 404 marked `connection-unknown`, nothing of it handed on, in
@@ -2735,10 +2738,10 @@ of each name its broker holds or was asked to hold for it, and closes each conne
 of 1001, its names' unsubscriptions handed to its adapter first, never behind a subscription's
 answer. It settles once its broker's word on each name came, within its adapter's bound (section
 15.24), or once its participant heard the link that asked it lost; its participant's link is kept.
-Two stops letting a
-name go ask its broker once, and each awaits that answer. A link its participant heard lost, whether
-linked, linking or stopping, answers nothing more on any link: its session ends with it, and nothing
-of it is sent again
+One that stops as it starts no longer waits for that link, which its participant goes on starting.
+Two stops letting a name go ask its broker once, and each awaits that answer. A link its participant
+heard lost, whether linked, linking or stopping, answers nothing more on any link: its session ends
+with it, and nothing of it is sent again
 ([MQTT 5.0 §3.1.2.11.2, §4.1, §4.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html);
 [AMQP 1.0 §2.5.2](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-sessions)).
 What its names' operations asked of it settles as its participant hears it lost, and nothing of it

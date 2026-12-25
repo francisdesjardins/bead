@@ -92,7 +92,7 @@ async fn refuses_as_it_is_built_limits_that_hold_no_header_of_1020_bytes_once_it
     )
     .expect("an ELSEWHERE verifier needs no JWT header room");
     assert_eq!(router.limits().chunk_bytes, 1_000);
-    router.dispose().await;
+    router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -140,7 +140,8 @@ async fn refuses_as_it_is_built_keys_or_a_key_set_without_an_audience_whatever_i
     )
     .expect("an ELSEWHERE verifier needs no audience")
     .dispose()
-    .await;
+    .await
+    .expect("disposed");
 }
 
 #[tokio::test]
