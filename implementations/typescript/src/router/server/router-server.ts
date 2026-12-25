@@ -201,7 +201,7 @@ const OPAQUE_REFUSED = Object.freeze({ refused: 'session' });
  * router.on('error', (error, connectionHandle) => {
  *   console.error(connectionHandle, error);
  * });
- * void router.transport.start({ port });
+ * await router.transport.start({ port });
  */
 export const createRouterServer = <Transport extends IRouterServerTransportLike>(
   transport: Transport,

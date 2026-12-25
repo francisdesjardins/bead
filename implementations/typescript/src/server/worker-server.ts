@@ -38,7 +38,7 @@ export type WorkerServer<Data = unknown> = IServer<WorkerTransportServer, Data>;
  *
  * const server = createWorkerServer({ transport: { scope } });
  *
- * void server.transport.start();
+ * await server.transport.start();
  */
 export const createWorkerServer = <Data = unknown>(
   options: IWorkerServerOptions<Data>

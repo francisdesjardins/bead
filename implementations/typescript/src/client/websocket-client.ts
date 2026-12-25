@@ -51,7 +51,7 @@ export type WebSocketClient = IClient<WebSocketTransportClient>;
  *
  * const client = createWebSocketClient();
  *
- * void client.connect({ host, port, pathname: '/api' });
+ * await client.connect({ host, port, pathname: '/api' });
  */
 export const createWebSocketClient = (options?: IWebSocketClientOptions): WebSocketClient => {
   // * its limits first, as its router judges them, the floor of a JWT it takes or presents among

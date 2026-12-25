@@ -46,7 +46,7 @@ export type HTTPClient = IClient<HTTPTransportClient>;
  *
  * const client = createHTTPClient();
  *
- * void client.connect({ host, port });
+ * await client.connect({ host, port });
  */
 export const createHTTPClient = (options?: IHTTPClientOptions): HTTPClient => {
   // * its limits first, as its router judges them, the floor of a JWT it takes or presents among

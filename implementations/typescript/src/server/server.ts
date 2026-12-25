@@ -161,7 +161,7 @@ const CONNECTION_SESSION_ENDED = "its connection's session ended";
  * server.router.on('error', (error, connectionHandle) => {
  *   console.error(connectionHandle, error);
  * });
- * void server.transport.start({ port });
+ * await server.transport.start({ port });
  */
 export const createServer = <Transport extends IServerTransportLike, Data = unknown>(
   layers: IServerLayers<Transport, Data>,

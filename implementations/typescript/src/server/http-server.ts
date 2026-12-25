@@ -68,7 +68,7 @@ export type HTTPServer<Data = unknown> = IServer<HTTPTransportServer, Data>;
  *
  * const server = createHTTPServer();
  *
- * void server.transport.start({ port });
+ * await server.transport.start({ port });
  */
 export const createHTTPServer = <Data = unknown>(
   options: IHTTPServerOptions<Data> = {}

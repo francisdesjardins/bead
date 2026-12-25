@@ -218,7 +218,7 @@ const isSameCredential = (first: DefaultCredential, second: DefaultCredential): 
  * router.on('error', (error) => {
  *   console.error(error);
  * });
- * void router.transport.connect({ host, port });
+ * await router.transport.connect({ host, port });
  */
 export const createRouterClient = <Transport extends IRouterClientTransportLike>(
   transport: Transport,
