@@ -69,26 +69,42 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   project's own build writes in each language.
 - **Breaking:** on the TypeScript and C# sides, a call takes its payload and its options together:
   `hello.sayHello(payload, options?)`, `hello.notifications.countDown(payload, callback, options?)`. A
-  second pair of parentheses no longer compiles.
+  second pair of parentheses no longer compiles. In JavaScript, one still sends the call, or
+  subscribes, and then throws a `TypeError`: do not retry on it, or the call runs twice.
 - **Breaking:** `createServiceServer` and a generated server class take no session type. The C# side
   has `IBeadServer`, which `IBeadServer<TData>` extends.
-- **Breaking:** each side stops exporting parts of its inside. On the TypeScript side, `emit` and
-  `removeAllListeners` go from the transports, the routers and the managers; take a listener off with
-  `off`. `createClient`, `createServer` and the facades take no `router` and no `services`, and a
-  JavaScript application that still gives one is told nothing. A server's `sessions` stay. The entry
-  `./notification-manager` goes, and the functions that make a transport, `createTransportClient` and
-  `createTransportServer`: write yours by its interface.
-- **Breaking:** `participant.client()`, `participant.server()` and `isInGroup` on the TypeScript side;
-  `response.answer` and `response.fail` on the Rust side; `JoinedTransportServer` on the C# and Rust
-  sides.
+- **Breaking:** each side stops exporting parts of its inside.
+  - On the TypeScript side, `emit` and `removeAllListeners` go from the transports, the routers and
+    the managers; take a listener off with `off`. `createClient`, `createServer` and the facades take
+    no `router` and no `services`, and a JavaScript application that still gives one is told nothing.
+    A server's `sessions` stay. The entry `./notification-manager` goes, and the functions that make
+    a transport, `createTransportClient` and `createTransportServer`: write yours by its interface.
+    So do the functions that read or set a transport's ready state, the gateway's templates and
+    problems (`parseTemplate`, `templateOf`, `problemOfFailure`, `problemOfRefusal` and theirs),
+    `createTimers`, `generateHandle`, `resolveRequestOptions`, `isFieldValue`, `OwnFailure`,
+    `IServerSentEvent` and a metrics registry's `attach`. A registry of your own is refused: give the
+    one `createMetricsRegistry` makes.
+  - On the C# side, `HttpTemplate`, `HttpSegment`, `HttpSegmentKind`, `HttpVariable`, `HttpPath`,
+    `HttpEvents`, `HttpProblem`, `HttpProblems`, `ProblemContext`, `FailureArising`, `OwnFailure`,
+    `ServerSentEvent` and `Registrar` go.
+  - On the Rust side, `JwtVerdict`, `JwtRefusal`, `JwtAgainst`, `JwtSessionIdentifier`, `CallAsked`,
+    `EnvelopeAsked`, `FilterKeeper`, `CallEnding`, `NotificationSeries`, `ResolverSeries`,
+    `RouterMetrics`, `OwnFailure`, `ServerSentEvent`, `is_field_value` and
+    `MetricsRegistry::attach` go.
+- **Breaking:** names that change. On the TypeScript side, a broker participant's
+  `transportClient()` and `transportServer()` become `client()` and `server()`, and the option
+  `group` of a broker server becomes `isInGroup`. On the Rust side, `response.result` and
+  `response.failure` become `response.answer` and `response.fail`. On the C# and Rust sides,
+  `JoinedServerTransport` becomes `JoinedTransportServer`.
 - **Breaking:** the contract of the generated code is 11. Generate again with this beadc.
 - **Breaking:** a command names its connection by `to`:
   `hello.to(connectionHandle).command.askName(payload, options?)`. Its options have no
   `connectionHandle`, and a service's server no `command`. A service manager's command does the same:
   `getCommand(…).to(connectionHandle)(payload, options?)`.
 - **Breaking:** the option `exclude` of `notify` goes:
-  `hello.toOthers(connectionHandle).notify.countDown(payload)` leaves a connection out. A JavaScript
-  application that still gives `exclude` is told nothing, and notifies that connection too.
+  `hello.toOthers(connectionHandle).notify.countDown(payload)` leaves a connection out. An
+  application that still gives `exclude` notifies that connection too, and is told nothing when it
+  is written in JavaScript, or in TypeScript with options that reach the call by a variable.
 - **Breaking:** a transport's `error` with no connection gives `undefined` on the TypeScript side and
   `null` on the C# side, where it gave an empty string. In TypeScript, a test for `''` no longer
   compiles; a JavaScript application, which no compiler warns, tests for `undefined`. In C#,
@@ -100,7 +116,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** the filter of `notify` reads the subscriber's session, `session`, with its data, its end
   and its identifier; `identifier` moves into it. A subscriber in no session has none. After a renewal,
   a `JWT`'s session gives the data of the token that ends last, and an `ELSEWHERE`'s that of the call
-  that came last, or none once that credential has ended (spec 13.10).
+  that came last, or none once that credential has ended (spec 13.10). On the Rust side, the filter of a
+  router's own `notify` reads the same `Subscriber`: `NotifyRequest.filter` takes a `SubscriberFilter`,
+  where it took a `NotifyFilter`, a closure of the handle and the identifier.
 - **Breaking:** a `JWT` that a relay verified no longer moves the end of its session on this side's
   connection when its `aud` does not name this side (spec 13.10). A client that renews such a token by
   relayed calls alone loses its subscriptions at the end of the last token it presented to this server.
@@ -132,10 +150,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the trait into scope, as for `stop`. A `dispose` that your transport has beside the trait is not
   called: move it into the `impl`. `JoinedTransportServer` has one, which disposes every transport
   it joined, as on the other sides.
-- **Breaking:** on the TypeScript side, a server's transport of your own has its `stop` called also
-  after a start that its server's stop met, whether that start bound or failed, once it ended. Its
-  `start` is always given a `signal`, which aborts as its server stops; one that ignores it makes
-  that stop wait.
 - A WebSocket or HTTP server refuses 503 `busy` a connection that comes before its start settled. On
   the TypeScript and C# sides, it could take one on the first loopback while it bound the second. On
   the Rust side, over HTTP, it closed such a connection unanswered.
@@ -326,6 +340,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on the other sides: a connection that closes before its answer, a client that reads too slowly, a
   write that fails. The stream ended with `NO_ERROR`, and a browser took the part it had for the whole
   answer.
+- On the Rust side, a disposed server or client lets go of its resolvers, its services' admission hooks
+  and what they hold, a resolver still running as it ends. The dispose does not wait for them to drop.
+  A destructor that panics there is reported on `error`, maybe after the dispose settled: close what
+  may fail or wait by a method of its own, before you dispose.
 
 ### Security
 
@@ -333,10 +351,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   in its WebSocket listener and a crash of its dynamic security plugin. In a service it has already
   written, set the image of `compose.yaml` to `eclipse-mosquitto:2.1.4-alpine`. RabbitMQ goes from
   4.4.0 to 4.4.2.
-- On the Rust side, a disposed server or client lets go of its resolvers, its services' admission hooks
-  and what they hold, a resolver still running as it ends. The dispose does not wait for them to drop.
-  A destructor that panics there is reported on `error`, maybe after the dispose settled: close what
-  may fail or wait by a method of its own, before you dispose.
 
 ## [0.19.0] - 2026-12-23
 
