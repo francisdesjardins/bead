@@ -66,6 +66,7 @@ or its platform cannot have it at all, the difference is a row of the support ma
   TypeScript and C# test has a Rust twin under its title's key, or a row of `tools/twins.tsv` gives
   its class and why; `--write` adds a new one as `pending`, for a reader to classify.
 - A term renamed on one side is renamed on every side, wherever it applies.
+- A source file goes in the folder of its subject, named alike on every side (decision 0047).
 - No implementation is the reference: the set evolves together, wherever it can. Where one does Y
   and another can do Y and Z, every one does Y: the second keeps to Y, or comes back to it, and Z
   comes to all of them at once, by a decision that meets the Tenth Man. Where every side keeps to
@@ -182,7 +183,7 @@ A document that cites a test copies its title to the byte.
   library;
 - one owner per router, its state one task's, a turn awaiting nothing; an operation takes effect as
   it is made, its future only waits, and dropping it cancels nothing;
-- spawning and time through `crate::platform` and the clock alone, clippy's `disallowed-methods`
+- spawning and time through `crate::runtime::platform` and the clock alone, clippy's `disallowed-methods`
   and `disallowed-types` holding every other path, so the core compiles for
   `wasm32-unknown-unknown`, checked, never run;
 - a module's tests beside it (`src/envelope.rs` → `src/envelope/tests.rs`), the conformance players

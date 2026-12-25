@@ -6,7 +6,8 @@
   what each side exports, its declared defaults, a router's core, the envelope's codec and what only
   a side's inside uses internal, and the reach of a side's own tests and tools; each side's pinned
   list, `surface.txt` and `tools/check-surface.mjs`, `PublicAPI.Shipped.txt` and
-  `PublicAPI.Unshipped.txt`, `bead-house`'s surfaces. Each language's rendering is
+  `PublicAPI.Unshipped.txt`, `bead-house`'s surfaces; the subjects each side's sources are
+  laid out by. Each language's rendering is
   [0007](0007-csharp-interfaces-blocks-two-parameters-no-warning.md)'s for the TypeScript and C#
   sides and [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)'s
   for the Rust side; a command's options and each maker on its side's router
@@ -202,6 +203,39 @@ the one expected: `ReadyStateError`, and `ReadyStateException` in C#. The Rust s
 alone or inside the error of the operation, as `TransportError::Refused` holds it, and never panics;
 where a conformance file derives a reason, `ProgrammerError` carries it as a value. Other records
 name the misuse they refuse and leave its type to this table.
+
+**The sources are laid out by one list of subjects.** Each side's core has a folder for each subject it
+holds, a module on the Rust side, under one name in its language's case, so a reader who knows where
+a thing is on one side finds it on the others. What puts the layers together, the client and the
+server, is at the core's root.
+
+| Subject         | What it holds                                                                   |
+| --------------- | ------------------------------------------------------------------------------- |
+| `runtime`       | What the platform and the language give: the clock, the tasks, the small tools  |
+| `envelope`      | The bytes: a header, an envelope's codec, the payloads and their codecs         |
+| `failures`      | The failures and the violations                                                 |
+| `router`        | The calls, their transfers and the relay                                        |
+| `notifications` | The subscriptions and their pace                                                |
+| `credentials`   | Who calls: the tokens, a `JWT`'s verification, the sessions and the admissions  |
+| `service`       | The typed services, their procedures and their windows                          |
+| `transport`     | What every transport has in common                                              |
+| `net`           | An address, its connect and TLS                                                 |
+| `screening`     | What a server reads of a request before it takes it: its host, origin and proxy |
+| `http`          | The HTTP transport                                                              |
+| `websocket`     | The WebSocket transport                                                         |
+| `worker`        | The link between a page and its worker, on the TypeScript side alone            |
+| `memory`        | The in-memory transport                                                         |
+| `broker`        | A participant over a broker, its adapter's contract and the in-memory broker    |
+| `mqtt`, `amqp`  | A broker's adapter each                                                         |
+| `debug`         | The trace, its filter and the metrics                                           |
+| `proto`         | The codec of a protobuf message and its validators                              |
+| `transcoding`   | The mapping between HTTP, JSON and a call, and the gateway                      |
+| `testing`       | The test kit, on the Rust side alone                                            |
+
+A subject that is a project or a crate of its own stays one: the C# side's transports, its broker
+adapters, its transcoding and its protobuf codec, and the Rust side's protobuf codec. On the C# side
+the folders do not reach the namespaces, which would break every `using`. On the TypeScript side a
+file named after an export keeps that name in its folder, as `router/router-client.ts` does.
 
 ## Consequences
 

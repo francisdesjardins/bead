@@ -775,10 +775,11 @@ panel.
 
 ## Inside the package
 
-`src/` has one folder for each layer: `transport/`, then `router/`, then `client/` and `server/`, which put
-the layers together, then `service/`, `proto/` and `transcoding/`. The first two split into `client/`,
-`server/` and `shared/`, and most of the router is in `shared/`, since both sides send and answer calls.
-`createServer` takes a session manager of your own as `sessions`.
+`src/` has one folder for each subject, under the name every side gives it:
+[decision 0047](../../docs/decisions/0047-every-side-shows-one-public-surface.md) lists them.
+`client.ts` and `server.ts`, at its root, put the layers together. `router/` holds the calls both sides send
+and answer, `service/` the typed services above it, and `transport/` what every transport shares, each
+transport having a folder of its own. `createServer` takes a session manager of your own as `sessions`.
 
 A stack runs on one clock, set at the transport and read upward by the other layers. A test gives
 `@sinonjs/fake-timers`' `createClock()` as `clock` and never touches the globals. What bounds a platform's

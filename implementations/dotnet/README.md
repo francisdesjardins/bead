@@ -559,7 +559,10 @@ Prometheus.
 | `tests/`                                                   | The tests of the projects and of the interop, the builder's C# output compiled as a consumer would, and what several test projects share |
 | `tools/`                                                   | The house analyzer, the benches, the fuzz targets and the two testees                                                                    |
 
-A transport that needs a framework or a library has a project of its own.
+A transport that needs a framework or a library has a project of its own. `src/Bead.Core` has one folder for each
+subject, under the name every side gives it, which
+[decision 0047](../../docs/decisions/0047-every-side-shows-one-public-surface.md) lists. Its types all stay in
+the namespace `Bead`.
 [Decision 0007](../../docs/decisions/0007-csharp-interfaces-blocks-two-parameters-no-warning.md) has the rules
 the code keeps, and [Building Bead](../../docs/building.md#c) the commands, the interop and the brokers' tests.
 
