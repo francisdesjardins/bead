@@ -3129,10 +3129,18 @@ public sealed class BrokerParticipantTests
         await using var participant = new BrokerParticipant(calling);
         await using var peer = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "bob" }));
         var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task? within = null;
 
+        server.Connection += (_) =>
+        {
+            opened.TrySetResult();
+        };
         await server.Start().WaitAsync(BrokerPair.Patience, Cancelled);
         await peer.Client().Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled }).WaitAsync(BrokerPair.Patience, Cancelled);
+        // * its peer is connected at the ACCEPT, before this side holds the connection open: a stop
+        // between the two tells no close
+        await opened.Task.WaitAsync(BrokerPair.Patience, Cancelled);
 
         var before = calling.Calls.Count(IsStart);
 
