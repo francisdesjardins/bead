@@ -3327,9 +3327,12 @@ public sealed partial class RouterServerTests : IDisposable
         // the connections that carry no request of the server's, while listed
         public HashSet<string> OneWay { get; } = [];
 
-        // what saying whether a connection is two-way throws, while set: an application's transport
-        // that breaks
-        public Exception? TwoWayError { get; set; }
+        // what each member that says something of a connection throws as it is asked, while set: an
+        // application's transport that breaks
+        public Dictionary<string, Exception> AskErrors { get; } = [];
+
+        // whether it names the procedures its connections take, read as its router is built
+        public bool IsNaming { get; set; }
 
         // the connections whose transport carries no credential beside an envelope, and those not
         // secure, while listed: in process, every other does, and is
@@ -3487,21 +3490,42 @@ public sealed partial class RouterServerTests : IDisposable
 
         public bool IsTwoWay(string connectionHandle)
         {
-            if (TwoWayError is { } broken)
-            {
-                throw broken;
-            }
+            Asked(nameof(IsTwoWay));
 
             return !OneWay.Contains(connectionHandle);
         }
 
+        public bool NamesProcedures()
+        {
+            return IsNaming;
+        }
+
+        public bool TakesProcedure(string connectionHandle, ProcedureAddress address)
+        {
+            Asked(nameof(TakesProcedure));
+
+            return true;
+        }
+
+        private void Asked(string member)
+        {
+            if (AskErrors.TryGetValue(member, out var broken))
+            {
+                throw broken;
+            }
+        }
+
         public bool CarriesCredential(string connectionHandle)
         {
+            Asked(nameof(CarriesCredential));
+
             return !Uncarrying.Contains(connectionHandle);
         }
 
         public bool IsSecure(string connectionHandle)
         {
+            Asked(nameof(IsSecure));
+
             return !InTheClear.Contains(connectionHandle);
         }
 

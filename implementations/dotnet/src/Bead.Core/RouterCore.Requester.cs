@@ -217,7 +217,8 @@ internal sealed partial class RouterCore
         // sets a waiting call's timer going again, which its caller waits on too: past `delay`, a
         // TimeoutException; none for no positive delay, nor for a call ended already. A timer that fired
         // as it was set going again — its end on its way to the scheduler — ends nothing. One the clock
-        // refuses fails the call: thrown before its request goes, cancelled once it went
+        // refuses leaves the one before it running, reported; with none before, it fails the call,
+        // thrown before its request goes, cancelled once it went (decision 0011)
         private void Wait(TimeSpan delay, (CallAddress Call, PendingRequest PendingRequest) waiting)
         {
             var (call, pendingRequest) = waiting;
@@ -253,6 +254,12 @@ internal sealed partial class RouterCore
                         Timeout.InfiniteTimeSpan)
                     : null;
             }
+            catch (Exception reason) when (pendingRequest.Timer is not null)
+            {
+                _port.Report(reason, call.ConnectionHandle);
+
+                return;
+            }
             catch (Exception reason) when (pendingRequest.IsSent)
             {
                 EndPending(reason, (call, pendingRequest));
@@ -281,7 +288,10 @@ internal sealed partial class RouterCore
             // its upgrade carried alone (spec 13.4)
             var carries = carried is { } bytes && _port.Carries(bytes, connectionHandle);
 
-            refusal ??= CallSession.UncarriedOf(presented, (carries, _port.IsSecure(connectionHandle)));
+            // asked of a bearer credential alone, since what its transport throws fails the call
+            var isSecure = presented is not { Scheme: CredentialScheme.Jwt or CredentialScheme.Elsewhere } || _port.IsSecure(connectionHandle);
+
+            refusal ??= CallSession.UncarriedOf(presented, (carries, isSecure));
 
             if (refusal is not null)
             {

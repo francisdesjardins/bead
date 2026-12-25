@@ -497,7 +497,9 @@ internal sealed partial class RouterCore : IDisposable
             _writer.SendReporting(new Envelope { Header = new FailureHeader { CallId = header.CallId }, Failure = failure }, connectionHandle);
         }
 
-        // what the transfer does sets its timer going again — never once it stopped
+        // what the transfer does sets its timer going again — never once it stopped. One the clock
+        // refuses leaves the one before it running, reported, and ends the transfer with none
+        // before: nothing would bound its wait for a credit (decision 0011)
         void Progress()
         {
             if (!isOpen)
@@ -505,14 +507,12 @@ internal sealed partial class RouterCore : IDisposable
                 return;
             }
 
-            timer?.Dispose();
-            generation += 1;
-
-            var armed = generation;
+            var armed = generation + 1;
+            ITimer next;
 
             try
             {
-                timer = _timing.CreateTimer(
+                next = _timing.CreateTimer(
                     (_) =>
                     {
                         Post(() =>
@@ -534,11 +534,22 @@ internal sealed partial class RouterCore : IDisposable
                     Limits.TransferInactivityTimeout,
                     Timeout.InfiniteTimeSpan);
             }
+            catch (Exception reason) when (timer is not null)
+            {
+                _port.Report(reason, connectionHandle);
+
+                return;
+            }
             catch (Exception reason)
             {
-                // nothing would bound its wait for a credit (decision 0011)
                 Cut(ProtocolFailureOf(ProtocolCode.ProcedureFailed), reason);
+
+                return;
             }
+
+            timer?.Dispose();
+            generation = armed;
+            timer = next;
         }
 
         // the last one handed off answers the call, and ends it (spec/debugging.md 9.5)
@@ -978,15 +989,31 @@ internal sealed partial class RouterCore : IDisposable
         // ! step 5 of section 9.2: a resolver its connection's transport does not take is none, its
         // series kept (spec 9.11; spec/debugging.md 8.3); one that names a destination is its relay's,
         // whatever its connection's transport takes
-        if (header.DestinationId is null && resolver is not null && !_port.TakesProcedure(connectionHandle, new ProcedureAddress(header.ServiceId, header.ProcedureId)))
+        bool isServiceKnown;
+
+        try
         {
-            resolver = null;
+            if (header.DestinationId is null && resolver is not null && !_port.TakesProcedure(connectionHandle, new ProcedureAddress(header.ServiceId, header.ProcedureId)))
+            {
+                resolver = null;
+            }
+
+            isServiceKnown = resolver is null && IsServiceKnown(header.ServiceId, connectionHandle);
+        }
+        catch (Exception reason)
+        {
+            // ! what its transport throws as it is asked: the call is open already, so it is
+            // answered, or nothing would end it (spec 9.0)
+            _port.Report(reason, connectionHandle);
+            Refuse(ProtocolFailureOf(ProtocolCode.ProcedureFailed), dispatched);
+
+            return;
         }
 
         if (resolver is null)
         {
             Refuse(
-                IsServiceKnown(header.ServiceId, connectionHandle)
+                isServiceKnown
                     ? ProtocolFailureOf(ProtocolCode.ProcedureUnknown, string.Create(CultureInfo.InvariantCulture, $"no procedure {header.ProcedureId} in service {header.ServiceId}"))
                     : ProtocolFailureOf(ProtocolCode.ServiceUnknown, string.Create(CultureInfo.InvariantCulture, $"no service {header.ServiceId}")),
                 dispatched);

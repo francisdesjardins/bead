@@ -232,6 +232,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   call id cannot be timed as it is reserved now settles too.
 - On the C# side, what a transport or a clock throws once a credential resolved fails its call and is
   reported. The call was never answered, and nothing told of it.
+- On the TypeScript and C# sides, a call whose transport throws as it is asked whether it takes the
+  procedure is answered `PROCEDURE_FAILED`, and the throw is reported with its connection. The call
+  was never answered.
+- A server's call, or one it relays, that presents no `JWT` and no `ELSEWHERE` no longer fails when
+  its transport throws as it is asked whether a connection is secure or carries a credential.
+- A call under way whose clock refuses its next timer goes on, bounded by the timer it had, and the
+  refusal is told on `error`. It failed on the Rust side, and was left with no timer on the others.
 - On the TypeScript side, a client's `activity` tells a notification that does not decode, as the
   other sides do.
 - A connect ended twice before it settles fails by the first end on every side: its cancel, its

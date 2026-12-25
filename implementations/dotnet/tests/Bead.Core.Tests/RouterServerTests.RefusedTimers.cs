@@ -34,7 +34,7 @@ public sealed partial class RouterServerTests
 
     // a router on a clock that refuses each timer the test says, an ELSEWHERE read as "id +end", its
     // end from the start and its data what was carried, its first connection open
-    private PickyClock StartRefusing(RouterLimits? limits = null)
+    private PickyClock StartRefusing(RouterLimits? limits = null, RelayOptions? relay = null)
     {
         var clock = new PickyClock(_time);
         var started = _time.GetUtcNow().ToUnixTimeMilliseconds();
@@ -54,6 +54,7 @@ public sealed partial class RouterServerTests
                 },
             },
             Limits = limits,
+            Relay = relay,
         });
         _transport.Open(First);
 
@@ -87,6 +88,63 @@ public sealed partial class RouterServerTests
             Header = new ChunkHeader { CallId = callId, IsLast = false, Offset = OpeningOf(callId).Payload.Length },
             Payload = new byte[placement.PayloadBytesPerChunk],
         };
+    }
+
+    // the opening of the result's transfer of RefusedTotal bytes on call id 2
+    private static Envelope ResultOpening()
+    {
+        var header = new ResultHeader { CallId = 2, Total = RefusedTotal };
+
+        return new Envelope { Header = header, Payload = new byte[new RouterCore.PayloadPlacement(OneTransfer).OpeningBytesOf(header)] };
+    }
+
+    // the chunks behind that opening
+    private static List<Envelope> ResultChunks()
+    {
+        var full = new RouterCore.PayloadPlacement(OneTransfer).PayloadBytesPerChunk;
+        var chunks = new List<Envelope>();
+
+        for (var offset = ResultOpening().Payload.Length; offset < RefusedTotal; offset += full)
+        {
+            var length = Math.Min(full, RefusedTotal - offset);
+
+            chunks.Add(new Envelope
+            {
+                Header = new ChunkHeader { CallId = 2, IsLast = offset + length == RefusedTotal, Offset = offset },
+                Payload = new byte[length],
+            });
+        }
+
+        return chunks;
+    }
+
+    // a credit of one chunk behind an opening of `opened` bytes
+    private static Envelope CreditOfOneChunk(uint callId, int opened)
+    {
+        return new Envelope
+        {
+            Header = new CreditHeader { CallId = callId, CreditEnd = opened + new RouterCore.PayloadPlacement(OneTransfer).PayloadBytesPerChunk },
+        };
+    }
+
+    // echo, answered with RefusedTotal bytes
+    private void RegisterWhole()
+    {
+        Router.RegisterResolver(new RawResolver(Echo, (props) =>
+        {
+            return Router.Respond(RouterAnswer.OfPayload(new byte[RefusedTotal]), new AnswerTarget(props.ConnectionHandle, props.Header));
+        }));
+    }
+
+    // a clock that refuses every timer, and one that refuses none
+    private static bool Always(TimeSpan delay)
+    {
+        return true;
+    }
+
+    private static bool Never(TimeSpan delay)
+    {
+        return false;
     }
 
     // the router's gauges of `names`, as "name count"
@@ -499,17 +557,18 @@ public sealed partial class RouterServerTests
         Assert.Equal(["abandonedCalls 0"], await CountsOf("abandonedCalls"));
     }
 
-    // spec 12.8; decision 0011
+    // spec 12.8: a call given no time, so no timer runs before its result's; decision 0011
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_call_whose_timer_its_clock_refuses_as_its_result_comes_fails_with_the_clock_s_error_and_is_cancelled(bool isWaiting)
+    [InlineData("opening", 1)]
+    [InlineData("waiting", 0)]
+    [InlineData("admitted", 2)]
+    public async Task A_call_whose_timer_its_clock_refuses_as_its_result_comes_fails_with_the_clock_s_error_and_is_cancelled(string moment, int refusals)
     {
         var clock = StartRefusing(OneTransfer);
 
         RegisterUnreached();
 
-        if (isWaiting)
+        if (moment != "opening")
         {
             Deliver(First, OpeningOf(1));
             await Settle();
@@ -519,14 +578,20 @@ public sealed partial class RouterServerTests
         var call = Router.Request(BytesOf("all"), CommandOf(First, Timeout.InfiniteTimeSpan));
 
         await Settle();
+
+        if (moment == "admitted")
+        {
+            Deliver(First, ResultOpening());
+            await Settle();
+        }
+
         clock.Refuses = (delay) =>
         {
-            return delay == (isWaiting ? BudgetWait : Inactivity);
+            return delay == (moment == "waiting" ? BudgetWait : Inactivity);
         };
 
-        var header = new ResultHeader { CallId = 2, Total = RefusedTotal };
-
-        Deliver(First, new Envelope { Header = header, Payload = new byte[new RouterCore.PayloadPlacement(OneTransfer).OpeningBytesOf(header)] });
+        // the transfer that filled the budget goes, and the result's is admitted
+        Deliver(First, moment == "admitted" ? CancelOf(1) : ResultOpening());
         await Settle();
 
         Assert.Equal(
@@ -537,46 +602,150 @@ public sealed partial class RouterServerTests
             })).Message);
         Assert.Equal(["first request 2 all", "first cancel 2"], SentSince());
 
-        // the call id is reserved for as long as a transfer's inactivity, whose timer is refused too
-        Assert.Equal(isWaiting ? [] : [RefusalReported], Reported());
-        Assert.Equal(["pendingCalls 0", isWaiting ? "receivingTransfers 1" : "receivingTransfers 0"], await CountsOf("pendingCalls", "receivingTransfers"));
+        // the call id is reserved for as long as a transfer's inactivity, whose timer is refused
+        // too, as the call abandoned's is
+        Assert.Equal(Enumerable.Repeat(RefusalReported, refusals), Reported());
+        Assert.Equal(["pendingCalls 0", moment == "waiting" ? "receivingTransfers 1" : "receivingTransfers 0"], await CountsOf("pendingCalls", "receivingTransfers"));
     }
 
-    // spec 9.0, 12.7; decision 0011
+    // spec 12.8: whichever end of its transfers the call is, it waits on; decision 0011
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_result_whose_timer_its_clock_refuses_is_answered_PROCEDURE_FAILED_in_its_place_the_refusal_reported_once(bool isCredited)
+    // its request credited one chunk, whose hand-off sets the timer going too
+    [InlineData("request credited", 30_000, 2)]
+    // its own timeout runs still, from its start
+    [InlineData("result opened", 60_000, 1)]
+    [InlineData("result received", 40_000, 1)]
+    public async Task A_call_whose_timer_its_clock_refuses_past_its_first_keeps_the_timer_it_had_the_refusal_reported(string moment, int due, int refusals)
+    {
+        var clock = StartRefusing(OneTransfer);
+        var isSending = moment == "request credited";
+        var call = Router.Request(isSending ? new byte[RefusedTotal] : BytesOf("all"), CommandOf(First, TimeSpan.FromSeconds(60)));
+        var elapsed = 10_000;
+
+        await Settle();
+        await AdvanceBy(10_000);
+
+        if (moment == "result received")
+        {
+            Deliver(First, ResultOpening());
+            await Settle();
+            await AdvanceBy(10_000);
+            elapsed += 10_000;
+        }
+
+        SentSince();
+        clock.Refuses = Always;
+        Deliver(First, moment switch
+        {
+            "request credited" => CreditOfOneChunk(2, OpeningOf(2).Payload.Length),
+            "result opened" => ResultOpening(),
+            _ => ResultChunks()[0],
+        });
+        await Settle();
+        Assert.Equal(Enumerable.Repeat(RefusalReported, refusals), Reported());
+        clock.Refuses = Never;
+        await AdvanceBy(due - elapsed - 1);
+        Assert.False(call.IsCompleted);
+        await AdvanceBy(1);
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+        {
+            return call.WaitAsync(Patience, Cancelled);
+        });
+        Assert.Equal("first cancel 2", SentSince()[^1]);
+    }
+
+    // spec 12.8: nothing of what came is lost to a clock that refuses every timer meanwhile
+    [Fact]
+    public async Task A_result_comes_whole_though_its_clock_refuses_each_timer_behind_its_call_s_own()
+    {
+        var clock = StartRefusing(OneTransfer);
+        var call = Router.Request(BytesOf("all"), CommandOf(First, TimeSpan.FromSeconds(60)));
+        var chunks = ResultChunks();
+
+        await Settle();
+        clock.Refuses = Always;
+
+        foreach (var envelope in chunks.Prepend(ResultOpening()))
+        {
+            Deliver(First, envelope);
+            await Settle();
+        }
+
+        Assert.Equal(RefusedTotal, (await call.WaitAsync(Patience, Cancelled)).Payload.Length);
+
+        // the opening's, each chunk's but the last, and its call id's reservation
+        Assert.Equal(chunks.Count + 1, _errors.Count);
+    }
+
+    // spec 12.8; decision 0011
+    [Fact]
+    public async Task A_result_that_comes_as_its_request_goes_and_whose_timer_its_clock_refuses_fails_its_call_which_is_cancelled()
     {
         var clock = StartRefusing(OneTransfer);
 
-        Router.RegisterResolver(new RawResolver(Echo, (props) =>
+        // handed over within the send, before its router is told the request went
+        _transport.OnSend = (_, _) =>
         {
-            return Router.Respond(RouterAnswer.OfPayload(new byte[RefusedTotal]), new AnswerTarget(props.ConnectionHandle, props.Header));
-        }));
-        clock.Refuses = (_) =>
-        {
-            return !isCredited;
+            _transport.OnSend = null;
+            clock.Refuses = Always;
+            Deliver(First, ResultOpening());
         };
+
+        var call = Router.Request(BytesOf("all"), CommandOf(First, Timeout.InfiniteTimeSpan));
+
+        await Settle();
+        Assert.True(call.IsCompleted);
+        Assert.Equal(
+            TimerRefusal,
+            (await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            {
+                return call.WaitAsync(Patience, Cancelled);
+            })).Message);
+        Assert.Equal(["first request 2 all", "first cancel 2"], SentSince());
+        Assert.Equal(["pendingCalls 0", "receivingTransfers 0", "reservedBytes 0"], await CountsOf("pendingCalls", "receivingTransfers", "reservedBytes"));
+    }
+
+    // spec 9.0, 12.7; decision 0011
+    [Fact]
+    public async Task A_result_whose_timer_its_clock_refuses_is_answered_PROCEDURE_FAILED_in_its_place_the_refusal_reported_once()
+    {
+        var clock = StartRefusing(OneTransfer);
+
+        RegisterWhole();
+        clock.Refuses = Always;
         Deliver(First, RequestOf(1));
         await Settle();
-
-        if (isCredited)
-        {
-            Assert.StartsWith("first result 1 ", Assert.Single(SentSince()), StringComparison.Ordinal);
-            clock.Refuses = (_) =>
-            {
-                return true;
-            };
-            Deliver(First, new Envelope { Header = new CreditHeader { CallId = 1, CreditEnd = RefusedTotal } });
-            await Settle();
-        }
 
         Assert.Equal(["first failure 1 ProcedureFailed"], SentSince());
         Assert.Equal([RefusalReported], Reported());
         await AdvanceBy(60_000);
         Assert.Empty(SentSince());
         Assert.Equal(["answeringCalls 0", "sendingTransfers 0"], await CountsOf("answeringCalls", "sendingTransfers"));
+    }
+
+    // spec 12.8; decision 0011
+    [Fact]
+    public async Task A_result_whose_timer_its_clock_refuses_at_a_credit_keeps_the_timer_it_had_the_refusal_reported()
+    {
+        var clock = StartRefusing(OneTransfer);
+
+        RegisterWhole();
+        Deliver(First, RequestOf(1));
+        await Settle();
+        await AdvanceBy(10_000);
+        Assert.Single(SentSince());
+        clock.Refuses = Always;
+
+        // one chunk's worth, whose hand-off sets the timer going too
+        Deliver(First, CreditOfOneChunk(1, ResultOpening().Payload.Length));
+        await Settle();
+        Assert.Equal(["first chunk 1"], SentSince());
+        Assert.Equal([RefusalReported, RefusalReported], Reported());
+        clock.Refuses = Never;
+        await AdvanceBy(19_999);
+        Assert.Empty(SentSince());
+        await AdvanceBy(1);
+        Assert.Equal(["first failure 1 TransferStalled"], SentSince());
     }
 
     // spec 9.0: what this side throws of its own, in a turn nothing waits on
@@ -588,11 +757,76 @@ public sealed partial class RouterServerTests
         {
             return response.Answer("ok");
         });
-        _transport.TwoWayError = new InvalidOperationException("no way back");
+        _transport.AskErrors[nameof(ScriptedTransport.IsTwoWay)] = new InvalidOperationException("no way back");
         SubscribeElsewhere(First, (1, "ada +61000"));
         await Settle();
 
         Assert.Equal(["first failure 1 ProcedureFailed"], SentSince());
         Assert.Equal(["no way back first"], Reported());
+    }
+
+    // spec 9.0, 9.11, 14.3: asked before the call's resolver is known, and of a relay's leg B
+    [Theory]
+    [InlineData(nameof(ScriptedTransport.TakesProcedure), 0, false)]
+    // a procedure none answers, its service's others asked of
+    [InlineData(nameof(ScriptedTransport.TakesProcedure), 900, false)]
+    [InlineData(nameof(ScriptedTransport.IsTwoWay), 0, false)]
+    [InlineData(nameof(ScriptedTransport.CarriesCredential), 0, true)]
+    [InlineData(nameof(ScriptedTransport.IsSecure), 0, true)]
+    public async Task What_a_transport_throws_as_it_is_asked_of_a_procedure_or_of_a_relay_s_target_fails_its_call_and_is_reported(string member, ushort past, bool presents)
+    {
+        _transport.IsNaming = true;
+        StartRefusing(null, Admitting);
+        _transport.Open(Second);
+        RegisterUnreached();
+
+        var registration = Router.RegisterDestination(new ConnectionTarget(Second), new DestinationOptions { Audience = Audience });
+        var request = RequestOf(1, Echo with { ProcedureId = (ushort)(Echo.ProcedureId + past) });
+
+        _transport.AskErrors[member] = new InvalidOperationException("the transport broke");
+
+        if (member != nameof(ScriptedTransport.TakesProcedure))
+        {
+            request = To(registration.Destination.DestinationId, request);
+        }
+
+        if (presents)
+        {
+            _transport.Carrying(First, (EnvelopeCodec.WriteEnvelope(Presenting(request, Credential.Elsewhere())), "ada +61000"));
+        }
+        else
+        {
+            Deliver(First, request);
+        }
+
+        await Settle();
+        Assert.Equal(["first failure 1 ProcedureFailed"], SentSince());
+        Assert.Equal(["the transport broke first"], Reported());
+        Assert.Equal(["answeringCalls 0"], await CountsOf("answeringCalls"));
+    }
+
+    // spec 9.0, 14.3: step 5 judges a bearer credential alone, and what carries it an ELSEWHERE alone
+    [Theory]
+    [InlineData(nameof(ScriptedTransport.CarriesCredential), false)]
+    [InlineData(nameof(ScriptedTransport.IsSecure), false)]
+    [InlineData(nameof(ScriptedTransport.CarriesCredential), true)]
+    public async Task A_relayed_request_crosses_though_its_target_s_transport_throws_as_it_is_asked_what_that_request_does_not_need(string member, bool isToken)
+    {
+        StartRefusing(null, Admitting);
+        _transport.Open(Second);
+
+        var registration = Router.RegisterDestination(new ConnectionTarget(Second), new DestinationOptions { Audience = Audience });
+        var request = To(registration.Destination.DestinationId, RequestOf(1));
+
+        if (isToken)
+        {
+            request = Presenting(request, Credential.Jwt(JwtOf(_time.GetUtcNow().ToUnixTimeSeconds() + 60)));
+        }
+
+        _transport.AskErrors[member] = new InvalidOperationException("the transport broke");
+        _transport.Carrying(First, (EnvelopeCodec.WriteEnvelope(request), "ada +61000"));
+        await Settle();
+        Assert.Equal(["second request 2 "], SentSince());
+        Assert.Empty(Reported());
     }
 }
