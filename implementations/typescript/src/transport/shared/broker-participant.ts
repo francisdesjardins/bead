@@ -2441,9 +2441,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     // ! kept before its adapter is asked anything: a stop its adapter makes meanwhile shares this one
     stopped = promise;
 
-    const stopping = async (): Promise<void> => {
-      const record = current;
+    const record = current;
 
+    const stopping = async (): Promise<void> => {
       // ! before its adapter or a listener is called: a start either makes meanwhile is a misuse
       record.isMarked = true;
 
@@ -2535,7 +2535,12 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       }
     };
 
-    stopping().then(resolve, reject);
+    const settling = stopping();
+
+    // ! its signals are aborted within that call. What threw ahead of them ended nothing: its link
+    // stands, or still comes up, and its mark, which that link reads too, is taken back at once
+    record.isMarked = record.ending.signal.aborted;
+    settling.then(resolve, reject);
 
     return promise;
   };
