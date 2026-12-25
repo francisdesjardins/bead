@@ -28,7 +28,7 @@ export interface ITlsFrontOptions {
 
 /** A file of the spec's test PKI, read by path, as every side's tests read it. */
 const pemOf = (file: string): string => {
-  return readFileSync(new URL(`../../../../../../spec/pki/${file}`, import.meta.url), 'utf8');
+  return readFileSync(new URL(`../../../../../spec/pki/${file}`, import.meta.url), 'utf8');
 };
 
 // constants
