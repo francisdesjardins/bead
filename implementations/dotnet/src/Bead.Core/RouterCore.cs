@@ -58,6 +58,10 @@ internal sealed partial class RouterCore : IDisposable
     private readonly RouterWriter _writer;
     private readonly PayloadPlacement _placement;
     private readonly TimeProvider _clock;
+
+    // what it holds is timed on this one: a timer its clock does not let go of keeps no call from
+    // settling
+    private readonly TimeProvider _timing;
     private readonly TaskScheduler _resolverScheduler;
     private readonly ReceivingTransfers _receivings;
     private readonly SendingTransfers _sendings = new();
@@ -96,6 +100,13 @@ internal sealed partial class RouterCore : IDisposable
         Limits = (options?.Limits ?? RouterLimits.Default).Validate();
 #pragma warning disable RS0030 // the clock given defaults to the platform's, read where the stack starts
         _clock = options?.Clock ?? TimeProvider.System;
+        _timing = new GuardedClock(_clock, (reason) =>
+        {
+            Post(() =>
+            {
+                _port.Report(reason, null);
+            });
+        });
 #pragma warning restore RS0030
         Loop = options?.Scheduler ?? new SerialScheduler();
         Loop.OnUnhandled = (exception) =>
@@ -126,13 +137,13 @@ internal sealed partial class RouterCore : IDisposable
                     new Envelope { Header = new CreditHeader { CallId = call.CallId, CreditEnd = creditEnd } },
                     call.ConnectionHandle);
             },
-            Clock = _clock,
+            Clock = _timing,
         });
 
         _requester = new RouterRequester(new RequesterPort(this), new RouterRequester.Options
         {
             Side = _side,
-            Clock = _clock,
+            Clock = _timing,
             Limits = Limits,
             Metrics = _metrics,
             LastCallId = options?.LastCallId,
@@ -160,7 +171,7 @@ internal sealed partial class RouterCore : IDisposable
                 _receivings.Settle(transfer);
             },
             Post = Post,
-            Clock = _clock,
+            Clock = _timing,
         });
     }
 
@@ -173,6 +184,15 @@ internal sealed partial class RouterCore : IDisposable
         get
         {
             return _clock;
+        }
+    }
+
+    /// <summary>Its clock, its timers never throwing as they are let go of: what one throws is reported in a turn of its own.</summary>
+    internal TimeProvider Timing
+    {
+        get
+        {
+            return _timing;
         }
     }
 
@@ -194,6 +214,15 @@ internal sealed partial class RouterCore : IDisposable
         get
         {
             return _isDisposed;
+        }
+    }
+
+    /// <summary>Whether its dispose's own job has run, read on its scheduler.</summary>
+    internal bool IsStateDisposed
+    {
+        get
+        {
+            return _isStateDisposed;
         }
     }
 
@@ -471,7 +500,7 @@ internal sealed partial class RouterCore : IDisposable
 
             var armed = generation;
 
-            timer = _clock.CreateTimer(
+            timer = _timing.CreateTimer(
                 (_) =>
                 {
                     Post(() =>
@@ -1459,6 +1488,13 @@ internal sealed partial class RouterCore : IDisposable
 
     private void ReceiveOnLoop(TransportMessage message, string connectionHandle)
     {
+        // ! handed ahead of a dispose whose own turn came first: what that turn cleared would be kept
+        // for good
+        if (_isStateDisposed)
+        {
+            return;
+        }
+
         var data = message.Bytes;
         EnvelopePrefix prefix;
 

@@ -996,7 +996,7 @@ async fn an_answer_its_resolver_gives_after_a_dispose_queued_behind_it_sends_not
     let disposed = served.router.dispose();
 
     served.settle().await;
-    disposed.await;
+    disposed.await.expect("disposed");
 
     assert!(
         served.sent_since().is_empty(),
@@ -1425,7 +1425,7 @@ mod intake {
             "the flood taken whole, in order"
         );
 
-        router.dispose().await;
+        router.dispose().await.expect("disposed");
     }
 
     // spec 15.12.17, 15.12.18: the twin of "counts nothing the router does of its own: a timer, a
@@ -1504,7 +1504,7 @@ mod intake {
         );
 
         // a dispose
-        served.router.dispose().await;
+        served.router.dispose().await.expect("disposed");
         served.settle().await;
 
         assert_eq!(
@@ -1705,7 +1705,7 @@ mod intake {
             served.transport.deliver(&cancel_of(call_id), &first);
         }
 
-        served.router.dispose().await;
+        served.router.dispose().await.expect("disposed");
         served.settle().await;
 
         assert_eq!(paces_of(&served).len(), 4, "no pause after its dispose");
@@ -1728,7 +1728,7 @@ mod intake {
         assert!(scripted.transport.is_paused());
         let disposed = scripted.router.dispose();
         scripted.transport.deliver(&cancel_of(6));
-        disposed.await;
+        disposed.await.expect("disposed");
         scripted.settle().await;
         assert!(!scripted.transport.is_paused());
         assert_eq!(scripted.transport.pauses(), [true, false]);

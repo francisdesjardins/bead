@@ -432,7 +432,7 @@ async fn ends_the_transfers_it_sends_on_a_connection_that_goes_and_on_a_router_d
         let before = scripted.transport.sent().len();
 
         if is_disposed {
-            scripted.router.dispose().await;
+            scripted.router.dispose().await.expect("disposed");
         } else {
             scripted.transport.close_connection();
         }

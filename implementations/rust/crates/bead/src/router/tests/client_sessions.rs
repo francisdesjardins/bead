@@ -148,7 +148,7 @@ async fn dispose_lets_go_of_the_transport_rejects_what_still_waits_and_sends_not
     scripted.settle().await;
     assert_eq!(scripted.transport.listener_count(), 1);
     let sent = scripted.transport.sent().len();
-    scripted.router.dispose().await;
+    scripted.router.dispose().await.expect("disposed");
     scripted.transport.deliver(&result_of(1, None));
     assert!(matches!(
         answered(waiting).await,

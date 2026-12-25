@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Text;
 
 namespace Bead;
@@ -304,6 +305,9 @@ public sealed class RouterServer : IRouterLike, IDisposable
     // that connection (decision 0046)
     private readonly RouterIntake _intake;
 
+    // what its dispose threw first, which a later one gives too
+    private Exception? _failure;
+
     // whether its transport names the procedures its connections take, asked once as it is built:
     // its core asks the transport of each request only then (spec 9.11)
     private readonly bool _namesProcedures;
@@ -354,7 +358,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             });
 
         // * what a key set's deadline does goes on the router's scheduler, as its other timers' work
-        _resolver = new CredentialResolver(options?.Credentials, (clock, _core.Post));
+        _resolver = new CredentialResolver(options?.Credentials, (_core.Timing, _core.Post));
         _credentialSchemes = [.. (options?.CredentialSchemes ?? []).Concat(_resolver.Schemes).Distinct().Order()];
         _relay = new Relay(
             new RelayRouter
@@ -820,6 +824,12 @@ public sealed class RouterServer : IRouterLike, IDisposable
         _core.Post(action);
     }
 
+    /// <summary>Its dispose's mark, set at once: a call made after it fails unsent.</summary>
+    internal void MarkDisposed()
+    {
+        _core.MarkDisposed();
+    }
+
     /// <summary>Takes a subscription away, as its requester asks; whether the connection held it.</summary>
     public Task<bool> Unsubscribe(CallAddress call)
     {
@@ -833,7 +843,8 @@ public sealed class RouterServer : IRouterLike, IDisposable
     /// Follows no connection any more, forgets its subscriptions, rejects what still waits and
     /// cancels the signal of each call it still answers: in two steps (decision 0045), its mark and
     /// its transport heard no more at once, so what is made after fails unsent; what it holds let go
-    /// in a job of its own, behind what came before it, the turn it was made in included.
+    /// in a job of its own, behind what came before it, the turn it was made in included. What its
+    /// transport throws as it is let go of is thrown once the rest is let go of too, by every dispose.
     /// </summary>
     public void Dispose()
     {
@@ -842,23 +853,53 @@ public sealed class RouterServer : IRouterLike, IDisposable
         // * a transport outlives its router: each connection it paused resumed before it hears no
         // more, and none paused after (decision 0046)
         _intake.End(Resume);
-        Transport.Connection -= OnConnection;
-        Transport.Message -= OnMessage;
-        Transport.Close -= OnClose;
-        WhenDisposed = _core.Loop.RunBehind(() =>
-        {
-            _core.DisposeOnLoop(() =>
-            {
-                DropEstablished(null);
-                _connections.Clear();
-                _open.Clear();
-                _places.Clear();
-                _notifications.CleanAll();
-                Forget(null);
-            });
 
-            return Task.CompletedTask;
+        // * run again by a later dispose: a listener whose removal threw is taken off then
+        try
+        {
+            Steps.RunEach(
+                () =>
+                {
+                    Transport.Connection -= OnConnection;
+                },
+                () =>
+                {
+                    Transport.Message -= OnMessage;
+                },
+                () =>
+                {
+                    Transport.Close -= OnClose;
+                },
+                () =>
+                {
+                    WhenDisposed = _core.Loop.RunBehind(LetGo);
+                });
+        }
+        catch (Exception reason)
+        {
+            Interlocked.CompareExchange(ref _failure, reason, null);
+        }
+
+        if (_failure is { } failure)
+        {
+            ExceptionDispatchInfo.Throw(failure);
+        }
+    }
+
+    // its dispose's own job, behind what came before it
+    private Task LetGo()
+    {
+        _core.DisposeOnLoop(() =>
+        {
+            DropEstablished(null);
+            _connections.Clear();
+            _open.Clear();
+            _places.Clear();
+            _notifications.CleanAll();
+            Forget(null);
         });
+
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -1070,7 +1111,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
             return;
         }
 
-        kept.Timer = _core.Clock.CreateTimer(
+        kept.Timer = _core.Timing.CreateTimer(
             (_) =>
             {
                 _core.Post(() =>
@@ -1195,15 +1236,29 @@ public sealed class RouterServer : IRouterLike, IDisposable
         }
     }
 
+    // a connection it holds from its turn on. ! The state's mark, read in that turn: a dispose's own
+    // turn may have come first, and what it cleared would be kept for good
+    private void Follow(string connectionHandle)
+    {
+        _core.Post(() =>
+        {
+            if (_core.IsStateDisposed)
+            {
+                _open.TryRemove(connectionHandle, out _);
+
+                return;
+            }
+
+            _connections.Add(connectionHandle);
+        });
+    }
+
     private void OnConnection(string connectionHandle)
     {
         // ! open for its relay as its transport tells it, before its scheduler takes it: a
         // destination registered on it from the transport's own listener is registered open
         _open[connectionHandle] = true;
-        _core.Post(() =>
-        {
-            _connections.Add(connectionHandle);
-        });
+        Follow(connectionHandle);
     }
 
     // * counted as it is handed, one within a telling among them, and released once the job that
@@ -1211,16 +1266,18 @@ public sealed class RouterServer : IRouterLike, IDisposable
     // never leaves its connection paused (decision 0046)
     private void OnMessage(TransportMessage message, string connectionHandle)
     {
+        if (_core.IsDisposed)
+        {
+            return;
+        }
+
         // a connection that speaks is open, even one opened before the router was built
         if (!_open.ContainsKey(connectionHandle))
         {
             _open[connectionHandle] = true;
         }
 
-        _core.Post(() =>
-        {
-            _connections.Add(connectionHandle);
-        });
+        Follow(connectionHandle);
 
         var counted = (connectionHandle, (long)message.Bytes.Length);
 
@@ -1240,7 +1297,11 @@ public sealed class RouterServer : IRouterLike, IDisposable
         {
             _core.Post(() =>
             {
-                ListenerGuard.TellError(Error, (FailureException.OfProtocol(ProtocolCode.EnvelopeMalformed, RouterSide.Server, "an envelope is binary, not a string"), connectionHandle));
+                if (!_core.IsStateDisposed)
+                {
+                    ListenerGuard.TellError(Error, (FailureException.OfProtocol(ProtocolCode.EnvelopeMalformed, RouterSide.Server, "an envelope is binary, not a string"), connectionHandle));
+                }
+
                 Taken();
             });
 

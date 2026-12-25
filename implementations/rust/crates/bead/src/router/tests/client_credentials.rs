@@ -219,8 +219,8 @@ async fn fails_an_elsewhere_over_a_transport_that_carries_none_before_it_goes_or
     assert_eq!(over_upgrade.router.credential(), Some(elsewhere()));
     assert_eq!(*locked(&withdrawn), []);
     assert_eq!(over_upgrade.codes(), Vec::<String>::new());
-    over_upgrade.router.dispose().await;
-    scripted.router.dispose().await;
+    over_upgrade.router.dispose().await.expect("disposed");
+    scripted.router.dispose().await.expect("disposed");
 }
 
 fn jwt() -> RequestCredential {
@@ -504,7 +504,7 @@ async fn refuses_as_it_is_built_keys_or_a_key_set_without_an_audience() {
         )
         .expect("an audience given");
         assert_eq!(router.credential(), None);
-        router.dispose().await;
+        router.dispose().await.expect("disposed");
     }
 }
 
@@ -810,5 +810,5 @@ async fn a_credential_withdrawn_listener_that_throws_is_reported_the_listeners_a
             CredentialScheme::JWT
         )]
     );
-    scripted.router.dispose().await;
+    scripted.router.dispose().await.expect("disposed");
 }

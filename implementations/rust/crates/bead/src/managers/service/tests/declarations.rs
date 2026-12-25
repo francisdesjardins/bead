@@ -66,9 +66,9 @@ async fn resolver_identity_refusals(procedure: &crate::identity::Procedure) {
         .await
         .expect("no callback is registered");
     assert_eq!(fixture.transport.take(), []);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
     assert_eq!(client.transport.envelopes(), []);
-    client.router.dispose().await;
+    client.router.dispose().await.expect("disposed");
 }
 #[tokio::test]
 async fn refuses_a_resolver_off_section_16_as_it_is_asked_for_before_its_callback_is_given() {
@@ -230,7 +230,7 @@ async fn resolver_sides() {
         })
         .await
         .expect("only the command is registered");
-    client.router.dispose().await;
+    client.router.dispose().await.expect("disposed");
 
     // on a server's router
     let server = Fixture::new();
@@ -329,7 +329,7 @@ async fn resolver_sides() {
         .await
         .expect("both registered");
     assert_eq!(server.transport.take(), []);
-    server.router.dispose().await;
+    server.router.dispose().await.expect("disposed");
 }
 
 async fn notification_identity_before_cache(procedure: &crate::identity::Procedure) {
@@ -377,7 +377,7 @@ async fn notification_identity_before_cache(procedure: &crate::identity::Procedu
         .expect_err("a valid declaration reaches the manager's cache conflict");
     assert!(error.to_string().contains("already a notification"));
     assert_eq!(fixture.transport.envelopes(), []);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 #[tokio::test]
 async fn refuses_a_procedure_off_section_16_before_its_own_reason_a_notifications_asked_for_otherwise()
@@ -421,7 +421,7 @@ async fn stray_trigger() {
     assert_eq!(error.to_string(), "echo should not have been triggered");
     assert!(!fixture.router.has_notification(&notification.as_like()));
     assert_eq!(fixture.transport.envelopes(), []);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -463,7 +463,7 @@ async fn the_same_procedure_asked_for_with_payloads_of_other_types_is_an_invalid
         .expect("the first notification remains known");
     assert!(Arc::ptr_eq(&first.as_like(), &same.as_like()));
     assert_eq!(fixture.transport.envelopes(), []);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -507,7 +507,7 @@ async fn a_refusal_that_is_not_an_admission_of_the_routers_side_is_a_programmer_
         .run(|state| assert!(locked(&state.core().resolvers).is_empty()))
         .await
         .expect("no callback is registered");
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -687,7 +687,7 @@ async fn procedure_payload_limit() {
     );
     fixture.clock.settle().await;
     assert_eq!(waiting.await.expect("answered"), "");
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
     // A Rust declaration has no dynamic properties to copy onto a handler.
     crate::testing::surface::Consumer::new().refuses(
         "pub fn check(mut procedure: bead::Procedure) { procedure.extra = \"kept here\"; }",
@@ -756,7 +756,7 @@ async fn client_procedure_payload_limit() {
         payload: Bytes::from_static(b"hi"),
     });
     assert_eq!(waiting.await.expect("the request answers"), "hi");
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 // spec 16.11

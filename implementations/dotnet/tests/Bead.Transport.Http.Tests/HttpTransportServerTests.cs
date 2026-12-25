@@ -1647,6 +1647,54 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Empty(_server.Clients);
     }
 
+    // spec 15.1, 15.7
+    [Fact]
+    public async Task Refuses_a_connect_that_comes_before_its_start_settled_busy_told_when_to_come_back_drawing_nothing()
+    {
+        var bound = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _server = new HttpTransportServer
+        {
+            Bound = () =>
+            {
+                bound.SetResult();
+
+                return release.Task;
+            },
+        };
+        _server.Connection += _connections.Enqueue;
+        _port = NonEphemeralPorts.Drawn();
+
+        var starting = _server.Start(new TransportServerStartOptions { Address = Host, Port = _port, CancellationToken = Cancelled });
+
+        try
+        {
+            await bound.Task.WaitAsync(Patience, Cancelled);
+
+            using (var response = await Fetch(PostOf(null, null)))
+            {
+                Assert.Equal((503, "1", HttpRefusals.Busy), ((int)response.StatusCode, HeaderOf(response, "retry-after"), HeaderOf(response, HttpTransport.RefusalHeader)));
+            }
+
+            // * a connection told late would be told by now: past the 2 s of spec 15.12 and
+            // Kestrel's heartbeat
+            await Task.Delay(TimeSpan.FromMilliseconds(2_500), Cancelled);
+            Assert.Empty(_connections);
+            Assert.Equal((0, ReadyState.Connecting), (Count("connections"), _server.ReadyState));
+            Assert.Empty(_server.Clients);
+        }
+        finally
+        {
+            // ! its stop would wait for the start held
+            release.SetResult();
+        }
+
+        await starting.WaitAsync(Patience, Cancelled);
+        await Connect();
+        Assert.Single(_connections);
+    }
+
     [Fact]
     public async Task Refuses_a_connect_that_comes_as_it_stops_busy_told_when_to_come_back_drawing_nothing()
     {

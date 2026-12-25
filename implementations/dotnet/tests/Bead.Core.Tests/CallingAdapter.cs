@@ -8,7 +8,8 @@ namespace Bead.Tests;
 /// <see cref="Secure"/> says when given; each start after its first <see cref="Starts"/> refused as
 /// it returns when given; its first <see cref="Refuses"/> starts refused as a misuse, as an adapter
 /// whose link is up already refuses one, when given; each start waiting for its stop's token, then
-/// failing, where <see cref="GivesUp"/> says so; each start after its first
+/// failing, where <see cref="GivesUp"/> says so; each start awaiting what <see cref="AtStart"/> does
+/// first, when given; each start after its first
 /// <see cref="HoldsStart"/> held, heeding no token, until the test releases it, when given, and each
 /// one while <see cref="HoldingStarts"/> holds; and each
 /// start refused as a misuse while <see cref="Refusing"/> holds, as its broker would refuse one while
@@ -82,6 +83,9 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     public int? Refuses { get; init; }
 
     public bool GivesUp { get; init; }
+
+    /// <summary>What each start awaits first, as an adapter's own code; none when null.</summary>
+    public Func<Task>? AtStart { get; init; }
 
     public int? HoldsStart { get; init; }
 
@@ -361,6 +365,11 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
             return GivingUp(start);
         }
 
+        if (AtStart is { } first)
+        {
+            return Behind(first, start);
+        }
+
         if ((HoldsStart is { } holds && started > holds) || _holdingStarts)
         {
             return Held(start);
@@ -500,6 +509,14 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
         await Task.Delay(Timeout.InfiniteTimeSpan, stopping).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
         throw new IOException("the adapter gave up its start");
+    }
+
+    // it does what it is told first, then starts
+    private async Task Behind(Func<Task> first, BrokerStart? start)
+    {
+        await first();
+        Interlocked.Increment(ref _generation);
+        await inner.Start(start);
     }
 
     // * held as it is asked, its token unheard: it goes on once the test releases it

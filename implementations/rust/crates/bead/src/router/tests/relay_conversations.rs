@@ -203,9 +203,19 @@ impl Relayed {
     }
 
     async fn dispose(&self) {
-        self.served.router.dispose().await;
-        self.device.client.router().dispose().await;
-        self.device.server.router().dispose().await;
+        self.served.router.dispose().await.expect("disposed");
+        self.device
+            .client
+            .router()
+            .dispose()
+            .await
+            .expect("disposed");
+        self.device
+            .server
+            .router()
+            .dispose()
+            .await
+            .expect("disposed");
     }
 }
 
@@ -366,7 +376,7 @@ async fn cancels_leg_b_when_leg_a_cancels_its_call_when_its_connection_goes_and_
             0 => relayed.deliver(&cancel(1)),
             1 => relayed.served.transport.close_connection(&first()),
             _ => {
-                relayed.served.router.dispose().await;
+                relayed.served.router.dispose().await.expect("disposed");
             }
         }
         relayed.served.settle().await;

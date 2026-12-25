@@ -291,6 +291,33 @@ public sealed class ClientTests
         Assert.Equal("DisconnectException: the router was disposed", await OutcomeOf(echo("after")));
     }
 
+    [Fact]
+    public async Task A_client_disposes_of_all_it_holds_though_its_transport_throws_as_it_is_let_go_of_and_fails_with_it()
+    {
+        // * what its transport threw as it was let go of comes first, whatever its own dispose fails with
+        foreach (var failure in new Exception?[] { null, new InvalidOperationException("the close") })
+        {
+            var transport = new ActingClientTransport { DisposeFailure = failure };
+            var client = new Client<ActingClientTransport>(transport);
+            var waiting = Acting.CallOf(client.Router, (TimeSpan.FromHours(1), []));
+
+            await client.Router.Core.Loop.WhenIdle();
+            transport.Removing = Acting.Refusing();
+            Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(client.DisposeAsync().AsTask()));
+            Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(client.DisposeAsync().AsTask()));
+            Assert.Equal(Acting.Unanswered, await Acting.OutcomeOf(waiting));
+            Assert.Equal(1, transport.Ended);
+        }
+
+        // * one removal that throws leaves its own listener on the transport, and no other
+        var once = new ActingClientTransport();
+        var other = new Client<ActingClientTransport>(once);
+
+        once.Removing = Acting.Refusing(1);
+        Assert.Equal(Acting.ItsOwn, await Acting.OutcomeOf(other.DisposeAsync().AsTask()));
+        Assert.Equal((1, 1), (once.Listeners, once.Ended));
+    }
+
     // stand-ins
 
     // a memory server, a client connected to it and what the server heard of it, in order

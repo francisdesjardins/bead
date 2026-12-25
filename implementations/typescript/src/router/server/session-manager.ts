@@ -5,6 +5,7 @@
 import type { TransportServerConnectionHandle } from '../../transport/server/types';
 import {
   assertHeld,
+  guardedClock,
   type IClock,
   PLATFORM_CLOCK,
   type TimeoutId,
@@ -229,7 +230,6 @@ export const createSessionManager = <Data>(
   // connection through the token each one holds
   const sessions = new Map<SessionToken, StoredSession<Data>>();
   const tokens = new Map<TransportServerConnectionHandle, SessionToken>();
-  const timers = createTimers(clock);
 
   // `emit` stays in here: only the manager says what happened to its sessions
   // oxlint-disable-next-line typescript/unbound-method -- `createEventMethods` returns arrow functions, which have no `this` to lose
@@ -243,8 +243,14 @@ export const createSessionManager = <Data>(
 
   // where its server reports a listener's throw, given through its port; none with no server
   let report:
-    | ((error: Error, connectionHandle: TransportServerConnectionHandle) => void)
+    | ((error: Error, connectionHandle?: TransportServerConnectionHandle) => void)
     | undefined;
+  // ! each of its timers is armed and cleared on this one, never on `clock`: one armed there would
+  // fire once its clear failed (decision 0011)
+  const timing = guardedClock(clock, (reason) => {
+    report?.(reason);
+  });
+  const timers = createTimers(timing);
   const tell = createTell<SessionManagerEventMap<Data>, TransportServerConnectionHandle>(
     emitter,
     (error, connectionHandle) => {
@@ -323,7 +329,7 @@ export const createSessionManager = <Data>(
     }: { connectionHandle: TransportServerConnectionHandle; timeout: number }
   ): TimeoutId | undefined => {
     return Number.isFinite(timeout)
-      ? clock.setTimeout(() => {
+      ? timing.setTimeout(() => {
           reach(event, connectionHandle);
         }, timeout)
       : undefined;
@@ -557,7 +563,7 @@ export const createSessionManager = <Data>(
             })
           : undefined;
       } catch (reason) {
-        clock.clearTimeout(connectionTimeoutId);
+        timing.clearTimeout(connectionTimeoutId);
 
         throw reason;
       }

@@ -188,7 +188,7 @@ async fn tells_the_admission_a_relay_or_a_procedure_refused_with_by_its_name_no_
             matches!(&sent[0], (handle, Envelope::Failure { header, failure }) if *handle == first() && header.call_id == 1 && failure.code == code.get())
         );
         assert_eq!(served.reported(), Vec::<String>::new());
-        served.router.dispose().await;
+        served.router.dispose().await.expect("disposed");
     }
 }
 
@@ -451,7 +451,7 @@ async fn tells_each_access_it_refuses_its_stage_its_code_its_reason_and_what_was
         assert!(!printed.contains(secret));
     }
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
 }
 
 #[expect(
@@ -560,7 +560,7 @@ async fn tells_a_jwt_refused_by_the_step_of_section_13_8_that_refused_it_for_eve
             vector.name
         );
         assert_eq!(served.reported(), Vec::<String>::new(), "{}", vector.name);
-        served.router.dispose().await;
+        served.router.dispose().await.expect("disposed");
         played += 1;
     }
     assert_eq!(played, refused, "every refused verdict");
@@ -771,6 +771,6 @@ async fn refuses_as_it_would_though_an_access_refused_listener_throws_the_throw_
             );
             drop(reports);
         }
-        served.router.dispose().await;
+        served.router.dispose().await.expect("disposed");
     }
 }

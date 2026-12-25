@@ -38,10 +38,11 @@
 sessions, the in-memory transport and the broker's core play the conformance files they reach
 ([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)) with no
 socket; the cases over HTTP and over WebSocket, the HTTP and WebSocket places of
-`spec/durations.json` and the interop need one. The TypeScript side's `createTransportServer` and
-the C# side's `TransportServerLife` hold one life for every server, which a socket's server takes
-as the in-memory and broker servers do. Spawning and time go through `crate::platform` and the
-clock alone, and the core compiles for `wasm32-unknown-unknown`, where no socket builds.
+`spec/durations.json` and the interop need one. The TypeScript side's `createTransportServerLife`
+and the C# side's `TransportServerLife` hold one life for every server and for the gateway, which a
+socket's server takes as the in-memory and broker servers do. Spawning and time go through
+`crate::platform` and the clock alone, and the core compiles for `wasm32-unknown-unknown`, where no
+socket builds.
 
 **hyper reads a target before any code of Bead's does.** hyper, the HTTP implementation the Rust
 ecosystem's servers and clients run on, parses every HTTP/1.1 target and HTTP/2 `:path` into
@@ -110,8 +111,8 @@ target, its origin and its proxies, the policy's Items
 ([RFC 9651](https://www.rfc-editor.org/rfc/rfc9651)), the WebSocket handshake, so the fuzz targets
 `http-fields` and `ws-handshake` and the players reach them through `bead::internal` with no
 feature. A server's life, `crate::life`, is core and always built, the in-memory, broker, WebSocket
-and HTTP servers each holding it, as `TransportServerLife` is the C# side's. No crate is named for
-either transport.
+and HTTP servers and the gateway each holding it, as `TransportServerLife` is the C# side's. No
+crate is named for either transport.
 
 ### The libraries
 

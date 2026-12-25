@@ -13,7 +13,7 @@ use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
@@ -533,6 +533,8 @@ struct Disposed {
     is_set: AtomicBool,
     // the signals of the calls under way; once it is set, those alone that had ended by then
     signals: Mutex<BTreeMap<u64, CancellationToken>>,
+    // what its transport panicked with as a dispose let go of it
+    unlistened: OnceLock<Panicked>,
 }
 
 impl Disposal {
@@ -549,6 +551,22 @@ impl Disposal {
     /// Whether it was disposed.
     pub(crate) fn is_set(&self) -> bool {
         self.0.is_set.load(Ordering::Acquire)
+    }
+
+    /// Keeps what its transport panicked with as a dispose let go of it, as it comes: carried to
+    /// the end of the dispose's job, it would be lost should a clock panic further down.
+    pub(crate) fn keep(&self, unlistened: Result<(), Panicked>) {
+        if let Err(panicked) = unlistened {
+            self.0.unlistened.set(panicked).ok();
+        }
+    }
+
+    /// What each dispose gives: what [`Disposal::keep`] kept, if anything.
+    pub(crate) fn outcome(&self) -> Result<(), RouterError> {
+        self.0
+            .unlistened
+            .get()
+            .map_or(Ok(()), |panicked| Err(panicked.clone().into()))
     }
 
     /// Holds a call's signal, to tell one that ended before the dispose from one that ended after.
@@ -686,6 +704,13 @@ impl<S: Side> Core<S> {
     /// owner ended.
     pub(crate) const fn is_disposed(&self) -> bool {
         self.disposed
+    }
+
+    /// Marks its router over, its owner ending on a turn that panicked: what it defers from now on
+    /// is held for its owner to run next, its queue closed, and it is disposed.
+    pub(crate) fn mark_ended(&mut self) {
+        self.deferral.end();
+        self.mark_disposed();
     }
 
     /// Marks its router disposed: its state's mark, and its handle's should a turn of its own end
@@ -1079,6 +1104,12 @@ pub(crate) fn receive<S: Side>(
     state: &mut S,
     (message, handle): (TransportMessage, &ConnectionHandle),
 ) {
+    // ! handed ahead of a dispose whose own step came first: what that step cleared would be kept
+    // for good
+    if state.core().is_disposed() {
+        return;
+    }
+
     if message.is_text {
         let failure = state
             .core()
@@ -3102,14 +3133,12 @@ pub(crate) fn reject_pending<S: Side>(
     }
 }
 
-/// A router whose owner ends on a job that panicked: marked disposed, each call it waits on failed
-/// now, with that panic for its reason, the signal of each it answers aborted alike; what it defers
-/// from now on held, for its owner to run next, its queue closed.
+/// The calls of a router whose owner ends on a job that panicked, once [`RouterCore::mark_ended`]
+/// marked it: each it waits on failed now, with that panic for its reason, the signal of each it
+/// answers aborted alike.
 pub(crate) fn end<S: Side>(state: &mut S, panicked: &Panicked) {
-    let core = state.core();
-
-    core.deferral.end();
-    core.mark_disposed();
+    // ! called last of what tells anything: a clock may panic as it cancels their timers, and
+    // nothing after it would run
     reject_pending(state, (&panicked.to_string(), None));
 }
 

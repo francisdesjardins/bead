@@ -8,14 +8,8 @@ import { createEmitter, tellError } from '../shared/emitter';
 import { ProgrammerError, toError } from '../shared/errors';
 import { gaugesOf, mergeGauges } from '../shared/gauges';
 import { createEventMethods, createReadyStateMethods } from '../shared/lifecycle';
-import {
-  getReadyStateName,
-  setReadyStateClosed,
-  setReadyStateClosing,
-  setReadyStateConnecting,
-  setReadyStateOpen,
-} from '../shared/ready-state';
 import { isLoopbackHost } from '../shared/secure';
+import { createTransportServerLife } from './shared/transport-server-life';
 import type {
   ITransportServer,
   ITransportServerHandleInfo,
@@ -246,9 +240,6 @@ export const createTransportServer = <Socket extends object, Request>(
     findOpenPort: false,
     port: 0,
   };
-  let stopping: Promise<void> | undefined;
-  // ! its dispose, final: a start since is its application's misuse; later disposes share it
-  let disposed: Promise<void> | undefined;
   let hasStarted = false;
 
   // each listener within a guard (spec 15.1): what one throws is reported with the connection it
@@ -373,16 +364,10 @@ export const createTransportServer = <Socket extends object, Request>(
       }
     },
     start: async (options) => {
-      // ! disposed: final, refused before anything moves (decision 0003)
-      if (disposed !== undefined) {
-        throw new ProgrammerError('the transport server is disposed');
-      }
-
-      // * what its transport's owner forbids first, as a connect's options are held first
-      implementation.assertStart?.();
-
-      if (!server.isUninitialized() && !server.isClosed()) {
-        throw new ProgrammerError(`the transport server is already ${getReadyStateName(server)}`);
+      // * what its transport's owner forbids first, as a connect's options are held first; a disposed
+      // server's refusal is its life's, ahead of it
+      if (!life.isDisposed()) {
+        implementation.assertStart?.();
       }
 
       const { defaults } = implementation;
@@ -393,60 +378,38 @@ export const createTransportServer = <Socket extends object, Request>(
         signal,
       } = options ?? {};
 
-      startOptions = { address, findOpenPort, port };
+      return life.start(
+        async (ending) => {
+          // ! set here: a refused start changes nothing the getters read
+          startOptions = { address, findOpenPort, port };
 
-      setReadyStateConnecting(server);
+          const boundAddress = await implementation.start({ ...startOptions, signal: ending });
 
-      try {
-        const boundAddress = await implementation.start({ ...startOptions, signal });
+          startOptions = { ...startOptions, ...boundAddress };
+          hasStarted = true;
 
-        startOptions = { ...startOptions, ...boundAddress };
-        hasStarted = true;
-
-        setReadyStateOpen(server);
-
-        return boundAddress;
-      } catch (reason) {
-        setReadyStateClosed(server);
-
-        throw reason;
-      }
+          return boundAddress;
+        },
+        { signal }
+      );
     },
     stop: () => {
-      if (server.isUninitialized() || server.isClosed()) {
-        return Promise.resolve();
-      }
-
-      if (stopping !== undefined) {
-        return stopping;
-      }
-
-      if (server.isConnecting()) {
-        return Promise.reject(new ProgrammerError('the transport server is starting'));
-      }
-
-      setReadyStateClosing(server);
-
-      // entered from a settled promise, so a throw becomes a rejection and a stop re-entered from a
-      // `close` listener shares this one
-      stopping = Promise.resolve()
-        .then(() => {
-          return implementation.stop();
-        })
-        .finally(() => {
-          connections.clear();
-          setReadyStateClosed(server);
-          stopping = undefined;
-        });
-
-      return stopping;
+      return life.stop(stopping);
     },
     // * stopped, then done for good: a later dispose settles with the first
     [Symbol.asyncDispose]: () => {
-      disposed ??= server.stop();
-
-      return disposed;
+      return life.dispose(stopping);
     },
+  };
+
+  const life = createTransportServerLife(server);
+
+  const stopping = async (): Promise<void> => {
+    try {
+      await implementation.stop();
+    } finally {
+      connections.clear();
+    }
   };
 
   // after `server` exists, since `define` closes over it; the methods above only read this when called

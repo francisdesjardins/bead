@@ -15,7 +15,7 @@ import {
   createSecureServer,
   createServer as createHTTP2Server,
 } from 'node:http2';
-import { connect, type Socket } from 'node:net';
+import { type AddressInfo, connect, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { gzipSync } from 'node:zlib';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
@@ -31,7 +31,8 @@ import { LINGER_MILLISECONDS } from '../../transport/server/server-bounds';
 import type { IHTTPRequestLike, IHTTPResponseLike } from '../../transport/server/types';
 import { createTestClock } from '../../transport/shared/__tests__/fixtures';
 import type { IClock } from '../../transport/shared/clock';
-import { CancelError, ProgrammerError } from '../../transport/shared/errors';
+import { CancelError, GenericError, ProgrammerError } from '../../transport/shared/errors';
+import { nextTask } from '../../transport/shared/later-task';
 import { createHTTPGateway, type IHTTPGateway } from '../http-gateway';
 import type { IHttpRouteInit } from '../routes';
 import { HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';
@@ -53,6 +54,11 @@ import {
   takenUntilStalled,
   expectingListenerOf,
 } from '../../transport/server/__tests__/http-transport-server-fixtures';
+import {
+  drawnNonEphemeral,
+  holdIPv6Listen,
+  isFreeOn,
+} from '../../transport/server/__tests__/addresses';
 import { createFakeHTTPServer } from '../../transport/server/__tests__/fake-http-server';
 import { NO_HOST_FORMS } from '../../transport/server/__tests__/no-host-forms';
 import {
@@ -5688,14 +5694,17 @@ const heldGatewayOf = () => {
   return { bound: gate.resolve, gateway, memory, servers };
 };
 
-test('settles a start its stop or its dispose overtook with its address, and listens on none once that settles', async () => {
-  for (const overtaking of ['stop', 'dispose'] as const) {
+test('fails a start its stop or its dispose met, and listens on none once that settles', async () => {
+  for (const how of ['stop', 'dispose'] as const) {
     const { bound, gateway, memory, servers } = heldGatewayOf();
+    // ! its port probed once it let it go: one below the ephemeral range, which no other test's bind
+    // of port 0 takes meanwhile
+    const port = await drawnNonEphemeral();
     const settled: string[] = [];
-    const starting = gateway.start({ address: '127.0.0.1' }).then((address) => {
+    const starting = gateway.start({ address: '127.0.0.1', port }).catch((reason: unknown) => {
       settled.push('start');
 
-      return address;
+      return reason;
     });
 
     await expect
@@ -5704,30 +5713,335 @@ test('settles a start its stop or its dispose overtook with its address, and lis
       })
       .toBe(1);
 
-    const ending = (overtaking === 'stop' ? gateway.stop() : gateway[Symbol.asyncDispose]()).then(
-      () => {
-        settled.push(overtaking);
-      }
-    );
+    const ending = (how === 'stop' ? gateway.stop() : gateway[Symbol.asyncDispose]()).then(() => {
+      settled.push(how);
+    });
 
-    await sleep(20);
-    // * the stop waits for the start that binds
-    expect(settled, overtaking).toEqual([]);
+    await nextTask();
+    // * it waits for the bind begun
+    expect(settled, how).toEqual([]);
     bound();
-
-    const { port } = await starting;
-
     await ending;
-    expect(port, overtaking).toBeGreaterThan(0);
-    expect(settled, overtaking).toEqual(['start', overtaking]);
-    expect(
-      servers.map((server) => {
-        return server.listening;
-      }),
-      overtaking
-    ).toEqual([false]);
+    expect(await isFreeOn('127.0.0.1', port), `${how}, at once`).toBe(true);
+
+    const reason = await starting;
+
+    expect(settled, how).toEqual([how, 'start']);
+    expect(reason, how).toBeInstanceOf(GenericError);
+    expect((reason as Error).message, how).toBe('the gateway stopped as it started');
+    // * past Node's one-second check: a listener that came back is seen
+    await sleep(2_500);
+    expect(await isFreeOn('127.0.0.1', port), `${how}, later`).toBe(true);
     await gateway[Symbol.asyncDispose]();
     await memory.stop();
+  }
+});
+
+test('settles a second dispose with the first', async () => {
+  const { bound, gateway, memory, servers } = heldGatewayOf();
+  const settled: string[] = [];
+  const starting = gateway.start({ address: '127.0.0.1' }).catch(() => {});
+
+  await expect
+    .poll(() => {
+      return servers.length;
+    })
+    .toBe(1);
+
+  const disposed = ['first', 'second'].map(async (which) => {
+    await gateway[Symbol.asyncDispose]();
+    settled.push(which);
+  });
+
+  await nextTask();
+  // the first held by the start that binds
+  expect(settled).toEqual([]);
+  bound();
+  await Promise.all(disposed);
+  expect(settled).toEqual(['first', 'second']);
+  await starting;
+  await memory.stop();
+});
+
+test('takes nothing on its own listener once its stop began', async () => {
+  const { asked, hold, release } = holdIPv6Listen();
+  const port = await drawnNonEphemeral();
+  const memory = createMemoryTransportServer();
+  let calls = 0;
+
+  // one connection a call
+  memory.on('connection', () => {
+    calls += 1;
+  });
+  await memory.start();
+
+  const gateway = createHTTPGateway({
+    createServer: (listener) => {
+      const server = createNodeServer(listener);
+
+      hold(server);
+
+      return server;
+    },
+    routes: HTTP_ROUTES,
+    transport: memory,
+  });
+  const starting = gateway.start({ port }).catch(() => {});
+
+  await asked;
+
+  const before = await rawSocketOn(port);
+  const ending = gateway.stop();
+
+  try {
+    const after = await rawSocketOn(port);
+    const call = octetsOf(port, {
+      body: '{}',
+      lines: ['POST /api/Transcoding/echo HTTP/1.1', 'content-type: application/json'],
+    });
+
+    for (const { read, socket } of [before, after]) {
+      socket.write(call);
+      await until(() => {
+        return read.isClosed;
+      });
+      expect(read.text).toBe('');
+    }
+
+    // * past Node's one-second check: a call made late is counted
+    await sleep(2_500);
+    expect(calls).toBe(0);
+  } finally {
+    // ! its stop waits for the bind held
+    release();
+    await ending;
+  }
+
+  await starting;
+  await memory.stop();
+});
+
+/** The connections `fixture`'s server drew: one a call its gateways made. */
+const callsOf = (fixture: ITranscodingFixture): (() => number) => {
+  let calls = 0;
+
+  fixture.memory.on('connection', () => {
+    calls += 1;
+  });
+
+  return () => {
+    return calls;
+  };
+};
+
+/**
+ * Three exchanges under way at the gateway on `port`, each on a socket of its own: a call that
+ * waits, a stream with one event sent, and a request whose body has one byte to come, its 100 read.
+ */
+const underWayOn = async (port: number, counts: ITranscodingFixture['counts']) => {
+  const [call, stream, late] = await Promise.all([
+    rawSocketOn(port),
+    rawSocketOn(port),
+    rawSocketOn(port),
+  ]);
+  const hanging = counts.hanging + 1;
+  const head = (path: string, fields: readonly string[]): string => {
+    return [
+      `POST /api/Transcoding/${path} HTTP/1.1`,
+      `host: 127.0.0.1:${String(port)}`,
+      'content-type: application/json',
+      'content-length: 2',
+      ...fields,
+      '',
+      '',
+    ].join('\r\n');
+  };
+
+  call.socket.write(`${head('hang', [])}{}`);
+  stream.socket.write(`${head('watch', ['accept: text/event-stream'])}{}`);
+  late.socket.write(`${head('echo', ['expect: 100-continue'])}{`);
+  await until(() => {
+    return (
+      counts.hanging === hanging &&
+      stream.read.text.includes('event: result\nid: 1\n') &&
+      late.read.text === 'HTTP/1.1 100 Continue\r\n\r\n'
+    );
+  });
+
+  return { call, late, stream };
+};
+
+/** Asserts that each exchange of `underWayOn` ended unanswered, its connection closed. */
+const expectCut = async (
+  { call, late, stream }: Awaited<ReturnType<typeof underWayOn>>,
+  how: string
+): Promise<void> => {
+  await expect
+    .poll(
+      () => {
+        return [call.read.isClosed, stream.read.isClosed, late.read.isClosed];
+      },
+      { message: how }
+    )
+    .toEqual([true, true, true]);
+  expect(call.read.text, `${how}, the call`).toBe('');
+  expect(late.read.text, `${how}, the late body`).toBe('HTTP/1.1 100 Continue\r\n\r\n');
+  expect(stream.read.text, `${how}, the stream`).toMatch(/^HTTP\/1\.1 200 OK\r\n/u);
+  // cut before its end: no last chunk, and no event of a failure
+  expect(stream.read.text, `${how}, the stream`).not.toMatch(/\r\n0\r\n\r\n$|event: failure/u);
+};
+
+test('ends at its stop each exchange its application routes to it, its listener never started', async () => {
+  for (const how of ['stop', 'dispose'] as const) {
+    await using fixture = await startTranscoding();
+    const gateway = createHTTPGateway({ routes: HTTP_ROUTES, transport: fixture.memory });
+    const application = createNodeServer((request, response) => {
+      gateway.listener(request, response);
+    });
+
+    application.listen(0, '127.0.0.1');
+    await once(application, 'listening');
+
+    const { port } = application.address() as AddressInfo;
+
+    try {
+      const calls = callsOf(fixture);
+      const underWay = await underWayOn(port, fixture.counts);
+
+      await (how === 'stop' ? gateway.stop() : gateway[Symbol.asyncDispose]());
+      await sleep(900);
+      underWay.late.socket.write('}');
+      await expectCut(underWay, how);
+      expect(fixture.counts.cancelled, how).toBe(1);
+      // * past Node's one-second check: a call of the late body would be made by now
+      await sleep(2_500);
+      expect(calls(), how).toBe(2);
+      // its application's listener goes on, and what it routes to the gateway is answered
+      expect(
+        await send(port, { body: '{"anInt32":1}', path: '/api/Transcoding/echo' }),
+        how
+      ).toMatchObject({ body: '{"anInt32":1}', status: 200 });
+    } finally {
+      application.close();
+      application.closeAllConnections();
+    }
+  }
+});
+
+test('resets over HTTP/2 at its stop the stream of each exchange its application routes to it, INTERNAL_ERROR', async () => {
+  await using fixture = await startTranscoding();
+  const gateway = createHTTPGateway({ routes: HTTP_ROUTES, transport: fixture.memory });
+  const application = createHTTP2Server((request, response) => {
+    gateway.listener(request, response);
+  });
+
+  application.listen(0, '127.0.0.1');
+  await once(application, 'listening');
+
+  const { port } = application.address() as AddressInfo;
+  const session = connectHTTP2(`http://127.0.0.1:${String(port)}`);
+
+  session.on('error', () => {});
+
+  const asked = (path: string, fields: Record<string, string> = {}) => {
+    const stream = session.request({
+      ':method': 'POST',
+      ':path': `/api/Transcoding/${path}`,
+      'content-type': 'application/json',
+      ...fields,
+    });
+    const read = { hasEnded: false, hasFailed: false, text: '' };
+
+    stream.on('data', (chunk: Buffer) => {
+      read.text += chunk.toString('utf8');
+    });
+    stream.on('end', () => {
+      read.hasEnded = true;
+    });
+    stream.on('error', () => {
+      read.hasFailed = true;
+    });
+    stream.end('{}');
+
+    return { read, stream };
+  };
+
+  try {
+    const call = asked('hang');
+    const watch = asked('watch', { accept: 'text/event-stream' });
+
+    await until(() => {
+      return fixture.counts.hanging === 1 && watch.read.text.includes('event: result\nid: 1\n');
+    });
+    await gateway.stop();
+    await until(() => {
+      return call.stream.closed && watch.stream.closed;
+    });
+
+    // * each read fails: `NO_ERROR` would end it as a whole answer does
+    for (const { read, stream } of [call, watch]) {
+      expect([stream.rstCode, read.hasFailed, read.hasEnded]).toEqual([
+        http2Constants.NGHTTP2_INTERNAL_ERROR,
+        true,
+        false,
+      ]);
+    }
+  } finally {
+    session.destroy();
+    application.close();
+  }
+});
+
+test('ends at its stop each exchange under way on its own listener and half a head, an answer already whole still read whole', async () => {
+  for (const how of ['stop', 'dispose'] as const) {
+    const document = 'a'.repeat(200);
+    const written = Promise.withResolvers<void>();
+    await using fixture = await startTranscoding({
+      createServer: (listener) => {
+        return createNodeServer((request, response) => {
+          if (request.url === '/openapi.json') {
+            response.on('close', written.resolve);
+          }
+
+          listener(request, response);
+        });
+      },
+      document,
+    });
+    const underWay = await underWayOn(fixture.port, fixture.counts);
+    const half = await rawSocketOn(fixture.port);
+    const whole = connect(fixture.port, '127.0.0.1');
+    const read = { isClosed: false, text: '' };
+
+    half.socket.write('POST /api/Transcoding/echo HTTP/1.1\r\nhost: 127');
+    // ! paused before it connects: what comes waits in its socket
+    whole.pause();
+    whole.write(`GET /openapi.json HTTP/1.1\r\nhost: 127.0.0.1:${String(fixture.port)}\r\n\r\n`);
+    // its answer left the gateway whole
+    await written.promise;
+
+    const from = performance.now();
+
+    await (how === 'stop' ? fixture.gateway.stop() : fixture.gateway[Symbol.asyncDispose]());
+    expect(performance.now() - from, how).toBeLessThan(5_000);
+    await expectCut(underWay, how);
+    await until(() => {
+      return half.read.isClosed;
+    });
+    expect(half.read.text, how).toBe('');
+    await sleep(200);
+    whole.on('data', (chunk: Buffer) => {
+      read.text += chunk.toString('latin1');
+    });
+    whole.on('close', () => {
+      read.isClosed = true;
+    });
+    whole.resume();
+    await until(() => {
+      return read.isClosed;
+    });
+    expect(read.text, how).toMatch(/^HTTP\/1\.1 200 OK\r\n/u);
+    expect(read.text.slice(read.text.indexOf('\r\n\r\n') + 4), how).toBe(document);
   }
 });
 

@@ -39,6 +39,7 @@ use crate::memory::{
 use crate::payloads::TextCodec;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 use crate::server::{HealthStatus, Server, ServerOptions};
+use crate::testing::acting::{ActingServer, settled};
 use crate::testing::pair::echo;
 use crate::testing::{SteppingClock, hexadecimal, platform_clock};
 use crate::transport::{
@@ -1491,7 +1492,6 @@ impl ServerTransport for Stopping {
     }
 }
 
-// decision 0003: a join's stop is its dispose
 #[tokio::test]
 async fn fails_its_dispose_with_what_a_transport_it_joined_failed_to_stop_with_once_every_other_settled()
  {
@@ -1513,27 +1513,102 @@ async fn fails_its_dispose_with_what_a_transport_it_joined_failed_to_stop_with_o
         Arc::<Stopping>::clone(&other),
     ])
     .expect("a join");
-    let stopping = crate::testing::spawn(joined.stop());
+    let disposing = crate::testing::spawn(joined.dispose());
 
     crate::testing::yield_now().await;
 
     // * the failing one failed already: its join waits on the other
-    assert!(!stopping.is_finished(), "not settled before the other");
+    assert!(!disposing.is_finished(), "not settled before the other");
     assert_eq!(
         (locked(&failing.calls).clone(), locked(&other.calls).clone()),
         (vec!["stop".to_owned()], vec!["stop".to_owned()]),
-        "each asked to stop"
+        "each stopped, neither having a dispose of its own"
     );
 
     release.send(()).expect("released");
 
-    let refused = stopping.await.expect("settled").expect_err("its failure");
+    let refused = disposing.await.expect("settled").expect_err("its failure");
 
     assert_eq!(
         refused.to_string(),
         "a stop that fails",
         "what it failed with"
     );
+}
+
+#[tokio::test]
+async fn asks_every_transport_it_joined_though_one_throws_as_it_is_asked_its_stop_and_its_dispose_failing_with_it()
+ {
+    for is_disposed in [false, true] {
+        let breaking = ActingServer::new(Arc::new(platform_clock().expect("a platform clock")));
+
+        breaking.stopping.panics("asked");
+        breaking.disposed.gives(|| panic!("asked"));
+
+        let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())
+            .expect("a memory transport");
+
+        memory.start().await.expect("started");
+
+        let joined = JoinedTransportServer::new(vec![
+            Arc::<ActingServer>::clone(&breaking),
+            Arc::new(memory.clone()),
+        ])
+        .expect("a join");
+        let ending = if is_disposed {
+            joined.dispose()
+        } else {
+            joined.stop()
+        };
+
+        assert_eq!(
+            settled(ending).await,
+            Err("a transport panicked: asked".to_owned()),
+            "its failure, disposed {is_disposed}"
+        );
+        assert_eq!(
+            memory.ready_state(),
+            ReadyState::Closed,
+            "the other ended, disposed {is_disposed}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn refuses_a_start_once_disposed_its_state_kept_and_disposes_once_stopping_it_first() {
+    let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())
+        .expect("a memory transport");
+    // what gives no dispose of its own: stopped alone
+    let stopped = Arc::new(Stopping {
+        kind: "HTTP",
+        gate: Mutex::new(None),
+        ending: None,
+        calls: Mutex::default(),
+    });
+    let joined = JoinedTransportServer::new(vec![
+        Arc::new(memory.clone()),
+        Arc::<Stopping>::clone(&stopped),
+    ])
+    .expect("a join");
+
+    memory.start().await.expect("started");
+
+    // * two disposes: each transport it joined disposed once, stopped first, which both settle with,
+    // the second though the first's future is dropped
+    let (first, second) = (joined.dispose(), joined.dispose());
+
+    drop(first);
+    assert_eq!(settled(second).await, Ok(()), "disposed");
+    assert_eq!(memory.ready_state(), ReadyState::Closed, "stopped first");
+    assert_eq!(*locked(&stopped.calls), ["stop"], "the other stopped, once");
+    assert_eq!(
+        settled(memory.start()).await,
+        Err("the transport server is disposed".to_owned()),
+        "a start refused"
+    );
+    assert_eq!(memory.ready_state(), ReadyState::Closed, "its state kept");
+    joined.dispose().await.expect("a later one too");
+    assert_eq!(*locked(&stopped.calls), ["stop"], "nothing asked again");
 }
 
 #[tokio::test]

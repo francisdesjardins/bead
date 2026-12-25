@@ -49,6 +49,14 @@ import {
   trapUncaught,
 } from '../../../transport/shared/__tests__/fixtures';
 import {
+  callOf,
+  createActingServer,
+  heardBy,
+  ITS_OWN,
+  thrownBy,
+  UNANSWERED,
+} from '../../shared/__tests__/acting';
+import {
   callIdsOf,
   countedOf,
   createPipedTransports,
@@ -2908,6 +2916,44 @@ test.describe('createRouterServer', () => {
 
       expect([paces.length, heldOf(first)]).toEqual([4, 0]);
     });
+  });
+
+  test("a server's router with no server lets go of all it holds though its transport throws as it is let go of, and gives the throw", async () => {
+    for (const times of [1, Infinity]) {
+      const { listeners, open, refuse, transport } = createActingServer();
+      const router = createRouterServer(transport);
+      const errors = heardBy(router);
+
+      open(first);
+
+      const waiting = callOf(router, { connectionHandle: first });
+
+      await nextTask();
+      refuse(times);
+
+      for (const which of ['first', 'second']) {
+        expect(
+          thrownBy(() => {
+            router[Symbol.dispose]();
+          }),
+          `${which}, ${String(times)}`
+        ).toBe(ITS_OWN);
+      }
+
+      expect(await waiting, String(times)).toBe(UNANSWERED);
+      expect(errors, String(times)).toEqual([]);
+      expect(
+        Object.values(router.gauges().counts).filter((count) => {
+          return count !== 0;
+        }),
+        String(times)
+      ).toEqual([]);
+
+      if (times === 1) {
+        // the second dispose took off the one whose removal threw
+        expect(listeners()).toEqual([]);
+      }
+    }
   });
 
   test('dispose lets go of the transport, rejects what waits, forgets every connection, and sends nothing more', async () => {

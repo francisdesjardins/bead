@@ -712,7 +712,7 @@ async fn tells_nothing_of_a_verifier_or_an_admission_that_fails_or_of_a_call_pas
             "no ask before the issuer's minute ends"
         );
         assert_eq!(ran.load(Ordering::SeqCst), usize::from(prime_keys));
-        served.router.dispose().await;
+        served.router.dispose().await.expect("disposed");
     }
 }
 
@@ -749,7 +749,7 @@ async fn dispatches_nothing_and_runs_no_resolver_for_a_jwt_call_that_waits_on_it
     served.settle().await;
     live.settle().await;
     assert_eq!(locked(&asks).len(), 2);
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     release(&asks);
     served.settle().await;
     live.settle().await;
@@ -759,7 +759,7 @@ async fn dispatches_nothing_and_runs_no_resolver_for_a_jwt_call_that_waits_on_it
     assert_eq!(served.sent_since(), Vec::<String>::new());
     assert_eq!(served.reported(), Vec::<String>::new());
     assert_eq!(live.reported(), Vec::<String>::new());
-    live.router.dispose().await;
+    live.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -1022,7 +1022,7 @@ async fn ends_every_credentials_session_of_an_issuer_by_that_issuer_on_every_con
         .await
         .expect("a still-valid credential opens its session again");
     assert_eq!(served.reported(), Vec::<String>::new());
-    served.router.dispose().await;
+    served.router.dispose().await.expect("disposed");
     assert_eq!(served.clock.dues(), Vec::<core::time::Duration>::new());
 }
 

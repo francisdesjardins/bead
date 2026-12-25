@@ -2,10 +2,11 @@
 
 // dependencies
 
-import { clockOf } from '../../transport/shared/clock';
+import { clockOf, guardedClock, runEach } from '../../transport/shared/clock';
 import { createEmitter, createTell, tellError } from '../../transport/shared/emitter';
 import { ProgrammerError, toError } from '../../transport/shared/errors';
 import { createEventMethods } from '../../transport/shared/lifecycle';
+import { noop } from '../../transport/shared/noop';
 import { CLOSE_EVENT, MESSAGE_EVENT, RECONNECT_EVENT } from '../../transport/shared/constants';
 import type { ITransportMessage } from '../../transport/shared/types';
 import { connectionSessionOf, presentedCredentialOf, uncarriedOf } from '../shared/call-session';
@@ -248,8 +249,13 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
   const subscriptions = new Map<CallId, IBoundNotification>();
   const callIds = new Map<INotificationLike, CallId>();
 
+  // ! each of its timers is armed and cleared on this one, never on `clock`: one armed there would
+  // fire once its clear failed (decision 0011)
+  const timing = guardedClock(clock, (reason) => {
+    report(reason);
+  });
   // what resolves a command's JWT or ELSEWHERE, on the router's clock
-  const credentials = createCredentialResolver(options?.credentials, { clock });
+  const credentials = createCredentialResolver(options?.credentials, { clock: timing });
 
   let sessionToken: SessionToken | undefined;
 
@@ -454,7 +460,7 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
         tell('debug', [{ connectionHandle: SERVER_CONNECTION_HANDLE, direction, header }]);
       },
     },
-    { clock, intake: options?.intake, limits, metrics, telling }
+    { clock: timing, intake: options?.intake, limits, metrics, telling }
   );
 
   // the handle's mark, set at once by its dispose: a call or an answer made after it fails unsent
@@ -705,6 +711,9 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
       );
   };
 
+  // what its transport threw as it was heard no more, which every dispose gives
+  let failure: Error | undefined;
+
   // * in two steps (decision 0045): its handle's mark at once, and its transport heard no more;
   // what it holds let go then, or — disposed within a telling — in a later turn, behind what that
   // turn sends and what was made before it
@@ -718,17 +727,36 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
 
     disposed = promise;
     isDisposeMarked = true;
-    transport.off(MESSAGE_EVENT, onMessage);
-    transport.off(CLOSE_EVENT, onClose);
-    transport.off(RECONNECT_EVENT, onReconnect);
+
+    try {
+      runEach([
+        () => {
+          transport.off(MESSAGE_EVENT, onMessage);
+        },
+        () => {
+          transport.off(CLOSE_EVENT, onClose);
+        },
+        () => {
+          transport.off(RECONNECT_EVENT, onReconnect);
+        },
+      ]);
+    } catch (reason) {
+      failure = toError(reason);
+    }
+
     telling.defer(() => {
       try {
         sessionToken = undefined;
         core[Symbol.dispose]();
         dropNotifications();
-        resolve();
       } catch (reason) {
-        reject(toError(reason));
+        failure ??= toError(reason);
+      }
+
+      if (failure === undefined) {
+        resolve();
+      } else {
+        reject(failure);
       }
     });
 
@@ -873,7 +901,14 @@ export const createRouterClient = <Transport extends IRouterClientTransportLike>
       });
     },
     [Symbol.dispose]: () => {
-      void dispose();
+      const disposing = dispose();
+
+      // ! thrown to its caller: the promise nobody waits on would end Node's process
+      if (failure !== undefined) {
+        disposing.catch(noop);
+
+        throw failure;
+      }
     },
     [Symbol.asyncDispose]: () => {
       return dispose();

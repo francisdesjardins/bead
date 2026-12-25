@@ -47,7 +47,7 @@ async fn an_unsubscription_that_fails_rejects_the_last_unregister_once_the_route
     let _registration =
         subscribed(&fixture, (&notification, callback(&Heard::default(), ""))).await;
     assert_eq!(requests(&fixture).len(), 2);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -142,7 +142,7 @@ async fn dropped_with_its_connection_it_tells_dropped_hears_nothing_more_has_not
         *locked(&dropped),
         [(procedure(), None), (procedure(), Some(failure.record()))]
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 async fn dropped_registration() {
@@ -171,7 +171,7 @@ async fn dropped_registration() {
     deliver(&fixture, (1, "news"));
     fixture.clock.settle().await;
     assert_eq!(*locked(&heard), Vec::<String>::new());
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -214,7 +214,7 @@ async fn a_registration_while_the_last_one_is_leaving_waits_for_it_then_register
     deliver(&fixture, (3, "news"));
     fixture.clock.settle().await;
     assert_eq!(*locked(&heard), ["news"]);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]

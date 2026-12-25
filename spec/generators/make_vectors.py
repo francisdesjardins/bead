@@ -1364,7 +1364,7 @@ mqtt_acknowledgement_codes = [
     ("an UNSUBACK's Reason Codes, its table's", ['15.27', '15.29'], 'UNSUBACK', 11,
      [0x00, 0x11, 0x80, 0x83, 0x87, 0x8F, 0x91]),
 ]
-# ! every table names its every refusal from 0x80, and 0x95 none: Mosquitto 2.1.2's PUBACK past its
+# ! every table names its every refusal from 0x80, and 0x95 none: Mosquitto 2.1.4's PUBACK past its
 # message_size_limit is a refusal no table names
 assert all(0x80 in named and 0x95 not in named and named == sorted(set(named))
            for _, _, _, _, named in mqtt_acknowledgement_codes)

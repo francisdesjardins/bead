@@ -383,7 +383,7 @@ async fn forgets_each_notification_when_its_connection_closes_is_replaced_or_it_
         .router
         .register_notification(disposed.like())
         .expect("registered");
-    scripted.router.dispose().await;
+    scripted.router.dispose().await.expect("disposed");
     scripted.settle().await;
 
     assert_eq!(closed.dropped().len(), 1, "the closed told once");

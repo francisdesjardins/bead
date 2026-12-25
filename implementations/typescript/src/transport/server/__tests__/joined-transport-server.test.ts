@@ -744,6 +744,30 @@ test.describe('joinTransports', () => {
     expect(settled).toEqual(new Error('a stop that fails'));
   });
 
+  test('asks every transport it joined though one throws as it is asked, its stop and its dispose failing with it', async () => {
+    for (const how of ['stop', 'dispose'] as const) {
+      const memory = createMemoryTransportServer();
+      const asking = (): never => {
+        throw new Error('asked');
+      };
+      const joined = joinTransports([
+        {
+          ...createFake('HTTP', { flags: {} }).transport,
+          stop: asking,
+          ...(how === 'dispose' ? { [Symbol.asyncDispose]: asking } : {}),
+        },
+        memory,
+      ]);
+
+      await memory.start();
+      await expect(
+        how === 'stop' ? joined.stop() : joined[Symbol.asyncDispose](),
+        how
+      ).rejects.toThrow('asked');
+      expect(memory.isClosed(), how).toBe(true);
+    }
+  });
+
   // decision 0003
   test('refuses a start once disposed, its state kept, and disposes once, stopping it first', async () => {
     const memory = createMemoryTransportServer();

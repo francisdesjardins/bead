@@ -144,7 +144,7 @@ async fn gives_limits_a_router_holds_together_and_refuses_a_transfer_asked_for()
         },
     )
     .expect("the router holds these limits");
-    router.dispose().await;
+    router.dispose().await.expect("disposed");
     assert_eq!(transport.listener_count(), 0);
     assert_eq!(
         whole_envelope_limits_of(&RouterLimitsOptions {

@@ -85,7 +85,7 @@ async fn forwards_a_subscriptions_metrics_series_until_it_is_removed() {
         })
         .await
         .expect("series kept only while registered");
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -177,7 +177,7 @@ async fn ends_every_session_of_an_issuer_by_that_issuer_on_every_connection_sid_
         })
         .await
         .expect("only the other issuer and elsewhere remain");
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 
 fn first() -> ConnectionHandle {
@@ -337,7 +337,7 @@ async fn times_an_end_past_a_timers_ceiling_in_steps_the_wall_clock_read_again_a
         .await
         .expect("a failed answer keeps nothing");
     assert_eq!(kept.clock.dues(), Vec::<Duration>::new());
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 impl SessionManager {
     async fn new() -> Self {
@@ -436,7 +436,7 @@ async fn keeps_the_latest_credential_end_across_subscriptions_and_clears_its_tim
         })
         .await
         .expect("no credential held");
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -476,7 +476,7 @@ async fn keeps_a_credentials_session_from_its_first_subscription_on_a_connection
         .await
         .expect("a session not kept runs with its own end");
     assert_eq!(kept.clock.dues(), Vec::<Duration>::new());
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -507,7 +507,7 @@ async fn ends_nothing_in_the_turn_after_its_end_was_reached_for_a_session_forgot
     kept.clock.settle().await;
     assert_eq!(kept.ended(), Vec::new());
     assert_eq!(kept.clock.dues(), [Duration::from_secs(60)]);
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -541,7 +541,7 @@ async fn moves_a_kept_sessions_end_to_the_later_of_the_two_in_whatever_order_cal
         .await
         .expect("an older credential moves nothing back, and another connection keeps nothing");
     assert_eq!(kept.clock.dues(), [Duration::from_mins(121)]);
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -597,7 +597,7 @@ async fn ends_a_session_by_its_identifier_on_every_connection_that_keeps_it_and_
         })
         .await
         .expect("no credential held");
-    kept.router.dispose().await;
+    kept.router.dispose().await.expect("disposed");
 }
 
 // spec 13.10

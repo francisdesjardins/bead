@@ -3,7 +3,7 @@ using Amqp;
 namespace Bead.Transport.Amqp.Tests;
 
 /// <summary>
-/// The RabbitMQ 4.4.0 of the run's own that <c>tools/amqp-broker.mjs</c> starts, as its variables
+/// The RabbitMQ 4.4.2 of the run's own that <c>tools/amqp-broker.mjs</c> starts, as its variables
 /// name it (spec 15.38): what every test that needs a broker plays against, skipped, saying so,
 /// where none is given — unless <c>BEAD_AMQP_REQUIRED=1</c> asks for one, and then it fails, saying
 /// so, as <c>BEAD_INTEROP_REQUIRED=1</c> fails the interop. Its own user, <c>fixture</c>, reads what

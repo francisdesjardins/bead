@@ -187,5 +187,5 @@ async fn tells_its_observer_each_step_while_someone_listens_the_server_named_on_
         .is_none()
     );
     manager.off(listener);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }

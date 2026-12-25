@@ -2,7 +2,7 @@
 
 // dependencies
 
-import { ProgrammerError } from './errors';
+import { ProgrammerError, toError } from './errors';
 import { writtenOf } from './written-of';
 
 // interfaces
@@ -102,6 +102,75 @@ export const clockOf = (
   throw new ProgrammerError(
     `${layer} runs on the clock of ${below}, ${nameOf(beneath)}, and was given another, ${nameOf(given)}`
   );
+};
+
+/** Runs each of `steps`, whatever one before it threw, then throws the first of what they threw. */
+export const runEach = (steps: readonly (() => void)[]): void => {
+  const failures: unknown[] = [];
+
+  for (const step of steps) {
+    try {
+      step();
+    } catch (reason) {
+      failures.push(reason);
+    }
+  }
+
+  if (failures.length > 0) {
+    throw failures[0];
+  }
+};
+
+/**
+ * `clock`, whose `clearTimeout` never throws: what it throws goes to `report`, in a turn of its own,
+ * and what let the timer go carries on. A timer cleared does nothing should it still fire. One armed
+ * on `clock` itself is none of its own: what clears a timer is the guard that armed it.
+ */
+export const guardedClock = (clock: IClock, report: (error: Error) => void): IClock => {
+  const armed = new Set<TimeoutId>();
+
+  return {
+    get Date() {
+      return clock.Date;
+    },
+    get performance() {
+      return clock.performance;
+    },
+    clearInterval: (timer) => {
+      clock.clearInterval(timer);
+    },
+    clearTimeout: (timer) => {
+      // ! it leaves before its clock is asked: one the clock would not clear finds nothing to do as
+      // it fires
+      if (timer !== undefined) {
+        armed.delete(timer);
+      }
+
+      try {
+        clock.clearTimeout(timer);
+      } catch (reason) {
+        // ! never within the clear: what lets the timer go is half done, and a listener that
+        // disposes of the server there would leave it a timer to record
+        queueMicrotask(() => {
+          report(toError(reason));
+        });
+      }
+    },
+    setInterval: (callback, delay) => {
+      return clock.setInterval(callback, delay);
+    },
+    setTimeout: (callback, delay) => {
+      const timer = clock.setTimeout(() => {
+        if (armed.delete(timer)) {
+          callback();
+        }
+      }, delay);
+
+      armed.add(timer);
+
+      return timer;
+    },
+  };
 };
 
 // the one refusal of a duration, which offers what its place takes besides — 0, a delay's, and

@@ -414,7 +414,7 @@ async fn request_destinations() {
             },
         ]
     );
-    scripted.router.dispose().await;
+    scripted.router.dispose().await.expect("disposed");
     for call in calls {
         assert!(matches!(
             answered(call).await,

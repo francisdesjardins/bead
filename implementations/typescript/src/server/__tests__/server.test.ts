@@ -26,6 +26,20 @@ import type {
   IProcedure,
   IServiceManagerOptions,
 } from '../../router/shared/types';
+import {
+  callOf,
+  createActingServer,
+  ECHO,
+  heardBy,
+  ITS_OWN,
+  outcomeOf,
+  requestOf,
+  resultOf,
+  thrownBy,
+  UNANSWERED,
+  UNCLEARED,
+  UNSENT,
+} from '../../router/shared/__tests__/acting';
 import { callIdsOf, envelopeOf } from '../../router/shared/__tests__/fixtures';
 import { type IClock, LONGEST_TIMER, PLATFORM_CLOCK } from '../../transport/shared/clock';
 import {
@@ -34,6 +48,7 @@ import {
   duesOn,
   tcpSocketsClosed,
 } from '../../transport/shared/__tests__/fixtures';
+import { heldStartOf } from '../../transport/shared/__tests__/held-adapter';
 import type {
   ITransportServerConnection,
   ITransportServerRefusal,
@@ -44,7 +59,10 @@ import { createHTTPTransportServer } from '../../transport/server/http-transport
 import { createMemoryTransportServer } from '../../transport/server/memory-transport-server';
 import { createWebSocketTransportServer } from '../../transport/server/websocket-transport-server';
 import { createEmitter } from '../../transport/shared/emitter';
+import { createBrokerParticipant } from '../../transport/shared/broker-participant';
 import { ProgrammerError } from '../../transport/shared/errors';
+import { nextTask } from '../../transport/shared/later-task';
+import { createMemoryBroker } from '../../transport/shared/memory-broker';
 import type { ITransportMessage } from '../../transport/shared/types';
 import {
   CLIENT_FAILURES,
@@ -2491,4 +2509,521 @@ test('each server built with its transport gives its router the intake its optio
   ]) {
     expect(build).toThrow(ProgrammerError);
   }
+});
+
+test.describe("a server's dispose", () => {
+  const IDLE = 5_000;
+  const intake = { maximumUntakenEnvelopes: 1 };
+  const news: IProcedure = {
+    procedureId: 5,
+    procedureKind: 'notifies',
+    procedureName: 'news',
+    serviceId: 1,
+    serviceRevision: 1,
+  };
+
+  const isEmpty = (counts: Readonly<Record<string, number>>): boolean => {
+    return Object.values(counts).every((count) => {
+      return count === 0;
+    });
+  };
+
+  test("a server's second dispose settles with the first, its transport disposed once", async () => {
+    const { control, transport } = createActingServer();
+    const server = createServer({ transport });
+    const asked = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const steps: string[] = [];
+    const disposeOnce = async () => {
+      steps.push(await outcomeOf(server[Symbol.asyncDispose]()));
+    };
+
+    control.ending = async () => {
+      asked.resolve();
+      await gate.promise;
+
+      throw new Error('the transport would not close');
+    };
+
+    const disposing = [disposeOnce(), disposeOnce()];
+
+    expect(await outcomeOf(asked.promise)).toBe('settled');
+    // what is ready runs: a dispose that did not wait for the transport would have settled
+    await nextTask();
+    steps.push('released');
+    gate.resolve();
+    await Promise.all(disposing);
+
+    expect(steps).toEqual([
+      'released',
+      'the transport would not close',
+      'the transport would not close',
+    ]);
+    expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe('the transport would not close');
+    expect(control.asked).toBe(1);
+  });
+
+  test('a server disposed as its transport tells a connection or a message keeps nothing and arms nothing', async () => {
+    for (const event of ['connection', 'message'] as const) {
+      const { clock, closed, deliver, open, transport } = createActingServer();
+      let server: IServer | undefined = undefined;
+      let disposed: Promise<void> | undefined;
+      const disposeOf = () => {
+        disposed ??= server?.[Symbol.asyncDispose]();
+      };
+
+      // ! ahead of the server's own listeners, which the emit under way still reaches
+      if (event === 'connection') {
+        transport.on('connection', disposeOf);
+      } else {
+        transport.on('message', disposeOf);
+      }
+
+      const built = createServer({ transport }, { connectionInactivityTimeout: IDLE });
+
+      server = built;
+
+      if (event === 'connection') {
+        open(first);
+      } else {
+        deliver(requestOf(1), first);
+      }
+
+      expect(disposed, event).toBeDefined();
+      expect(await outcomeOf(disposed), event).toBe('settled');
+
+      const { router, server: own } = built.gauges();
+
+      expect([own.counts['idle'], own.counts['connections']], event).toEqual([0, 0]);
+      expect([router.counts['connections'], router.orphans], event).toEqual([0, 0]);
+      expect(built.health().status, event).toBe('pass');
+      await clock.tickAsync(IDLE * 2);
+      expect(closed, event).toEqual([]);
+    }
+  });
+
+  test('a server disposes of all it holds though its transport throws as it is let go of, and fails with it', async () => {
+    const { control, open, refuse, transport } = createActingServer();
+    const server = createServer({ transport }, { connectionInactivityTimeout: IDLE });
+
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+
+    const waiting = callOf(server.router, { connectionHandle: first });
+
+    await nextTask();
+    refuse();
+
+    const disposing = [server[Symbol.asyncDispose](), server[Symbol.asyncDispose]()];
+
+    expect(await Promise.all(disposing.map(outcomeOf))).toEqual([ITS_OWN, ITS_OWN]);
+    expect(control.asked).toBe(1);
+    expect(await waiting).toBe(UNANSWERED);
+
+    const { router, server: own, sessions } = server.gauges();
+
+    expect(
+      [own, router, sessions].map(({ counts }) => {
+        return isEmpty(counts);
+      })
+    ).toEqual([true, true, true]);
+
+    // * one removal that throws: that listener alone is left on the transport
+    const once = createActingServer();
+    const next = createServer({ transport: once.transport });
+
+    once.refuse(1);
+    expect(await outcomeOf(next[Symbol.asyncDispose]())).toBe(ITS_OWN);
+    expect(await outcomeOf(next[Symbol.asyncDispose]())).toBe(ITS_OWN);
+    expect(
+      once.listeners().map(([, count]) => {
+        return count;
+      })
+    ).toEqual([1]);
+    expect(once.control.asked).toBe(1);
+  });
+
+  test("a server disposed as a session's end ends its subscription arms nothing", async () => {
+    const { clock, closed, deliver, open, transport } = createActingServer();
+    const server = createServer({ transport }, { connectionInactivityTimeout: IDLE });
+    let disposed: Promise<void> | undefined;
+
+    server.services.getNotificationResolver(news, {
+      beforeRequest: server.requireSession,
+      serializer: { ...text, encodeNotification: text.encode },
+    })((_, response) => {
+      return response('ok');
+    });
+    open(first);
+    server.sessions.set({ ...server.sessions.create(first), sessionInactivityTimeout: 1_000 });
+    deliver(requestOf(1, { opensSubscription: true, procedure: news }), first);
+    await expect
+      .poll(() => {
+        return server.gauges().router.counts['notifiedSubscriptions'];
+      })
+      .toBe(1);
+
+    server.router.on('debug', () => {
+      disposed ??= server[Symbol.asyncDispose]();
+    });
+    await clock.tickAsync(1_000);
+
+    expect(disposed).toBeDefined();
+    expect(await outcomeOf(disposed)).toBe('settled');
+    expect(isEmpty(server.gauges().server.counts)).toBe(true);
+    await clock.tickAsync(IDLE * 2);
+    expect(closed).toEqual([]);
+  });
+
+  test('a call made once a second dispose returned, the first letting go of its transport, fails unsent', async () => {
+    const { control, open, transport } = createActingServer();
+    const server = createServer({ transport });
+    let call: Promise<string> | undefined;
+
+    open(first);
+    control.removing = () => {
+      if (call === undefined) {
+        // ! set before the dispose, which takes listeners off too
+        call = Promise.resolve('not made');
+        void server[Symbol.asyncDispose]();
+        call = callOf(server.router, { connectionHandle: first });
+      }
+    };
+
+    await server[Symbol.asyncDispose]();
+
+    expect(await call).toBe(UNSENT);
+    expect(control.sent).toBe(0);
+  });
+
+  test('a server disposed as its transport pauses a connection opens no call for the message taken behind', async () => {
+    for (const what of ['request', 'text'] as const) {
+      const { control, deliver, open, transport } = createActingServer();
+      const server = createServer({ transport }, { connectionInactivityTimeout: IDLE, intake });
+      const errors = heardBy(server.router);
+      let disposed: Promise<void> | undefined;
+      let ran = 0;
+
+      server.router.registerResolver(
+        Object.assign(() => {
+          ran += 1;
+
+          return new Promise<void>(noop);
+        }, ECHO)
+      );
+      open(first);
+      control.pausing = () => {
+        disposed ??= server[Symbol.asyncDispose]();
+      };
+      deliver(what === 'text' ? 'text' : requestOf(1), first);
+
+      expect(disposed, what).toBeDefined();
+      expect(await outcomeOf(disposed), what).toBe('settled');
+      // the message's turn, queued by now, has run
+      await nextTask();
+
+      const { router } = server.gauges();
+
+      expect([router.counts['answeringCalls'], router.orphans, ran], what).toEqual([0, 0, 0]);
+      expect(server.health().status, what).toBe('pass');
+      expect(errors, what).toEqual([]);
+    }
+  });
+
+  test("what a transport throws as a server's dispose resumes a connection is told on error, the dispose settling", async () => {
+    const { control, deliver, open, transport } = createActingServer();
+    const server = createServer({ transport }, { intake });
+    const errors = heardBy(server.router);
+    let disposed: Promise<void> | undefined;
+
+    open(first);
+    control.pausing = () => {
+      disposed ??= server[Symbol.asyncDispose]();
+    };
+    control.resuming = () => {
+      throw new Error('no resume');
+    };
+    deliver(requestOf(1), first);
+
+    expect(disposed).toBeDefined();
+    expect(await outcomeOf(disposed)).toBe('settled');
+    await nextTask();
+    expect(errors).toEqual([['no resume', first]]);
+  });
+
+  test('what a transport throws as it pauses a connection is told on error though its server is disposed meanwhile', async () => {
+    const { control, deliver, open, transport } = createActingServer();
+    const server = createServer({ transport }, { intake });
+    const errors = heardBy(server.router);
+    let disposed: Promise<void> | undefined;
+
+    open(first);
+    control.pausing = () => {
+      disposed ??= server[Symbol.asyncDispose]();
+
+      throw new Error('no pause');
+    };
+    deliver(requestOf(1), first);
+
+    expect(disposed).toBeDefined();
+    expect(await outcomeOf(disposed)).toBe('settled');
+    await nextTask();
+    expect(errors).toEqual([['no pause', first]]);
+  });
+
+  test('a server whose clock throws as a timer is cleared has each call settle, the throw told on error', async () => {
+    // a server with a connection open, and one call it answers, which waits on its signal
+    const holding = ({ hasSession = false }: { hasSession?: boolean } = {}) => {
+      const acting = createActingServer();
+      const { deliver, open, transport } = acting;
+      const server = createServer({ transport }, { connectionInactivityTimeout: IDLE });
+      const errors = heardBy(server.router);
+      const signals: AbortSignal[] = [];
+
+      server.router.registerResolver(
+        Object.assign(({ signal }: { signal: AbortSignal }) => {
+          signals.push(signal);
+
+          return new Promise<void>(noop);
+        }, ECHO)
+      );
+      open(first);
+
+      if (hasSession) {
+        server.sessions.set({
+          ...server.sessions.create(first),
+          connectionInactivityTimeout: IDLE,
+          sessionInactivityTimeout: IDLE * 10,
+        });
+      }
+
+      deliver(requestOf(1), first);
+
+      return { ...acting, errors, server, signals };
+    };
+
+    for (const hasSession of [false, true]) {
+      for (const ending of ['answers', 'close', 'dispose', 'timeouts'] as const) {
+        const what = `${ending}, ${hasSession ? 'a session' : 'no session'}`;
+        const { clock, close, control, deliver, errors, server, signals } = holding({ hasSession });
+        const ids: number[] = [];
+        const calls = [1, 2, 3].map(() => {
+          return callOf(server.router, {
+            connectionHandle: first,
+            ids,
+            ...(ending === 'timeouts' ? { timeout: 200 } : {}),
+          });
+        });
+        let disposed: Promise<void> | undefined;
+
+        await nextTask();
+        expect([ids.length, signals.length], what).toEqual([3, 1]);
+        control.uncleared = Infinity;
+
+        if (ending === 'answers') {
+          for (const id of ids) {
+            deliver(resultOf(id), first);
+          }
+        } else if (ending === 'close') {
+          close(first);
+        } else if (ending === 'dispose') {
+          disposed = server[Symbol.asyncDispose]();
+        } else {
+          await clock.tickAsync(200);
+        }
+
+        const outcomes = await Promise.all(calls);
+
+        await nextTask();
+        expect(outcomes, what).toEqual(
+          Array<unknown>(3).fill(
+            {
+              answers: 'settled',
+              close: 'the connection closed before the answer',
+              dispose: UNANSWERED,
+              timeouts: expect.stringContaining('200 milliseconds'),
+            }[ending]
+          )
+        );
+        expect(
+          new Set(
+            errors.map(([message]) => {
+              return message;
+            })
+          ),
+          what
+        ).toEqual(new Set([UNCLEARED]));
+        expect(await outcomeOf(disposed), what).toBe('settled');
+
+        if (ending === 'close' || ending === 'dispose') {
+          const { server: own, sessions } = server.gauges();
+
+          expect(signals[0]?.aborted, what).toBe(true);
+          expect([isEmpty(own.counts), isEmpty(sessions.counts)], what).toEqual([true, true]);
+        }
+      }
+    }
+
+    // * a silence timer it did not clear closes no connection that spoke since, and one that goes
+    // silent is closed once
+    const speaking = holding();
+
+    await nextTask();
+    speaking.control.uncleared = 1;
+
+    for (let spoken = 0; spoken < 8; spoken += 1) {
+      speaking.deliver(resultOf(900 + spoken), first);
+      await speaking.clock.tickAsync(IDLE / 4);
+    }
+
+    expect(
+      speaking.errors.map(([message]) => {
+        return message;
+      })
+    ).toContain(UNCLEARED);
+    expect(speaking.closed).toEqual([]);
+    await speaking.clock.tickAsync(IDLE * 2);
+    expect(speaking.closed).toEqual([first]);
+
+    // * nor does it once its server is disposed
+    const silent = holding();
+
+    await nextTask();
+    silent.control.uncleared = Infinity;
+    expect(await outcomeOf(silent.server[Symbol.asyncDispose]())).toBe('settled');
+    await silent.clock.tickAsync(IDLE * 2);
+    expect(silent.closed).toEqual([]);
+
+    // * a listener of `error` that disposes of the server as it hears the clock leaves it nothing
+    const hearing = holding();
+    let disposed: Promise<void> | undefined;
+
+    hearing.server.router.on('error', () => {
+      disposed ??= hearing.server[Symbol.asyncDispose]();
+    });
+    await nextTask();
+    hearing.control.uncleared = 1;
+    hearing.deliver(resultOf(900), first);
+    await nextTask();
+    expect(disposed).toBeDefined();
+    expect(await outcomeOf(disposed)).toBe('settled');
+    expect(isEmpty(hearing.server.gauges().server.counts)).toBe(true);
+    await hearing.clock.tickAsync(IDLE * 2);
+    expect(hearing.closed).toEqual([]);
+  });
+
+  test('a server whose own router was disposed first gives what its transport throws as it is let go of', async () => {
+    const { control, refuse, transport } = createActingServer();
+    const server = createServer({ transport });
+    const errors = heardBy(server.router);
+
+    refuse(1);
+
+    expect(
+      thrownBy(() => {
+        server.router[Symbol.dispose]();
+      })
+    ).toBe(ITS_OWN);
+    expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe(ITS_OWN);
+    expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe(ITS_OWN);
+    expect([errors, control.asked]).toEqual([[], 1]);
+  });
+
+  // spec 13.7
+  test('what a server whose router alone was disposed hears of its transport', async () => {
+    const second: Handle = 'type=WS;ip=127.0.0.1;port=50002;ordinal=1';
+    const { clock, close, closed, deliver, listen, open, transport } = createActingServer();
+    const server = createServer({ transport }, { connectionInactivityTimeout: IDLE });
+    const deleted: string[] = [];
+
+    server.sessions.on('deleted', ({ connectionHandle }) => {
+      deleted.push(connectionHandle);
+    });
+    open(first);
+    server.sessions.set(server.sessions.create(first));
+    server.router[Symbol.dispose]();
+    close(first);
+
+    const left = server.gauges();
+
+    expect([left.server.counts['connections'], left.sessions.counts['sessions']]).toEqual([0, 0]);
+    expect(deleted).toEqual([first]);
+
+    open(second);
+
+    const { server: held } = server.gauges();
+
+    expect([held.counts['connections'], held.counts['idle']]).toEqual([1, 1]);
+
+    // * a message puts its close off, a listen held stops it, and that listen's end counts it afresh
+    await clock.tickAsync(IDLE * 0.75);
+    deliver(requestOf(1), second);
+    await clock.tickAsync(IDLE * 0.75);
+    expect(closed).toEqual([]);
+    listen(second, true);
+    await clock.tickAsync(IDLE * 2);
+    expect(closed).toEqual([]);
+    listen(second, false);
+    await clock.tickAsync(IDLE * 2);
+    expect(closed).toEqual([second]);
+
+    close(second);
+    await nextTask();
+    expect(isEmpty(server.gauges().server.counts)).toBe(true);
+    await server[Symbol.asyncDispose]();
+  });
+
+  test("ends its transport's start as it is disposed", async () => {
+    const { asked, held, release } = heldStartOf(createMemoryBroker().adapter({ id: 'server' }));
+    const participant = createBrokerParticipant({ adapter: held });
+    const transport = participant.server({ names: ['interop'] });
+    const server = createServer({ transport });
+    const starting = outcomeOf(transport.start());
+
+    await expect
+      .poll(() => {
+        return asked;
+      })
+      .toEqual(['start']);
+    // its adapter's start held still
+    expect(await outcomeOf(server[Symbol.asyncDispose]())).toBe('settled');
+    expect(transport.isClosed()).toBe(true);
+    expect(await starting).toBe('the transport server stopped as it started');
+
+    release();
+    await participant.stop();
+  });
+
+  test('disposes its transport for good, a start after it refused', async () => {
+    const transport = createWebSocketTransportServer({ WebSocketServer });
+    const server = createServer({ transport });
+
+    await server[Symbol.asyncDispose]();
+
+    const refused = transport.start();
+
+    await expect(refused).rejects.toBeInstanceOf(ProgrammerError);
+    await expect(refused).rejects.toThrow('the transport server is disposed');
+    expect(transport.isUninitialized(), 'its state kept').toBe(true);
+
+    // * a transport with no dispose of its own: stopped, once
+    const { control, transport: stopped } = createScriptedTransport();
+    const stopping = createServer({ transport: stopped });
+
+    await stopping[Symbol.asyncDispose]();
+    await stopping[Symbol.asyncDispose]();
+    expect(control.stops).toBe(1);
+
+    // * one whose dispose throws as it is asked
+    const { transport: breaking } = createActingServer();
+    const failing = createServer({
+      transport: Object.assign(breaking, {
+        [Symbol.asyncDispose]: () => {
+          throw new Error('asked');
+        },
+      }),
+    });
+
+    expect(await outcomeOf(failing[Symbol.asyncDispose]())).toBe('asked');
+  });
 });

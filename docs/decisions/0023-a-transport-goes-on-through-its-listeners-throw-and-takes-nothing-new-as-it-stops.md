@@ -153,24 +153,26 @@ side's connection cancels its read, which a socket whose abort threw may never e
 throws before a connection holds it is reported nowhere, but a client's upgrade's, which fails its
 connect, its cause.
 
-**Once its stop began, a server takes nothing new** (spec 15.2, 15.6, 15.7). A server's transport
-stops when its application stops it (spec 15.1). Over HTTP it draws no connection, a connect it
-would take refused 503 `busy`, its `Retry-After` 1, judged where `maximumConnections` is judged,
-after the connect's 415 and its own 400; and it holds none, an exchange that presents a well-formed
-token answered the 404 marked `connection-unknown`, unlooked-up and nothing of it handed on, as the
-stop answers each listen it holds, and as the exchange is answered once the stop closed its
-connection. At a WebSocket's address, an upgrade it would take is refused 503 `busy`, its
-`Retry-After` 1, marked and stamped as 15.6 says, the last of 15.2's steps. A client may wait longer
-than its reconnection's delay, as a `Retry-After` asks (spec 15.7,
+**Before its start settled, and once its stop began, a server takes nothing new** (spec 15.1, 15.2,
+15.6, 15.7). A server's transport is open once its start settled, and stops when its application
+stops it. Outside that time, over HTTP, it draws no connection, a connect it would take refused 503
+`busy`, its `Retry-After` 1, judged where `maximumConnections` is judged, after the connect's 415
+and its own 400; and it holds none, an exchange that presents a well-formed token answered the 404
+marked `connection-unknown`, unlooked-up and nothing of it handed on, as the stop answers each
+listen it holds, and as the exchange is answered once the stop closed its connection. At a
+WebSocket's address, an upgrade it would take is refused 503 `busy`, its `Retry-After` 1, marked and
+stamped as 15.6 says, the last of 15.2's steps. A client may wait longer than its reconnection's
+delay, as a `Retry-After` asks (spec 15.7,
 [RFC 9110 §10.2.3](https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3)): the field binds no
 recipient, so the spec leaves the choice to each client. Bead's own clients read none for a
-reconnection, which waits its schedule, a Features row of the support matrix. A request refused
-for what it is — its host, its path, its origin, its method, its token's form, and a connect's type
-and its own 400 — is refused so whether or not a stop began: what a request is comes before when it
-came. An exchange's type, its `Authorization` and its length are judged once its connection is
-found, and a stopping server finds none: the 404 comes first. Spec 15.6 gives the whole order. On
-the TypeScript side, Node's `shouldUpgradeCallback` says false once the HTTP server that received
-the request no longer serves, and the transport's `request` listener answers the refusal.
+reconnection, which waits its schedule, a Features row of the support matrix. A request refused for
+what it is — its host, its path, its origin, its method, its token's form, and a connect's type and
+its own 400 — is refused so whether or not its start settled or its stop began: what a request is
+comes before when it came. An exchange's type, its `Authorization` and its length are judged once
+its connection is found, and a server that is not open finds none: the 404 comes first. Spec 15.6
+gives the whole order. On the TypeScript side, Node's `shouldUpgradeCallback` says false while the
+transport is not open, and once the HTTP server that received the request no longer serves, and the
+transport's `request` listener answers the refusal.
 
 **A connection whose opening handshake completes as the stop begins is closed going away, 1001**
 (spec 15.3), by a guard at registration. No pass of the stop looks again for one: on the C# side,
@@ -223,14 +225,16 @@ for the TypeScript and C# sides at once with an iterator on the C# side, the Rus
 callbacks, by a decision of its own that meets the Tenth Man.
 
 **No conformance case holds it.** No step of `spec/transports.json` installs a listener of the
-application's, and every side's runner plays a `stop` to its end before the next step, so no step
-sends into a stop's window. Twin tests hold it on each side, by the same sentence, each window opened
-by a listener the stop calls, a head written in two halves or a scripted `WebSocketServer`; the
-Rust side's 1001 guard is reached by
+application's, and every side's runner plays a start and a `stop` to their end before the next step,
+so no step acts while a server starts, nor sends into a stop's window. Twin tests hold it on each
+side, by the same sentence, each window opened by a start held, a listener the stop calls, a head
+written in two halves or a scripted `WebSocketServer`; the Rust side's 1001 guard is reached by
 `closes_going_away_a_connection_whose_accept_a_stop_crossed`, which hands a socket to registration
 after the stop's snapshot:
 `draws a connection whose connection listener throws, the next listener told, the throw reported with it`;
 `hands on a request whose message listener throws, its answer still written, the throw reported with its connection`;
+`refuses a connect that comes before its start settled, busy, told when to come back, drawing nothing`;
+`refuses an upgrade that comes before its start settled, 503 busy, told when to come back`;
 `refuses a connect that comes as it stops, busy, told when to come back, drawing nothing`;
 `answers the 404 marked connection-unknown an exchange that comes as it stops, its connection not yet closed, nothing handed on`;
 `refuses an upgrade that comes as it stops, 503 busy, told when to come back`;

@@ -34,6 +34,7 @@ import { byteCountOf, closedWithOf, ProgrammerError, toError, tooBigOf } from '.
 import { gaugesOf } from '../shared/gauges';
 import { assertHeartbeat, createHeartbeat, HEARTBEAT } from '../shared/heartbeat';
 import { createHold, type IHold } from '../shared/hold';
+import { noop } from '../shared/noop';
 import { ReadyState } from '../shared/ready-state';
 import { bytesOf, createSendQueue, type ISendQueue } from '../shared/send-queue';
 import type { Data, ITransportMessage } from '../shared/types';
@@ -1055,7 +1056,7 @@ export const createWebSocketTransportServer = (
         // ! a stop that began as this registered closes it with its own, going away: its snapshot of
         // the connections was taken already, or its registry cleared; reached only by an injected
         // `WebSocketServer` that delivers a connection after its `close()`, since ws takes none then
-        if (server.isClosing() || server.isClosed()) {
+        if (!server.isOpen()) {
           void closeSocket(socket, GOING_AWAY);
         }
 
@@ -1087,9 +1088,10 @@ export const createWebSocketTransportServer = (
           const bind = (host: string, given: number): Promise<ITransportServerBound> => {
             return createPromise((resolve, reject) => {
               let isServing = false;
-              // a head is judged by its own server: one that ends after it was let go is refused
+              // a head is judged by its own server: one that ends after it was let go is refused, as
+              // is one that ends before the start settled
               const { onRequest, shouldUpgradeCallback } = answersOf(() => {
-                return !isServing;
+                return !isServing || !server.isOpen();
               });
               const http = createServer({ shouldUpgradeCallback }, onRequest);
 
@@ -1166,14 +1168,23 @@ export const createWebSocketTransportServer = (
             });
           };
 
+          let binding: Promise<ITransportServerAddress> | undefined;
+
           try {
             return await createPromise<ITransportServerAddress>(
               (resolve, reject) => {
-                listenOn(bind, { address, findOpenPort, port, signal }).then(resolve, reject);
+                binding = listenOn(bind, { address, findOpenPort, port, signal });
+                binding.then(resolve, reject);
               },
               { signal }
             );
           } catch (reason) {
+            // ! its stop met it: a bind begun ends first, or its port would go on accepting once that
+            // stop settled; its caller's own cancel waits for none
+            if (server.isClosing()) {
+              await binding?.then(noop, noop);
+            }
+
             // an error before listening, or an abort: close what was opened, listening or not, and
             // once it listens when its address is still being bound
             for (const listener of listeners) {

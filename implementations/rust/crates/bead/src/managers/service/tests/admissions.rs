@@ -106,7 +106,7 @@ async fn a_request_before_request_refuses_is_answered_with_an_access_denied_seen
             ),
         ]
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -135,7 +135,7 @@ async fn refuses_with_an_access_denied_what_is_not_admitted_with_true() {
                 Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Server).record()
             );
         }
-        fixture.router.dispose().await;
+        fixture.router.dispose().await.expect("disposed");
     }
     let consumer = crate::testing::surface::Consumer::new();
     consumer.accepts(
@@ -176,7 +176,7 @@ async fn refuses_with_the_refusal_a_before_request_carries_and_never_reaches_the
             failure(sent(&fixture, (7, b"hi")).await),
             Failure::protocol(expected, RouterSide::Server).record()
         );
-        fixture.router.dispose().await;
+        fixture.router.dispose().await.expect("disposed");
     }
 }
 
@@ -201,7 +201,7 @@ async fn is_asked_before_the_payload_is_read_a_request_refused_is_refused_undeco
         Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Server).record()
     );
     assert_eq!(locked(&heard).len(), 0);
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -240,7 +240,7 @@ async fn is_not_asked_again_of_a_request_its_router_admitted() {
         "pub fn check(props: bead::RequestProps<String>) -> bool { props.is_admitted }",
         ("E0609", "no field `is_admitted`"),
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -312,7 +312,7 @@ async fn is_the_resolvers_to_answer_for_its_router_nothing_admits_a_failure_refu
             _ => panic!("the five outcomes"),
         }
     }
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[tokio::test]
@@ -365,6 +365,6 @@ async fn a_self_admitting_resolver_refuses_before_decoding_and_tells_no_trace_on
             )]
         );
         assert!(locked(&heard).is_empty());
-        fixture.router.dispose().await;
+        fixture.router.dispose().await.expect("disposed");
     }
 }

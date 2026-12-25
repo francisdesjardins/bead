@@ -122,8 +122,19 @@ export const createClient = <Transport extends IClientTransportLike>(
     // * the reverse of the order they were built in, the services holding nothing of their own:
     // its transport closes once its router's own dispose ran, behind what was made before it
     // (spec 9.1)
-    await router[Symbol.asyncDispose]();
-    await transport[Symbol.asyncDispose]();
+    const failures: unknown[] = [];
+
+    for (const layer of [router, transport]) {
+      try {
+        await layer[Symbol.asyncDispose]();
+      } catch (reason) {
+        failures.push(reason);
+      }
+    }
+
+    if (failures.length > 0) {
+      throw failures[0];
+    }
   };
 
   return {

@@ -981,6 +981,193 @@ public sealed class BrokerTransportServerTests
         Assert.True(participant.IsLinked);
     }
 
+    [Fact]
+    public async Task Gives_up_its_own_wait_as_it_stops_while_its_participant_links_its_participant_s_link_and_its_sibling_s_start_kept_spec_15_21()
+    {
+        var calling = new CallingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" })) { HoldsStart = 0 };
+        await using var participant = new BrokerParticipant(calling);
+        var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var sibling = participant.Server(new BrokerTransportServerOptions { Names = ["echo"] });
+        var starting = server.Start();
+        var opening = sibling.Start();
+
+        try
+        {
+            await BrokerPair.Until(
+                () =>
+                {
+                    return calling.Holding == 1;
+                },
+                "its adapter starting");
+            await server.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+            await AssertOvertaken(starting);
+            Assert.Equal(
+                (ReadyState.Closed, ReadyState.Connecting, false),
+                (server.ReadyState, sibling.ReadyState, participant.IsLinked));
+
+            Assert.True(calling.Release());
+            await opening.WaitAsync(BrokerPair.Patience, Cancelled);
+
+            // * how long a name that must not be asked is waited for
+            await Task.Delay(Silence, Cancelled);
+            Assert.Equal((ReadyState.Closed, ReadyState.Open), (server.ReadyState, sibling.ReadyState));
+            Assert.Equal(1, calling.Calls.Count((call) =>
+            {
+                return call == "start";
+            }));
+            Assert.DoesNotContain("subscribe bead/s/interop", calling.Calls);
+        }
+        finally
+        {
+            // ! a test that fails first would wait on it for good, its participant's dispose awaiting it
+            calling.Release();
+        }
+    }
+
+    [Fact]
+    public async Task Lets_go_of_its_names_as_it_stops_while_its_broker_has_them_to_grant_and_settles_once_each_let_go_is_answered_spec_15_21()
+    {
+        var scheduler = new SerialScheduler();
+        var calling = new CallingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        await using var participant = new BrokerParticipant(calling, new BrokerParticipantOptions { Scheduler = scheduler });
+        var sibling = participant.Server(new BrokerTransportServerOptions { Names = ["echo"] });
+        var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var names = new ConcurrentQueue<(string? Name, bool? IsHeld)>();
+
+        participant.Debug += (debugEvent) =>
+        {
+            if (debugEvent.Event == "names")
+            {
+                names.Enqueue((debugEvent.Name, debugEvent.IsHeld));
+            }
+        };
+        await sibling.Start();
+        calling.HoldsNames = true;
+        calling.HoldsUnsubscribes = true;
+
+        try
+        {
+            var starting = server.Start();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return calling.Naming == 1;
+                },
+                "its name asked");
+
+            var stopping = server.Stop();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return calling.Unsubscribing == 1;
+                },
+                "its name let go");
+            await BrokerPair.Drained(scheduler);
+            Assert.False(stopping.IsCompleted, "awaiting its broker's word");
+
+            Assert.True(calling.SettleUnsubscribe());
+            await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
+            await AssertOvertaken(starting);
+            Assert.Equal(1, calling.Naming);
+
+            // * its subscription answered once its server stopped: held by none
+            Assert.True(calling.GrantName());
+            await Task.Delay(Silence, Cancelled);
+            Assert.Equal([("echo", true)], names);
+            Assert.Equal((ReadyState.Closed, 0L, ReadyState.Open), (server.ReadyState, server.Gauges().Counts["names"], sibling.ReadyState));
+            Assert.Equal(1, LetGo());
+
+            // * a let-go answered at once is asked once too
+            calling.HoldsUnsubscribes = false;
+
+            var again = server.Start();
+
+            await BrokerPair.Until(
+                () =>
+                {
+                    return calling.Naming == 1;
+                },
+                "its name asked again");
+            await server.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
+            await AssertOvertaken(again);
+            await BrokerPair.Drained(scheduler);
+            Assert.Equal(2, LetGo());
+        }
+        finally
+        {
+            calling.Unhold();
+        }
+
+        int LetGo()
+        {
+            return calling.Calls.Count((call) =>
+            {
+                return call == "unsubscribe bead/s/interop";
+            });
+        }
+    }
+
+    // spec 15.21
+    [Fact]
+    public async Task Settles_a_dispose_its_participant_s_start_awaits()
+    {
+        BrokerTransportServer? server = null;
+        var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // * its adapter's start, its application's code, disposes of the server and awaits it
+        var calling = new CallingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" }))
+        {
+            AtStart = async () =>
+            {
+                await (server?.DisposeAsync().AsTask() ?? Task.CompletedTask).WaitAsync(BrokerPair.Patience, Cancelled);
+                disposed.SetResult();
+            },
+        };
+        await using var participant = new BrokerParticipant(calling);
+
+        server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+
+        var starting = server.Start();
+
+        await disposed.Task.WaitAsync(BrokerPair.Patience, Cancelled);
+        await AssertOvertaken(starting);
+        await BrokerPair.Until(
+            () =>
+            {
+                return participant.IsLinked;
+            },
+            "its participant linked");
+        Assert.Equal(ReadyState.Closed, server.ReadyState);
+    }
+
+    // spec 15.16
+    [Fact]
+    public async Task Refuses_a_name_again_while_the_disposed_server_transport_that_served_it_is_held()
+    {
+        await using var participant = new BrokerParticipant(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
+        var transport = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        var server = new Server<string>(transport);
+
+        await transport.Start();
+        await server.DisposeAsync();
+        Assert.Equal(ReadyState.Closed, transport.ReadyState);
+        Assert.Contains("the name interop is served already by a server transport of this participant", Assert.Throws<ArgumentException>(() =>
+        {
+            return participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
+        }).Message, StringComparison.Ordinal);
+    }
+
+    // a start its server's stop or dispose met
+    private static async Task AssertOvertaken(Task starting)
+    {
+        Assert.Equal("the transport server stopped as it started", (await Assert.ThrowsAsync<IOException>(() =>
+        {
+            return starting.WaitAsync(BrokerPair.Patience, Cancelled);
+        })).Message);
+    }
+
     // spec 15.21
     [Fact]
     public async Task Refuses_its_start_once_its_participant_is_disposed_its_state_kept()

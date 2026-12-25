@@ -15,6 +15,7 @@ use crate::constants::ProtocolCode;
 use crate::credentials::Credentials;
 use crate::duration::{NEVER, hold};
 use crate::errors::{CallError, ProgrammerError};
+use crate::life::KeptDispose;
 use crate::managers::notification::PacingLimitsOptions;
 use crate::managers::service::{RequestDefaults, ServiceManagerOptions, ServiceManagerServer};
 use crate::managers::sessions::{
@@ -31,7 +32,7 @@ use crate::router::types::{
     BoxFuture, ConnectionHandle, Gauges, IntakeLimitsOptions, RouterError, RouterLimitsOptions,
 };
 use crate::session_token::SessionToken;
-use crate::transport::{Listened, ListenerId, ServerTransport};
+use crate::transport::{Listened, ListenerId, ServerTransport, asked};
 
 // the failure of a subscription its connection's session ends
 const CONNECTION_SESSION_ENDED: &str = "its connection's session ended";
@@ -98,6 +99,8 @@ pub(crate) struct Facade {
     listens: Ordered<ConnectionHandle, u32>,
     connection_inactivity_timeout: Duration,
     listeners: Arc<Listened<SessionListener>>,
+    // set by its dispose's job
+    is_disposed: bool,
 }
 
 impl fmt::Debug for Facade {
@@ -406,6 +409,11 @@ pub(crate) fn on_connection(state: &mut ServerState, handle: &ConnectionHandle) 
         return;
     };
 
+    // ! posted by its transport behind its dispose: nothing would stop the timer armed here
+    if facade.is_disposed {
+        return;
+    }
+
     facade.connections.insert(Arc::clone(handle), ());
     wait(state, handle);
 }
@@ -413,7 +421,11 @@ pub(crate) fn on_connection(state: &mut ServerState, handle: &ConnectionHandle) 
 /// A message: each is activity, whatever the router makes of it; a connection that speaks is open.
 pub(crate) fn on_message(state: &mut ServerState, handle: &ConnectionHandle) {
     // * a router with no facade reads no clock for a message (spec/debugging.md 3.1)
-    if state.facade.is_none() {
+    if state
+        .facade
+        .as_ref()
+        .is_none_or(|facade| facade.is_disposed)
+    {
         return;
     }
 
@@ -550,6 +562,8 @@ fn facade_gauges(facade: &Facade) -> Gauges {
 
 fn dispose_facade(state: &mut ServerState) {
     if let Some(facade) = state.facade.as_mut() {
+        facade.is_disposed = true;
+
         for (_, timer) in facade.idle.drain() {
             if let Some(timer) = timer {
                 timer.cancel();
@@ -1075,6 +1089,7 @@ struct Shared {
     services: ServiceManagerServer,
     sessions: SessionManager,
     transport: Arc<dyn ServerTransport>,
+    disposed: KeptDispose,
 }
 
 /// A server: its transport, its router, its sessions and its services.
@@ -1131,6 +1146,7 @@ impl Server {
             listens: Ordered::new(),
             connection_inactivity_timeout,
             listeners: Arc::clone(&listeners),
+            is_disposed: false,
         };
         // a server's relay admits by default a credential it forwards, for its destination to
         // verify, and no session of leg A's
@@ -1181,6 +1197,7 @@ impl Server {
 
         Ok(Self {
             shared: Arc::new(Shared {
+                disposed: KeptDispose::default(),
                 runtime,
                 sessions: SessionManager {
                     router: router.clone(),
@@ -1268,38 +1285,50 @@ impl Server {
         Box::pin(async move { Ok(health_of(&gauges.await?)) })
     }
 
-    /// Disposes of it: its router, its sessions, then its transport, stopped. Its router disposed
-    /// at once, a call made after it fails unsent; what it holds is let go in a later turn, behind
-    /// what came before it, a call made before it among it, and a listener's dispose too (spec 9.0,
-    /// 9.1); its transport's stop follows that turn. It takes effect as it is called, its future
-    /// only waiting for the stop's end.
+    /// Disposes of it: its router, its sessions, then its transport, by that transport's
+    /// [`dispose`](ServerTransport::dispose): it starts no more, a start under way ended. Its
+    /// router disposed at once, a call made after it fails unsent; what it holds is let go in a
+    /// later turn, behind what came before it, a call made before it among it, and a listener's
+    /// dispose too (spec 9.0, 9.1); its transport's dispose follows that turn. It takes effect as
+    /// it is called, its work on a task of its own, so dropping the future cancels nothing.
+    ///
+    /// A step that fails keeps no other from its end, and the first failure is what it gives. A
+    /// later dispose settles with the first and gives its outcome.
     ///
     /// # Errors
     ///
-    /// What its transport refuses its stop with, its router and its sessions disposed all the same:
-    /// a transport still starting, say.
+    /// What its transport panicked with as it is let go of, or what its transport's own dispose
+    /// failed or panicked with.
     pub fn dispose(&self) -> BoxFuture<Result<(), RouterError>> {
-        self.shared.router.mark_disposed();
+        let shared = &self.shared;
 
-        let disposed = self.shared.router.owner().run(|state: &mut ServerState| {
-            dispose_facade(state);
-            crate::router::server::dispose(state);
+        // ! by every dispose, outside the kept one: a call made once any returned fails unsent
+        shared.router.mark_disposed();
+        shared.disposed.dispose(&shared.runtime, || {
+            let disposed = shared.router.owner().run(|state: &mut ServerState| {
+                // ! first: a clock that panics as a silence timer is cancelled ends this job, and
+                // its transport would be let go of as the owner ends, its panic given by no dispose
+                crate::router::server::let_go(state);
+                dispose_facade(state);
+                crate::router::server::dispose(state);
 
-            if let Some(facade) = state.facade.as_mut() {
-                facade.sessions.dispose();
-            }
-        });
-        let transport = Arc::clone(&self.shared.transport);
-        let (done, stopped) = tokio::sync::oneshot::channel();
+                if let Some(facade) = state.facade.as_mut() {
+                    facade.sessions.dispose();
+                }
+            });
+            let disposal = shared.router.disposal();
+            let transport = Arc::clone(&shared.transport);
 
-        // * the stop goes on its own task, behind the turn that let go of the rest: dropping this
-        // future cancels neither
-        drop(crate::platform::spawn(&self.shared.runtime, async move {
-            disposed.await.ok();
-            done.send(transport.stop().await).ok();
-        }));
+            Box::pin(async move {
+                // * an owner that is gone has nothing more to tell: the panic that ended it was
+                // reported on `error`
+                disposed.await.ok();
 
-        Box::pin(async move { stopped.await.unwrap_or(Ok(())) })
+                let ended = asked(|| transport.dispose()).await;
+
+                disposal.outcome().and(ended)
+            })
+        })
     }
 
     /// Reports what went wrong that no call waits on, through its router.

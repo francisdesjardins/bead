@@ -68,7 +68,7 @@ async fn a_routers_own_handle_type_reaches_the_callback_for_the_session_manager_
         recording.answers(),
         [RouterAnswer::Result(Bytes::from_static(b"hi"))]
     );
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 async fn admission_session_identity() {
@@ -151,7 +151,7 @@ async fn admission_session_identity() {
     );
 
     permissive_sessions(&fixture, (ada, bob)).await;
-    fixture.router.dispose().await;
+    fixture.router.dispose().await.expect("disposed");
 }
 
 async fn permissive_sessions(fixture: &Fixture, (ada, bob): (Arc<CallSession>, Arc<CallSession>)) {

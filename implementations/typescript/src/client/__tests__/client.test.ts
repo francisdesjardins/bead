@@ -7,6 +7,13 @@ import { createRouterClient } from '../../router/client/router-client';
 import { EnvelopeKind } from '../../router/shared/constants';
 import { bytesOf, readEnvelope, writeEnvelope } from '../../router/shared/envelope';
 import { createServiceManager } from '../../router/shared/service-manager';
+import {
+  callOf,
+  createActingClient,
+  ITS_OWN,
+  outcomeOf as wordsOf,
+  UNANSWERED,
+} from '../../router/shared/__tests__/acting';
 import { createMemoryTransportClient } from '../../transport/client/memory-transport-client';
 import { createMemoryTransportServer } from '../../transport/server/memory-transport-server';
 import {
@@ -356,6 +363,41 @@ test.describe('createClient', () => {
     expect(await outcomeOf(client[Symbol.asyncDispose]())).toBe(failed);
     expect(disposals).toBe(1);
     expect(await outcomeOf(echo('after'))).toEqual(new DisconnectError('the router was disposed'));
+  });
+
+  test('a client disposes of all it holds though its transport throws as it is let go of, and fails with it', async () => {
+    // its transport failing its own dispose too, the first failure is the one given
+    for (const closing of ['closes', 'fails to close']) {
+      const { control, refuse, transport } = createActingClient();
+      const client = createClient({ transport }, { devtools: false });
+      const waiting = callOf(client.router);
+
+      if (closing === 'fails to close') {
+        control.ending = () => {
+          return Promise.reject(new Error('the close'));
+        };
+      }
+
+      await turn();
+      refuse();
+
+      expect(await wordsOf(client[Symbol.asyncDispose]()), closing).toBe(ITS_OWN);
+      expect(await wordsOf(client[Symbol.asyncDispose]()), closing).toBe(ITS_OWN);
+      expect(await waiting, closing).toBe(UNANSWERED);
+      expect(control.asked, closing).toBe(1);
+    }
+
+    // * one removal that throws: that listener alone is left on the transport
+    const { listeners, refuse, transport } = createActingClient();
+    const client = createClient({ transport }, { devtools: false });
+
+    refuse(1);
+    expect(await wordsOf(client[Symbol.asyncDispose]())).toBe(ITS_OWN);
+    expect(
+      listeners().map(([, count]) => {
+        return count;
+      })
+    ).toEqual([1]);
   });
 
   test('builds each layer with the factory given for it', async () => {

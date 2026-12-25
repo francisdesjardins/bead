@@ -242,7 +242,7 @@ test.describe('guardPackets', () => {
   });
 
   test('hands on a code of 0x80 or more its table does not name as 0x80, telling its own, whole or a byte a read', () => {
-    // * a PUBACK of 0x95, as Mosquitto 2.1.2 sends one past its message_size_limit; a SUBACK of
+    // * a PUBACK of 0x95, as Mosquitto 2.1.4 sends one past its message_size_limit; a SUBACK of
     // 0x95 whose properties are passed over; an UNSUBACK of 0xFF
     const cases = [
       { bytes: [0x40, 0x03, 0x00, 0x07, 0x95], code: 0x95, identifier: 7, type: 4 },
