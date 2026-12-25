@@ -6,8 +6,8 @@
 // dependencies
 
 import type { ServiceProcedures } from './descriptors';
-import type { IServiceClient, ServiceCommandResolvers } from './service-client';
-import type { IServiceOutbound, ServiceResolvers } from './service-server';
+import type { IServiceClient, ServiceCommandResolvers } from './client';
+import type { IServiceOutbound, ServiceResolvers } from './server';
 
 // types
 

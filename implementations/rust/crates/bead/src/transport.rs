@@ -16,15 +16,19 @@ use std::time::SystemTime;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use crate::clock::{Schedule, SharedClock};
-use crate::duration::hold_delay;
-use crate::errors::{
+use crate::failures::errors::{
     ConnectError, ProgrammerError, ReadyStateError, ReconnectError, TransportError,
 };
-use crate::failure::ProcedureAddress;
-use crate::lock::locked;
+use crate::failures::failure::ProcedureAddress;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
+use crate::runtime::clock::{Schedule, SharedClock};
+use crate::runtime::duration::hold_delay;
+use crate::runtime::lock::locked;
 
+pub(crate) mod joined_server;
+pub(crate) mod life;
+#[cfg(any(feature = "websocket", feature = "http"))]
+pub(crate) mod server_bounds;
 #[cfg(test)]
 mod tests;
 
@@ -1067,7 +1071,7 @@ where
         // * at 0, a turn of its runtime between two attempts, never none: an attempt refused at once
         // would otherwise run the reconnection within one poll, broken by tokio's budget alone
         let Some((timer, wait)) = armed else {
-            crate::platform::yield_now().await;
+            crate::runtime::platform::yield_now().await;
 
             continue;
         };

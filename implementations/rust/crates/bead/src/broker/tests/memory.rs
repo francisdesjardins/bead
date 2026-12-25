@@ -18,7 +18,7 @@ use crate::broker::memory::{
     MemoryBroker, MemoryBrokerAdapter, MemoryBrokerAdapterOptions, MemoryBrokerFault,
     MemoryBrokerFaultOptions, MemoryBrokerOptions,
 };
-use crate::clock::SharedClock;
+use crate::runtime::clock::SharedClock;
 use crate::testing::SteppingClock;
 
 const TOPIC: [&str; 3] = ["bead", "s", "interop"];

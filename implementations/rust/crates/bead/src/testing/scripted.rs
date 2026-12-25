@@ -13,12 +13,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use bytes::Bytes;
 use tokio::runtime::Handle;
 
-use crate::clock::SharedClock;
-use crate::constants::{EnvelopeKind, RouterSide};
+use crate::envelope::constants::{EnvelopeKind, RouterSide};
 use crate::envelope::{Envelope, ReadEnvelopeOptions, read_envelope, write_envelope};
-use crate::errors::TransportError;
-use crate::failure::ProcedureAddress;
+use crate::failures::errors::TransportError;
+use crate::failures::failure::ProcedureAddress;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
+use crate::runtime::clock::SharedClock;
 use crate::transport::{
     ClientListener, ClientTransport, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport,
     Sent, ServerListener, ServerTransport, TransportClientDisconnectOptions,
@@ -31,7 +31,9 @@ pub(crate) type ServerTransmitProbe =
 
 #[cfg(test)]
 type DeclaredProbe = Arc<
-    dyn Fn(&crate::identity::Procedure, Option<&crate::metrics::ProcedureSeries>) + Send + Sync,
+    dyn Fn(&crate::service::identity::Procedure, Option<&crate::debug::metrics::ProcedureSeries>)
+        + Send
+        + Sync,
 >;
 #[cfg(test)]
 type CalledProbe = Arc<dyn Fn(&crate::router::types::RouterRequest) + Send + Sync>;
@@ -157,7 +159,7 @@ impl Paced {
 fn runtime_of(built: Option<&Handle>) -> Option<Handle> {
     built
         .cloned()
-        .or_else(|| crate::platform::runtime_of(None, "a scripted transport").ok())
+        .or_else(|| crate::runtime::platform::runtime_of(None, "a scripted transport").ok())
 }
 
 /// How a scripted transport answers a send.
@@ -558,7 +560,7 @@ impl RouterClientTransport for ScriptedClient {
             && let Some(me) = self.me.upgrade()
             && let Some(runtime) = runtime_of(self.runtime.as_ref())
         {
-            crate::owner::spawn_counted((&runtime, &self.clock), async move {
+            crate::runtime::owner::spawn_counted((&runtime, &self.clock), async move {
                 me.release();
             });
         }
@@ -1012,7 +1014,7 @@ impl ServerTransport for ScriptedServer {
         {
             let handle = Arc::clone(connection_handle);
 
-            crate::owner::spawn_counted((&runtime, &self.clock), async move {
+            crate::runtime::owner::spawn_counted((&runtime, &self.clock), async move {
                 me.release(&handle);
             });
         }

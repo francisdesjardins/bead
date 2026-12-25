@@ -38,9 +38,9 @@ async fn binds_no_notification_the_router_does_not_hold_for_the_procedure() {
 async fn keeps_a_notification_refused_by_its_registry_unregistered_and_accepts_the_declared_procedure_afterward()
  {
     use crate::UnregisterNotificationOptions;
-    use crate::identity::Procedure;
-    use crate::metrics::{MetricsRegistry, MetricsRegistryOptions};
+    use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
     use crate::router::client::RouterClientOptions;
+    use crate::service::identity::Procedure;
     use std::sync::Arc;
 
     let echo = super::notifying();

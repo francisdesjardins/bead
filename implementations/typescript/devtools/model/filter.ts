@@ -8,13 +8,9 @@
 
 // dependencies
 
-import type { EnvelopeKind } from '../../src/router/shared/constants';
-import {
-  filterDebug,
-  filterEnvelopeDebug,
-  parseDebugFilter,
-} from '../../src/router/shared/debug-filter';
-import type { IDebugEvent } from '../../src/router/shared/types';
+import type { EnvelopeKind } from '../../src/envelope/constants';
+import { filterDebug, filterEnvelopeDebug, parseDebugFilter } from '../../src/debug/filter';
+import type { IDebugEvent } from '../../src/router/types';
 import type { ICallRecord, IEnvelopeRecord } from '../messages';
 import type { ICall } from './calls';
 

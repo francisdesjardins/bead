@@ -10,9 +10,9 @@ use super::{
     AUDIENCE, Ask, Fixture, ISSUER, SET_ISSUER, application, assert_session, claims, done, key,
     locked, token,
 };
-use crate::clock::SharedClock;
 use crate::credentials::{CredentialRequest, CredentialResolver, Credentials, JwtKeySet};
 use crate::envelope::Credential;
+use crate::runtime::clock::SharedClock;
 use crate::testing::{ReadingClock, SteppingClock, instants, patience, spawn};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -46,7 +46,7 @@ async fn judges_a_token_again_when_its_key_comes_to_serve_during_its_first_judgm
             &credentials,
             (
                 shared,
-                crate::platform::runtime_of(None, "a credential test").expect("a runtime"),
+                crate::runtime::platform::runtime_of(None, "a credential test").expect("a runtime"),
             ),
         )
         .expect("credentials that hold"),

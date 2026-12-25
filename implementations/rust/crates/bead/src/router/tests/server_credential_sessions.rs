@@ -8,10 +8,10 @@ use super::{
     RouterServer, RouterServerOptions, ServerState, clean_tracked, end_credential_session, gauges,
     held, register_tracked, resolved_session, session_read_by, subscribe_place, unregister_tracked,
 };
-use crate::constants::ProtocolCode;
 use crate::envelope::Envelope;
-use crate::failure::ProcedureAddress;
-use crate::managers::notification::SubscribingCall;
+use crate::envelope::constants::ProtocolCode;
+use crate::failures::failure::ProcedureAddress;
+use crate::notifications::SubscribingCall;
 use crate::router::types::{CallSession, ConnectionHandle, PresentedSession, SessionIdentifier};
 use crate::testing::scripted::{ScriptedServer, handle_of};
 use crate::testing::sessions::presented;
@@ -25,12 +25,12 @@ async fn forwards_a_subscriptions_metrics_series_until_it_is_removed() {
     kept.router
         .owner()
         .run(|state| {
-            let registry = crate::metrics::MetricsRegistry::new(
-                &crate::metrics::MetricsRegistryOptions::default(),
+            let registry = crate::debug::metrics::MetricsRegistry::new(
+                &crate::debug::metrics::MetricsRegistryOptions::default(),
             )
             .expect("a registry");
-            let role = registry.attach(crate::constants::RouterSide::Server);
-            let procedure = crate::identity::Procedure {
+            let role = registry.attach(crate::envelope::constants::RouterSide::Server);
+            let procedure = crate::service::identity::Procedure {
                 procedure_id: 5,
                 procedure_name: "news".to_owned(),
                 service_revision: 1,
@@ -259,7 +259,7 @@ struct SessionManager {
 #[tokio::test]
 async fn times_an_end_past_a_timers_ceiling_in_steps_the_wall_clock_read_again_at_each_due_and_ends_it_at_once_once_reached_no_timer_armed()
  {
-    use crate::duration::LONGEST_TIMER;
+    use crate::runtime::duration::LONGEST_TIMER;
 
     let kept = SessionManager::new().await;
     let span = Duration::from_mins(30 * 24 * 60 + 1);

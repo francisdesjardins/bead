@@ -185,11 +185,11 @@ jobs:
         # transports' tests hold most of the time
         include:
           - shard: 1
-            files: '^(?!.*src[\\/]transport[\\/](server|client|shared)[\\/])'
+            files: '^(?!.*src[\\/](http|amqp|mqtt|websocket)[\\/])'
           - shard: 2
-            files: 'src[\\/]transport[\\/]server[\\/]'
+            files: 'src[\\/](http|amqp)[\\/]'
           - shard: 3
-            files: 'src[\\/]transport[\\/](client|shared)[\\/]'
+            files: 'src[\\/](mqtt|websocket)[\\/]'
     defaults:
       run:
         working-directory: implementations/typescript
@@ -617,7 +617,7 @@ jobs:
       # the core checked for the browser's WebAssembly, never run, the target rust-toolchain.toml's,
       # by its features, its transcoding among them, no socket, which mio refuses there, nor its
       # gateway, which listens on one: what it links builds there, its spawning and its time through
-      # crate::platform and the clock alone; getrandom's backend for the target is
+      # crate::runtime::platform and the clock alone; getrandom's backend for the target is
       # .cargo/config.toml's
       - run: cargo clippy -p francisdesjardins-bead --lib --features testing,transcoding --locked --target wasm32-unknown-unknown
       - run: cargo doc --workspace --no-deps --all-features --locked

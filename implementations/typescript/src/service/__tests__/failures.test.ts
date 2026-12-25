@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { FailureScope } from '../../router/shared/constants';
-import { FailureError } from '../../router/shared/errors';
-import { ProgrammerError } from '../../transport/shared/errors';
+import { FailureScope } from '../../envelope/constants';
+import { FailureError } from '../../failures/errors';
+import { ProgrammerError } from '../../transport/errors';
 import { failuresOf } from '../failures';
 import type { IListedFailureError } from '../failures';
 

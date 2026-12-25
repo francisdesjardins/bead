@@ -2,7 +2,7 @@
 
 // dependencies
 
-import type { IProcedure } from '../src/router/shared/types';
+import type { IProcedure } from '../src/router/types';
 import { commandOf, failuresOf, PAYLOAD_CODECS, requestOf } from '../src/service/service';
 
 // interfaces

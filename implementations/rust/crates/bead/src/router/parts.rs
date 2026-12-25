@@ -9,21 +9,21 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 
-use crate::clock::Timer;
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::credentials::session_token::SessionToken;
+use crate::debug::metrics::{CallEnding, ProcedureSeries};
+use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::envelope::{
     ChunkHeader, Envelope, EnvelopeHeader, MAXIMUM_HEADER_BYTES, header_bytes_of,
     unbounded_header_bytes_of,
 };
-use crate::errors::ProgrammerError;
-use crate::failure::{Failure, ProcedureAddress, byte_count_of};
-use crate::metrics::{CallEnding, ProcedureSeries};
+use crate::failures::errors::ProgrammerError;
+use crate::failures::failure::{Failure, ProcedureAddress, byte_count_of};
 use crate::router::core::microseconds_of;
 use crate::router::transfer::{
     Chunk, ChunkOutcome, IncomingBounds, IncomingTransfer, OutgoingTransfer,
 };
 use crate::router::types::{CallAddress, ConnectionHandle, Gauges, RouterLimits, Signal};
-use crate::session_token::SessionToken;
+use crate::runtime::clock::Timer;
 
 #[cfg(test)]
 #[path = "tests/sending_transfers.rs"]
@@ -840,8 +840,10 @@ pub(crate) struct ResultReceiving {
 }
 
 /// What settles a call this side made.
-pub(crate) type CallReply =
-    Box<dyn FnOnce(Result<crate::router::types::RouterResult, crate::errors::CallError>) + Send>;
+pub(crate) type CallReply = Box<
+    dyn FnOnce(Result<crate::router::types::RouterResult, crate::failures::errors::CallError>)
+        + Send,
+>;
 
 /// What hears a request handed to its transport, and its transport refuse it.
 pub(crate) type OnSent = Box<dyn FnMut(bool) + Send>;

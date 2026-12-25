@@ -6,7 +6,7 @@ namespace Bead.Tests;
 /// parcel, no parcel or a parcel that does not read; a parcel that reads is written again, its
 /// writer refusing exactly those it refuses by design and never with its read-back refusal; what it
 /// writes reads as the same parcel and writes again to the same bytes. The TypeScript side's twin is
-/// <c>transport/shared/__tests__/parcel-properties.ts</c>, the Rust side's
+/// <c>broker/__tests__/parcel-properties.ts</c>, the Rust side's
 /// <c>bead::testing::parcels</c>.
 /// </summary>
 internal static class ParcelProperties

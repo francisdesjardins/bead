@@ -7,8 +7,8 @@ use super::{
     RouterServer, RouterServerOptions, ServerState, cancel_place, clear_places, drop_places,
     place_gauges, settle_place, subscribe_place,
 };
-use crate::failure::ProcedureAddress;
-use crate::managers::notification::SubscribingCall;
+use crate::failures::failure::ProcedureAddress;
+use crate::notifications::SubscribingCall;
 use crate::router::core::Undo;
 use crate::router::types::{CallAddress, ConnectionHandle, SessionIdentifier};
 use crate::testing::SteppingClock;
@@ -93,14 +93,14 @@ async fn places(check: impl FnOnce(&mut ServerState) + Send + 'static) {
 async fn subscribed_of_and_drop_give_each_subscription_answered_with_the_series_it_counts_into_the_waiting_among_them_never_one_in_flight()
  {
     places(|state| {
-        let registry = crate::metrics::MetricsRegistry::new(
-            &crate::metrics::MetricsRegistryOptions::default(),
+        let registry = crate::debug::metrics::MetricsRegistry::new(
+            &crate::debug::metrics::MetricsRegistryOptions::default(),
         )
         .expect("a registry");
-        let role = registry.attach(crate::constants::RouterSide::Server);
+        let role = registry.attach(crate::envelope::constants::RouterSide::Server);
         let mut series = Vec::new();
         for (id, name) in [(5, "held"), (6, "waiting"), (7, "established")] {
-            let procedure = crate::identity::Procedure {
+            let procedure = crate::service::identity::Procedure {
                 procedure_id: id,
                 procedure_name: name.to_owned(),
                 ..crate::testing::pair::echo()
@@ -309,7 +309,7 @@ async fn holds_a_place_a_procedure_for_each_session_of_a_connection_and_drop_giv
         assert!(settle_place(state, (in_grace(5), (false, true, other()))).is_some());
         assert!(success(state, in_grace(7)).is_none());
         assert_eq!(held(state, &first()), [1, 3, 5]);
-        let ids = |dropped: Vec<(u32, Option<crate::metrics::NotificationSeries>)>| {
+        let ids = |dropped: Vec<(u32, Option<crate::debug::metrics::NotificationSeries>)>| {
             dropped.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
         };
         assert_eq!(ids(drop_places(state, (&first(), None))), [1]);

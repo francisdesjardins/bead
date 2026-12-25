@@ -11,14 +11,14 @@ use super::result_of;
 use super::router_core_requester::{
     chunk, credit, failed, limits, opening, pattern, pieces, quiet,
 };
-use crate::constants::{EnvelopeKind, FailureScope, ProtocolCode, RouterSide};
-use crate::duration::NEVER;
 use crate::envelope::Envelope;
-use crate::errors::CallError;
+use crate::envelope::constants::{EnvelopeKind, FailureScope, ProtocolCode, RouterSide};
+use crate::failures::errors::CallError;
 use crate::router::core as router_core;
 use crate::router::parts::PendingCalls;
 use crate::router::requester;
 use crate::router::types::{CallAddress, RouterLimitsOptions};
+use crate::runtime::duration::NEVER;
 use crate::testing::core_port::{Peer, completed, error_of, request_of};
 use crate::transport::Sent;
 
@@ -149,7 +149,7 @@ async fn request_failures() {
         .await
         .expect_err("the payload is past its limit");
     assert!(
-        matches!(too_large, CallError::Failure(failure) if failure.code() == ProtocolCode::PAYLOAD_TOO_LARGE.get() && failure.origin() == crate::failure::FailureOrigin::Local)
+        matches!(too_large, CallError::Failure(failure) if failure.code() == ProtocolCode::PAYLOAD_TOO_LARGE.get() && failure.origin() == crate::failures::failure::FailureOrigin::Local)
     );
     assert_eq!(peer.sent().await.len(), before);
     let edge = peer.request((Bytes::from(vec![0; 0x100_0000]), request_of("a")));
@@ -394,7 +394,7 @@ async fn ended_requests() {
         let outcome = completed(asked).await;
         if ending == "failure" {
             assert!(
-                matches!(outcome, Err(CallError::Failure(failure)) if failure.code().get() == code && failure.origin() == crate::failure::FailureOrigin::Peer)
+                matches!(outcome, Err(CallError::Failure(failure)) if failure.code().get() == code && failure.origin() == crate::failures::failure::FailureOrigin::Peer)
             );
         } else {
             assert!(matches!(outcome, Err(CallError::Cancelled(_))));
@@ -735,11 +735,11 @@ async fn partial_result_reservations() {
             ),
             "failure" | "invalid" => {
                 let (code, origin) = if ending == "failure" {
-                    (21, crate::failure::FailureOrigin::Peer)
+                    (21, crate::failures::failure::FailureOrigin::Peer)
                 } else {
                     (
                         ProtocolCode::CHUNK_INVALID.get().get(),
-                        crate::failure::FailureOrigin::Local,
+                        crate::failures::failure::FailureOrigin::Local,
                     )
                 };
                 assert!(

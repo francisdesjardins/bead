@@ -2,8 +2,8 @@
 
 // dependencies
 
-import type { IMetricsRegistry } from '../src/router/shared/metrics-registry';
-import type { IServer } from '../src/server/types';
+import type { IMetricsRegistry } from '../src/debug/metrics-registry';
+import type { IServer } from '../src/server-types';
 import type { ICounter } from './counter';
 
 // interfaces

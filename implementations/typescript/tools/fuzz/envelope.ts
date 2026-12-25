@@ -8,15 +8,11 @@
 
 // dependencies
 
-import {
-  CLIENT_FAILURES,
-  LIMIT_DEFAULTS,
-  SERVER_FAILURES,
-} from '../../src/router/shared/constants';
-import { readEnvelope, readFailure, writeEnvelope } from '../../src/router/shared/envelope';
-import { FailureError } from '../../src/router/shared/errors';
-import type { Envelope } from '../../src/router/shared/types';
-import { ProgrammerError } from '../../src/transport/shared/errors';
+import { CLIENT_FAILURES, LIMIT_DEFAULTS, SERVER_FAILURES } from '../../src/envelope/constants';
+import { readEnvelope, readFailure, writeEnvelope } from '../../src/envelope/envelope';
+import { FailureError } from '../../src/failures/errors';
+import type { Envelope } from '../../src/router/types';
+import { ProgrammerError } from '../../src/transport/errors';
 import { isRefused } from './refusal';
 
 // helpers

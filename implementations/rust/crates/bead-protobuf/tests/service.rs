@@ -3,7 +3,7 @@
 //! writes it. `echo` takes and answers a `Probe` of `spec/codecs.proto`; a peer of no such codec
 //! sends and answers its bytes raw. The value that leaves `Needs.shade` unset is a dynamic message,
 //! the form that holds one; a `Probe` holds none. The twins of the TypeScript side's
-//! `service-client.test.ts` and `service-server.test.ts`, and the C# side's `ServiceClientTests`
+//! `service/__tests__/client.test.ts` and `service/__tests__/server.test.ts`, and the C# side's `ServiceClientTests`
 //! and `ServiceServerTests`.
 
 #![expect(

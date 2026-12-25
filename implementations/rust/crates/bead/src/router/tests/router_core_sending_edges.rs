@@ -3,9 +3,9 @@
 use super::router_core_requester::{credit, quiet};
 use super::router_core_transfer_edges::{limits, serving};
 use super::{Handed, locked};
-use crate::constants::ProtocolCode;
+use crate::envelope::constants::ProtocolCode;
 use crate::envelope::{CancelHeader, Envelope, ResultHeader};
-use crate::errors::CallError;
+use crate::failures::errors::CallError;
 use crate::router::core::Answerer;
 use crate::router::types::{RouterAnswer, RouterError};
 use crate::testing::core_port::{Peer, error_of};

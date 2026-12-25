@@ -11,12 +11,12 @@ use super::{
     Ends, FIRST, OnConnection, OnMessage, OnReconnect, locked, message_of, never_started,
     reconnecting, taken,
 };
-use crate::clock::SharedClock;
-use crate::errors::TransportError;
+use crate::failures::errors::TransportError;
 use crate::memory::{
     MemoryTransportClient, MemoryTransportClientConnectOptions, MemoryTransportClientOptions,
 };
 use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
+use crate::runtime::clock::SharedClock;
 use crate::testing::client_life::{self, Clients, ConnectWith, REFUSAL, TIMEOUT, ToldClock};
 use crate::transport::{
     ClientTransport, Connect, ReadyState, RouterClientTransport, ServerListener, ServerTransport,

@@ -12,19 +12,19 @@ use super::{
     ServiceProcedure, ServiceServer, ServiceServerOptions, failures_of, request_of,
 };
 use crate::client::ClientOptions;
-use crate::constants::ProtocolCode;
 use crate::debug::DebugDirection;
-use crate::errors::CallError;
-use crate::failure::Failure;
-use crate::managers::service::{
+use crate::debug::metrics::{MetricsRegistry, MetricsRegistryOptions};
+use crate::envelope::constants::ProtocolCode;
+use crate::envelope::payloads::JsonCodec;
+use crate::failures::errors::CallError;
+use crate::failures::failure::Failure;
+use crate::failures::violations::{Judged, Violation};
+use crate::router::types::RouterError;
+use crate::service::manager::{
     DebugEvent, RequestDependencies, RequestOptions, RequestResolverDependencies, Response,
     TracedError, ValidateOptions,
 };
-use crate::metrics::{MetricsRegistry, MetricsRegistryOptions};
-use crate::payloads::JsonCodec;
-use crate::router::types::RouterError;
 use crate::testing::pair::{Pair, PairOptions, echo};
-use crate::violations::{Judged, Violation};
 
 mod client;
 mod descriptors;

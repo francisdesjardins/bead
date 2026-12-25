@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use http::Uri;
 
-use crate::errors::{ConnectError, TransportError};
-use crate::judgement::connect_target::{ConnectTarget, connect_target_of};
-use crate::judgement::url_path::{pathname_of, pathname_refusal_of};
+use crate::failures::errors::{ConnectError, TransportError};
+use crate::net::connect_target::{ConnectTarget, connect_target_of};
+use crate::net::url_path::{pathname_of, pathname_refusal_of};
 
 /// What a connect's target is: its URL, and its host and port as its connect read them.
 pub(crate) struct Target {

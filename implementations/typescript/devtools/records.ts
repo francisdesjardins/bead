@@ -6,9 +6,9 @@
 
 // dependencies
 
-import type { IRouterDebugInfo } from '../src/router/client/types';
-import type { IParticipantDebugEvent } from '../src/transport/shared/participant-debug';
-import type { IDebugEvent } from '../src/router/shared/types';
+import type { IRouterDebugInfo } from '../src/router/client-types';
+import type { IParticipantDebugEvent } from '../src/debug/participant';
+import type { IDebugEvent } from '../src/router/types';
 import type { ICallRecord, IEnvelopeRecord, IErrorRecord, IParticipantRecord } from './messages';
 import { previewOf, previewTreeOf } from './preview';
 

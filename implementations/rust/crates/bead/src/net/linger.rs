@@ -8,9 +8,9 @@
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::oneshot;
 
-use crate::clock::{Schedule, SharedClock};
-use crate::net::bounds::LINGER;
+use crate::runtime::clock::{Schedule, SharedClock};
 use crate::transport::first_of;
+use crate::transport::server_bounds::LINGER;
 
 #[cfg(test)]
 mod tests;

@@ -15,20 +15,20 @@ use super::server_jwt_calls::{
 };
 use super::{cancel_of, locked};
 use crate::NotificationResolverDependencies;
+use crate::credentials::admissions::BeforeRequest;
+use crate::credentials::jwt_verifier::{JwtAlgorithm, JwtKey};
 use crate::credentials::{Credentials, ElsewhereSession, JwtSetKey};
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Credential, Envelope, RequestHeader, ResultHeader};
-use crate::errors::ResolverError;
-use crate::identity::Procedure;
-use crate::jwt_verifier::{JwtAlgorithm, JwtKey};
-use crate::managers::service::{
-    Notifier, NotifyOptions, RequestResolverDependencies, ResolverCallback, Response,
-};
-use crate::payloads::TextCodec;
-use crate::router::admissions::BeforeRequest;
+use crate::failures::errors::ResolverError;
 use crate::router::relay::{DestinationOptions, RelayOptions, RelayTarget};
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{CallSession, SessionIdentifier, Subscriber, TransportMessage};
 use crate::server::{Server, ServerOptions};
+use crate::service::identity::Procedure;
+use crate::service::manager::{
+    Notifier, NotifyOptions, RequestResolverDependencies, ResolverCallback, Response,
+};
 use crate::testing::SteppingClock;
 use crate::testing::pair::echo;
 use crate::testing::scripted::{ScriptedServer, bytes_of};

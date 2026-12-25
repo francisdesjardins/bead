@@ -2,12 +2,12 @@
 
 use bytes::Bytes;
 
-use crate::constants::{FailureScope, RouterSide};
+use crate::envelope::constants::{FailureScope, RouterSide};
 use crate::envelope::{
     ChunkHeader, Envelope, EnvelopeHeader, ReadEnvelopeOptions, RequestHeader, read_envelope,
     read_failure, read_header, read_prefix, write_envelope, write_header,
 };
-use crate::failure::{Failure, FailureOrigin};
+use crate::failures::failure::{Failure, FailureOrigin};
 use crate::testing::vectors;
 
 fn options() -> ReadEnvelopeOptions {

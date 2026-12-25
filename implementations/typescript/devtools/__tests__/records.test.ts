@@ -4,9 +4,9 @@ import {
   FailureError,
   FailureScope,
   ProtocolCode,
-} from '../../src/router/client/router-client';
-import { EnvelopeKind } from '../../src/router/shared/constants';
-import type { IDebugEvent } from '../../src/router/shared/types';
+} from '../../src/router/router-client';
+import { EnvelopeKind } from '../../src/envelope/constants';
+import type { IDebugEvent } from '../../src/router/types';
 import { logOf } from '../model/log';
 import { callRecordOf, envelopeRecordOf, plainHeaderOf, participantRecordOf } from '../records';
 

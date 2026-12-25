@@ -16,17 +16,17 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use crate::clock::{Schedule, SharedClock, SystemClock, Timer};
-use crate::duration::hold;
-use crate::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportError};
-use crate::failure::ProcedureAddress;
-use crate::identity::procedures_taken_of;
-use crate::life::{ClientLife, ConnectEnd, FirstEnd, Life};
-use crate::lock::locked;
-use crate::ordered::Ordered;
-use crate::owner::{Owner, WeakOwner};
-use crate::platform::runtime_of;
+use crate::failures::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportError};
+use crate::failures::failure::ProcedureAddress;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
+use crate::runtime::clock::{Schedule, SharedClock, SystemClock, Timer};
+use crate::runtime::duration::hold;
+use crate::runtime::lock::locked;
+use crate::runtime::ordered::Ordered;
+use crate::runtime::owner::{Owner, WeakOwner};
+use crate::runtime::platform::runtime_of;
+use crate::service::identity::procedures_taken_of;
+use crate::transport::life::{ClientLife, ConnectEnd, FirstEnd, Life};
 use crate::transport::{
     CONNECT_CANCELLED, CONNECT_TIMEOUT, ClientListener, ClientTransport, Connect, Listeners,
     ReadyState, ReconnectionCourse, RouterClientTransport, Sent, ServerListener, ServerTransport,
@@ -54,7 +54,7 @@ struct Pipe;
 
 // * a job of the pipe's that panics, a listener's being guarded, ends it: its connections' later
 // turns refused from then on
-impl crate::owner::Owned for Pipe {}
+impl crate::runtime::owner::Owned for Pipe {}
 
 // ! at the pipe's queue's tail, one posted from within a turn of the pipe's too, as both other
 // sides queue a later turn: what a listener sends or closes within it comes after what was sent
@@ -990,7 +990,7 @@ impl MemoryTransportClient {
             let (runtime, clock) = (runtime.clone(), Arc::clone(&clock));
 
             ClientLife::new(Box::new(move |future| {
-                crate::owner::spawn_counted((&runtime, &clock), future);
+                crate::runtime::owner::spawn_counted((&runtime, &clock), future);
             }))
         };
 
@@ -1087,7 +1087,7 @@ impl MemoryTransportClient {
             (attempt, outcome)
         };
         // its timeout, on the client's clock; none for never
-        let timer = (timeout != crate::duration::NEVER).then(|| {
+        let timer = (timeout != crate::runtime::duration::NEVER).then(|| {
             let client = Arc::downgrade(inner);
             let attempt = Arc::clone(&attempt);
             let mut fired = Some(());
@@ -1133,7 +1133,7 @@ impl MemoryTransportClient {
             let client = Arc::downgrade(inner);
             let attempt = Arc::clone(&attempt);
 
-            crate::owner::spawn_counted((&inner.runtime, &inner.clock), async move {
+            crate::runtime::owner::spawn_counted((&inner.runtime, &inner.clock), async move {
                 let is_cancelled =
                     first_of((signal.cancelled(), attempt.given_up.cancelled())).await;
 
@@ -1153,7 +1153,7 @@ impl MemoryTransportClient {
         let client = Arc::downgrade(inner);
         let pipe = options.server.inner.pipe.downgrade();
 
-        crate::owner::spawn_counted((&inner.runtime, &inner.clock), async move {
+        crate::runtime::owner::spawn_counted((&inner.runtime, &inner.clock), async move {
             let accepted = accepting.await.unwrap_or_else(|_dropped| {
                 Err(TransportError::Connect(ConnectError::new(
                     "the in-memory transport server is gone",

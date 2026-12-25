@@ -5,8 +5,8 @@
 
 // dependencies
 
-import type { IMetricsRegistry } from '../src/router/shared/metrics-registry';
-import type { IServer, IServerTransportLike } from '../src/server/types';
+import type { IMetricsRegistry } from '../src/debug/metrics-registry';
+import type { IServer, IServerTransportLike } from '../src/server-types';
 import { createServiceServer } from '../src/service/service';
 import { createCounter } from './counter';
 import type { IDemoDependencies, IIdentityDependencies } from './dependencies';

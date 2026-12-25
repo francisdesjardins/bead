@@ -8,7 +8,7 @@
 
 // dependencies
 
-import type { IParticipantInspection } from '../src/transport/shared/participant-debug';
+import type { IParticipantInspection } from '../src/debug/participant';
 import { brokerViewOf } from './views/broker';
 import type { IHarEntry, IHostPort, IPanelHost } from './host';
 import type {

@@ -8,7 +8,7 @@
 
 // dependencies
 
-import { EnvelopeKind } from '../../src/router/shared/constants';
+import { EnvelopeKind } from '../../src/envelope/constants';
 import type { IEnvelopeRecord } from '../messages';
 import type { ICall } from './calls';
 import { anchorOf, answerPayloadOf, destinationOf, errorOf } from './facts';

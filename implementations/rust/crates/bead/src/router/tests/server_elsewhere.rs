@@ -9,8 +9,8 @@ use tokio_util::sync::CancellationToken;
 use super::server::{Served, first, second};
 use super::{cancel_of, locked, request_header_of, token};
 use crate::NotificationResolverDependencies;
-use crate::constants::{CredentialScheme, ProtocolCode};
 use crate::credentials::{Credentials, ElsewhereSession, ElsewhereVerdict, ElsewhereVerifier};
+use crate::envelope::constants::{CredentialScheme, ProtocolCode};
 use crate::envelope::{Credential, Envelope, RequestHeader};
 use crate::router::core::Handler;
 use crate::router::server::RouterServerOptions;
@@ -33,8 +33,8 @@ async fn moves_the_end_of_a_session_kept_by_a_call_whose_credential_renews_it_an
     use std::collections::BTreeMap;
 
     use super::server::{news, subscribing_of};
-    use crate::managers::service::{RequestResolverDependencies, Response};
-    use crate::payloads::TextCodec;
+    use crate::envelope::payloads::TextCodec;
+    use crate::service::manager::{RequestResolverDependencies, Response};
 
     let settling = Arc::new(Mutex::new(BTreeMap::new()));
     let asking = Arc::clone(&settling);
@@ -58,7 +58,7 @@ async fn moves_the_end_of_a_session_kept_by_a_call_whose_credential_renews_it_an
                 response
                     .register_notification()
                     .await
-                    .map_err(crate::errors::ResolverError::other)?;
+                    .map_err(crate::failures::errors::ResolverError::other)?;
                 response.answer("subscribed".to_owned()).await
             })
         }))
@@ -149,7 +149,7 @@ fn verifying(verify: ElsewhereVerifier) -> Served {
                             .answerer
                             .respond(RouterAnswer::Result(Bytes::from(payload)))
                             .await
-                            .map_err(crate::errors::ResolverError::other)
+                            .map_err(crate::failures::errors::ResolverError::other)
                     })
                 }),
                 admit: None,

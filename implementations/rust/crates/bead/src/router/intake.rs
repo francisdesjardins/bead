@@ -6,9 +6,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::lock::locked;
-use crate::ordered::Ordered;
 use crate::router::types::{ConnectionHandle, IntakeLimits};
+use crate::runtime::lock::locked;
+use crate::runtime::ordered::Ordered;
 
 #[cfg(test)]
 mod tests;

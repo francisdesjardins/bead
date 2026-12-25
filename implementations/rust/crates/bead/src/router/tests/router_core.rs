@@ -7,12 +7,12 @@ use bytes::Bytes;
 
 use super::server::{Served, first, header_of, name_of, request_of, second};
 use super::{Handed, answer, cancel_of, failures_of, keeping, locked};
-use crate::constants::{FailureScope, ProtocolCode};
+use crate::envelope::constants::{FailureScope, ProtocolCode};
 use crate::envelope::{Credential, Envelope, FailureRecord, RequestHeader};
-use crate::identity::Procedure;
 use crate::router::core::{Handler, RequestResolverProps, ResolveFn};
 use crate::router::server::RouterServerOptions;
 use crate::router::types::{ConnectionHandle, RouterLimitsOptions, TransportMessage};
+use crate::service::identity::Procedure;
 use crate::testing::pair::echo;
 
 // a handler of `resolve`, which admits all and forwards nothing
@@ -269,7 +269,7 @@ async fn answers_a_request_when_twice_its_calls_at_once_pass_2_31_1() {
                             Bytes::from_static(b"ok"),
                         ))
                         .await
-                        .map_err(crate::errors::ResolverError::other)
+                        .map_err(crate::failures::errors::ResolverError::other)
                 })
             })),
         ))
@@ -488,14 +488,14 @@ fn failing(waits: bool) -> ResolveFn {
             if waits {
                 crate::testing::yield_now().await;
 
-                return Err(crate::errors::ResolverError::other(std::io::Error::other(
-                    "rejected",
-                )));
+                return Err(crate::failures::errors::ResolverError::other(
+                    std::io::Error::other("rejected"),
+                ));
             }
 
-            Err(crate::errors::ResolverError::other(std::io::Error::other(
-                "thrown",
-            )))
+            Err(crate::failures::errors::ResolverError::other(
+                std::io::Error::other("thrown"),
+            ))
         })
     })
 }

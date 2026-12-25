@@ -8,7 +8,7 @@
 
 use bytes::Bytes;
 
-use crate::constants::{ProtocolCode, RouterSide};
+use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::envelope::{
     ChunkHeader, Credential, CreditHeader, Envelope, EnvelopeHeader, RequestHeader, ResultHeader,
     header_bytes_of, write_envelope,
@@ -380,7 +380,10 @@ fn refuses_an_opening_that_holds_its_whole_total_and_one_without_a_byte_of_its_p
         .expect_err("no transfer");
         assert_eq!(failure.code(), ProtocolCode::CHUNK_INVALID.get());
         assert_eq!(failure.side(), Some(RouterSide::Server));
-        assert_eq!(failure.scope(), crate::constants::FailureScope::Protocol);
+        assert_eq!(
+            failure.scope(),
+            crate::envelope::constants::FailureScope::Protocol
+        );
         assert_eq!(failure.detail(), detail);
     }
     let one = incoming(&pattern_of(1), (4, 1, 8));

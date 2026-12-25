@@ -6,21 +6,21 @@ use bytes::Bytes;
 
 use super::client::Notified;
 use super::{Scripted, TIMEOUT, answered, failure_of, locked, request_of, result_of, token};
-use crate::clock::SharedClock;
-use crate::constants::{CredentialScheme, FailureScope, ProtocolCode, RouterSide};
+use crate::credentials::jwt_verifier::{JwtAlgorithm, JwtKey};
 use crate::credentials::{Credentials, JwtKeySet};
+use crate::envelope::constants::{CredentialScheme, FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope};
-use crate::errors::CallError;
-use crate::failure::{Failure, FailureOrigin};
-use crate::jwt_verifier::{JwtAlgorithm, JwtKey};
+use crate::failures::errors::CallError;
+use crate::failures::failure::{Failure, FailureOrigin};
 use crate::router::client::{RouterClient, RouterClientOptions};
 use crate::router::server::Call;
 use crate::router::types::{RequestCredential, RouterError, RouterLimitsOptions, TransportMessage};
+use crate::runtime::clock::SharedClock;
 use crate::testing::SteppingClock;
 use crate::testing::scripted::{ScriptedClient, bytes_of, envelope_of};
 use crate::testing::surface::Consumer;
 
-use crate::errors::TransportError;
+use crate::failures::errors::TransportError;
 use crate::router::types::BoxFuture;
 use crate::transport::TransportClientDisconnectOptions;
 use crate::transport::{ClientListener, ReadyState, RouterClientTransport, Sent};

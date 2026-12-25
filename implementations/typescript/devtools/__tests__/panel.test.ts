@@ -2,8 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { EnvelopeKind } from '../../src/router/shared/constants';
-import { writeEnvelope } from '../../src/router/shared/envelope';
+import { EnvelopeKind } from '../../src/envelope/constants';
+import { writeEnvelope } from '../../src/envelope/envelope';
 import {
   auditPage,
   EACH_SCHEME,

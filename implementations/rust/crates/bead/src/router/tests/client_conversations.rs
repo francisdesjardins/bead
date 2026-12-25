@@ -6,16 +6,16 @@ use bytes::Bytes;
 use serde_json::{Value, json};
 
 use super::{Scripted, locked, request_header_of};
-use crate::constants::{ProcedureKind, ProtocolCode, RouterSide};
 use crate::debug::DebugDirection;
+use crate::envelope::constants::{ProcedureKind, ProtocolCode, RouterSide};
+use crate::envelope::payloads::{CodecRefusal, JsonCodec, PayloadCodec, TextCodec};
 use crate::envelope::{Envelope, ResultHeader};
-use crate::errors::{CallError, ResolverError};
-use crate::failure::{FailureOrigin, ProcedureAddress};
-use crate::managers::service::{
+use crate::failures::errors::{CallError, ResolverError};
+use crate::failures::failure::{FailureOrigin, ProcedureAddress};
+use crate::router::types::RouterAnswer;
+use crate::service::manager::{
     CommandOptions, RequestDependencies, RequestOptions, RequestResolverDependencies,
 };
-use crate::payloads::{CodecRefusal, JsonCodec, PayloadCodec, TextCodec};
-use crate::router::types::RouterAnswer;
 use crate::testing::pair::{Pair, PairOptions, echo};
 
 async fn pair() -> Pair {
@@ -118,7 +118,7 @@ async fn scripted_command() {
     scripted
         .router
         .register_resolver((
-            &crate::identity::Procedure {
+            &crate::service::identity::Procedure {
                 procedure_kind: Some(ProcedureKind::Command),
                 ..echo()
             },
@@ -159,13 +159,13 @@ async fn scripted_command() {
 
 async fn command_roundtrip() {
     let pair = pair().await;
-    let clock = crate::identity::Procedure {
+    let clock = crate::service::identity::Procedure {
         procedure_id: 3,
         procedure_name: "clock".to_owned(),
         procedure_kind: Some(ProcedureKind::Command),
         ..echo()
     };
-    let ask = crate::identity::Procedure {
+    let ask = crate::service::identity::Procedure {
         procedure_id: 2,
         procedure_name: "ask".to_owned(),
         ..echo()

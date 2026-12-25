@@ -8,9 +8,9 @@ use bytes::Bytes;
 use super::router_core_requester::quiet;
 use super::router_core_sessions::{failures, handler, receive, request, serving, session};
 use super::{Handed, locked, token};
-use crate::constants::{CredentialScheme, FailureScope, ProtocolCode, RouterSide};
+use crate::envelope::constants::{CredentialScheme, FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope, RequestHeader};
-use crate::failure::Failure;
+use crate::failures::failure::Failure;
 use crate::router::core::{self as router_core, AdmissionRefusal, Resolution, Resolved};
 use crate::router::types::RouterLimitsOptions;
 use crate::testing::core_port::{Peer, scripted_header};
@@ -78,14 +78,15 @@ async fn unresolved_credentials() {
     let held_token = Arc::new(Mutex::new(Some(token())));
     let resolving = Arc::clone(&held_token);
     let (fallback, handed, _) = serving(Some(Box::new(move |request, _| {
-        resolved(crate::call_session::connection_session_of(
+        resolved(crate::credentials::call_session::connection_session_of(
             request.carried.header.credential.as_ref(),
             (locked(&resolving).as_ref(), None),
         ))
     })))
     .await;
     // The connection token differs from the one presented first.
-    let other = crate::session_token::SessionToken::new([1; 16]).expect("a different token");
+    let other =
+        crate::credentials::session_token::SessionToken::new([1; 16]).expect("a different token");
     fallback
         .owner
         .run(move |state| {

@@ -8,8 +8,8 @@ use super::{
     ProblemOptions, ProblemRoute, RoutedFieldPath, place_by, problem_of_failure, problem_of_own,
     problem_of_refusal,
 };
-use crate::constants::{FailureScope, ProtocolCode};
-use crate::errors::ProgrammerError;
+use crate::envelope::constants::{FailureScope, ProtocolCode};
+use crate::failures::errors::ProgrammerError;
 use crate::service::ListedFailure;
 use crate::transcoding::form::{BindingOptions, MessageForm, MessageFormError, RequestPlace};
 use crate::transcoding::routes::{HttpMethod, HttpRouteTemplate};

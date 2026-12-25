@@ -8,7 +8,7 @@
 
 // dependencies
 
-import { EnvelopeKind } from '../../src/router/shared/constants';
+import { EnvelopeKind } from '../../src/envelope/constants';
 import { KEEP_ALL, type IKeeper } from '../model/filter';
 import { conversationOf } from '../model/snippets';
 import { bytesOf, clockOf, envelopeLineOf, failureLineOf, violationsReadOf } from '../model/words';

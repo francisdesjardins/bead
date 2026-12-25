@@ -13,15 +13,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use bytes::Bytes;
 
-use crate::constants::{CredentialScheme, FailureScope, ProtocolCode, RouterSide};
-use crate::duration::{NEVER, hold};
+use crate::credentials::admissions::BeforeRequest;
+use crate::credentials::jwt_verifier::{audiences_of, read_jwt};
+use crate::envelope::constants::{CredentialScheme, FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::{Credential, EnvelopeHeader, RequestHeader, header_bytes_of};
-use crate::errors::{CallError, ProgrammerError, ResolverError};
-use crate::failure::{Failure, FailureOrigin, byte_count_of};
-use crate::identity::Procedure;
-use crate::jwt_verifier::{audiences_of, read_jwt};
-use crate::owner::WeakOwner;
-use crate::router::admissions::BeforeRequest;
+use crate::failures::errors::{CallError, ProgrammerError, ResolverError};
+use crate::failures::failure::{Failure, FailureOrigin, byte_count_of};
 use crate::router::core::{
     AdmissionRefusal, AdmissionRequest, AdmitFn, Handler, RequestResolverProps,
 };
@@ -30,6 +27,9 @@ use crate::router::types::{
     BoxFuture, ConnectionHandle, Gauges, RequestCredential, ResolvedRequestOptions, RouterAnswer,
     RouterError, RouterLimits, RouterRequest,
 };
+use crate::runtime::duration::{NEVER, hold};
+use crate::runtime::owner::WeakOwner;
+use crate::service::identity::Procedure;
 use crate::transport::{Panicked, ServerTransport, caught};
 
 /// How a server's router relays the requests that name a destination.

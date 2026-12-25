@@ -6,12 +6,12 @@
 
 // dependencies
 
-import type { IClient } from '../../client/types';
+import type { IClient } from '../../client-types';
 import {
   createServiceClient,
   type IServiceClientOptions,
   type ServiceCommandResolvers,
-} from '../service-client';
+} from '../client';
 import { ArchiveProcedures } from './fixtures';
 
 // constants

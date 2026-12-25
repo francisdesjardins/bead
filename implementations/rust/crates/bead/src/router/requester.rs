@@ -9,15 +9,13 @@ use bytes::Bytes;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use crate::clock::SharedClock;
-use crate::constants::{CredentialScheme, ProtocolCode};
-use crate::duration::{NEVER, hold};
+use crate::debug::metrics::{CallEnding, ProcedureSeries};
+use crate::envelope::constants::{CredentialScheme, ProtocolCode};
 use crate::envelope::{
     CancelHeader, ChunkHeader, Credential, Envelope, EnvelopeHeader, RequestHeader, header_bytes_of,
 };
-use crate::errors::{CallError, ProgrammerError};
-use crate::failure::{Failure, ProcedureAddress, byte_count_of};
-use crate::metrics::{CallEnding, ProcedureSeries};
+use crate::failures::errors::{CallError, ProgrammerError};
+use crate::failures::failure::{Failure, ProcedureAddress, byte_count_of};
 use crate::router::core::{
     Answer, CallSignal, Deliver, Side, admit, deliver, grant_credit, microseconds_of,
     receive_unplaced, reported, reported_call, send_reporting,
@@ -31,6 +29,8 @@ use crate::router::types::{
     CallAddress, ConnectionHandle, ResolvedRequestOptions, RouterActivity, RouterResult,
     reservation_of,
 };
+use crate::runtime::clock::SharedClock;
+use crate::runtime::duration::{NEVER, hold};
 use crate::transport::caught;
 
 /// A side's own step on its state as a call's id is drawn.

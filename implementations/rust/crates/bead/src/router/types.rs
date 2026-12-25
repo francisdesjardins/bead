@@ -13,16 +13,16 @@ use bytes::Bytes;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::constants::CredentialScheme;
-use crate::duration::{LONGEST_TIMER, hold_finite};
+use crate::debug::metrics::ProcedureSeries;
+use crate::envelope::constants::CredentialScheme;
 use crate::envelope::{FailureRecord, MAXIMUM_DETAIL_BYTES, MAXIMUM_ENVELOPE_BYTES, ResultHeader};
-use crate::errors::{CallError, ProgrammerError, ReadyStateError};
-use crate::failure::{Failure, ProcedureAddress, byte_count_of};
-use crate::identity::Procedure;
-use crate::lock::locked;
-use crate::managers::notification::NotificationKey;
-use crate::metrics::ProcedureSeries;
+use crate::failures::errors::{CallError, ProgrammerError, ReadyStateError};
+use crate::failures::failure::{Failure, ProcedureAddress, byte_count_of};
+use crate::notifications::NotificationKey;
 use crate::router::client::NotificationLike;
+use crate::runtime::duration::{LONGEST_TIMER, hold_finite};
+use crate::runtime::lock::locked;
+use crate::service::identity::Procedure;
 
 #[cfg(test)]
 mod tests;
@@ -904,5 +904,5 @@ impl Gauges {
 pub(crate) fn reservation_of(timeout: Option<Duration>) -> Duration {
     timeout
         .filter(|&timeout| timeout <= LONGEST_TIMER)
-        .unwrap_or(crate::constants::RESERVATION)
+        .unwrap_or(crate::envelope::constants::RESERVATION)
 }

@@ -4,13 +4,13 @@
 //! and the in-memory broker every side's core holds.
 
 pub(crate) mod adapter;
-pub(crate) mod client;
 pub(crate) mod heartbeat;
 pub(crate) mod memory;
 pub(crate) mod parcel;
 pub(crate) mod participant;
 pub(crate) mod sequence;
-pub(crate) mod server;
+pub(crate) mod transport_client;
+pub(crate) mod transport_server;
 
 // what refuses a text message at either end, as the other sides word it (spec 15.2)
 const TEXT_REFUSED: &str = "a broker connection carries envelopes, as bytes";

@@ -11,8 +11,8 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use super::locked;
+use crate::credentials::jwt_verifier::JwtAlgorithm;
 use crate::credentials::{JwtKeySet, JwtSetKey, KeySetAnswer};
-use crate::jwt_verifier::JwtAlgorithm;
 
 type Answer = (CancellationToken, Option<oneshot::Sender<KeySetAnswer>>);
 
@@ -56,18 +56,18 @@ impl Keys {
     }
 
     pub(super) fn jwt(&self) -> String {
-        let header = crate::base64url::encode(
+        let header = crate::runtime::base64url::encode(
             json!({"alg": "HS256", "typ": "at+jwt", "kid": self.kid})
                 .to_string()
                 .as_bytes(),
         );
-        let claims = crate::base64url::encode(json!({"iss": self.issuer, "aud": self.audience, "sub": self.subject, "exp": self.now.saturating_add(3_600)}).to_string().as_bytes());
+        let claims = crate::runtime::base64url::encode(json!({"iss": self.issuer, "aud": self.audience, "sub": self.subject, "exp": self.now.saturating_add(3_600)}).to_string().as_bytes());
         let signing = format!("{header}.{claims}");
         let mut mac = Hmac::<Sha256>::new_from_slice(&[self.secret; 32]).expect("an HMAC key");
         mac.update(signing.as_bytes());
         format!(
             "{signing}.{}",
-            crate::base64url::encode(&mac.finalize().into_bytes())
+            crate::runtime::base64url::encode(&mac.finalize().into_bytes())
         )
     }
 
@@ -96,7 +96,7 @@ impl Keys {
         } else {
             vec![JwtSetKey {
                 algorithm: JwtAlgorithm::Hs256,
-                jwk: json!({"kty": "oct", "k": crate::base64url::encode(&[self.secret; 32]), "kid": self.kid}).as_object().cloned().expect("a JWK"),
+                jwk: json!({"kty": "oct", "k": crate::runtime::base64url::encode(&[self.secret; 32]), "kid": self.kid}).as_object().cloned().expect("a JWK"),
             }]
         };
         let (signal, reply) = locked(&self.asks)

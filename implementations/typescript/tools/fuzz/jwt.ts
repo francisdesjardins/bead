@@ -13,12 +13,7 @@
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-import {
-  type IJwtKey,
-  JwtAlgorithm,
-  readJwt,
-  verifyJwt,
-} from '../../src/router/shared/jwt-verifier';
+import { type IJwtKey, JwtAlgorithm, readJwt, verifyJwt } from '../../src/credentials/jwt-verifier';
 
 // types
 

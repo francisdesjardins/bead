@@ -9,7 +9,7 @@ namespace Bead.Transport.Amqp.Tests;
 /// RabbitMQ 4's management over AMQP 1.0, as the adapter asks it, against a scripted peer,
 /// <see cref="AmqpScript"/>: its pair attached one link after the other on a session of its own,
 /// each answer matched by its correlation-id, and each request under way failed by the end of what
-/// carries it. The TypeScript side's <c>amqp-management.test.ts</c> plays the same sentences.
+/// carries it. The TypeScript side's <c>amqp/__tests__/management.test.ts</c> plays the same sentences.
 /// </summary>
 public sealed class AmqpManagementTests : IAsyncLifetime
 {

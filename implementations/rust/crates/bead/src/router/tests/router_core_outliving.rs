@@ -9,10 +9,10 @@ use tokio::sync::oneshot;
 
 use super::router_core_sessions::{receive, session};
 use super::{Handed, cancel_of, locked};
-use crate::constants::{CredentialScheme, ProtocolCode, RouterSide};
+use crate::envelope::constants::{CredentialScheme, ProtocolCode, RouterSide};
 use crate::envelope::{Credential, Envelope, RequestHeader};
-use crate::errors::{CallError, ResolverError};
-use crate::failure::Failure;
+use crate::failures::errors::{CallError, ResolverError};
+use crate::failures::failure::Failure;
 use crate::router::core::{self as router_core, Handler, Resolution, ResolveFn, Resolved};
 use crate::router::types::{RouterAnswer, RouterError, RouterLimitsOptions, SignalReason};
 use crate::testing::core_port::{Peer, State, scripted_header};

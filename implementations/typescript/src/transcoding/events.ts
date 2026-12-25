@@ -6,10 +6,10 @@
 
 // dependencies
 
-import { assertHeld, type IClock, type TimeoutId } from '../transport/shared/clock';
-import { ProgrammerError } from '../transport/shared/errors';
+import { assertHeld, type IClock, type TimeoutId } from '../runtime/clock';
+import { ProgrammerError } from '../transport/errors';
 
-export { HEARTBEAT } from '../transport/shared/heartbeat';
+export { HEARTBEAT } from '../transport/heartbeat';
 import type { IProblem } from './problems';
 
 // interfaces

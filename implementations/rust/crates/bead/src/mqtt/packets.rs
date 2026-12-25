@@ -14,7 +14,7 @@
 
 use bytes::Bytes;
 
-use crate::failure::byte_count_of;
+use crate::failures::failure::byte_count_of;
 
 #[cfg(test)]
 mod tests;

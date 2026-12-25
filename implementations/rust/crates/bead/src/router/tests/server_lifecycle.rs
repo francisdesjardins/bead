@@ -10,16 +10,16 @@ use super::server::{
     subscribing_of,
 };
 use super::{answered, locked, options_of, token};
-use crate::constants::CredentialScheme;
 use crate::debug::{
     DebugDirection, DebugFilterSource, GivenFilter, filter_debug, filter_envelope_debug,
 };
+use crate::envelope::constants::CredentialScheme;
+use crate::envelope::payloads::TextCodec;
 use crate::envelope::{Credential, Envelope, EnvelopeHeader, RequestHeader, ResultHeader};
-use crate::errors::CallError;
-use crate::managers::service::{NotifyOptions, RequestResolverDependencies, Response};
-use crate::payloads::TextCodec;
+use crate::failures::errors::CallError;
 use crate::router::server::RouterServerOptions;
 use crate::router::types::ConnectionHandle;
+use crate::service::manager::{NotifyOptions, RequestResolverDependencies, Response};
 use crate::testing::pair::echo;
 use crate::{NotificationResolverDependencies, RouterRequest};
 
@@ -158,7 +158,7 @@ async fn dispose_lets_go_of_the_transport_rejects_what_waits_forgets_every_conne
     let notifier = served.news();
     let late_subscription = Arc::new(Mutex::new(Vec::new()));
     let hearing = Arc::clone(&late_subscription);
-    let other = crate::identity::Procedure {
+    let other = crate::service::identity::Procedure {
         procedure_id: 7,
         procedure_name: "other".to_owned(),
         ..news()

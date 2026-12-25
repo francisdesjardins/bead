@@ -11,11 +11,11 @@
 
 use std::sync::LazyLock;
 
-use bead::internal::handshake::{
+use bead::internal::websocket_handshake::{
     HandshakeRequest, HandshakeTaken, refusal_of_handshake, told_of_handshake,
 };
 use bead::internal::head::{HeadRead, read_head};
-use bead::internal::hosts::credential_of;
+use bead::internal::hosts_and_origins::credential_of;
 use libfuzzer_sys::fuzz_target;
 
 // the server the upgrade comes to: the host it takes, besides those every server takes, and an

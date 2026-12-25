@@ -7,14 +7,16 @@ use core::num::NonZeroU16;
 
 use bytes::Bytes;
 
-use crate::constants::{
+use crate::credentials::session_token::SessionToken;
+use crate::envelope::constants::{
     CredentialScheme, EnvelopeFlag, EnvelopeKind, EnvelopeLayout, FailureScope, ProtocolCode,
     RouterSide, SESSION_TOKEN_BYTES,
 };
-use crate::errors::ProgrammerError;
-use crate::failure::{Failure, byte_count_of};
-use crate::session_token::SessionToken;
+use crate::failures::errors::ProgrammerError;
+use crate::failures::failure::{Failure, byte_count_of};
 
+pub(crate) mod constants;
+pub(crate) mod payloads;
 #[cfg(test)]
 mod tests;
 

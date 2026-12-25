@@ -539,7 +539,7 @@ const CASES = [
   ],
   ['implementations/dotnet/tests/Bead.Core.Tests/EnvelopeTests.cs', ['spec', 'dotnet']],
   [
-    'implementations/dotnet/src/Bead.Core/Envelope.cs',
+    'implementations/dotnet/src/Bead.Core/Envelope/Envelope.cs',
     [
       'spec',
       'dotnet',
@@ -1323,7 +1323,10 @@ describe('the local commands', () => {
       ['Bead.Core.Tests']
     );
     assert.equal(dotnetProjectsOf(['implementations/dotnet/tests/Shared/Vectors.cs']), undefined);
-    assert.equal(dotnetProjectsOf(['implementations/dotnet/src/Bead.Core/Envelope.cs']), undefined);
+    assert.equal(
+      dotnetProjectsOf(['implementations/dotnet/src/Bead.Core/Envelope/Envelope.cs']),
+      undefined
+    );
     assert.equal(dotnetProjectsOf(['implementations/typescript/src/router/router.ts']), undefined);
     const paths = ['implementations/dotnet/tests/Bead.Core.Tests/A.cs'];
     const commands = stepsOf(['dotnet'], paths).map((each) => {
