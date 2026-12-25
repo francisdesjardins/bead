@@ -26,6 +26,9 @@ max_line_length = 100
 csharp_style_namespace_declarations = file_scoped:warning
 dotnet_diagnostic.IDE0161.severity = warning
 
+# a folder is a subject, and every type of a project keeps the project's namespace (decision 0047)
+dotnet_style_namespace_match_folder = false
+
 # a block for every branch, as `curly` asks of the TypeScript side
 csharp_prefer_braces = true:warning
 dotnet_diagnostic.IDE0011.severity = warning

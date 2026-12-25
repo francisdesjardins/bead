@@ -271,7 +271,7 @@ DURATIONS_HARNESSES = {
 LIMITS_HARNESSES = {
     'TypeScript': ('implementations/typescript/src/router/shared/__tests__/router-limits.test.ts',
                    'implementations/typescript/src/server/__tests__/limits.test.ts'),
-    'C#': ('implementations/dotnet/tests/Bead.Core.Tests/RouterLimitsTests.cs',
+    'C#': ('implementations/dotnet/tests/Bead.Core.Tests/Router/RouterLimitsTests.cs',
            'implementations/dotnet/tests/Bead.Transport.Http.Tests/LimitsTests.cs'),
     'Rust': ('implementations/rust/crates/bead/tests/limits.rs',),
 }

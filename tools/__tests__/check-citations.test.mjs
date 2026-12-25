@@ -265,13 +265,13 @@ describe('problemsOf', () => {
   });
 
   test('places a C# method in the class it names, and a class in the project it names', () => {
-    const file = 'implementations/dotnet/tests/Bead.Core.Tests/RouterServerTests.Telling.cs';
+    const file = 'implementations/dotnet/tests/Bead.Core.Tests/Router/RouterServerTests.Telling.cs';
     const pools = poolsWith({
       classes: new Map([
         ['RouterServerTests', [file]],
         [
           'ListenerGuardTests',
-          ['implementations/dotnet/tests/Bead.Core.Tests/ListenerGuardTests.cs'],
+          ['implementations/dotnet/tests/Bead.Core.Tests/Transport/ListenerGuardTests.cs'],
         ],
       ]),
       methods: new Map([['Tells_a_peer_its_fault', [{ file, owner: 'RouterServerTests' }]]]),

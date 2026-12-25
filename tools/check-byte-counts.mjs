@@ -36,15 +36,15 @@ export const ALLOWED = Object.freeze({
   'implementations/typescript/src/router/shared/identifiers.ts': ['String(SESSION_TOKEN_BYTES)'],
   // a JWT's bound in a header
   'implementations/typescript/src/transcoding/http-gateway.ts': ['String(JWT_BYTES)'],
-  'implementations/dotnet/src/Bead.Core/EnvelopeCodec.cs': ['RecordBytes'],
-  'implementations/dotnet/src/Bead.Core/EnvelopeCodec.Header.cs': [
+  'implementations/dotnet/src/Bead.Core/Envelope/EnvelopeCodec.cs': ['RecordBytes'],
+  'implementations/dotnet/src/Bead.Core/Envelope/EnvelopeCodec.Header.cs': [
     'MaximumHeaderBytes',
     'PrefixBytes',
     'SessionToken.Bytes',
   ],
   // the helper itself
-  'implementations/dotnet/src/Bead.Core/FailureException.cs': ['count'],
-  'implementations/dotnet/src/Bead.Core/SessionToken.cs': ['Bytes'],
+  'implementations/dotnet/src/Bead.Core/Failures/FailureException.cs': ['count'],
+  'implementations/dotnet/src/Bead.Core/Credentials/SessionToken.cs': ['Bytes'],
   'implementations/dotnet/src/Bead.Transcoding.Http/HttpGateway.cs': ['JwtBytes'],
   'implementations/rust/crates/bead/src/envelope.rs': [
     'MAXIMUM_HEADER_BYTES',
