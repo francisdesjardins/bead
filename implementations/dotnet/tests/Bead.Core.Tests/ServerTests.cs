@@ -2292,6 +2292,35 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.False(sessions.Has(ServiceLink.Handle));
     }
 
+    [Fact]
+    public void The_listeners_left_hear_a_session_deleted_by_the_listener_before_them_in_this_side_s_order()
+    {
+        Start(Timeout.InfiniteTimeSpan);
+
+        var sessions = Server.Sessions;
+        var deleted = new List<bool>();
+        var heard = new List<string>();
+
+        sessions.Created += (session) =>
+        {
+            deleted.Add(sessions.Delete(session.ConnectionHandle));
+        };
+        sessions.Created += (_) =>
+        {
+            heard.Add("created");
+        };
+        sessions.Deleted += (_) =>
+        {
+            heard.Add("deleted");
+        };
+        _transport.Open(Handle);
+        sessions.Set(sessions.Create(Handle));
+
+        Assert.Equal([true], deleted);
+        Assert.Equal(["deleted", "created"], heard);
+        Assert.False(sessions.Has(Handle));
+    }
+
     // spec 9.0
     [Fact]
     public async Task A_call_a_session_listener_makes_as_a_message_comes_and_what_that_message_s_turn_answers_go_in_this_side_s_order()

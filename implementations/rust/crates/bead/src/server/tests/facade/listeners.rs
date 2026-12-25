@@ -1,6 +1,6 @@
 //! A session's listeners: one that panics, reported once on the router with its session's
-//! connection, the listeners after it told, and what the event came from gone on; and where the
-//! calls one makes go (spec 9.0).
+//! connection, the listeners after it told, and what the event came from gone on; what the
+//! listeners left hear once one deletes the session; and where the calls one makes go (spec 9.0).
 
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -236,6 +236,36 @@ async fn what_a_session_listener_throws_as_a_message_or_a_close_comes_is_told_on
     assert_eq!(taken(&heard), ["deleted"]);
     assert_eq!(taken(&reports), [panic_of("deleted", &fixture)]);
     assert_eq!(taken(&transported), Vec::<String>::new());
+    fixture.server.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
+async fn the_listeners_left_hear_a_session_deleted_by_the_listener_before_them_in_this_side_s_order()
+ {
+    let fixture = Fixture::new(&ServerOptions::default());
+    let sessions = fixture.server.sessions();
+    let deleting = sessions.clone();
+    let deleted = Arc::new(Mutex::new(Vec::new()));
+    let asked = Arc::clone(&deleted);
+    let heard = Names::default();
+    let hearing = Arc::clone(&heard);
+
+    sessions.on(Arc::new(move |event| {
+        if let SessionEvent::Created(session) = event {
+            locked(&asked).push(deleting.delete(Arc::clone(&session.connection_handle)));
+        }
+    }));
+    sessions.on(Arc::new(move |event| locked(&hearing).push(name_of(event))));
+
+    stored(&fixture, NEVER).await;
+    fixture.clock.settle().await;
+
+    let mut asked = taken(&deleted);
+
+    assert_eq!(asked.len(), 1);
+    assert!(asked.remove(0).await, "deleted");
+    assert_eq!(taken(&heard), ["created", "deleted"]);
+    assert!(!sessions.has(Arc::clone(&fixture.first)).await, "gone");
     fixture.server.dispose().await.expect("disposed");
 }
 

@@ -1932,6 +1932,31 @@ test.describe("a session listener's throw, and a timer its clock refuses", () =>
     expect(transportErrors).toEqual([]);
   });
 
+  test("the listeners left hear a session deleted by the listener before them, in this side's order", async () => {
+    const { open, server: built } = createSessionServer(forever);
+
+    await using server = built;
+    const { sessions } = server;
+    const deleted: boolean[] = [];
+    const heard: string[] = [];
+
+    sessions.on('created', ({ connectionHandle }) => {
+      deleted.push(sessions.delete(connectionHandle));
+    });
+    sessions.on('created', () => {
+      heard.push('created');
+    });
+    sessions.on('deleted', () => {
+      heard.push('deleted');
+    });
+    open(first);
+    sessions.set(sessions.create(first));
+
+    expect(deleted).toEqual([true]);
+    expect(heard).toEqual(['deleted', 'created']);
+    expect(sessions.has(first)).toBe(false);
+  });
+
   test('reports what a session listener throws through a manager its builder wrapped by a spread, and nothing through one it wrapped method by method', async () => {
     const byMethod = (manager: ISessionManager<unknown>): ISessionManager<unknown> => {
       const wrapper: ISessionManager<unknown> = {
