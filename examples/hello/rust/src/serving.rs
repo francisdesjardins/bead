@@ -8,15 +8,17 @@ use std::sync::Arc;
 
 use bead::{
     ConnectionHandle, HttpGateway, HttpGatewayOptions, HttpGatewayStartOptions,
-    JoinedTransportServer, MemoryTransportServer, MemoryTransportServerOptions, RouterError,
-    Server, ServerOptions, ServerTransport, TransportServerStartOptions, WebSocketTransportServer,
-    WebSocketTransportServerOptions,
+    JoinedTransportServer, MemoryTransportServer, MemoryTransportServerOptions, ProgrammerError,
+    RouterError, Server, ServerListener, ServerOptions, ServerTransport, TransportServerRefusal,
+    TransportServerStartOptions, WebSocketTransportServer, WebSocketTransportServerOptions,
 };
 use tokio::runtime::Builder;
 
+use crate::dependencies::Dependencies;
 use crate::generated::bead_http::{HTTP_PROBLEM_TYPES, HttpRoutes, OPENAPI_DOCUMENT};
-use crate::resolvers::offer_hello;
-use crate::run::{WORKER_STACK_BYTES, line_of};
+use crate::generated::services::hello::v1::HelloServer;
+use crate::resolvers::hello::{resolvers, server_options};
+use crate::run::{WORKER_STACK_BYTES, line_of, locked};
 
 const HOST: &str = "127.0.0.1";
 
@@ -24,6 +26,33 @@ const HOST: &str = "127.0.0.1";
 struct Serving {
     server: Server,
     gateway: HttpGateway,
+}
+
+// what the server's transport tells: a connection closed, whose greeting is forgotten; what went
+// wrong on a socket or in a listener, and each request it refused of its own, which no router
+// forwards, on the standard error, as the C# server writes them
+struct Watching {
+    dependencies: Arc<Dependencies>,
+}
+
+impl ServerListener for Watching {
+    fn on_close(&self, _was_clean: bool, connection_handle: &ConnectionHandle) {
+        locked(&self.dependencies.greeted).remove(connection_handle);
+    }
+
+    fn on_refusal(&self, refusal: &TransportServerRefusal) {
+        writeln!(
+            io::stderr().lock(),
+            "refused {} {}",
+            refusal.status,
+            refusal.reason
+        )
+        .ok();
+    }
+
+    fn on_error(&self, error: &RouterError, connection_handle: Option<&ConnectionHandle>) {
+        report(error, connection_handle);
+    }
 }
 
 // a router's error, on the standard error, as the C# server writes it
@@ -36,6 +65,21 @@ fn report(error: &RouterError, connection_handle: Option<&ConnectionHandle>) {
 // what its gateway reports, on the standard error, as the other halves write it
 fn report_gateway(error: &RouterError) {
     writeln!(io::stderr().lock(), "gateway: {}", line_of(error)).ok();
+}
+
+// `HelloService`, offered on `server` over dependencies made here
+fn offer_hello(server: &Server) -> Result<(), ProgrammerError> {
+    let dependencies = Arc::new(Dependencies::default());
+    let hello = HelloServer::new(&server_options(&dependencies))?;
+    let answering = resolvers(&dependencies, &hello.outbound());
+
+    server
+        .transport()
+        .listen(Arc::new(Watching { dependencies }));
+
+    hello.on_say_hello(move |request, response| (answering.say_hello)(request, response))?;
+    hello.on_count_down(move |request, response| (answering.count_down)(request, response))?;
+    hello.offer(server)
 }
 
 // the server, `HelloService` offered on it, its WebSocket transport started on `port`, any free

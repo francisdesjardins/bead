@@ -26,18 +26,23 @@ What is left to write is the resolvers and the calls. This is abridged from
 [`examples/hello`](examples/hello), whose C# and Rust halves do the same:
 
 ```ts
-// the server: its admission hooks, by the names the .proto gives them, and a resolver that asks
-// its caller back before it answers
+// the server: a resolver in a file of its own, which asks its caller back before it answers
+export const sayHello = resolver.sayHello((_dependencies, { to }) => {
+  return async ({ connectionHandle, payload }, response) => {
+    const caller = to(connectionHandle);
+    const name =
+      payload.name === ''
+        ? (await caller.command.askName({ question: 'What is your name?' })).name
+        : payload.name;
+
+    return response({ greeting: `Hello, ${name}!` });
+  };
+});
+
+// then the service, offered with its admission hooks, by the names the .proto gives them
 const hello = new HelloServer({ admissions: { greeted } });
 
-hello.on('sayHello', async ({ connectionHandle, payload }, response) => {
-  const name =
-    payload.name === ''
-      ? (await hello.command.askName({ question: 'What is your name?' })({ connectionHandle })).name
-      : payload.name;
-
-  return response({ greeting: `Hello, ${name}!` });
-});
+hello.on('sayHello', sayHello(dependencies, hello));
 hello.offer(server);
 
 // the client: answers the server's command, calls, and follows a subscription at its own pace
@@ -49,11 +54,11 @@ greeter.on('askName', (_request, response) => {
 });
 await client.connect({ host: '127.0.0.1', port });
 
-const { greeting } = await greeter.sayHello({ name: '' })(); // 'Hello, Ada!'
+const { greeting } = await greeter.sayHello({ name: '' }); // 'Hello, Ada!'
 
 await greeter.notifications.countDown({ from: 3 }, async ({ remaining }) => {
   // a window of 1: the next tick waits until this callback settles
-})();
+});
 ```
 
 ## Where to start

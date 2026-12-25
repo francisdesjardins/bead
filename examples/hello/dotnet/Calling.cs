@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.ExceptionServices;
 using Bead;
 using Bead.Transport.WebSockets;
+using Hello.Commands;
 using Hello.V1;
 
 namespace Hello;
@@ -15,7 +16,7 @@ public static class Calling
 {
     // constants
 
-    // the name it answers askName with, the first time it is asked; an empty one after
+    // the one name it has for askName: the second time it is asked, it answers an empty one
     private const string Name = "Ada";
 
     // how long each countDown callback holds itself, so ticks the window did not pace overlap
@@ -92,12 +93,9 @@ public static class Calling
         await using var client = new WebSocketClient();
         // at a window of 1: each tick comes once the callback before it settled
         var hello = new HelloClient(client, new ServiceClientOptions<HelloProcedures> { Windows = new HelloWindows { CountDown = 1 } });
-        var asked = 0;
+        var dependencies = new CommandDependencies(new ConcurrentQueue<string>([Name]));
 
-        hello.On(HelloProcedures.AskName, (_, response) =>
-        {
-            return response.Answer(new AskNameResponse { Name = Interlocked.Increment(ref asked) == 1 ? Name : "" });
-        });
+        hello.On(HelloProcedures.AskName, HelloCommandsOf.Of(dependencies, hello).AskName);
 
         await client.Connect(new WebSocketTransportClientConnectOptions { Host = "127.0.0.1", Port = port });
 

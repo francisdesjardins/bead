@@ -2,10 +2,10 @@
 //! answered, a line each, which the TypeScript and C# clients write alike.
 
 use core::time::Duration;
+use std::collections::VecDeque;
 use std::error::Error;
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use bead::{
     BoxFuture, CallError, Failure, ProtocolCode, RegistrationOptions, RequestOptions,
@@ -15,25 +15,21 @@ use bead::{
 use tokio::runtime::Builder;
 use tokio::sync::Notify;
 
-use crate::generated::messages::hello::v1::{
-    AskNameResponse, CountDownRequest, SayHelloRequest, Tick,
-};
+use crate::commands::hello::commands;
+use crate::dependencies::CommandDependencies;
+use crate::generated::messages::hello::v1::{CountDownRequest, SayHelloRequest, Tick};
 use crate::generated::services::hello::v1::{
     HelloClient, HelloClientOptions, HelloFailures, HelloWindows,
 };
-use crate::run::{WORKER_STACK_BYTES, line_of};
+use crate::run::{WORKER_STACK_BYTES, line_of, locked};
 
 const HOST: &str = "127.0.0.1";
 
-// the name it answers askName with, the first time it is asked; an empty one after
+// the one name it has for askName: the second time it is asked, it answers an empty one
 const NAME: &str = "Ada";
 
 // how long each countDown callback holds itself, so ticks the window did not pace overlap
 const HOLD: Duration = Duration::from_millis(10);
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 // LF, as the other halves write it, on every platform
 fn say(line: &str) -> Result<(), String> {
@@ -226,21 +222,13 @@ async fn calls_on(client: &WebSocketClient, port: u16) -> Result<(), String> {
         ..HelloClientOptions::default()
     };
     let hello = HelloClient::new(client.client(), &options).map_err(|error| line_of(&error))?;
-    let asked = AtomicU32::new(0);
+    let dependencies = Arc::new(CommandDependencies {
+        names: Mutex::new(VecDeque::from([NAME.to_owned()])),
+    });
+    let answering = commands(&dependencies, &hello);
 
     hello
-        .on_ask_name(move |_request, response| {
-            let is_first = asked.fetch_add(1, Ordering::SeqCst) == 0;
-
-            async move {
-                response
-                    .answer(AskNameResponse {
-                        name: if is_first { NAME } else { "" }.to_owned(),
-                        ..AskNameResponse::default()
-                    })
-                    .await
-            }
-        })
+        .on_ask_name(move |request, response| (answering.ask_name)(request, response))
         .map_err(|error| line_of(&error))?;
 
     client

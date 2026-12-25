@@ -5,6 +5,7 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bead::{CallError, Failure, RouterError, escaped_of};
 
@@ -35,6 +36,11 @@ fn usage() -> ExitCode {
         .ok();
 
     ExitCode::from(USAGE_EXIT)
+}
+
+/// What `mutex` holds, a panic of another holder aside.
+pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// An error's line, which the TypeScript and C# halves show alike (spec 7.7): a failure's message

@@ -19,9 +19,13 @@ test.describe('samplesModule', () => {
     expect(Object.keys(SAMPLES)).toEqual(['resolvers', 'serving', 'calling']);
 
     for (const { csharp, rust, typescript } of Object.values(SAMPLES)) {
-      expect(csharp.file).toMatch(/^examples\/hello\/dotnet\/[A-Z][a-z]+\.cs$/u);
-      expect(rust.file).toMatch(/^examples\/hello\/rust\/src\/[a-z]+\.rs$/u);
-      expect(typescript.file).toMatch(/^examples\/hello\/typescript\/src\/[a-z]+\.ts$/u);
+      expect(csharp.file).toMatch(
+        /^examples\/hello\/dotnet\/(?:[A-Z][A-Za-z]+\/)*[A-Z][A-Za-z]+\.cs$/u
+      );
+      expect(rust.file).toMatch(/^examples\/hello\/rust\/src\/(?:[a-z_]+\/)*[a-z_]+\.rs$/u);
+      expect(typescript.file).toMatch(
+        /^examples\/hello\/typescript\/src\/(?:[a-z-]+\/)*[a-z-]+\.ts$/u
+      );
 
       for (const { text } of [csharp, rust, typescript]) {
         expect(text.length).toBeGreaterThan(0);
