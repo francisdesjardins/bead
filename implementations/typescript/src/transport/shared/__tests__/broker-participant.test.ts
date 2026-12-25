@@ -4490,6 +4490,52 @@ test.describe('broker participant', () => {
     expect(links, 'its stop told once').toEqual(['up', 'stopped']);
   });
 
+  // decision 0003
+  test('asks its adapter once for a stop or a dispose its adapter makes of it meanwhile, every one settling', async () => {
+    for (const how of ['stop', 'dispose'] as const) {
+      const broker = createMemoryBroker();
+      const ada = broker.adapter({ id: 'ada' });
+      const asked = { stop: 0, unsubscribe: 0 };
+      let within: Promise<void> | undefined;
+      const end = (): Promise<void> => {
+        return how === 'stop' ? participant.stop() : participant[Symbol.asyncDispose]();
+      };
+      const adapter = Object.assign(Object.create(ada) as IBrokerAdapter, {
+        stop: () => {
+          asked.stop += 1;
+
+          return ada.stop();
+        },
+        unsubscribe: (topic: BrokerTopic) => {
+          asked.unsubscribe += 1;
+          // ! once alone: with nothing kept, each would make another
+          within ??= asked.unsubscribe === 1 ? end() : undefined;
+
+          return ada.unsubscribe(topic);
+        },
+      });
+      const participant = createBrokerParticipant({ adapter });
+
+      await participant.transportServer({ names: ['interop'] }).start();
+
+      const first = end();
+
+      // * the one promise, so what settles one settles the other
+      expect(within, how).toBe(first);
+
+      const settling = outcomeOf(first);
+
+      await expect
+        .poll(() => {
+          return settling.isSettled;
+        }, how)
+        .toBe(true);
+      expect(settling.error, how).toBeUndefined();
+      expect(asked, how).toEqual({ stop: 1, unsubscribe: 1 });
+      await participant[Symbol.asyncDispose]();
+    }
+  });
+
   test('attributes to its stop what that stop ended, though a start follows it at once, and lets the next link stand (spec 15.21)', async () => {
     const broker = createMemoryBroker();
     const serving = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });

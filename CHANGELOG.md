@@ -192,6 +192,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   one threw as it was asked. The transports after that one stayed open.
 - On the C# side, a later dispose of a joined transport settles with the first and gives its outcome,
   as on the other sides. It asked each transport again, and stopped twice one that has no dispose.
+- On the TypeScript side, a transport that disposes of its join within its own dispose is asked once.
+  Each of those disposes asked every transport again, until the stack overflowed.
+- On the TypeScript side, a broker participant that its adapter stops or disposes of while it stops
+  asks that adapter once. It let go of its names and stopped the adapter twice.
 - A server's dispose lets go of all it holds when its transport throws as its listeners are taken
   off, and fails with that throw. The TypeScript and C# sides stopped there, the router, the
   sessions and the transport left as they were. The Rust side said nothing of it.

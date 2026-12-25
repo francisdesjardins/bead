@@ -975,6 +975,37 @@ public sealed class JoinedServerTransportTests
 
     // decision 0003
     [Fact]
+    public async Task Asks_once_a_transport_that_disposes_of_its_join_within_its_own_dispose_every_dispose_settling()
+    {
+        JoinedServerTransport? joined = null;
+        var isWithin = false;
+        Task? within = null;
+        var acting = new ActingServerTransport
+        {
+            Ending = () =>
+            {
+                // ! once alone, and set first: with nothing kept, each would make another
+                if (!isWithin)
+                {
+                    isWithin = true;
+                    within = joined?.DisposeAsync().AsTask();
+                }
+
+                return Task.CompletedTask;
+            },
+        };
+        var silent = new SilentTransport();
+
+        joined = new JoinedServerTransport([acting, silent]);
+
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(joined.DisposeAsync().AsTask()));
+        Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(within)));
+        Assert.Equal(1, acting.Ended);
+        Assert.Equal(["shutdown"], silent.Calls);
+    }
+
+    // decision 0003
+    [Fact]
     public async Task Refuses_a_start_once_disposed_its_state_kept_and_disposes_once_stopping_it_first()
     {
         var memory = new MemoryTransportServer();

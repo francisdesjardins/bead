@@ -3083,6 +3083,42 @@ public sealed class BrokerParticipantTests
         Assert.Equal(["up", "stopped"], links);
     }
 
+    // decision 0003
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Asks_its_adapter_once_for_a_stop_or_a_dispose_its_adapter_makes_of_it_meanwhile_every_one_settling(bool isDisposed)
+    {
+        var broker = new MemoryBroker();
+        var calling = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }));
+        await using var participant = new BrokerParticipant(calling);
+        var isWithin = false;
+        Task? within = null;
+
+        await participant.Server(new BrokerTransportServerOptions { Names = ["interop"] }).Start().WaitAsync(BrokerPair.Patience, Cancelled);
+
+        var before = calling.Calls.Count;
+
+        calling.AtUnsubscribe = () =>
+        {
+            // ! once alone, and set first: with nothing kept, each would make another
+            if (!isWithin)
+            {
+                isWithin = true;
+                within = End();
+            }
+        };
+
+        await End().WaitAsync(BrokerPair.Patience, Cancelled);
+        await Assert.IsAssignableFrom<Task>(within).WaitAsync(BrokerPair.Patience, Cancelled);
+        Assert.Equal(["unsubscribe bead/s/interop", "stop"], CallsSince((calling, before)));
+
+        Task End()
+        {
+            return isDisposed ? participant.DisposeAsync().AsTask() : participant.Stop();
+        }
+    }
+
     [Fact]
     public async Task Attributes_to_its_stop_what_that_stop_ended_though_a_start_follows_it_at_once_and_lets_the_next_link_stand_spec_15_21()
     {

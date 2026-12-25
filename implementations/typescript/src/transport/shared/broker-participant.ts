@@ -2431,7 +2431,16 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   // settled and its broker let each name go, which sends each CLOSE first; shared until its next
   // link starts (spec 15.21)
   const stopInPlace = (): Promise<void> => {
-    stopped ??= (async () => {
+    if (stopped !== undefined) {
+      return stopped;
+    }
+
+    const { promise, reject, resolve } = Promise.withResolvers<void>();
+
+    // ! kept before its adapter is asked anything: a stop its adapter makes meanwhile shares this one
+    stopped = promise;
+
+    const stopping = async (): Promise<void> => {
       const record = current;
       const ended = isDebugging()
         ? [...connections.values()].map((each) => {
@@ -2520,9 +2529,11 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         // ! renewed as it settles, never at the next start: a call made since reads a fresh one
         current = stopRecordOf();
       }
-    })();
+    };
 
-    return stopped;
+    stopping().then(resolve, reject);
+
+    return promise;
   };
 
   adapter.on('message', take);
@@ -2746,15 +2757,26 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     [PARTICIPANT_PORT]: port,
     // ! final: stopped first, then its adapter's listeners and its announcement let go, once
     [Symbol.asyncDispose]: () => {
-      disposed ??= (async () => {
+      if (disposed !== undefined) {
+        return disposed;
+      }
+
+      const { promise, reject, resolve } = Promise.withResolvers<void>();
+
+      // ! kept first, as its stop is
+      disposed = promise;
+
+      const disposing = async (): Promise<void> => {
         isDisposed = true;
         await stopInPlace();
         withdraw();
         adapter.off('message', take);
         adapter.off('down', down);
-      })();
+      };
 
-      return disposed;
+      disposing().then(resolve, reject);
+
+      return promise;
     },
   };
 

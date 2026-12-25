@@ -9,7 +9,7 @@
 )]
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
@@ -46,6 +46,9 @@ use crate::transport::{
     ClientListener, Listeners, ReadyState, RouterClientTransport, Sent, ServerListener,
     ServerTransport, TransportClientDisconnectOptions, TransportServerRefusal,
 };
+
+// a dispose made within another, kept for its test to wait on
+type Made = Arc<Mutex<Option<BoxFuture<Result<(), RouterError>>>>>;
 
 // the one connection of the WebSocket-typed transport
 const SOCKET: &str = "type=WS;ip=127.0.0.1;port=50001;ordinal=1";
@@ -1572,6 +1575,52 @@ async fn asks_every_transport_it_joined_though_one_throws_as_it_is_asked_its_sto
             "the other ended, disposed {is_disposed}"
         );
     }
+}
+
+// decision 0003
+#[tokio::test]
+async fn asks_once_a_transport_that_disposes_of_its_join_within_its_own_dispose_every_dispose_settling()
+ {
+    let acting = ActingServer::new(Arc::new(platform_clock().expect("a platform clock")));
+    let stopped = Arc::new(Stopping {
+        kind: "HTTP",
+        gate: Mutex::new(None),
+        ending: None,
+        calls: Mutex::default(),
+    });
+    let joined = Arc::new(
+        JoinedServerTransport::new(vec![
+            Arc::<ActingServer>::clone(&acting),
+            Arc::<Stopping>::clone(&stopped),
+        ])
+        .expect("a join"),
+    );
+    let within: Made = Arc::default();
+    let (kept, again) = (Arc::clone(&within), Arc::downgrade(&joined));
+    let is_within = AtomicBool::new(false);
+
+    acting.disposed.gives(move || {
+        // ! once alone, and set first: with nothing kept, each would make another
+        if !is_within.swap(true, Ordering::SeqCst)
+            && let Some(joined) = again.upgrade()
+        {
+            let made = joined.dispose();
+
+            *locked(&kept) = Some(made);
+        }
+
+        Box::pin(async { Ok(()) })
+    });
+
+    assert_eq!(settled(joined.dispose()).await, Ok(()));
+
+    let made = locked(&within).take().expect("made within");
+
+    assert_eq!(settled(made).await, Ok(()));
+    assert_eq!(
+        (acting.disposed.asked(), locked(&stopped.calls).clone()),
+        (1, vec!["stop".to_owned()])
+    );
 }
 
 #[tokio::test]

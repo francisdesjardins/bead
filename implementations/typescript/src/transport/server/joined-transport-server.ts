@@ -310,7 +310,16 @@ export const joinTransports = <const Transports extends readonly IJoinableTransp
     // * it starts nothing: its dispose disposes every transport it joined, final for each, and a
     // later dispose settles with the first
     [Symbol.asyncDispose]: () => {
-      disposed ??= (async () => {
+      if (disposed !== undefined) {
+        return disposed;
+      }
+
+      const { promise, reject, resolve } = Promise.withResolvers<void>();
+
+      // ! kept before any is asked: one may dispose of its join within its own dispose
+      disposed = promise;
+
+      const dispose = async (): Promise<void> => {
         const outcomes = await Promise.allSettled(
           transports.map(async (transport) => {
             await (Symbol.asyncDispose in transport
@@ -324,7 +333,9 @@ export const joinTransports = <const Transports extends readonly IJoinableTransp
             throw outcome.reason;
           }
         }
-      })();
+      };
+
+      dispose().then(resolve, reject);
 
       return disposed;
     },

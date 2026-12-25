@@ -4656,6 +4656,57 @@ async fn a_participant_s_stop_lets_each_name_go_and_closes_each_connection_with_
     disposing.await.expect("joined");
 }
 
+// decision 0003
+#[tokio::test]
+async fn asks_its_adapter_once_for_a_stop_or_a_dispose_its_adapter_makes_of_it_meanwhile_every_one_settling()
+ {
+    for (is_dispose, asked) in [
+        (false, &["unsubscribe bead/s/interop", "stop"][..]),
+        (true, &["unsubscribe bead/s/interop", "stop", "unlisten"]),
+    ] {
+        let broker = broker();
+        let calling = Arc::new(Calling::of(adapter_of(&broker, "ada")));
+        let participant = BrokerParticipant::new(
+            Arc::<Calling>::clone(&calling),
+            &BrokerParticipantOptions::default(),
+        )
+        .expect("a participant");
+        let server = participant
+            .server(&BrokerTransportServerOptions::new(["interop"]))
+            .expect("a server");
+        let ended = move |participant: &BrokerParticipant| {
+            if is_dispose {
+                participant.dispose()
+            } else {
+                participant.stop()
+            }
+        };
+
+        server.start().await.expect("started");
+
+        let before = calling.calls().len();
+        let within = Arc::new(Mutex::new(None));
+        let (kept, again) = (Arc::clone(&within), participant.clone());
+
+        *locked(&calling.at_let_go) = Some(AtPing(Box::new(move || {
+            let made = ended(&again);
+
+            *locked(&kept) = Some(made);
+        })));
+        crate::testing::patience(super::PATIENCE, ended(&participant))
+            .await
+            .expect("settled in time");
+
+        let made = locked(&within).take().expect("made within");
+
+        crate::testing::patience(super::PATIENCE, made)
+            .await
+            .expect("settled in time");
+        assert_eq!(calls_since(&calling, before), asked, "dispose {is_dispose}");
+        participant.dispose().await;
+    }
+}
+
 // spec 15.18, 15.21
 #[tokio::test]
 async fn refuses_503_an_open_that_comes_while_its_stop_lets_its_names_go_its_adapter_up() {
