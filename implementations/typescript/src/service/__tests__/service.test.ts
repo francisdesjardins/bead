@@ -28,6 +28,7 @@ test.describe('the service entry', () => {
       'failuresOf',
       'payloadCodecOf',
       'requestOf',
+      'resolversOf',
       'violationsDetailOf',
       'violationsOf',
       'wordsOf',

@@ -5,8 +5,9 @@
 // listens, WebSocket or HTTP, by its kind's factory, the caller's options given with the procedures
 // `bead_served.ts` gives its key; each broker kind's links, one participant a side, and one server
 // transport a kind, each of its keys one of its names; joins them, with the in-memory transport a
-// gateway takes (spec 15.14); makes the server and each service's server class, registers each
-// resolver of the service's record, one line a procedure, and offers it; makes the gateway over the
+// gateway takes (spec 15.14); makes the server, asks each service what it offers by its function of
+// that server, makes its server class of the options given, registers each resolver of the record
+// made over what the class sends, one line a procedure, and offers it; makes the gateway over the
 // in-memory transport; then makes one client a client key, each service's client class over it,
 // its command resolvers registered from its record. `start` starts each part in that order; `stop`
 // disposes each part, whatever an earlier one did, then rejects with the first error. Every
@@ -157,6 +158,11 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       return service.serviceName;
     })
     .join(', ');
+  // ! the session's data, a type parameter only where a service's function of the server reads it:
+  // an unused one fails a consumer's `noUnusedParameters`
+  const offering = wired.some(({ server }) => {
+    return server !== undefined;
+  });
 
   // * the records a key of a broker kind, a broker kind's links and the gateway take
   if (model.brokerServers.length > 0) {
@@ -283,10 +289,10 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   // * the options: required services and transports, and the server's optional native options
   f.print(
     f.jsDoc(
-      `What the wiring of ${names} is given: each service's options and resolvers, and each transport's options (decision 0058).`
+      `What the wiring of ${names} is given: what each service offers, and each transport's options (decision 0058).`
     )
   );
-  f.print(f.export('interface', 'IWiringOptions'), ' {');
+  f.print(f.export('interface', 'IWiringOptions'), offering ? '<Data = unknown> {' : ' {');
   if (serving) {
     // * what the server's options reach, and what stays each transport's own; over HTTP, the
     // whole envelope's settings
@@ -325,23 +331,38 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     f.print(`    readonly ${key}: {`);
 
     if (server !== undefined) {
-      f.print(f.jsDoc("Its server class's options, its hooks among them.", '      '));
       f.print(
-        '      readonly server: ',
+        f.jsDoc(
+          'What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.',
+          '      '
+        )
+      );
+      f.print(
+        '      readonly server: (server: ',
+        fromPackage('IServer', 'server', { typeOnly: true }),
+        '<',
+        fromPackage('IJoinedTransportServer', 'joined-transport-server', { typeOnly: true }),
+        ', Data>) => {'
+      );
+      f.print(f.jsDoc("Its server class's options, its hooks among them.", '        '));
+      f.print(
+        '        readonly options: ',
         fromService(`${name}ServerOptions`, service, { typeOnly: true }),
         ';'
       );
 
       if (server.answered.length > 0) {
-        f.print(f.jsDoc('Its resolvers, made over its server class.', '      '));
+        f.print(f.jsDoc('Its resolvers, made over what it sends.', '        '));
         f.print(
-          `      readonly resolvers: (${key}: `,
-          fromService(`${name}Server`, service),
+          `        readonly resolvers: (${key}: `,
+          fromService(`${name}Outbound`, service, { typeOnly: true }),
           ') => ',
           fromService(`${name}Resolvers`, service, { typeOnly: true }),
           ';'
         );
       }
+
+      f.print('      };');
     }
 
     if (client !== undefined) {
@@ -394,7 +415,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       f.print(`      readonly ${transport.key}: {`);
       f.print(f.jsDoc('Its options, but its procedures, which beadc.yaml gives.', '        '));
       f.print(
-        '        readonly transport: Omit<',
+        '        readonly transport?: Omit<',
         fromPackage(socket.server.options, socket.server.module, { typeOnly: true }),
         ", 'procedures'>;"
       );
@@ -657,7 +678,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   f.print(
     f.export('const', 'createWiring'),
     serving
-      ? ' = <Data = unknown>(options: IWiringOptions): IWiring<Data> => {'
+      ? ` = <Data = unknown>(options: IWiringOptions${offering ? '<Data>' : ''}): IWiring<Data> => {`
       : ' = (options: IWiringOptions): IWiring => {'
   );
   f.print('  const { services, transports } = options;');
@@ -766,14 +787,15 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       }
 
       f.print();
+      f.print(`  const ${key}Offer = services.${key}.server(server);`);
       f.print(
         `  const ${key}Service = new `,
         fromService(`${service.serviceName}Server`, service),
-        `(services.${key}.server);`
+        `(${key}Offer.options);`
       );
 
       if (server.answered.length > 0) {
-        f.print(`  const ${key}Resolvers = services.${key}.resolvers(${key}Service);`);
+        f.print(`  const ${key}Resolvers = ${key}Offer.resolvers(${key}Service);`);
         f.print();
         f.print('  // * one line a procedure: the compiler holds the record whole');
 

@@ -15,7 +15,9 @@ import type { IHTTPGateway, IHTTPGatewayOptions, IHTTPGatewayStartOptions } from
 import { createHTTPGateway } from "@francisdesjardins/bead/http-gateway";
 import type { IServer, IServerOptions } from "@francisdesjardins/bead/server";
 import { createServer } from "@francisdesjardins/bead/server";
-import type { StationClientOptions, StationCommandResolvers, StationResolvers, StationServerOptions } from "./station_bead.ts";
+import type { IJoinedTransportServer } from "@francisdesjardins/bead/joined-transport-server";
+import { joinTransports } from "@francisdesjardins/bead/joined-transport-server";
+import type { StationClientOptions, StationCommandResolvers, StationOutbound, StationResolvers, StationServerOptions } from "./station_bead.ts";
 import { StationClient, StationServer } from "./station_bead.ts";
 import type { IWebSocketTransportServerOptions } from "@francisdesjardins/bead/websocket-transport-server";
 import { createWebSocketTransportServer } from "@francisdesjardins/bead/websocket-transport-server";
@@ -28,8 +30,6 @@ import type { IWebSocketTransportClientConnectOptions } from "@francisdesjardins
 import type { HTTPClient, IHTTPClientOptions } from "@francisdesjardins/bead/http-client";
 import { createHTTPClient } from "@francisdesjardins/bead/http-client";
 import type { IHTTPTransportClientConnectOptions } from "@francisdesjardins/bead/http-transport-client";
-import type { IJoinedTransportServer } from "@francisdesjardins/bead/joined-transport-server";
-import { joinTransports } from "@francisdesjardins/bead/joined-transport-server";
 import { SERVED_PROCEDURES } from "./bead_served.ts";
 import { createMemoryTransportServer } from "@francisdesjardins/bead/memory-transport-server";
 import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from "./bead_http.ts";
@@ -142,9 +142,9 @@ export interface IWiringGateway {
 }
 
 /**
- * What the wiring of Station is given: each service's options and resolvers, and each transport's options (decision 0058).
+ * What the wiring of Station is given: what each service offers, and each transport's options (decision 0058).
  */
-export interface IWiringOptions {
+export interface IWiringOptions<Data = unknown> {
   /**
    * The server's options: its credentials, its limits, its registry and its timeouts among them.
    * Its limits bound its router alone. Each socket transport's message, body, outbox and unsent bounds,
@@ -166,13 +166,18 @@ export interface IWiringOptions {
      */
     readonly station: {
       /**
-       * Its server class's options, its hooks among them.
+       * What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.
        */
-      readonly server: StationServerOptions;
-      /**
-       * Its resolvers, made over its server class.
-       */
-      readonly resolvers: (station: StationServer) => StationResolvers;
+      readonly server: (server: IServer<IJoinedTransportServer, Data>) => {
+        /**
+         * Its server class's options, its hooks among them.
+         */
+        readonly options: StationServerOptions;
+        /**
+         * Its resolvers, made over what it sends.
+         */
+        readonly resolvers: (station: StationOutbound) => StationResolvers;
+      };
       /**
        * Its commands' resolvers, made over each client class.
        */
@@ -198,7 +203,7 @@ export interface IWiringOptions {
         /**
          * Its options, but its procedures, which beadc.yaml gives.
          */
-        readonly transport: Omit<IWebSocketTransportServerOptions, 'procedures'>;
+        readonly transport?: Omit<IWebSocketTransportServerOptions, 'procedures'>;
         /**
          * Where it listens.
          */
@@ -211,7 +216,7 @@ export interface IWiringOptions {
         /**
          * Its options, but its procedures, which beadc.yaml gives.
          */
-        readonly transport: Omit<IHTTPTransportServerOptions, 'procedures'>;
+        readonly transport?: Omit<IHTTPTransportServerOptions, 'procedures'>;
         /**
          * Where it listens.
          */
@@ -382,7 +387,7 @@ export interface IWiring<Data> extends AsyncDisposable {
 /**
  * Makes the wiring of Station: each transport by its kind's factory, one a broker kind, the server and each service offered with its resolvers, the gateway, and each client with its services.
  */
-export const createWiring = <Data = unknown>(options: IWiringOptions): IWiring<Data> => {
+export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWiring<Data> => {
   const { services, transports } = options;
   const webSocketTransport = createWebSocketTransportServer({
     ...transports.server.webSocket.transport,
@@ -422,8 +427,9 @@ export const createWiring = <Data = unknown>(options: IWiringOptions): IWiring<D
     transport: joinTransports([webSocketTransport, httpTransport, mqttBrokerTransport, amqpBrokerTransport, memory]),
   }, options.server);
 
-  const stationService = new StationServer(services.station.server);
-  const stationResolvers = services.station.resolvers(stationService);
+  const stationOffer = services.station.server(server);
+  const stationService = new StationServer(stationOffer.options);
+  const stationResolvers = stationOffer.resolvers(stationService);
 
   // * one line a procedure: the compiler holds the record whole
   stationService.on('report', stationResolvers.report);

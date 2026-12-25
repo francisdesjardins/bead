@@ -4,9 +4,11 @@
 // `rust-version`, Bead's crates by their release's git tag, tokio's runtime and its signals, and no
 // `[lints]` table, no `rust-toolchain.toml`: the project states its floor and pins no toolchain;
 // `src/main.rs`, written once, every decision read from the environment and given to `Wiring`;
-// each service's resolvers, a record of callbacks, in `src/resolvers.rs`, or a free function a
-// procedure under `src/resolvers/`, `src/resolvers.rs` beside its folder, never `mod.rs`; its
-// commands' resolvers in `src/commands.rs`, or a folder alike; and its calls, `src/calls.rs`. A
+// `src/dependencies.rs`, the application's own, what its resolvers are given; each service's
+// resolvers, over those dependencies and what the service sends: a record of callbacks in
+// `src/resolvers.rs`, or an `async fn answer` a procedure under `src/resolvers/<service>/`, each
+// handed the `Given` of `src/resolvers/<service>.rs`, a folder's module beside it, never `mod.rs`;
+// its commands' resolvers in `src/commands.rs`, or a folder alike; and its calls, `src/calls.rs`. A
 // resolver not written yet fails its call, `ResolverError::other("TODO: answer <procedure>")`,
 // never `todo!()`, but init's own contract's `echo`; a hook refuses every call until it is written.
 
@@ -49,6 +51,18 @@ const moduleFileOf = (name: string): string => {
   return snakeIdentifierOf(name).replace(/^r#/u, '');
 };
 
+// what a service sends, or its client, as a field and a parameter name it beside `dependencies`
+const givenOf = (service: IPlannedService): string => {
+  const name = snakeIdentifierOf(service.name);
+
+  return name === 'dependencies' ? `${name}_` : name;
+};
+
+// that parameter where no body reads it yet
+const unreadOf = (service: IPlannedService): string => {
+  return `_${givenOf(service).replace(/^r#/u, '')}`;
+};
+
 // the module path of a service's classes, from the crate's root
 const moduleOf = (service: IPlannedService): string => {
   return ['crate::generated::services', ...service.module.map(identifierOf)].join('::');
@@ -73,18 +87,24 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       ? `bead_protobuf::ProtoCodec<${project.rustPathOf(binding.message)}>`
       : (NATIVE[binding.encoding] ?? 'bead::JsonCodec');
   };
-  const callbackOf = (procedure: IProcedureEntry): string => {
-    return `ResolverCallback<${codecOf(procedure.request)}, ${codecOf(procedure.result)}>`;
+  // what a resolver not written yet is to do, as its body's comment
+  const todoOf = (procedure: IProcedureEntry, sent: string): string[] => {
+    return procedure.procedureKind === 'notifies'
+      ? [
+          `// TODO: answer ${procedure.procedureName}, then notify its subscribers by ${sent}.notify().${toSnakeCase(procedure.procedureName)},`,
+          `// or those of one connection by ${sent}.to(&connection_handle).notify().${toSnakeCase(procedure.procedureName)}`,
+        ]
+      : [`// TODO: answer ${procedure.procedureName}`];
   };
-  // a resolver's closure, its first line its own, at `indent` past it: init's own echo answered, every
-  // other failing its call
-  const closureOf = (
-    procedure: IProcedureEntry,
-    details: { readonly service: string; readonly indent: string }
-  ): string[] => {
-    const { indent } = details;
+  const isOwnEcho = (procedure: IProcedureEntry): boolean => {
+    return project.own && procedure.procedureName === 'echo';
+  };
+  // a resolver's closure in the record of a file, its first line its own: init's own echo answered,
+  // every other failing its call
+  const closureOf = (procedure: IProcedureEntry, sent: string): string[] => {
+    const indent = '        ';
 
-    if (project.own && procedure.procedureName === 'echo') {
+    if (isOwnEcho(procedure)) {
       return [
         'Arc::new(|request, response| {',
         `${indent}    // * init's own contract: it answers its request's text`,
@@ -95,29 +115,58 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
 
     return [
       'Arc::new(|_request, _response| {',
-      ...(procedure.procedureKind === 'notifies'
-        ? [
-            `${indent}    // TODO: answer ${procedure.procedureName}, then notify its subscribers by ${details.service}.notify().${toSnakeCase(procedure.procedureName)},`,
-            `${indent}    // or those of one connection by ${details.service}.to(&connection_handle).notify().${toSnakeCase(procedure.procedureName)}`,
-          ]
-        : [`${indent}    // TODO: answer ${procedure.procedureName}`]),
+      ...todoOf(procedure, sent).map((line) => {
+        return `${indent}    ${line}`;
+      }),
       `${indent}    Box::pin(async move { Err(ResolverError::other("TODO: answer ${procedure.procedureName}")) })`,
       `${indent}})`,
     ];
   };
-  const commandOf = (procedure: IProcedureEntry, indent: string): string[] => {
+  // a resolver's file, one function: init's own echo answered, every other failing its call
+  const answerOf = (
+    service: IPlannedService,
+    details: { readonly procedure: IProcedureEntry; readonly command: boolean }
+  ): string => {
+    const { procedure, command } = details;
+    const own = isOwnEcho(procedure);
+
     return [
-      'Arc::new(|_request, _response| {',
-      `${indent}    // TODO: answer ${procedure.procedureName}`,
-      `${indent}    Box::pin(async move { Err(ResolverError::other("TODO: answer ${procedure.procedureName}")) })`,
-      `${indent}})`,
-    ];
+      `//! The resolver of ${service.name}'s ${command ? 'command ' : ''}\`${procedure.procedureName}\`.`,
+      '',
+      'use bead::{ResolverCall, ResolverError};',
+      '',
+      'use super::Given;',
+      '',
+      `/// Answers ${command ? 'the command ' : ''}\`${procedure.procedureName}\`.`,
+      ...(own
+        ? []
+        : [`#[expect(unused_variables, reason = "TODO: answer ${procedure.procedureName}")]`]),
+      'pub async fn answer(',
+      `    ${own ? '_given' : 'given'}: Given,`,
+      `    call: ResolverCall<${codecOf(procedure.request)}, ${codecOf(procedure.result)}>,`,
+      ') -> Result<(), ResolverError> {',
+      ...(own
+        ? [
+            '    let ResolverCall { request, response, .. } = call;',
+            '',
+            "    // * init's own contract: it answers its request's text",
+            '    response.answer(request.payload).await',
+          ]
+        : [
+            ...todoOf(procedure, `given.${givenOf(service)}`).map((line) => {
+              return `    ${line}`;
+            }),
+            `    Err(ResolverError::other("TODO: answer ${procedure.procedureName}"))`,
+          ]),
+      '}',
+      '',
+    ].join('\n');
   };
   // a service's server options, its function `name`'s
   const optionsOf = (service: IPlannedService, name: string): string[] => {
     return [
       `/// The options of ${service.name}'s server: each hook refuses every call until it is written.`,
-      `pub fn ${name}() -> ${service.name}ServerOptions {`,
+      `pub fn ${name}(_dependencies: &Arc<Dependencies>) -> ${service.name}ServerOptions {`,
       ...(service.hooks.length === 0
         ? [`    ${service.name}ServerOptions::default()`]
         : [
@@ -174,57 +223,119 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       : `use ${moduleOf(service)}::{${names.join(', ')}};`;
   };
 
-  // * the resolvers: a record of callbacks, one file or a free function a procedure
-  if (served.length > 0) {
-    const uses = (service: IPlannedService): string[] => {
-      return [
-        servicesUse(service, [
-          ...(service.hooks.length === 0 ? [] : [`${service.name}Admissions`]),
-          `${service.name}Resolvers`,
-          `${service.name}Server`,
-          `${service.name}ServerOptions`,
-        ]),
-      ];
+  // * what the resolvers are given, the application's own
+  if (served.length > 0 || answering.length > 0) {
+    files.set(
+      'src/dependencies.rs',
+      [
+        "//! The application's own: what every resolver is given, made in main.",
+        '',
+        '/// What the resolvers are given. Add a client, a database, a store.',
+        '#[derive(Debug)]',
+        'pub struct Dependencies {}',
+        '',
+      ].join('\n')
+    );
+  }
+
+  // * each side's resolvers: a record of callbacks over the dependencies and what the service sends,
+  // or its client for the commands
+  for (const { name, services, record, given, about, modules } of [
+    {
+      name: 'resolvers',
+      services: served,
+      record: 'Resolvers',
+      given: 'Outbound',
+      about: [
+        "//! The resolvers of each service this server answers, over the application's dependencies and what",
+        '//! the service sends: `notify()`, and `to()`, `to_each()` and `to_others()`, which name the',
+        '//! connections it sends to. Each fails its call until it is written.',
+      ],
+      modules: [
+        '//! The resolvers of each service this server answers, a module a service and a file a',
+        '//! procedure: the record whose every field the compiler requires.',
+      ],
+    },
+    {
+      name: 'commands',
+      services: answering,
+      record: 'CommandResolvers',
+      given: 'Client',
+      about: [
+        "//! The resolvers of each command a server asks of this client, over the application's",
+        "//! dependencies and the service's client. Each fails its call until it is written.",
+      ],
+      modules: [
+        '//! The resolvers of each command a server asks of this client, a module a service and a file a',
+        '//! command.',
+      ],
+    },
+  ] as const) {
+    if (services.length === 0) {
+      continue;
+    }
+
+    const commands = given === 'Client';
+    const proceduresOf = (service: IPlannedService): readonly IProcedureEntry[] => {
+      return commands ? service.commands : service.resolved;
     };
-    const hooked = served.some((service) => {
-      return service.hooks.length > 0;
-    });
-    const failing = served.some((service) => {
-      return service.resolved.some((procedure) => {
-        return !(project.own && procedure.procedureName === 'echo');
-      });
-    });
+    const uses = (service: IPlannedService): string => {
+      return servicesUse(service, [
+        ...(commands || service.hooks.length === 0 ? [] : [`${service.name}Admissions`]),
+        ...(commands
+          ? [`${service.name}Client`, `${service.name}CommandResolvers`]
+          : [
+              `${service.name}Outbound`,
+              `${service.name}Resolvers`,
+              `${service.name}ServerOptions`,
+            ]),
+      ]);
+    };
+    const what = (service: IPlannedService): string => {
+      return commands ? `${service.name}'s commands` : service.name;
+    };
 
     if (project.layout === 'file') {
+      const hooked =
+        !commands &&
+        services.some((service) => {
+          return service.hooks.length > 0;
+        });
+      const failing = services.some((service) => {
+        return proceduresOf(service).some((procedure) => {
+          return !isOwnEcho(procedure);
+        });
+      });
+
       files.set(
-        'src/resolvers.rs',
+        `src/${name}.rs`,
         [
-          "//! The resolvers of each service this server answers, each made over the service's server, so it",
-          '//! reaches `notify()`, and `to()`, `to_each()` and `to_others()`, which name the connections it',
-          '//! sends to. Each fails its call until it is written.',
+          ...about,
           '',
           'use std::sync::Arc;',
           '',
           ...(hooked || failing
             ? [
-                `use bead::{${[...(hooked ? ['AdmissionHook'] : []), ...(failing ? ['ResolverError'] : [])].join(', ')}};`,
+                hooked && failing
+                  ? 'use bead::{AdmissionHook, ResolverError};'
+                  : `use bead::${hooked ? 'AdmissionHook' : 'ResolverError'};`,
                 '',
               ]
             : []),
-          ...served.flatMap(uses),
-          ...served.flatMap((service) => {
-            const field = snakeIdentifierOf(service.name);
-
+          'use crate::dependencies::Dependencies;',
+          ...services.map(uses),
+          ...services.flatMap((service) => {
             return [
               '',
-              ...optionsOf(service, `${toSnakeCase(service.name)}_server`),
-              '',
-              `/// The resolvers of ${service.name}, over its server.`,
-              `pub fn ${field}(_${toSnakeCase(service.name)}: &${service.name}Server) -> ${service.name}Resolvers {`,
-              `    ${service.name}Resolvers {`,
-              ...service.resolved.flatMap((procedure) => {
+              ...(commands
+                ? []
+                : [...optionsOf(service, `${toSnakeCase(service.name)}_server_options`), '']),
+              `/// The resolvers of ${what(service)}, over ${commands ? 'its client' : 'what it sends'}.`,
+              `pub fn ${snakeIdentifierOf(service.name)}(_dependencies: &Arc<Dependencies>, ${unreadOf(service)}: &${service.name}${given}) -> ${service.name}${record} {`,
+              `    ${service.name}${record} {`,
+              ...proceduresOf(service).flatMap((procedure) => {
                 return joined(`        ${snakeIdentifierOf(procedure.procedureName)}: `, {
-                  lines: closureOf(procedure, { service: field, indent: '        ' }),
+                  lines: closureOf(procedure, givenOf(service)),
                   tail: ',',
                 });
               }),
@@ -235,183 +346,111 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
           '',
         ].join('\n')
       );
-    } else {
-      files.set(
-        'src/resolvers.rs',
-        [
-          '//! The resolvers of each service this server answers, a module a service and a file a',
-          '//! procedure: the record whose every field the compiler requires.',
-          '',
-          ...served.map((service) => {
-            return `pub mod ${snakeIdentifierOf(service.name)};`;
-          }),
-          '',
-        ].join('\n')
-      );
 
-      for (const service of served) {
-        const field = snakeIdentifierOf(service.name);
-        const folder = `src/resolvers/${moduleFileOf(service.name)}`;
-
-        files.set(
-          `${folder}.rs`,
-          [
-            `//! ${service.name}'s resolvers, a file a procedure.`,
-            '',
-            ...service.resolved.map((procedure) => {
-              return `mod ${snakeIdentifierOf(procedure.procedureName)};`;
-            }),
-            '',
-            ...(service.hooks.length === 0
-              ? []
-              : ['use std::sync::Arc;', '', 'use bead::AdmissionHook;', '']),
-            ...uses(service),
-            '',
-            ...optionsOf(service, 'server'),
-            '',
-            `/// The resolvers of ${service.name}, over its server.`,
-            `pub fn resolvers(${field}: &${service.name}Server) -> ${service.name}Resolvers {`,
-            `    ${service.name}Resolvers {`,
-            ...service.resolved.map((procedure) => {
-              const name = snakeIdentifierOf(procedure.procedureName);
-
-              return `        ${name}: ${name}::of(${field}),`;
-            }),
-            '    }',
-            '}',
-            '',
-          ].join('\n')
-        );
-
-        for (const procedure of service.resolved) {
-          const lines = closureOf(procedure, { service: field, indent: '    ' });
-          const answers = project.own && procedure.procedureName === 'echo';
-
-          files.set(
-            `${folder}/${moduleFileOf(procedure.procedureName)}.rs`,
-            [
-              `//! The resolver of ${service.name}'s \`${procedure.procedureName}\`, a free function over its server.`,
-              '',
-              'use std::sync::Arc;',
-              '',
-              answers
-                ? 'use bead::ResolverCallback;'
-                : 'use bead::{ResolverCallback, ResolverError};',
-              '',
-              servicesUse(service, [`${service.name}Server`]),
-              '',
-              `/// The resolver of \`${procedure.procedureName}\`.`,
-              `pub fn of(_${toSnakeCase(service.name)}: &${service.name}Server) -> ${callbackOf(procedure)} {`,
-              ...joined('    ', { lines, tail: '' }),
-              '}',
-              '',
-            ].join('\n')
-          );
-        }
-      }
+      continue;
     }
-  }
 
-  // * the commands' resolvers, over each client
-  if (answering.length > 0) {
-    if (project.layout === 'file') {
+    files.set(
+      `src/${name}.rs`,
+      [
+        ...modules,
+        '',
+        ...services.map((service) => {
+          return `pub mod ${snakeIdentifierOf(service.name)};`;
+        }),
+        '',
+      ].join('\n')
+    );
+
+    for (const service of services) {
+      const field = givenOf(service);
+      const folder = `src/${name}/${moduleFileOf(service.name)}`;
+      const procedures = proceduresOf(service);
+      const answers = procedures.length > 0;
+      const hooked = !commands && service.hooks.length > 0;
+      // ! a procedure's module named as a crate takes its name: the crate's path is then absolute
+      const crateOf = (crate: string): string => {
+        return procedures.some((procedure) => {
+          return snakeIdentifierOf(procedure.procedureName) === crate;
+        })
+          ? `::${crate}`
+          : crate;
+      };
+      const taken = [...(hooked ? ['AdmissionHook'] : []), ...(answers ? ['resolver_of'] : [])];
+
       files.set(
-        'src/commands.rs',
+        `${folder}.rs`,
         [
-          "//! The resolvers of each command a server asks of this client, each made over the service's",
-          '//! client. Each fails its call until it is written.',
+          `//! ${what(service)}${commands ? "'" : "'s"} resolvers, a file a ${commands ? 'command' : 'procedure'}.`,
           '',
-          'use std::sync::Arc;',
-          '',
-          'use bead::ResolverError;',
-          '',
-          ...answering.map((service) => {
-            return servicesUse(service, [
-              `${service.name}Client`,
-              `${service.name}CommandResolvers`,
-            ]);
-          }),
-          ...answering.flatMap((service) => {
+          ...procedures.flatMap((procedure) => {
+            const module = snakeIdentifierOf(procedure.procedureName);
+
             return [
-              '',
-              `/// The resolvers of ${service.name}'s commands, over its client.`,
-              `pub fn ${snakeIdentifierOf(service.name)}(_${toSnakeCase(service.name)}: &${service.name}Client) -> ${service.name}CommandResolvers {`,
-              `    ${service.name}CommandResolvers {`,
-              ...service.commands.flatMap((procedure) => {
-                return joined(`        ${snakeIdentifierOf(procedure.procedureName)}: `, {
-                  lines: commandOf(procedure, '        '),
-                  tail: ',',
-                });
-              }),
-              '    }',
-              '}',
+              ...(module === snakeIdentifierOf(service.name)
+                ? [
+                    `#[expect(clippy::module_inception, reason = "${procedure.procedureName} is a procedure of ${service.name}")]`,
+                  ]
+                : []),
+              `mod ${module};`,
             ];
           }),
+          ...(answers ? [''] : []),
+          `use ${crateOf('std')}::sync::Arc;`,
           '',
-        ].join('\n')
-      );
-    } else {
-      files.set(
-        'src/commands.rs',
-        [
-          '//! The resolvers of each command a server asks of this client, a module a service and a file a',
-          '//! command.',
+          ...(taken.length === 0
+            ? []
+            : [
+                taken.length === 1
+                  ? `use ${crateOf('bead')}::${String(taken[0])};`
+                  : `use ${crateOf('bead')}::{${taken.join(', ')}};`,
+                '',
+              ]),
+          'use crate::dependencies::Dependencies;',
+          uses(service),
           '',
-          ...answering.map((service) => {
-            return `pub mod ${snakeIdentifierOf(service.name)};`;
+          ...(answers
+            ? [
+                '/// What each resolver of this service is given.',
+                '#[expect(dead_code, reason = "TODO: no resolver reads both yet")]',
+                '#[derive(Debug, Clone)]',
+                'pub struct Given {',
+                "    /// The application's.",
+                '    pub dependencies: Arc<Dependencies>,',
+                commands ? '    /// The client that answers.' : '    /// What the service sends.',
+                `    pub ${field}: ${service.name}${given},`,
+                '}',
+                '',
+              ]
+            : []),
+          ...(commands ? [] : [...optionsOf(service, 'server_options'), '']),
+          `/// The resolvers of ${what(service)}, over ${commands ? 'its client' : 'what it sends'}.`,
+          ...(answers
+            ? [
+                `pub fn ${name}(dependencies: &Arc<Dependencies>, ${field}: &${service.name}${given}) -> ${service.name}${record} {`,
+                `    let given = Given { dependencies: Arc::clone(dependencies), ${field}: ${field}.clone() };`,
+                '',
+              ]
+            : [
+                `pub fn ${name}(_dependencies: &Arc<Dependencies>, ${unreadOf(service)}: &${service.name}${given}) -> ${service.name}${record} {`,
+              ]),
+          `    ${service.name}${record} {`,
+          ...procedures.map((procedure) => {
+            const procedureName = snakeIdentifierOf(procedure.procedureName);
+
+            return `        ${procedureName}: resolver_of(&given, ${procedureName}::answer),`;
           }),
+          '    }',
+          '}',
           '',
         ].join('\n')
       );
 
-      for (const service of answering) {
-        const folder = `src/commands/${moduleFileOf(service.name)}`;
-
+      for (const procedure of procedures) {
         files.set(
-          `${folder}.rs`,
-          [
-            `//! ${service.name}'s commands' resolvers, a file a command.`,
-            '',
-            ...service.commands.map((procedure) => {
-              return `mod ${snakeIdentifierOf(procedure.procedureName)};`;
-            }),
-            '',
-            servicesUse(service, [`${service.name}Client`, `${service.name}CommandResolvers`]),
-            '',
-            `/// The resolvers of ${service.name}'s commands, over its client.`,
-            `pub fn commands(${snakeIdentifierOf(service.name)}: &${service.name}Client) -> ${service.name}CommandResolvers {`,
-            `    ${service.name}CommandResolvers {`,
-            ...service.commands.map((procedure) => {
-              const name = snakeIdentifierOf(procedure.procedureName);
-
-              return `        ${name}: ${name}::of(${snakeIdentifierOf(service.name)}),`;
-            }),
-            '    }',
-            '}',
-            '',
-          ].join('\n')
+          `${folder}/${moduleFileOf(procedure.procedureName)}.rs`,
+          answerOf(service, { procedure, command: commands })
         );
-
-        for (const procedure of service.commands) {
-          files.set(
-            `${folder}/${moduleFileOf(procedure.procedureName)}.rs`,
-            [
-              `//! The resolver of ${service.name}'s command \`${procedure.procedureName}\`, a free function over its client.`,
-              '',
-              'use std::sync::Arc;',
-              '',
-              'use bead::{ResolverCallback, ResolverError};',
-              '',
-              servicesUse(service, [`${service.name}Client`]),
-              '',
-              `/// The resolver of the command \`${procedure.procedureName}\`.`,
-              `pub fn of(_${toSnakeCase(service.name)}: &${service.name}Client) -> ${callbackOf(procedure)} {`,
-              ...joined('    ', { lines: commandOf(procedure, '    '), tail: '' }),
-              '}',
-              '',
-            ].join('\n')
-          );
-        }
       }
     }
   }
@@ -523,8 +562,11 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
     'WiringOptions',
     'WiringServices',
     'WiringTransports',
-    ...project.services.map((service) => {
-      return `Wiring${service.name}Service`;
+    ...project.services.flatMap((service) => {
+      return [
+        `Wiring${service.name}Service`,
+        ...(service.serving ? [`Wiring${service.name}Offer`] : []),
+      ];
     }),
     ...(server.length > 0 ? ['WiringServerTransports'] : []),
     ...(holds(server, 'websocket') ? ['WiringWebSocketServer'] : []),
@@ -557,17 +599,11 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
   const clientOptions = project.services.filter((service) => {
     return service.calling;
   });
+  // whether main makes what the resolvers are given
+  const depending = served.length > 0 || answering.length > 0;
   // * what main names: the routers' and the transports' reports and their types, Arc where a
   // callback or a listener is handed, and each transport's options
-  const usesArc =
-    server.length > 0 ||
-    client.length > 0 ||
-    project.services.some((service) => {
-      return (
-        (service.serving && service.resolved.length > 0) ||
-        (service.calling && service.commands.length > 0)
-      );
-    });
+  const usesArc = server.length > 0 || client.length > 0 || depending;
   const beadUses = [
     ...(server.length > 0 ? ['ConnectionHandle', 'ServerListener', 'TransportServerRefusal'] : []),
     ...(client.length > 0 ? ['ClientListener'] : []),
@@ -606,6 +642,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       '',
       ...(calling.length > 0 ? ['mod calls;'] : []),
       ...(answering.length > 0 ? ['mod commands;'] : []),
+      ...(depending ? ['mod dependencies;'] : []),
       'mod generated;',
       ...(served.length > 0 ? ['mod resolvers;'] : []),
       '',
@@ -613,6 +650,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       ...(usesArc ? ['use std::sync::Arc;'] : []),
       '',
       ...(beadUses.length === 0 ? [] : [`use bead::{${beadUses.join(', ')}};`, '']),
+      ...(depending ? ['use dependencies::Dependencies;'] : []),
       `use generated::bead_wiring::{${wiringUses.join(', ')}};`,
       ...(clientOptions.length === 0 || first === undefined
         ? []
@@ -787,31 +825,43 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             '',
           ]
         : []),
+      ...(answering.length > 0
+        ? [
+            "    // what the commands' resolvers are given, made once for every client",
+            '    let command_dependencies = Arc::new(Dependencies {});',
+          ]
+        : []),
       '    let services = WiringServices {',
       ...project.services.flatMap((service) => {
         const field = snakeIdentifierOf(service.name);
+        const given = givenOf(service);
 
         return [
           `        ${field}: Wiring${service.name}Service {`,
           ...(service.serving
             ? [
-                project.layout === 'file'
-                  ? `            server: resolvers::${toSnakeCase(service.name)}_server(),`
-                  : `            server: resolvers::${field}::server(),`,
-              ]
-            : []),
-          ...(service.serving && service.resolved.length > 0
-            ? [
-                project.layout === 'file'
-                  ? `            resolvers: Arc::new(resolvers::${field}),`
-                  : `            resolvers: Arc::new(resolvers::${field}::resolvers),`,
+                '            // given the server once it is made: its `sessions()` are for a resolver that signs a caller in',
+                '            server: Arc::new(|_server| {',
+                '                let dependencies = Arc::new(Dependencies {});',
+                '',
+                `                Wiring${service.name}Offer {`,
+                `                    options: resolvers::${project.layout === 'file' ? `${toSnakeCase(service.name)}_server_options` : `${field}::server_options`}(&dependencies),`,
+                ...(service.resolved.length > 0
+                  ? [
+                      `                    resolvers: Box::new(move |${given}| resolvers::${field}${project.layout === 'file' ? '' : '::resolvers'}(&dependencies, ${given})),`,
+                    ]
+                  : []),
+                '                }',
+                '            }),',
               ]
             : []),
           ...(service.calling && service.commands.length > 0
             ? [
-                project.layout === 'file'
-                  ? `            commands: Arc::new(commands::${field}),`
-                  : `            commands: Arc::new(commands::${field}::commands),`,
+                '            commands: {',
+                '                let dependencies = Arc::clone(&command_dependencies);',
+                '',
+                `                Arc::new(move |${given}| commands::${field}${project.layout === 'file' ? '' : '::commands'}(&dependencies, ${given}))`,
+                '            },',
               ]
             : []),
           ...(service.calling

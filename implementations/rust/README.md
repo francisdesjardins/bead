@@ -252,6 +252,43 @@ of your runtime, so two calls can run at once. `request.signal` is cancelled whe
 connection closes. `procedures_without_resolver()` lists what nobody answers yet. A call to one of them gets
 `PROCEDURE_UNKNOWN`, or `SERVICE_UNKNOWN` when no procedure of the service has a resolver.
 
+To write a resolver in a file of its own, make it an `async fn` that takes what you give it, then a
+`ResolverCall`, the call's `request` and `response`. `resolver_of` makes the callback, and hands your function
+a clone of what you gave at each call. This is the form `beadc init` writes:
+
+```rust
+// src/resolvers/hello.rs
+#[derive(Clone)]
+pub struct Given {
+    pub dependencies: Arc<Dependencies>,
+    pub hello: HelloOutbound,
+}
+
+// src/resolvers/hello/say_hello.rs
+pub async fn answer(
+    given: Given,
+    call: ResolverCall<ProtoCodec<SayHelloRequest>, ProtoCodec<SayHelloResponse>>,
+) -> Result<(), ResolverError> {
+    let ResolverCall { request, response, .. } = call;
+
+    given.dependencies.greeted(&request.connection_handle);
+    response
+        .answer(SayHelloResponse {
+            greeting: format!("Hello, {}!", request.payload.name),
+            ..SayHelloResponse::default()
+        })
+        .await
+}
+
+// where the service is offered
+let say_hello = resolver_of(&given, say_hello::answer);
+
+hello.on_say_hello(move |request, response| say_hello(request, response))?;
+```
+
+`Dependencies` is a type of yours. A command's resolver is written the same way, with the service's client in
+place of its `HelloOutbound`. The wiring beadc writes takes what `resolver_of` returns as it is.
+
 On the server, `hello.notify()` reaches every subscriber. `hello.to(&handle)` narrows it to one connection,
 `to_each(&handles)` to each connection of a list, and `to_others(&handle)` to every connection but one. Each
 gives a `notify()` of its own, and the `filter` of `NotifyOptions` narrows it further. A notification to a

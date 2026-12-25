@@ -34,8 +34,17 @@ import { typescriptTarget } from '../typescript.ts';
 
 // the wiring, as a test calls it: its start, its stop
 interface IRunning {
+  readonly server: object;
+  readonly services: { readonly station: object };
   readonly start: () => Promise<unknown>;
   readonly stop: () => Promise<void>;
+}
+
+// what a wiring asked its service, in order: its function given the server, then its resolvers' given
+// what it sends
+interface IAsked {
+  readonly by: 'resolvers' | 'server';
+  readonly given: unknown;
 }
 
 // the ports a run draws: each listener's, and one nothing listens on
@@ -124,7 +133,11 @@ const listenerOf = (): IListener => {
 };
 
 // the golden's wiring, written over the stand-ins, and made with every part labelled
-const wiringOf = async (ports: IPorts, given?: object): Promise<IRunning> => {
+const wiringOf = async (
+  ports: IPorts,
+  given?: object,
+  details: { readonly asked?: IAsked[] } = {}
+): Promise<IRunning> => {
   const { input, http } = wiredOf(typescriptTarget.wiring);
   const folder = test.info().outputPath('wired');
 
@@ -153,9 +166,17 @@ const wiringOf = async (ports: IPorts, given?: object): Promise<IRunning> => {
     server: given,
     services: {
       station: {
-        server: {},
-        resolvers: () => {
-          return {};
+        server: (server: unknown) => {
+          details.asked?.push({ by: 'server', given: server });
+
+          return {
+            options: {},
+            resolvers: (station: unknown) => {
+              details.asked?.push({ by: 'resolvers', given: station });
+
+              return {};
+            },
+          };
         },
         commands: () => {
           return {};
@@ -225,6 +246,19 @@ test('a wiring gives its server the supplied options', async () => {
 
   expect(serverOptions.received).toBeUndefined();
   await defaults.stop();
+});
+
+test('a wiring asks each service what it offers once, given its server, then its resolvers, given what it sends', async () => {
+  const asked: IAsked[] = [];
+  const wiring = await wiringOf(await portsOf(), undefined, { asked });
+
+  expect(asked).toEqual([
+    { by: 'server', given: wiring.server },
+    { by: 'resolvers', given: wiring.services.station },
+  ]);
+  expect(asked[0]?.given).toBe(wiring.server);
+  expect(asked[1]?.given).toBe(wiring.services.station);
+  await wiring.stop();
 });
 
 test('a stop after a failed start settles and frees each port the start bound', async () => {

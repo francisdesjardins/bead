@@ -655,6 +655,7 @@
   RequestDescriptor	src/service/descriptors.ts
   ServiceCommandResolvers	src/service/service-client.ts
   ServiceCommands	src/service/service-server.ts
+  ServiceDefiners	src/service/definers.ts
   ServiceNotifiers	src/service/service-server.ts
   ServiceProcedures	src/service/descriptors.ts
   ServiceResolverCallback	src/service/service-server.ts
@@ -669,6 +670,7 @@
   failuresOf	src/service/failures.ts
   payloadCodecOf	src/router/shared/payloads.ts
   requestOf	src/service/descriptors.ts
+  resolversOf	src/service/definers.ts
   violationsDetailOf	src/router/shared/violations.ts
   violationsOf	src/router/shared/violations.ts
   wordsOf	src/router/shared/violations.ts
@@ -2654,6 +2656,10 @@ src/server/worker-server.ts WorkerServer
   type WorkerServer<Data = unknown> = IServer<WorkerTransportServer, Data>
 src/server/worker-server.ts createWorkerServer
   const createWorkerServer<Data = unknown>(options: IWorkerServerOptions<Data>): WorkerServer<Data>
+src/service/definers.ts ServiceDefiners
+  type ServiceDefiners<S extends ServiceProcedures, Dependencies, Client = IServiceClient<S>> = {readonly [Name in keyof ServiceResolvers<S>]: Definer<ServiceResolvers<S>[Name], Dependencies, IServiceOutbound<S>>} & {readonly [Name in keyof ServiceCommandResolvers<S>]: Definer<ServiceCommandResolvers<S>[Name], Dependencies, Client>}
+src/service/definers.ts resolversOf
+  const resolversOf<Dependencies extends object = object, Client = never>(): <const S extends ServiceProcedures>(procedures: S) => ServiceDefiners<S, Dependencies, [Client] extends [never] ? IServiceClient<S> : Client>
 src/service/descriptors.ts AdmissionRule
   type AdmissionRule<Hook extends string = string> = | 'none' | 'session' | {readonly hook: Hook}
 src/service/descriptors.ts AnsweredName

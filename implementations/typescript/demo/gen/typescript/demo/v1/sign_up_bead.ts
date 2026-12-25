@@ -6,8 +6,8 @@ import type { IPatternTable, IViolationRule, IViolationSink } from "../../../../
 import { codePointLength, matchesPattern, protoCodecOf, validatorOf } from "../../../../../src/proto/proto";
 import type { SignUpRequest } from "./sign_up_pb";
 import { SignUpRequestSchema, SignUpResponseSchema } from "./sign_up_pb";
-import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceResolvers, ServiceServerOptions } from "../../../../../src/service/service";
-import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf } from "../../../../../src/service/service";
+import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "../../../../../src/service/service";
+import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf, resolversOf } from "../../../../../src/service/service";
 
 
 // * each request's rules, judged before its resolver, every rule a site of its own (spec 18, decision 0035)
@@ -247,6 +247,13 @@ export class SignUpClient {
     this.on = service.on;
   }
 }
+
+/**
+ * A definer per procedure of `demo.v1.SignUpService`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.
+ */
+export const signUpResolvers = <Dependencies extends object = object>(): ServiceDefiners<typeof SignUpProcedures, Dependencies, SignUpClient> => {
+  return resolversOf<Dependencies, SignUpClient>()(SignUpProcedures);
+};
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator

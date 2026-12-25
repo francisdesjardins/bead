@@ -6,7 +6,8 @@
   made public; the admission vocabulary; the failure catalogue; the typed descriptors, and their
   validator; the service layer that serves and calls them; the notify filter's argument; a
   notification asked for again at another window; a call's one form; the helpers that name the
-  connections a notification or a command goes to; the C# side's server
+  connections a notification or a command goes to; what a resolver is given, the application's
+  dependencies and what its service sends; the C# side's server
   and client interfaces, and its routers' `Notify`; the TypeScript side's `./service` entry; the
   constant of the contract with generated code. Spec section 16, whose 16.10 holds the reason
   `against its kind` and whose 16.11 says what each way of declaring takes, with
@@ -457,7 +458,9 @@ _Conformance:_ none. _Matrix:_ none; `Connect` outside `IClient` is a type's sha
   ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)),
   and 11 since a call takes its payload and its options together, a service's server has no session
   type and names its connections by helpers, and a wiring calls a participant's `client` and `server`
-  and, on the C# and Rust sides, `JoinedTransportServer`;
+  and, on the C# and Rust sides, `JoinedTransportServer`; on the TypeScript side, a service's file
+  also calls `resolversOf`, and a wiring leaves out a server transport's `createServer` and
+  `WebSocketServer`;
   and 5 beside it,
   `GENERATED_CODE_SUPPORTS_VERSION_5` of `./transcoding` and
   `GeneratedCode.SupportsVersion5`, for an output that writes a route table, which names the
@@ -508,6 +511,24 @@ rows "Payload rules" and "The service layer".
 _Conformance:_ none of its own. The conversations of the interop's `tick` and `ask` play `to` on
 every side; `toEach` and `toOthers` put on each connection the frames `notify` puts. _Matrix:_ the
 rows "A missing handle given to a helper" and "A fake of what a service sends".
+
+**13. What a resolver is given.**
+
+- The service's server class, by a function over it: the resolver then reads `on` and `offer`, which
+  are not its own to call, and nothing says where a database or another service's client comes from.
+- On the TypeScript side, `satisfies HelloResolvers['sayHello']` with no helper: each file writes
+  the types of both parameters.
+- There too, the body of the function that types a resolver, written in each generated file: the
+  same lines repeated, and changed by each move of the contract.
+- Two functions of the runtime's, one for a server's procedures and one for a client's commands: one
+  covers every kind.
+- In a wiring, the server handed to the resolvers' factory beside the service: the service's options
+  are read before it, and one type of dependencies then has two values.
+- **Two parameters, the application's dependencies, then what the service sends. Chosen**, the
+  user's choice. The TypeScript side infers a resolver's types from its procedure, by a definer. The
+  C# and Rust sides state them in the function's signature, which `beadc init` writes.
+
+_Conformance:_ none. _Matrix:_ the row "A resolver's types".
 
 ## Decision
 
@@ -1234,6 +1255,76 @@ notifier; on the Rust side the four are the `Notifier`'s, and a helper called on
 replaces it. Below the managers, a router's `notify` takes its `recipients` in its request, every
 connection when none is given: the type is `Recipients` on every side.
 
+**A resolver is given the application's dependencies, then what its service sends.** The second
+parameter is the service's `<Name>Outbound`, and for a client's command, its client class. The first
+is a type of the application's own, which the resolvers of a service share.
+
+```ts
+/** A definer for each procedure of a service: it gives back the resolver it is given, typed. */
+export type ServiceDefiners<S extends ServiceProcedures, Dependencies, Client = IServiceClient<S>> = …;
+
+export const resolversOf: <Dependencies extends object = object, Client = never>() => <
+  const S extends ServiceProcedures,
+>(
+  procedures: S
+) => ServiceDefiners<S, Dependencies, …>;
+
+// in a service's generated file
+export const helloResolvers = <Dependencies extends object = object>(): ServiceDefiners<
+  typeof HelloProcedures,
+  Dependencies,
+  HelloClient
+> => {
+  return resolversOf<Dependencies, HelloClient>()(HelloProcedures);
+};
+
+// the application's own
+const resolver = helloResolvers<IDependencies>();
+
+export const countDown = resolver.countDown((_dependencies, { to }) => {
+  return async ({ payload, connectionHandle }, response) => {
+    await response({ ticks: payload.from + 1 });
+    await to(connectionHandle).notify.countDown({ remaining: payload.from });
+  };
+});
+```
+
+```csharp
+public static ServiceResolverCallback<SayHelloRequest, SayHelloResponse, HelloFailures.SayHello> Of(Dependencies dependencies, HelloOutbound hello)
+```
+
+```rust
+/// A call a resolver answers: its request, and what answers it.
+#[non_exhaustive]
+pub struct ResolverCall<Req: PayloadCodec, Res: PayloadCodec> {
+    pub request: RequestProps<Req::Value>,
+    pub response: Response<Res>,
+}
+
+/// The callback `answer` makes, handed a clone of `given` at each call.
+pub fn resolver_of<Given, Req, Res, F, Fut>(given: &Given, answer: F) -> ResolverCallback<Req, Res>
+
+// the application's own, `Given` holding its dependencies and the service's outbound
+pub async fn answer(
+    given: Given,
+    call: ResolverCall<ProtoCodec<SayHelloRequest>, ProtoCodec<SayHelloResponse>>,
+) -> Result<(), ResolverError>
+```
+
+- A definer exists for every procedure, a command's among them, and gives back the resolver it was
+  given. `HelloResolvers` and `HelloCommandResolvers`, as the return types of the functions that
+  gather a service's resolvers, refuse a procedure left out and one of the wrong side.
+- A service written by hand calls `resolversOf<Dependencies>()(procedures)`, and writes its
+  dependencies' type alone.
+- The C# runtime adds nothing for it: a resolver is a delegate, and its function takes the two.
+- In Rust, `ResolverCall` is `#[non_exhaustive]`, so a pattern that takes it apart ends with `..`.
+  `bead::Call` keeps its name, the outcome of a call a side makes.
+
+The dependencies are made where the server is known, so that a resolver that signs a caller in holds
+the server's sessions: a service of a wiring is one function of the server, which gives the
+service's options and its resolvers
+([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
+
 **A notify filter takes one argument.**
 
 ```ts
@@ -1497,7 +1588,7 @@ doc holds one example that compiles, `client.services().get_request(…)` and
 
 **The TypeScript side's service layer is one entry**, `"./service": "./src/service/service.ts"` in
 `package.json`'s `exports`: `createServiceServer`, `createServiceClient`, `requestOf`, `commandOf`,
-`failuresOf`, `payloadCodecOf`, `PAYLOAD_CODECS`, `ProcedureKind`,
+`resolversOf`, `failuresOf`, `payloadCodecOf`, `PAYLOAD_CODECS`, `ProcedureKind`,
 `GENERATED_CODE_SUPPORTS_VERSION_8` and `_11`, the violations' `violationsOf`,
 `violationsDetailOf`, `wordsOf` and `detailBoundOf`, `FailureError`, `ProgrammerError`, and their
 types. A generated
@@ -1549,7 +1640,9 @@ the transport's failure, which the Rust wiring's stop gathers
 ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)); 11 for a
 call that takes its options beside its payload, a service's server with no session type, the helpers
 that name a connection with the types of what they give, and the names a wiring calls, a
-participant's `client` and `server` and, on the C# and Rust sides, `JoinedTransportServer`.
+participant's `client` and `server` and, on the C# and Rust sides, `JoinedTransportServer`; on the
+TypeScript side, for `resolversOf` and `ServiceDefiners`, which a service's file calls, and for a
+server transport that needs neither `createServer` nor `WebSocketServer`.
 
 On every side a file of services and a wiring name 11, the file of the procedures a server's
 transports take 8, and a route table 5. An older constant stays while the runtime still serves the
@@ -1563,23 +1656,24 @@ no required field, code that names 3 judges no request by its rules, and code th
 fails on the counter (TS2724, CS0117, E0425), not on a signature.
 
 **Where it lives.** The TypeScript side: `src/service/` — `service.ts` the entry,
-`service-server.ts`, `service-client.ts`, `descriptors.ts`, `failures.ts`, `generated-code.ts`, a
-test file each in `src/service/__tests__/`; the codecs stay in `router/shared/payloads.ts`, with
-`payloadCodecOf` beside them; `ProcedureKind` in `router/shared/constants.ts`; `ISubscriber`,
-`Recipients`, `ICommandRequester`, `ICommand`, `INotifier`, `ICommandOptions` and
-`IRegistrationOptions` in `router/shared/types.ts`, with `IServiceManagerClient` and
-`IServiceManagerServer`, which `./service-manager` exports; `checkProcedureKind` in
-`router/shared/identity.ts`, run by each router. The C# side, in `Bead.Core`: `ServiceServer.cs`,
-`ServiceClient.cs`, `ServiceProcedures.cs` (the descriptors, `ProcedureBindings`, `AdmissionRule`,
-`AdmissionHook`), `FailureCatalogue.cs` (with `IApplicationFailure`, `NoFailure`,
-`AdmissionFailure`), `PayloadCodecs.cs` (public, over the internal `Payloads`), `GeneratedCode.cs`,
-`IBeadServer.cs`, `IClient.cs`, `IServiceManagerClient.cs`, `IServiceManagerServer.cs`;
-`ProcedureKind` in `RouterTypes.cs`, `Subscriber`, `NotifyRequest`, `Recipients` and
-`CommandRequester` beside `NotifyOptions`, the
+`service-server.ts`, `service-client.ts`, `descriptors.ts`, `definers.ts`, `failures.ts`,
+`generated-code.ts`, a test file each in `src/service/__tests__/`; the codecs stay in
+`router/shared/payloads.ts`, with `payloadCodecOf` beside them; `ProcedureKind` in
+`router/shared/constants.ts`; `ISubscriber`, `Recipients`, `ICommandRequester`, `ICommand`,
+`INotifier`, `ICommandOptions` and `IRegistrationOptions` in `router/shared/types.ts`, with
+`IServiceManagerClient` and `IServiceManagerServer`, which `./service-manager` exports;
+`checkProcedureKind` in `router/shared/identity.ts`, run by each router. The C# side, in
+`Bead.Core`: `ServiceServer.cs`, `ServiceClient.cs`, `ServiceProcedures.cs` (the descriptors,
+`ProcedureBindings`, `AdmissionRule`, `AdmissionHook`), `FailureCatalogue.cs` (with
+`IApplicationFailure`, `NoFailure`, `AdmissionFailure`), `PayloadCodecs.cs` (public, over the
+internal `Payloads`), `GeneratedCode.cs`, `IBeadServer.cs`, `IClient.cs`,
+`IServiceManagerClient.cs`, `IServiceManagerServer.cs`; `ProcedureKind` in `RouterTypes.cs`,
+`Subscriber`, `NotifyRequest`, `Recipients` and `CommandRequester` beside `NotifyOptions`, the
 kind's check in `Identity.cs`, run by the core and each router. The Rust side: the two newtypes in
-`managers/service.rs`, with `CommandRequester`, `Command` and `Notifier`, and `Recipients` in
-`router/types.rs`. beadc gives a service named `ServiceManager` these Rust names; they join
-nothing, since Rust's generated classes name every runtime type by its path, `::bead::…`
+`managers/service.rs`, with `CommandRequester`, `Command`, `Notifier`, `resolver_of` and
+`ResolverCall`, and `Recipients` in `router/types.rs`. beadc gives a service named `ServiceManager`
+these Rust names; they join nothing, since Rust's generated classes name every runtime type by its
+path, `::bead::…`
 ([0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)).
 
 **The rule has its gate** ([0006](0006-a-rule-has-its-gate.md)): `spec/identities.json`'s group of

@@ -22,6 +22,22 @@ export const failuresOf = <Codes>(_serviceId: number, codes: Codes): Codes => {
   return codes;
 };
 
+/** Each definer gives its resolver back, as the layer's do. */
+export const resolversOf = (): ((procedures: object) => object) => {
+  return (procedures) => {
+    return Object.fromEntries(
+      Object.keys(procedures).map((name) => {
+        return [
+          name,
+          (resolver: unknown): unknown => {
+            return resolver;
+          },
+        ];
+      })
+    );
+  };
+};
+
 export const createServiceServer = (): object => {
   return {};
 };

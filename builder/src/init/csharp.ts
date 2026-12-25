@@ -4,9 +4,11 @@
 // `ImplicitUsings` and `TreatWarningsAsErrors`, each Bead package at the running beadc's version;
 // `nuget.config`, `bead-release/` the source of `FrancisDesjardins.Bead.*` alone
 // (`packageSourceMapping`); `Program.cs`, written once, every decision read from the environment
-// and given to `BeadWiring`; each service's resolvers, a record of `required` delegates, in
-// `Resolvers.cs` or a static class a procedure under `Resolvers/<Service>/`; its commands'
-// resolvers in `Commands.cs`, or a folder alike; and its calls, `Calls.cs`. A resolver not written
+// and given to `BeadWiring`; `Dependencies.cs`, the application's own, what its resolvers are given;
+// each service's resolvers, a record of `required` delegates over those dependencies and what the
+// service sends, in `Resolvers.cs`, or in `Resolvers/<Service>ResolversOf.cs` and a static class a
+// procedure in the folder `<Service>/` beside it; its commands' resolvers in `Commands.cs`, or
+// files alike; and its calls, `Calls.cs`. A resolver not written
 // yet fails its call, `TODO: answer <procedure>`, but init's own contract's `echo`; a hook refuses
 // every call until it is written. No `global.json`: the project states its floor, its target
 // framework, and pins no SDK.
@@ -101,6 +103,13 @@ const lowerFirst = (name: string): string => {
   return csharpIdentifierOf(`${name.slice(0, 1).toLowerCase()}${name.slice(1)}`);
 };
 
+// what a service sends, or its client, as a function names it beside its `dependencies`
+const givenOf = (service: IPlannedService): string => {
+  const name = lowerFirst(service.name);
+
+  return name === csharpIdentifierOf('dependencies') ? `${name}_` : name;
+};
+
 // the namespace prefix of a service's types, from its own namespace
 const typeOf = (service: IPlannedService, suffix: string): string => {
   return `global::${service.namespace === '' ? '' : `${service.namespace}.`}${service.name}${suffix}`;
@@ -112,6 +121,8 @@ const typeOf = (service: IPlannedService, suffix: string): string => {
 export const csharpProject = (project: IProject): ReadonlyMap<string, string> => {
   const files = new Map<string, string>();
   const root = pascalOfSnake(project.name);
+  // ! from global::, since a service or an rpc named `Dependencies` takes the short name
+  const dependencies = `global::${root}.Dependencies`;
   const { served, calling, answering, server, client, every } = sidesOf(project);
   // * each Bead package the choices need, FrancisDesjardins.Bead.Core through each
   const packages = [
@@ -166,7 +177,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
   // other failing its call
   const lambdaOf = (
     procedure: IProcedureEntry,
-    details: { readonly service: string; readonly indent: string }
+    details: { readonly given: string; readonly indent: string }
   ): string[] => {
     const { indent } = details;
 
@@ -185,8 +196,8 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       `${indent}{`,
       ...(procedure.procedureKind === 'notifies'
         ? [
-            `${indent}    // TODO: answer ${procedure.procedureName}, then notify its subscribers by ${details.service}.Notify.${upperFirst(procedure.procedureName)},`,
-            `${indent}    // or those of one connection by ${details.service}.To(connectionHandle).Notify.${upperFirst(procedure.procedureName)}`,
+            `${indent}    // TODO: answer ${procedure.procedureName}, then notify its subscribers by ${details.given}.Notify.${upperFirst(procedure.procedureName)},`,
+            `${indent}    // or those of one connection by ${details.given}.To(connectionHandle).Notify.${upperFirst(procedure.procedureName)}`,
           ]
         : [`${indent}    // TODO: answer ${procedure.procedureName}`]),
       `${indent}    throw new NotImplementedException("TODO: answer ${procedure.procedureName}");`,
@@ -196,31 +207,34 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
   const optionsOf = (service: IPlannedService): string[] => {
     return [
       `    /// <summary>The options of ${service.name}'s server class: each hook refuses every call until it is written.</summary>`,
-      service.hooks.length === 0
-        ? `    public static ServiceServerOptions<${typeOf(service, 'Procedures')}> Server { get; } = new();`
-        : `    public static ServiceServerOptions<${typeOf(service, 'Procedures')}> Server { get; } = new()`,
+      `    public static ServiceServerOptions<${typeOf(service, 'Procedures')}> ServerOptions(${dependencies} dependencies)`,
+      '    {',
+      '        _ = dependencies;',
+      '',
       ...(service.hooks.length === 0
-        ? []
+        ? ['        return new();']
         : [
-            '    {',
-            `        Admissions = new ${typeOf(service, 'Admissions')}`,
+            '        return new()',
             '        {',
+            `            Admissions = new ${typeOf(service, 'Admissions')}`,
+            '            {',
             ...service.hooks.flatMap((hook) => {
               return [
-                `            // TODO: write the hook ${hook}: it refuses every call until it is written`,
-                `            ${upperFirst(hook)} = new AdmissionHook`,
-                '            {',
-                '                Admits = (request) =>',
+                `                // TODO: write the hook ${hook}: it refuses every call until it is written`,
+                `                ${upperFirst(hook)} = new AdmissionHook`,
                 '                {',
-                '                    return false;',
+                '                    Admits = (request) =>',
+                '                    {',
+                '                        return false;',
+                '                    },',
+                `                    Detail = "the hook ${hook} is not written yet",`,
                 '                },',
-                `                Detail = "the hook ${hook} is not written yet",`,
-                '            },',
               ];
             }),
-            '        },',
-            '    };',
+            '            },',
+            '        };',
           ]),
+      '    }',
     ];
   };
   const usings = ['using Bead;', ''];
@@ -256,215 +270,159 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
   );
   files.set('nuget.config', NUGET_CONFIG);
 
-  // * the resolvers: a record of required delegates, one file or a static class a procedure
-  if (project.layout === 'file' && served.length > 0) {
+  // * what the resolvers are given, the application's own
+  if (served.length > 0 || answering.length > 0) {
     files.set(
-      'Resolvers.cs',
+      'Dependencies.cs',
       [
-        "// The resolvers of each service this server answers, each made over the service's server class, so",
-        '// it reaches Notify, and To, ToEach and ToOthers, which name the connections it sends to. Each',
-        '// fails its call until it is written.',
-        ...usings,
+        "// The application's own: what every resolver is given, made in Program.cs.",
         `namespace ${root};`,
-        ...served.flatMap((service) => {
-          return [
-            '',
-            `/// <summary>The resolvers of ${service.name}, and its server's options.</summary>`,
-            `internal static class ${service.name}ResolversOf`,
-            '{',
-            ...optionsOf(service),
-            '',
-            `    /// <summary>The resolvers of ${service.name}, over its server class.</summary>`,
-            `    public static ${typeOf(service, 'Resolvers')} Of(${typeOf(service, 'Server')} ${lowerFirst(service.name)})`,
-            '    {',
-            `        _ = ${lowerFirst(service.name)};`,
-            '',
-            `        return new ${typeOf(service, 'Resolvers')}`,
-            '        {',
-            ...service.resolved.flatMap((procedure) => {
-              return joined(`            ${upperFirst(procedure.procedureName)} = `, {
-                lines: lambdaOf(procedure, {
-                  service: lowerFirst(service.name),
-                  indent: '            ',
-                }),
-                tail: ',',
-              });
-            }),
-            '        };',
-            '    }',
-            '}',
-          ];
-        }),
+        '',
+        '/// <summary>What the resolvers are given. Add a client, a database, a store, each by the constructor.</summary>',
+        'internal sealed class Dependencies',
+        '{',
+        '}',
         '',
       ].join('\n')
     );
   }
 
-  if (project.layout === 'procedure') {
-    for (const service of served) {
-      const namespace = `${root}.Resolvers.${service.name}`;
+  // * each side's resolvers: a record of required delegates over the dependencies and what the
+  // service sends, or its client class for the commands
+  for (const { name, services, record, given, about } of [
+    {
+      name: 'Resolvers',
+      services: served,
+      record: 'Resolvers',
+      given: 'Outbound',
+      about: [
+        "// The resolvers of each service this server answers, over the application's dependencies and what",
+        '// the service sends: Notify, and To, ToEach and ToOthers, which name the connections it sends to.',
+        '// Each fails its call until it is written.',
+      ],
+    },
+    {
+      name: 'Commands',
+      services: answering,
+      record: 'CommandResolvers',
+      given: 'Client',
+      about: [
+        "// The resolvers of each command a server asks of this client, over the application's dependencies",
+        "// and the service's client class. Each fails its call until it is written.",
+      ],
+    },
+  ] as const) {
+    const commands = given === 'Client';
+    const proceduresOf = (service: IPlannedService): readonly IProcedureEntry[] => {
+      return commands ? service.commands : service.resolved;
+    };
+    // what a service's index opens with: its summary, its class and, on the server, its options
+    const openingOf = (service: IPlannedService): string[] => {
+      return [
+        commands
+          ? `/// <summary>The resolvers of ${service.name}'s commands.</summary>`
+          : `/// <summary>The resolvers of ${service.name}, and its server's options.</summary>`,
+        `internal static class ${service.name}${name}Of`,
+        '{',
+        ...(commands ? [] : [...optionsOf(service), '']),
+        `    /// <summary>The resolvers of ${service.name}${commands ? "'s commands, over its client class" : ', over what it sends'}.</summary>`,
+        `    public static ${typeOf(service, record)} Of(${dependencies} dependencies, ${typeOf(service, given)} ${givenOf(service)})`,
+        '    {',
+      ];
+    };
 
-      for (const procedure of service.resolved) {
-        const lines = lambdaOf(procedure, {
-          service: lowerFirst(service.name),
-          indent: '        ',
-        });
-
-        files.set(
-          `Resolvers/${service.name}/${upperFirst(procedure.procedureName)}.cs`,
-          [
-            `// The resolver of ${service.name}'s ${procedure.procedureName}, made over its server class.`,
-            ...usings,
-            `namespace ${namespace};`,
-            '',
-            `/// <summary>The resolver of <c>${procedure.procedureName}</c>.</summary>`,
-            `internal static class ${upperFirst(procedure.procedureName)}`,
-            '{',
-            `    /// <summary>The resolver, over ${service.name}'s server class.</summary>`,
-            `    public static ${callbackOf(service, procedure)} Of(${typeOf(service, 'Server')} ${lowerFirst(service.name)})`,
-            '    {',
-            `        _ = ${lowerFirst(service.name)};`,
-            '',
-            ...joined('        return ', { lines, tail: ';' }),
-            '    }',
-            '}',
-            '',
-          ].join('\n')
-        );
-      }
-
+    if (project.layout === 'file' && services.length > 0) {
       files.set(
-        `Resolvers/${service.name}/${service.name}ResolversOf.cs`,
+        `${name}.cs`,
         [
-          `// ${service.name}'s resolvers, a static class a procedure: the record whose required members the`,
-          '// compiler holds to every procedure its server answers.',
+          ...about,
           ...usings,
-          `namespace ${namespace};`,
-          '',
-          `/// <summary>The resolvers of ${service.name}, and its server's options.</summary>`,
-          `internal static class ${service.name}ResolversOf`,
-          '{',
-          ...optionsOf(service),
-          '',
-          `    /// <summary>The resolvers of ${service.name}, over its server class.</summary>`,
-          `    public static ${typeOf(service, 'Resolvers')} Of(${typeOf(service, 'Server')} ${lowerFirst(service.name)})`,
-          '    {',
-          `        return new ${typeOf(service, 'Resolvers')}`,
-          '        {',
-          ...service.resolved.map((procedure) => {
-            return `            ${upperFirst(procedure.procedureName)} = ${upperFirst(procedure.procedureName)}.Of(${lowerFirst(service.name)}),`;
+          `namespace ${root};`,
+          ...services.flatMap((service) => {
+            return [
+              '',
+              ...openingOf(service),
+              '        _ = dependencies;',
+              `        _ = ${givenOf(service)};`,
+              '',
+              `        return new ${typeOf(service, record)}`,
+              '        {',
+              ...proceduresOf(service).flatMap((procedure) => {
+                return joined(`            ${upperFirst(procedure.procedureName)} = `, {
+                  lines: lambdaOf(procedure, { given: givenOf(service), indent: '            ' }),
+                  tail: ',',
+                });
+              }),
+              '        };',
+              '    }',
+              '}',
+            ];
           }),
-          '        };',
-          '    }',
-          '}',
           '',
         ].join('\n')
       );
     }
-  }
 
-  // * the commands' resolvers, over each client class
-  const commandOf = (procedure: IProcedureEntry, indent: string): string[] => {
-    return [
-      '(request, response) =>',
-      `${indent}{`,
-      `${indent}    // TODO: answer ${procedure.procedureName}`,
-      `${indent}    throw new NotImplementedException("TODO: answer ${procedure.procedureName}");`,
-      `${indent}}`,
-    ];
-  };
+    if (project.layout === 'procedure') {
+      for (const service of services) {
+        const procedures = proceduresOf(service);
 
-  if (project.layout === 'file' && answering.length > 0) {
-    files.set(
-      'Commands.cs',
-      [
-        "// The resolvers of each command a server asks of this client, each made over the service's client",
-        '// class. Each fails its call until it is written.',
-        ...usings,
-        `namespace ${root};`,
-        ...answering.flatMap((service) => {
-          return [
+        for (const procedure of procedures) {
+          files.set(
+            `${name}/${service.name}/${upperFirst(procedure.procedureName)}.cs`,
+            [
+              `// The resolver of ${service.name}'s ${commands ? 'command ' : ''}${procedure.procedureName}.`,
+              ...usings,
+              `namespace ${root}.${name}.${service.name};`,
+              '',
+              `/// <summary>The resolver of ${commands ? 'the command ' : ''}<c>${procedure.procedureName}</c>.</summary>`,
+              `internal static class ${upperFirst(procedure.procedureName)}`,
+              '{',
+              `    /// <summary>The resolver, over the application's dependencies and ${commands ? `${service.name}'s client class` : `what ${service.name} sends`}.</summary>`,
+              `    public static ${callbackOf(service, procedure)} Of(${dependencies} dependencies, ${typeOf(service, given)} ${givenOf(service)})`,
+              '    {',
+              '        _ = dependencies;',
+              `        _ = ${givenOf(service)};`,
+              '',
+              ...joined('        return ', {
+                lines: lambdaOf(procedure, { given: givenOf(service), indent: '        ' }),
+                tail: ';',
+              }),
+              '    }',
+              '}',
+              '',
+            ].join('\n')
+          );
+        }
+
+        // ! beside the folder, in the namespace above its procedures': an rpc of the index's name
+        // compiles beside it
+        files.set(
+          `${name}/${service.name}${name}Of.cs`,
+          [
+            `// ${service.name}'s ${commands ? "commands' " : ''}resolvers, a static class a ${commands ? 'command' : 'procedure'}: the compiler refuses one left out of`,
+            '// the record, whose members are required.',
+            ...usings,
+            `namespace ${root}.${name};`,
             '',
-            `/// <summary>The resolvers of ${service.name}'s commands.</summary>`,
-            `internal static class ${service.name}CommandsOf`,
-            '{',
-            `    /// <summary>The resolvers of ${service.name}'s commands, over its client class.</summary>`,
-            `    public static ${typeOf(service, 'CommandResolvers')} Of(${typeOf(service, 'Client')} ${lowerFirst(service.name)})`,
-            '    {',
-            `        _ = ${lowerFirst(service.name)};`,
-            '',
-            `        return new ${typeOf(service, 'CommandResolvers')}`,
+            ...openingOf(service),
+            ...(procedures.length === 0
+              ? ['        _ = dependencies;', `        _ = ${givenOf(service)};`, '']
+              : []),
+            `        return new ${typeOf(service, record)}`,
             '        {',
-            ...service.commands.flatMap((procedure) => {
-              return joined(`            ${upperFirst(procedure.procedureName)} = `, {
-                lines: commandOf(procedure, '            '),
-                tail: ',',
-              });
+            ...procedures.map((procedure) => {
+              const member = upperFirst(procedure.procedureName);
+
+              return `            ${member} = ${service.name}.${member}.Of(dependencies, ${givenOf(service)}),`;
             }),
             '        };',
-            '    }',
-            '}',
-          ];
-        }),
-        '',
-      ].join('\n')
-    );
-  }
-
-  if (project.layout === 'procedure') {
-    for (const service of answering) {
-      const namespace = `${root}.Commands.${service.name}`;
-
-      for (const procedure of service.commands) {
-        const lines = commandOf(procedure, '        ');
-
-        files.set(
-          `Commands/${service.name}/${upperFirst(procedure.procedureName)}.cs`,
-          [
-            `// The resolver of ${service.name}'s command ${procedure.procedureName}, made over its client class.`,
-            ...usings,
-            `namespace ${namespace};`,
-            '',
-            `/// <summary>The resolver of the command <c>${procedure.procedureName}</c>.</summary>`,
-            `internal static class ${upperFirst(procedure.procedureName)}`,
-            '{',
-            `    /// <summary>The resolver, over ${service.name}'s client class.</summary>`,
-            `    public static ${callbackOf(service, procedure)} Of(${typeOf(service, 'Client')} ${lowerFirst(service.name)})`,
-            '    {',
-            `        _ = ${lowerFirst(service.name)};`,
-            '',
-            ...joined('        return ', { lines, tail: ';' }),
             '    }',
             '}',
             '',
           ].join('\n')
         );
       }
-
-      files.set(
-        `Commands/${service.name}/${service.name}CommandsOf.cs`,
-        [
-          `// ${service.name}'s commands' resolvers, a static class a command.`,
-          ...usings,
-          `namespace ${namespace};`,
-          '',
-          `/// <summary>The resolvers of ${service.name}'s commands.</summary>`,
-          `internal static class ${service.name}CommandsOf`,
-          '{',
-          `    /// <summary>The resolvers of ${service.name}'s commands, over its client class.</summary>`,
-          `    public static ${typeOf(service, 'CommandResolvers')} Of(${typeOf(service, 'Client')} ${lowerFirst(service.name)})`,
-          '    {',
-          `        return new ${typeOf(service, 'CommandResolvers')}`,
-          '        {',
-          ...service.commands.map((procedure) => {
-            return `            ${upperFirst(procedure.procedureName)} = ${upperFirst(procedure.procedureName)}.Of(${lowerFirst(service.name)}),`;
-          }),
-          '        };',
-          '    }',
-          '}',
-          '',
-        ].join('\n')
-      );
     }
   }
 
@@ -545,15 +503,10 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
   }
 
   // * Program.cs: every decision read from the environment, a loopback default for each
-  const resolversClass = (service: IPlannedService): string => {
+  const classOf = (service: IPlannedService, side: 'Resolvers' | 'Commands'): string => {
     return project.layout === 'file'
-      ? `${service.name}ResolversOf`
-      : `${root}.Resolvers.${service.name}.${service.name}ResolversOf`;
-  };
-  const commandsClass = (service: IPlannedService): string => {
-    return project.layout === 'file'
-      ? `${service.name}CommandsOf`
-      : `${root}.Commands.${service.name}.${service.name}CommandsOf`;
+      ? `${service.name}${side}Of`
+      : `${root}.${side}.${service.name}${side}Of`;
   };
   const first = project.services[0];
   const wiring =
@@ -581,6 +534,12 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       'try',
       '{',
       ...indented(INDENT, [
+        ...(answering.length > 0
+          ? [
+              "// what the commands' resolvers are given, made once for every client",
+              `var commandDependencies = new ${dependencies}();`,
+            ]
+          : []),
         `await using var wiring = new ${wiring}${data}(new ${wiring}Options${data}`,
         '{',
         `    Services = new ${wiring}Services${data}`,
@@ -589,12 +548,35 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           return [
             `        ${service.name} = new ${wiring}${service.name}Service${data}`,
             '        {',
-            ...(service.serving ? [`            Server = ${resolversClass(service)}.Server,`] : []),
-            ...(service.serving && service.resolved.length > 0
-              ? [`            Resolvers = ${resolversClass(service)}.Of,`]
+            ...(service.serving
+              ? [
+                  '            // given the server once it is made: its Sessions are for a resolver that signs a caller in',
+                  '            Server = (server) =>',
+                  '            {',
+                  `                var dependencies = new ${dependencies}();`,
+                  '',
+                  '                return new()',
+                  '                {',
+                  `                    Options = ${classOf(service, 'Resolvers')}.ServerOptions(dependencies),`,
+                  ...(service.resolved.length > 0
+                    ? [
+                        `                    Resolvers = (${givenOf(service)}) =>`,
+                        '                    {',
+                        `                        return ${classOf(service, 'Resolvers')}.Of(dependencies, ${givenOf(service)});`,
+                        '                    },',
+                      ]
+                    : []),
+                  '                };',
+                  '            },',
+                ]
               : []),
             ...(service.calling && service.commands.length > 0
-              ? [`            Commands = ${commandsClass(service)}.Of,`]
+              ? [
+                  `            Commands = (${givenOf(service)}) =>`,
+                  '            {',
+                  `                return ${classOf(service, 'Commands')}.Of(commandDependencies, ${givenOf(service)});`,
+                  '            },',
+                ]
               : []),
             '        },',
           ];

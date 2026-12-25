@@ -258,7 +258,10 @@ RequestSerializerServer	IRequestSerializerServer [record]	IRequestSerializerServ
 requireCredential	requireCredential [function]	-	require_credential [function]	same
 requireSession	requireSession [function]	-	require_session [function]	same
 ResolvedRequestOptions	IResolvedRequestOptions [record]	ResolvedRequestOptions [record]	ResolvedRequestOptions [record]	same
+ResolverCall	-	-	ResolverCall [record]	own: a call a resolver written as a function answers, its request and its response, two parameters on the other sides (0018)
 ResolverError	-	-	ResolverError [choice]	own: a Result's error, where the other sides throw (0044)
+resolver_of	-	-	resolver_of [function]	own: makes a resolver's callback of an async function and what it is given, where the other sides' function gives the resolver itself (0018)
+resolversOf	resolversOf [function]	-	-	own: infers a resolver's types from its procedure, where the C# and Rust sides state them in its signature (0018)
 Response	IResponse [record]	IResponse [record]	Response [record]	same
 ResultHeader	IResultHeader [record]	ResultHeader [record]	ResultHeader [record]	same
 ROOT	ROOT [constant]	-	ROOT [constant]	same
@@ -295,6 +298,7 @@ ServiceCommandResolvers	ServiceCommandResolvers [record]	-	-	own: a client's rec
 ServiceCommands	ServiceCommands [record]	-	-	own: a service's commands by name, read from its descriptors, where the other sides generate each service's record (0018)
 ServiceConnection	IServiceConnection [record]	ServiceConnection [record]	ServiceConnection [record]	same
 ServiceConnections	IServiceConnections [record]	ServiceConnections [record]	ServiceConnections [record]	same
+ServiceDefiners	ServiceDefiners [record]	-	-	own: what `resolversOf` gives, a definer a procedure (0018)
 ServiceManager	IServiceManager [record], createServiceManager [function]	ServiceManager [record]	ServiceManager [record]	same
 ServiceManagerClient	IServiceManagerClient [record]	IServiceManagerClient [record]	ServiceManagerClient [record]	same
 ServiceManagerOptions	IServiceManagerOptions [record]	ServiceManagerOptions [record]	ServiceManagerOptions [record]	same

@@ -6,8 +6,8 @@ import type { IPatternTable, IViolationRule, IViolationSink } from "@francisdesj
 import { bytesStartWith, codePointLength, entriesByKey, isUnique, matchesPattern, protoCodecOf, validatorOf } from "@francisdesjardins/bead/proto";
 import type { Address, Member } from "./rules_pb.ts";
 import { Member_ReceiptSchema, MemberSchema } from "./rules_pb.ts";
-import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf } from "@francisdesjardins/bead/service";
+import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
+import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf, resolversOf } from "@francisdesjardins/bead/service";
 
 
 // * each request's rules, judged before its resolver, every rule a site of its own (spec 18, decision 0035)
@@ -375,6 +375,13 @@ export class RegistryClient {
     this.on = service.on;
   }
 }
+
+/**
+ * A definer per procedure of `bead.messages.v1.RegistryService`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.
+ */
+export const registryResolvers = <Dependencies extends object = object>(): ServiceDefiners<typeof RegistryProcedures, Dependencies, RegistryClient> => {
+  return resolversOf<Dependencies, RegistryClient>()(RegistryProcedures);
+};
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator

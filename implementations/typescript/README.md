@@ -343,6 +343,27 @@ await greeter.notify.news('a new greeting', { key: 'latest' });
 await greeter.to(connectionHandle).command.clock('now');
 ```
 
+To write that resolver in a file of its own, use `resolversOf`. It gives a definer for each procedure, a
+command's included, which infers the resolver's types. You write one type, what your application gives its
+resolvers:
+
+```ts
+const resolver = resolversOf<{ weather: IWeather }>()(GreeterProcedures);
+
+export const sayHello = resolver.sayHello(({ weather }, { notify }) => {
+  return async ({ payload }, response) => {
+    await response(`Hello, ${payload}! It is ${await weather.today()}.`);
+    await notify.news(`${payload} is here`);
+  };
+});
+
+greeter.on('sayHello', sayHello({ weather }, greeter));
+```
+
+The second parameter is what the service sends: `notify`, `to`, `toEach` and `toOthers`. A command's resolver
+is given the service's client instead. beadc generates the definers of each service, `helloResolvers` for
+one named `HelloService`.
+
 `on` gives a procedure its resolver, once. `offer` binds the service to one server, and `on` still works
 after it. `proceduresWithoutResolver()` lists what nobody answers yet. A call to one of them gets
 `PROCEDURE_UNKNOWN`, or `SERVICE_UNKNOWN` when no procedure of the service has a resolver.

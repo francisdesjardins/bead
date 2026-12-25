@@ -9,7 +9,10 @@
 import { createServer as createNetServer } from 'node:net';
 import { expect, test } from '@playwright/test';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { AsyncResolvers } from '../../../builder/test/golden/typescript/keyword-wiring/async_bead.ts';
+import {
+  type AsyncResolvers,
+  asyncResolvers,
+} from '../../../builder/test/golden/typescript/keyword-wiring/async_bead.ts';
 import {
   createWiring,
   type IWiringOptions,
@@ -17,11 +20,17 @@ import {
 import { CredentialScheme } from '../src/router/shared/constants';
 import { createMetricsRegistry } from '../src/router/shared/metrics-registry';
 import type { RouterLimitsOptions } from '../src/router/shared/types';
+import type { IServer, IServerTransportLike } from '../src/server/types';
 
 // types
 
+/** The service `Async` in the wiring's options, its server's sessions holding a name. */
+type AsyncService = IWiringOptions<string>['services']['async_'];
+
 /** What a wiring of the test is made with, beside its port. */
 interface IWired {
+  /** What the service `Async` offers, one that answers `report` with a length by default. */
+  readonly async?: AsyncService;
   /** The server's options, none by default. */
   readonly server?: IWiringOptions['server'];
   /** The limits of the client and its server, the defaults by default. */
@@ -62,9 +71,13 @@ const report: AsyncResolvers['report'] = async (request, response) => {
   await response({ length: JSON.stringify(request.payload).length });
 };
 const service = {
-  server: {},
-  resolvers: () => {
-    return { report };
+  server: () => {
+    return {
+      options: {},
+      resolvers: () => {
+        return { report };
+      },
+    };
   },
 };
 // what no test calls: the services whose procedures bear the names of the runtime's members
@@ -73,7 +86,7 @@ const uncalled = async (_request: unknown, response: (value: string) => Promise<
 };
 
 // the golden's options: a WebSocket server and its client, on one port
-const optionsOf = async (wired: IWired): Promise<IWiringOptions> => {
+const optionsOf = async (wired: IWired): Promise<IWiringOptions<string>> => {
   const port = await portOf();
 
   return {
@@ -82,22 +95,30 @@ const optionsOf = async (wired: IWired): Promise<IWiringOptions> => {
       class_: service,
       client_: service,
       options: service,
-      async_: service,
+      async_: wired.async ?? service,
       object_: service,
       server: service,
       to: {
-        server: {},
-        resolvers: () => {
-          return { to: uncalled };
+        server: () => {
+          return {
+            options: {},
+            resolvers: () => {
+              return { to: uncalled };
+            },
+          };
         },
         commands: () => {
           return { notify: uncalled };
         },
       },
       mqtt: {
-        server: {},
-        resolvers: () => {
-          return { command: uncalled, notify: uncalled, offer: uncalled, to: uncalled };
+        server: () => {
+          return {
+            options: {},
+            resolvers: () => {
+              return { command: uncalled, notify: uncalled, offer: uncalled, to: uncalled };
+            },
+          };
         },
         commands: () => {
           return { outbound: uncalled, toEach: uncalled, toOthers: uncalled };
@@ -135,7 +156,7 @@ const optionsOf = async (wired: IWired): Promise<IWiringOptions> => {
 
 // the wiring started by its own start, one report made over its client, then stopped; the call
 // presents ELSEWHERE where the client's upgrade carries a credential
-const reportOf = async (payload: unknown, options: IWiringOptions): Promise<unknown> => {
+const reportOf = async (payload: unknown, options: IWiringOptions<string>): Promise<unknown> => {
   const wiring = createWiring(options);
   const { credential } = options.transports.client.webSocket.connect;
   const carried = typeof credential === 'string' ? credential : undefined;
@@ -196,4 +217,63 @@ test('a wired server and its WebSocket transport both raised carry an envelope p
       await optionsOf({ server: { limits }, limits, maximumMessageBytes: 32 * MIB })
     )
   ).resolves.toEqual({ length: 20_000_000 });
+});
+
+test('a wiring asks each service what it offers once, given its server, then its resolvers, given what it sends', async () => {
+  const asked: { by: 'resolvers' | 'server'; given: unknown }[] = [];
+  // * its dependencies made of its server's sessions, by which its resolver signs its caller in
+  const signIn = asyncResolvers<{
+    readonly sessions: IServer<IServerTransportLike, string>['sessions'];
+  }>().report(({ sessions }) => {
+    return async ({ connectionHandle, payload }, response) => {
+      const { data } = sessions.set({
+        ...sessions.create(connectionHandle),
+        data: JSON.stringify(payload),
+      });
+
+      await response({ as: data });
+    };
+  });
+  const wiring = createWiring(
+    await optionsOf({
+      async: {
+        server: (server) => {
+          asked.push({ by: 'server', given: server });
+
+          const { sessions } = server;
+
+          return {
+            options: {},
+            resolvers: (sends) => {
+              asked.push({ by: 'resolvers', given: sends });
+
+              return { report: signIn({ sessions }, sends) };
+            },
+          };
+        },
+      },
+    })
+  );
+
+  expect(
+    asked.map(({ by }) => {
+      return by;
+    })
+  ).toEqual(['server', 'resolvers']);
+  expect(asked[0]?.given).toBe(wiring.server);
+  expect(asked[1]?.given).toBe(wiring.services.async_);
+
+  try {
+    await wiring.start();
+    await expect(wiring.clients.webSocket.async_.report('ada')).resolves.toEqual({ as: '"ada"' });
+    expect(
+      wiring.server.sessions.getAll().map(({ data }) => {
+        return data;
+      })
+    ).toEqual(['"ada"']);
+    // * asked once, whatever ran since
+    expect(asked).toHaveLength(2);
+  } finally {
+    await wiring.stop();
+  }
 });

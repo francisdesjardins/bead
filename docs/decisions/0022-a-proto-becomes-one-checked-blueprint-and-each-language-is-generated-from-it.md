@@ -235,7 +235,10 @@ client class holds a command, the records of its resolvers, each member one the 
 its name its `.proto` name with a trailing `Service` taken off; in TypeScript also
 `<Name>ServerOptions` and `<Name>ClientOptions`, the layer's options named
 for the service, which C# names `ServiceServerOptions<<Name>Procedures>` and
-`ServiceClientOptions<<Name>Procedures>`; in C# also `<Name>Commands`, `<Name>Notifiers` and
+`ServiceClientOptions<<Name>Procedures>`, and `<name>Resolvers`, a function of the application's
+dependencies' type that gives a definer for each procedure, by which a resolver writes no type
+([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md));
+in C# also `<Name>Commands`, `<Name>Notifiers` and
 `<Name>Notifications`, the classes of a server's `Command` and `Notify` and of a client's
 `Notifications`; in Rust also `<Name>ServerOptions` and `<Name>ClientOptions`, and
 `<Name>Requesters`, `<Name>Commands`, `<Name>Notifiers` and `<Name>Notifications`, the records of

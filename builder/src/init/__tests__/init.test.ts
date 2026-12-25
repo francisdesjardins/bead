@@ -760,6 +760,8 @@ test('builds TypeScript services whose names are keywords or wiring locals in ea
       'transports',
       'memory',
       'gateway',
+      'dependencies',
+      'resolver',
     ]) {
       const folder = folderOf(`${layout}-${name}`);
 
@@ -806,6 +808,197 @@ test('builds a TypeScript procedure layout with a reserved procedure name', asyn
 
   expect(checked.stdout).toBe('');
   expect(checked.status).toBe(0);
+});
+
+// the names init's own files take in a language, each an rpc of a service `Hello`
+const TAKEN = ['Index', 'Resolver', 'Dependencies', 'Hello', 'HelloResolversOf', 'HelloCommandsOf'];
+
+// a service `Hello` whose procedures are named by TAKEN beside Echo, each of them a command or none
+const takenService = async (
+  name: string,
+  shape: { readonly language: string; readonly layout: string; readonly commands: boolean }
+): Promise<string> => {
+  const folder = folderOf(name);
+
+  await initProject('hello', { folder, version: beadcVersion(), flags: {} });
+
+  const proto = join(folder, 'proto', 'hello', 'v1', 'hello.proto');
+  const rpcs = TAKEN.map((rpc, at) => {
+    const command = shape.commands ? ', command: {}' : '';
+
+    return `  rpc ${rpc}(bead.Text) returns (bead.Text) {\n    option (bead.procedure) = {id: ${String(at + 2)}${command}};\n  }\n`;
+  });
+  const text = readFileSync(proto, 'utf8');
+
+  // ! the service is the file's last block: its closing brace is the last line
+  writeFileSync(proto, `${text.trimEnd().slice(0, -1)}${rpcs.join('')}}\n`);
+  await initProject('hello', {
+    folder,
+    version: beadcVersion(),
+    flags: {
+      language: [shape.language],
+      server: ['websocket'],
+      client: ['websocket'],
+      layout: shape.layout,
+    },
+  });
+
+  return folder;
+};
+
+test("builds a TypeScript service whose procedures take the names of init's own files", async () => {
+  test.setTimeout(120_000);
+
+  for (const layout of ['file', 'procedure']) {
+    for (const commands of [false, true]) {
+      const shape = `${layout}-${commands ? 'commands' : 'resolvers'}`;
+      const folder = await takenService(shape, { language: 'typescript', layout, commands });
+      const checked = typeCheck(folder);
+
+      expect(checked.stdout, shape).toBe('');
+      expect(checked.status, shape).toBe(0);
+    }
+  }
+
+  // * an index beside its folder, so an rpc's file is never its index
+  const files = filesOf(test.info().outputPath('procedure-resolvers'));
+
+  expect(files.get('src/resolvers/hello.ts')).toContain('helloResolversOf = (');
+  expect(files.get('src/resolvers/hello/index.ts')).toContain('export const index = ');
+  expect(files.get('src/resolvers/hello/resolver.ts')).toContain('export const resolver_ = ');
+  expect(files.get('src/resolvers/hello/dependencies.ts')).toContain('const dependencies_ = ');
+  expect(files.get('src/resolvers/hello/hello.ts')).toContain('export const hello_ = ');
+});
+
+test('keeps a C# index out of the namespace its procedures are written in', async () => {
+  const resolvers = filesOf(
+    await takenService('resolvers', { language: 'csharp', layout: 'procedure', commands: false })
+  );
+  const commands = filesOf(
+    await takenService('commands', { language: 'csharp', layout: 'procedure', commands: true })
+  );
+
+  // * an rpc of the index's own name is a class of one more namespace, in one more folder
+  for (const [files, index, procedure, namespace] of [
+    [
+      resolvers,
+      'Resolvers/HelloResolversOf.cs',
+      'Resolvers/Hello/HelloResolversOf.cs',
+      'Hello.Resolvers',
+    ],
+    [
+      commands,
+      'Commands/HelloCommandsOf.cs',
+      'Commands/Hello/HelloCommandsOf.cs',
+      'Hello.Commands',
+    ],
+  ] as const) {
+    expect(files.get(index)).toContain(`\nnamespace ${namespace};\n`);
+    expect(files.get(procedure)).toContain(`\nnamespace ${namespace}.Hello;\n`);
+  }
+});
+
+test("writes the application's dependencies once, which main makes and every resolver is given", async () => {
+  const PATHS = {
+    typescript: ['src/dependencies.ts', 'src/main.ts'],
+    csharp: ['Dependencies.cs', 'Program.cs'],
+    rust: ['src/dependencies.rs', 'src/main.rs'],
+  } as const;
+  const DECLARED = {
+    typescript: 'export interface IDependencies {}',
+    csharp: 'internal sealed class Dependencies',
+    rust: 'pub struct Dependencies {}',
+  } as const;
+  // a service's are made inside its function of the server, the commands' once, before the wiring
+  const MADE = {
+    typescript: [
+      /const commandDependencies: IDependencies = \{\};/u,
+      /server: \(_server\) => \{\s+const dependencies: IDependencies = \{\};\s+return \{\s+options: helloServerOptionsOf\(dependencies\),/u,
+      /return helloResolversOf\(dependencies, hello\);/u,
+      /return helloCommandsOf\(commandDependencies, hello\);/u,
+    ],
+    csharp: [
+      /var commandDependencies = new global::Hello\.Dependencies\(\);/u,
+      /Server = \(server\) =>\s+\{\s+var dependencies = new global::Hello\.Dependencies\(\);/u,
+      /HelloResolversOf\.Of\(dependencies, @hello\);/u,
+      /HelloCommandsOf\.Of\(commandDependencies, @hello\);/u,
+    ],
+    rust: [
+      /let command_dependencies = Arc::new\(Dependencies \{\}\);/u,
+      /server: Arc::new\(\|_server\| \{\s+let dependencies = Arc::new\(Dependencies \{\}\);/u,
+      /resolvers: Box::new\(move \|hello\| resolvers::hello(?:::resolvers)?\(&dependencies, hello\)\)/u,
+      /Arc::new\(move \|hello\| commands::hello(?:::commands)?\(&dependencies, hello\)\)/u,
+    ],
+  } as const;
+
+  for (const language of LANGUAGES) {
+    for (const layout of ['file', 'procedure']) {
+      const shape = `${language}-${layout}`;
+      const files = filesOf(await takenService(shape, { language, layout, commands: true }));
+      const [dependencies, main] = PATHS[language];
+
+      expect(files.get(dependencies), shape).toContain(DECLARED[language]);
+
+      for (const made of MADE[language]) {
+        expect(files.get(main), shape).toMatch(made);
+      }
+    }
+  }
+
+  // * none where no resolver is written: a client whose services hold no command it answers
+  for (const language of LANGUAGES) {
+    const folder = folderOf(`client-${language}`);
+
+    await initProject('demo', {
+      folder,
+      version: beadcVersion(),
+      flags: { language: [language], client: ['websocket'] },
+    });
+
+    const files = filesOf(folder);
+    const [dependencies, main] = PATHS[language];
+
+    expect(files.has(dependencies), language).toBe(false);
+    expect(files.get(main), language).not.toMatch(/dependencies/iu);
+  }
+});
+
+test('gives a TypeScript server transport nothing to build a server with', async () => {
+  const folder = folderOf();
+
+  await initProject('demo', {
+    folder,
+    version: beadcVersion(),
+    flags: { language: ['typescript'], server: ['websocket', 'http'] },
+  });
+
+  const main = filesOf(folder).get('src/main.ts');
+
+  // * each of them makes its own: see the wiring's optional `transport`
+  expect(main).toContain('webSocket: {');
+  expect(main).toContain('http: {');
+  expect(main).not.toMatch(/createServer|WebSocketServer|transport: \{/u);
+});
+
+test('writes each Rust procedure as one function of what it is given and its call', async () => {
+  const folder = await takenService('rust', {
+    language: 'rust',
+    layout: 'procedure',
+    commands: false,
+  });
+  const files = filesOf(folder);
+  const index = files.get('src/resolvers/hello.rs');
+
+  expect(index).toContain('pub struct Given {');
+  expect(index).toMatch(/: resolver_of\(&given, resolver::answer\),/u);
+  // * a procedure of the service's own name is a module Clippy reports, so it is expected there
+  expect(index).toMatch(/#\[expect\(clippy::module_inception, reason = "[^"]+"\)\]\nmod hello;/u);
+  expect(files.get('src/resolvers/hello/echo.rs')).toMatch(
+    /pub async fn answer\([\s\S]+let ResolverCall \{ request, response, \.\. \} = call;/u
+  );
+  expect(files.get('src/resolvers/hello/index.rs')).toMatch(
+    /#\[expect\(unused_variables, reason = "TODO: answer index"\)\]\npub async fn answer\(/u
+  );
 });
 
 test('writes Rust procedure modules at the paths their identifiers name', async () => {

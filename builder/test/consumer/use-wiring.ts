@@ -1,8 +1,10 @@
 // ── A consumer of the wired output ────────────────────────────────────────────
 
-// Each use a consumer makes of the goldens' wired output (decision 0058): its options are records
-// whose every member is required, so a record of resolvers missing one, and options missing a
-// transport, do not compile (TS2741); the server's options take no clock, its transports', and no
+// Each use a consumer makes of the goldens' wired output (decision 0058): a service is one function
+// of the server, which makes its dependencies, of the server's sessions here, then gives its options
+// and its resolvers over them; its options are records whose members are required, so a record of
+// resolvers missing one, and options missing a transport, do not compile (TS2741); a server
+// transport's own options are not, `ws` and `node:http` found by it; the server's options take no clock, its transports', and no
 // sessions, which its layers make on this side (TS2353); and a broker kind's transport takes no
 // names or procedures of its own, which its keys give. Never run; `yarn type-check` compiles it,
 // each `@ts-expect-error` an error the build would report, and the target's test "a wiring refuses
@@ -18,13 +20,20 @@ import {
   type IWiringMqttServer,
   type IWiringOptions,
 } from '../golden/typescript/wiring/bead_wiring.ts';
-import type { StationResolvers } from '../golden/typescript/wiring/station_bead.ts';
+import type {
+  StationOutbound,
+  StationResolvers,
+} from '../golden/typescript/wiring/station_bead.ts';
 
 // types
 
-// the server transports' options, `ws`'s server and `node:http`'s among them, which main hands them
-declare const transport: IWiringOptions['transports']['server']['webSocket']['transport'];
-declare const httpTransport: IWiringOptions['transports']['server']['http']['transport'];
+// what the wiring's function of a service is given, a connection's handle, and one transport's own
+// options
+type Server = Parameters<IWiringOptions<string>['services']['station']['server']>[0];
+type Handle = Parameters<StationOutbound['to']>[0];
+declare const transport: NonNullable<
+  IWiringOptions['transports']['server']['webSocket']['transport']
+>;
 
 // definition
 
@@ -44,22 +53,46 @@ export const resolvers = (): readonly unknown[] => {
   ];
 };
 
+/** The resolvers over dependencies that hold the server's sessions, and what the service sends. */
+export const stationResolversOf = (
+  { sessions }: Pick<Server, 'sessions'>,
+  { notify }: StationOutbound
+): StationResolvers => {
+  return {
+    report: async ({ connectionHandle, payload }, response) => {
+      sessions.set({ ...sessions.create(connectionHandle), data: 'operator' });
+      await response(payload);
+    },
+    watch: async ({ payload }, response) => {
+      await response(payload);
+      await notify.watch(payload);
+    },
+  };
+};
+
 /** The wiring with every transport, and without its client's. */
-export const wirings = (): readonly IWiring<unknown>[] => {
+export const wirings = (): readonly IWiring<string>[] => {
   const services = {
     station: {
-      server: {
-        admissions: {
-          operator: {
-            admits: (): boolean => {
-              return false;
+      // * the dependencies made once and whole, the server's sessions among them
+      server: ({ sessions }: Server) => {
+        const dependencies = { sessions };
+
+        return {
+          options: {
+            admissions: {
+              operator: {
+                admits: ({ connectionHandle }: { connectionHandle: Handle }): boolean => {
+                  return dependencies.sessions.has(connectionHandle);
+                },
+                detail: 'the hook operator is not written yet',
+              },
             },
-            detail: 'the hook operator is not written yet',
           },
-        },
-      },
-      resolvers: (): StationResolvers => {
-        return resolvers()[0] as StationResolvers;
+          resolvers: (station: StationOutbound): StationResolvers => {
+            return stationResolversOf(dependencies, station);
+          },
+        };
       },
       commands: () => {
         return {
@@ -72,7 +105,7 @@ export const wirings = (): readonly IWiring<unknown>[] => {
   };
   const server = {
     webSocket: { transport, start: { address: '127.0.0.1', port: 8411 } },
-    http: { transport: httpTransport, start: { address: '127.0.0.1', port: 8412 } },
+    http: { start: { address: '127.0.0.1', port: 8412 } },
     mqtt: { name: 'station' },
     mqttReport: { name: 'station_report' },
     amqp: { name: 'station' },

@@ -7,7 +7,7 @@
 
 namespace Bead.Stations.V1;
 
-/// <summary>What the wiring of <c>Station</c> is given: each service's options and resolvers, and each transport's options (decision 0058).</summary>
+/// <summary>What the wiring of <c>Station</c> is given: what each service offers, and each transport's options (decision 0058).</summary>
 /// <typeparam name="TData">What a session of its server keeps.</typeparam>
 public sealed class BeadWiringOptions<TData>
 {
@@ -29,21 +29,28 @@ public sealed class BeadWiringServices<TData>
     public required BeadWiringStationService<TData> Station { get; init; }
 }
 
-/// <summary>What the wiring takes of <c>Station</c>: its options and its resolvers.</summary>
+/// <summary>What the wiring takes of <c>Station</c>, by its sides.</summary>
 /// <typeparam name="TData">What a session of its server keeps.</typeparam>
 public sealed class BeadWiringStationService<TData>
 {
-    /// <summary>Its server class's options, its hooks among them.</summary>
-    public required global::Bead.ServiceServerOptions<global::Bead.Stations.V1.StationProcedures> Server { get; init; }
-
-    /// <summary>Its resolvers, made over its server class.</summary>
-    public required global::System.Func<global::Bead.Stations.V1.StationServer, global::Bead.Stations.V1.StationResolvers> Resolvers { get; init; }
+    /// <summary>What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.</summary>
+    public required global::System.Func<global::Bead.IBeadServer<TData>, BeadWiringStationOffer> Server { get; init; }
 
     /// <summary>Its commands' resolvers, made over each client class.</summary>
     public required global::System.Func<global::Bead.Stations.V1.StationClient, global::Bead.Stations.V1.StationCommandResolvers> Commands { get; init; }
 
     /// <summary>Its client class's options: the windows of its notifications.</summary>
     public global::Bead.ServiceClientOptions<global::Bead.Stations.V1.StationProcedures>? Client { get; init; }
+}
+
+/// <summary>What <c>Station</c> offers on the server: its options and its resolvers.</summary>
+public sealed class BeadWiringStationOffer
+{
+    /// <summary>Its server class's options, its hooks among them.</summary>
+    public required global::Bead.ServiceServerOptions<global::Bead.Stations.V1.StationProcedures> Options { get; init; }
+
+    /// <summary>Its resolvers, made over what it sends.</summary>
+    public required global::System.Func<global::Bead.Stations.V1.StationOutbound, global::Bead.Stations.V1.StationResolvers> Resolvers { get; init; }
 }
 
 /// <summary>Each transport the wiring makes, each broker kind's links, and the gateway.</summary>
@@ -435,8 +442,9 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
         _memory = new global::Bead.MemoryTransportServer();
         Server = new global::Bead.Server<TData>(new global::Bead.JoinedTransportServer([_webSocketTransport, _httpTransport, _mqttBrokerTransport, _amqpBrokerTransport, _memory]), options.Server);
 
-        var @stationService = new global::Bead.Stations.V1.StationServer(options.Services.Station.Server);
-        var @stationServiceResolvers = options.Services.Station.Resolvers(@stationService);
+        var @stationServiceOffer = options.Services.Station.Server(Server);
+        var @stationService = new global::Bead.Stations.V1.StationServer(@stationServiceOffer.Options);
+        var @stationServiceResolvers = @stationServiceOffer.Resolvers(@stationService.Outbound);
 
         // * one line a procedure: the compiler holds the record whole
         @stationService.On(global::Bead.Stations.V1.StationProcedures.Report, @stationServiceResolvers.Report);

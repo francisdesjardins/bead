@@ -5,8 +5,9 @@
 // server transport that listens, WebSocket or HTTP, by its kind's constructor, the caller's options
 // given with the procedures `ServedProcedures` gives its key; each broker kind's links, one
 // participant a side, and one server transport a kind, each of its keys one of its names; joins
-// them, with the in-memory transport a gateway takes (spec 15.14); makes the server and each
-// service's server class, registers each resolver of the service's record, one line a procedure,
+// them, with the in-memory transport a gateway takes (spec 15.14); makes the server, asks each
+// service what it offers by its function of that server, makes its server class of the options
+// given, registers each resolver of the record made over what the class sends, one line a procedure,
 // and offers it; makes the gateway over the in-memory transport; then makes one client a client
 // key, each service's client class over it, its command resolvers registered from its record.
 // `Start` starts each part in that order; `Stop` disposes each part, whatever an earlier one did,
@@ -198,7 +199,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     ...classOf(
       {
         type: typeOf('Options'),
-        summary: `What the wiring of ${names} is given: each service's options and resolvers, and each transport's options (decision 0058).`,
+        summary: `What the wiring of ${names} is given: what each service offers, and each transport's options (decision 0058).`,
         data: serving,
       },
       [
@@ -241,24 +242,17 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       ...classOf(
         {
           type: typeOf(`${name}Service`),
-          summary: `What the wiring takes of <c>${name}</c>: its options and its resolvers.`,
+          summary: `What the wiring takes of <c>${name}</c>, by its sides.`,
           data: serving,
         },
         [
           ...(server !== undefined
             ? [
                 {
-                  summary: "Its server class's options, its hooks among them.",
-                  declaration: `public required global::Bead.ServiceServerOptions<${qualified('Procedures')}> Server { get; init; }`,
+                  summary:
+                    'What it offers, asked once the server is made: its dependencies are made there, of its sessions where a resolver signs a caller in.',
+                  declaration: `public required global::System.Func<global::Bead.IBeadServer<TData>, ${typeOf(`${name}Offer`)}> Server { get; init; }`,
                 },
-                ...(server.answered.length === 0
-                  ? []
-                  : [
-                      {
-                        summary: 'Its resolvers, made over its server class.',
-                        declaration: `public required global::System.Func<${qualified('Server')}, ${qualified('Resolvers')}> Resolvers { get; init; }`,
-                      },
-                    ]),
               ]
             : []),
           ...(client !== undefined
@@ -280,6 +274,32 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         ]
       )
     );
+
+    // * no type parameter: neither of its members reads the session's data
+    if (server !== undefined) {
+      lines.push(
+        ...classOf(
+          {
+            type: typeOf(`${name}Offer`),
+            summary: `What <c>${name}</c> offers on the server${server.answered.length === 0 ? ': its options.' : ': its options and its resolvers.'}`,
+          },
+          [
+            {
+              summary: "Its server class's options, its hooks among them.",
+              declaration: `public required global::Bead.ServiceServerOptions<${qualified('Procedures')}> Options { get; init; }`,
+            },
+            ...(server.answered.length === 0
+              ? []
+              : [
+                  {
+                    summary: 'Its resolvers, made over what it sends.',
+                    declaration: `public required global::System.Func<${qualified('Outbound')}, ${qualified('Resolvers')}> Resolvers { get; init; }`,
+                  },
+                ]),
+          ]
+        )
+      );
+    }
   }
 
   lines.push(
@@ -804,12 +824,13 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
 
       constructor.push(
         '',
-        `var ${local} = new ${qualified('Server')}(options.Services.${name}.Server);`
+        `var ${local}Offer = options.Services.${name}.Server(Server);`,
+        `var ${local} = new ${qualified('Server')}(${local}Offer.Options);`
       );
 
       if (server.answered.length > 0) {
         constructor.push(
-          `var ${local}Resolvers = options.Services.${name}.Resolvers(${local});`,
+          `var ${local}Resolvers = ${local}Offer.Resolvers(${local}.Outbound);`,
           '',
           '// * one line a procedure: the compiler holds the record whole',
           ...server.answered.map((procedure) => {

@@ -105,6 +105,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `Some("…".into())`. An application that still gives `credentialProvider` connects with no credential
   and is told nothing when it is written in JavaScript, or in TypeScript with options that reach the
   call by a variable of no declared type or by a spread.
+- **Breaking:** in a wiring's options, a service's `server` is a function of the server, and gives the
+  service's `options` and `resolvers`.
 - **Breaking:** a transport server's stop or dispose that comes as it starts ends that start. The
   start fails, "the transport server stopped as it started", what it bound is let go, and the server
   may start again after a stop. The stop was refused, "the transport server is starting", and a
@@ -142,8 +144,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `to`, `toEach` and `toOthers`, on a service's server: one connection, those of a list, every one but
-  one. `filter` combines with each.
+- `to`, `toEach` and `toOthers`, on a service's server and a resolver's second parameter: one
+  connection, those of a list, every one but one. `filter` combines with each.
+- A generated `helloResolvers<Dependencies>()`, by which a TypeScript resolver writes no type, and
+  `resolversOf<Dependencies>()(procedures)` for a service written by hand. `beadc init` writes each
+  resolver over the application's dependencies, on every side.
 - On the Rust side, `RequestOptions`, `CommandOptions`, `RegistrationOptions` and `NotifyOptions` have
   a setter beside each field: `&RequestOptions::default().timeout(two_seconds)`.
 
