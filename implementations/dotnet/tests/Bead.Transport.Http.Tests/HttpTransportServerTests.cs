@@ -3062,6 +3062,46 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         });
     }
 
+    // spec 15.7; RFC 9113 §8.1
+    [Fact]
+    public async Task Resets_over_HTTP_2_the_stream_of_a_request_handed_on_whose_connection_closes_before_its_answer_INTERNAL_ERROR()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+        await MoveToNonEphemeral();
+
+        using var http = SecureClient();
+        using var drew = await Fetch(http, Over(PostOf(SecureUrl, (null, null)), HttpVersion.Version20));
+
+        await Until(() =>
+        {
+            return !_connections.IsEmpty;
+        });
+
+        var asking = Fetch(http, Over(PostOf(SecureUrl, (HeaderOf(drew, HttpTransport.ConnectionTokenHeader), EnvelopeOf(EnvelopeKind.Request, 1))), HttpVersion.Version20));
+
+        await Until(() =>
+        {
+            return !_messages.IsEmpty;
+        });
+        await _server.CloseConnection(Assert.Single(_connections)).WaitAsync(Patience, Cancelled);
+
+        // * its read fails: NO_ERROR would end it as a whole answer does
+        var failure = await Assert.ThrowsAnyAsync<Exception>(async () =>
+        {
+            using var asked = await asking;
+
+            await BytesOf(asked);
+        });
+        var reset = failure;
+
+        while (reset is not null and not HttpProtocolException)
+        {
+            reset = reset.InnerException;
+        }
+
+        Assert.Equal(0x2, Assert.IsType<HttpProtocolException>(reset).ErrorCode);
+    }
+
     [Fact]
     public async Task Names_its_host_over_HTTP_2_by_its_authority_a_host_beside_it_ignored_for_the_host_and_the_own_origin()
     {

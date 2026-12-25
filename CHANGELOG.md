@@ -279,6 +279,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   made the call of a request whose body was still coming. On the C# side, a gateway mapped with
   `MapBeadGateway` ended none, and a gateway on its own listener took 30 seconds to stop with an
   exchange under way or half a request received. It takes about a second at most.
+- On the TypeScript side, an answer cut partway over HTTP/2 resets its stream with `INTERNAL_ERROR`, as
+  on the other sides: a connection that closes before its answer, a client that reads too slowly, a
+  write that fails. The stream ended with `NO_ERROR`, and a browser took the part it had for the whole
+  answer.
 
 ### Security
 
