@@ -977,7 +977,7 @@ public sealed class JoinedTransportServerTests
     [Fact]
     public async Task Asks_once_a_transport_that_disposes_of_its_join_within_its_own_dispose_every_dispose_settling()
     {
-        JoinedServerTransport? joined = null;
+        JoinedTransportServer? joined = null;
         var isWithin = false;
         Task? within = null;
         var acting = new ActingServerTransport
@@ -996,7 +996,7 @@ public sealed class JoinedTransportServerTests
         };
         var silent = new SilentTransport();
 
-        joined = new JoinedServerTransport([acting, silent]);
+        joined = new JoinedTransportServer([acting, silent]);
 
         Assert.Equal(Acting.Settled, await Acting.OutcomeOf(joined.DisposeAsync().AsTask()));
         Assert.Equal(Acting.Settled, await Acting.OutcomeOf(Assert.IsAssignableFrom<Task>(within)));

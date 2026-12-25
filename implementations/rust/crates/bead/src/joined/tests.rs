@@ -1589,7 +1589,7 @@ async fn asks_once_a_transport_that_disposes_of_its_join_within_its_own_dispose_
         calls: Mutex::default(),
     });
     let joined = Arc::new(
-        JoinedServerTransport::new(vec![
+        JoinedTransportServer::new(vec![
             Arc::<ActingServer>::clone(&acting),
             Arc::<Stopping>::clone(&stopped),
         ])

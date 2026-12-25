@@ -4516,7 +4516,7 @@ test.describe('broker participant', () => {
       });
       const participant = createBrokerParticipant({ adapter });
 
-      await participant.transportServer({ names: ['interop'] }).start();
+      await participant.server({ names: ['interop'] }).start();
 
       const first = end();
 
@@ -4565,13 +4565,13 @@ test.describe('broker participant', () => {
         },
       });
       const participant = createBrokerParticipant({ adapter });
-      const server = participant.transportServer({ names: ['interop'] });
+      const server = participant.server({ names: ['interop'] });
 
       await server.start();
 
       const peer = createBrokerParticipant({ adapter: broker.adapter({ id: 'bob' }) });
 
-      await peer.transportClient().connect({ server: 'interop' });
+      await peer.client().connect({ server: 'interop' });
       server.on('close', () => {
         if (where === 'close') {
           startWithin();
