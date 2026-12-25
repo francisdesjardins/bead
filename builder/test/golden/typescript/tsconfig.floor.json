@@ -29,10 +29,11 @@
       "@francisdesjardins/bead/http-transport-server": ["../../../../implementations/typescript/src/transport/server/http-transport-server.ts"],
       "@francisdesjardins/bead/memory-transport-server": ["../../../../implementations/typescript/src/transport/server/memory-transport-server.ts"],
       "@francisdesjardins/bead/mqtt-broker-adapter": ["../../../../implementations/typescript/src/transport/shared/mqtt-broker-adapter.ts"],
-      // ! the brokers' clients, whose types the runtime's adapters import from its own folder, where no
+      // ! `ws` and the brokers' clients, whose types the runtime imports from its own folder, where no
       // install is in CI: the builder's, as @bufbuild/protobuf's
       "mqtt": ["../../../node_modules/mqtt/build/index.d.ts"],
       "rhea": ["../../../node_modules/rhea/typings/index.d.ts"],
+      "ws": ["../../../node_modules/@types/ws/index.d.mts"],
       "@francisdesjardins/bead/transcoding": [
         "../../../../implementations/typescript/src/transcoding/transcoding.ts"
       ],
