@@ -94,8 +94,8 @@ const FILES = Object.freeze({
     path: new URL('../../skin/tokens.system.css', import.meta.url),
     type: 'text/css',
   },
-  '/skin/tokens.system.overrides.css': {
-    path: new URL('../../skin/tokens.system.overrides.css', import.meta.url),
+  '/skin/tokens.overrides.css': {
+    path: new URL('../../skin/tokens.overrides.css', import.meta.url),
     type: 'text/css',
   },
   // the theme as the page keeps it, before the first paint
