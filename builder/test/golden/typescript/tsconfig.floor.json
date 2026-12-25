@@ -33,7 +33,7 @@
       // install is in CI: the builder's, as @bufbuild/protobuf's
       "mqtt": ["../../../node_modules/mqtt/build/index.d.ts"],
       "rhea": ["../../../node_modules/rhea/typings/index.d.ts"],
-      "ws": ["../../../node_modules/@types/ws/index.d.mts"],
+      "ws": ["../../../node_modules/@types/ws/index"],
       "@francisdesjardins/bead/transcoding": [
         "../../../../implementations/typescript/src/transcoding/transcoding.ts"
       ],

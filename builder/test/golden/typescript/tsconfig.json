@@ -37,7 +37,9 @@
       // install is in CI: the builder's, as @bufbuild/protobuf's
       "mqtt": ["../../../node_modules/mqtt/build/index.d.ts"],
       "rhea": ["../../../node_modules/rhea/typings/index.d.ts"],
-      "ws": ["../../../node_modules/@types/ws/index.d.mts"],
+      // ! no extension: Playwright reads these paths as it runs the TypeScript side's test of the wiring,
+      // and would run a file it finds here in place of `ws`
+      "ws": ["../../../node_modules/@types/ws/index"],
       "@francisdesjardins/bead/transcoding": [
         "../../../../implementations/typescript/src/transcoding/transcoding.ts"
       ],
