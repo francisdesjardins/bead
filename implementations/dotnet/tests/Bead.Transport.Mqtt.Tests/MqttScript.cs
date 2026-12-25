@@ -444,23 +444,31 @@ internal sealed class ScriptedLink
             {
                 while (await NextPacket() is { } packet)
                 {
+                    bool isAnswered;
+                    bool isHeld;
+
                     lock (_packets)
                     {
                         _packets.Add(packet);
                         _unread.Add(packet);
+
+                        // ! read before the test can see it: what the test sets next is for the
+                        // packets after it
+                        isAnswered = _script.IsAnsweringPublishes;
+                        isHeld = _script.IsHoldingUnsubscribes;
                         _heard.TrySetResult();
                         _heard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     }
 
                     // * taken at once, where the test asks it
-                    if (packet is MqttPublishPacket { QualityOfServiceLevel: MqttQualityOfServiceLevel.AtLeastOnce } publish && _script.IsAnsweringPublishes)
+                    if (packet is MqttPublishPacket { QualityOfServiceLevel: MqttQualityOfServiceLevel.AtLeastOnce } publish && isAnswered)
                     {
                         _ = Send(new MqttPubAckPacket { PacketIdentifier = publish.PacketIdentifier, ReasonCode = MqttPubAckReasonCode.Success });
                     }
 
                     // * let go as a broker that held each of its filters answers, unless the test
                     // holds it
-                    if (packet is MqttUnsubscribePacket unsubscribe && !_script.IsHoldingUnsubscribes)
+                    if (packet is MqttUnsubscribePacket unsubscribe && !isHeld)
                     {
                         _ = Send(new MqttUnsubAckPacket
                         {

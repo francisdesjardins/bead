@@ -752,15 +752,21 @@ internal sealed class ScriptedConnection
                         break;
                     }
 
+                    bool isHeld;
+
                     lock (_frames)
                     {
                         _frames.Add(frame);
                         Track(frame);
+
+                        // ! judged before the test can see it: what the test holds next is for the
+                        // frames after it
+                        isHeld = _script.Holding(frame);
                         _heard.TrySetResult();
                         _heard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     }
 
-                    if (!_script.Holding(frame))
+                    if (!isHeld)
                     {
                         await Answered(frame);
                     }
