@@ -346,9 +346,9 @@ async fn ends_a_start_its_stop_or_its_dispose_meets_and_settles_once_it_let_go_o
             outcome
         });
 
-        ended.await.expect("joined").expect("stopped");
+        within(ended).await.expect("joined").expect("stopped");
 
-        let (outcome, ready) = starting_first.await.expect("joined");
+        let (outcome, ready) = within(starting_first).await.expect("joined");
         let failure = outcome.expect_err("ended by its stop");
 
         assert!(
@@ -399,9 +399,9 @@ async fn runs_its_stop_over_a_start_that_failed_as_its_stop_met_it() {
 
     // * it fails in the very turn its stop would end it in
     fail.send(()).expect("its body under way");
-    stopped.await.expect("stopped");
+    within(stopped).await.expect("stopped");
     assert_eq!(taken(&calls), ["stop"], "its stop ran once");
-    assert_eq!(failure_of(begun.await), STOPPED);
+    assert_eq!(failure_of(within(begun).await), STOPPED);
     assert_eq!(life.ready_state(), ReadyState::Closed);
 }
 
@@ -459,6 +459,67 @@ async fn within<F: Future>(future: F) -> F::Output {
         .expect("settled in time")
 }
 
+// decision 0003
+// ! on several threads: a bind may block its own, and end after its stop is asked
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a bind that blocks its thread, as the platform's may"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn lets_go_of_what_the_start_it_met_bound_once_that_start_s_body_ended() {
+    let calls = calls();
+    let life = life();
+    let (entered, under_way) = oneshot::channel::<()>();
+    let binding = Arc::clone(&calls);
+    let begun = life.start(move || {
+        Box::pin(async move {
+            entered.send(()).ok();
+            std::thread::sleep(core::time::Duration::from_millis(150));
+            call(&binding, "bound");
+
+            Ok(bound())
+        })
+    });
+
+    within(under_way).await.expect("under way");
+    within(life.stop(stopping(&calls))).await.expect("stopped");
+    assert_eq!(taken(&calls), ["bound", "stop"]);
+    assert_eq!(failure_of(within(begun).await), STOPPED);
+}
+
+// decision 0003
+#[tokio::test]
+async fn a_start_its_stop_met_fails_once_that_stop_settled() {
+    let calls = calls();
+    let life = life();
+    let begun = life.start(starting_forever(&calls));
+
+    crate::testing::yield_now().await;
+
+    let observed = Arc::clone(&life);
+    let told = spawn(async move {
+        let outcome = begun.await;
+
+        (failure_of(outcome), observed.ready_state())
+    });
+    // a stop that takes a few turns to let go
+    let stopped = life.stop(|| {
+        Box::pin(async {
+            for _ in 0..5 {
+                crate::testing::yield_now().await;
+            }
+
+            Ok(())
+        })
+    });
+
+    assert_eq!(
+        within(told).await.expect("joined"),
+        (STOPPED.to_owned(), ReadyState::Closed)
+    );
+    within(stopped).await.expect("stopped");
+}
+
 // ! on several threads: the start its stop met may still hold its guard as the next one begins
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn starts_again_as_soon_as_its_stop_settled() {
@@ -487,9 +548,14 @@ async fn reports_a_stop_failure_from_dispose_and_shares_that_failure() {
     let again = life.dispose(stopping(&calls()));
 
     for disposed in [first, again] {
-        let reason = disposed.await.expect_err("the dispose failed");
-        assert_eq!(reason.to_string(), "stop failed");
+        assert_eq!(failure_of(within(disposed).await), "stop failed");
     }
+
+    // * once it settled too
+    assert_eq!(
+        failure_of(within(life.dispose(stopping(&calls()))).await),
+        "stop failed"
+    );
 
     assert_eq!(life.ready_state(), ReadyState::Closed);
 }

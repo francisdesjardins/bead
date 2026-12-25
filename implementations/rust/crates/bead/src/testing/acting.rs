@@ -493,6 +493,16 @@ pub(crate) async fn settled<T, E: ToString>(
         .map_err(|error| error.to_string())
 }
 
+/// A panic's payload, whose own drop panics.
+pub(crate) struct Breaking;
+
+impl Drop for Breaking {
+    fn drop(&mut self) {
+        // ! never while a test's failure unwinds: a second panic would abort
+        assert!(std::thread::panicking(), "its payload's drop");
+    }
+}
+
 /// An intake that pauses its transport at its first envelope.
 pub(crate) fn holding_one() -> IntakeLimitsOptions {
     IntakeLimitsOptions {

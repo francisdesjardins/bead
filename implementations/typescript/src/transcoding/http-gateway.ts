@@ -806,7 +806,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     }
     dropped.add(response);
     report(reason);
-    response.destroy();
+    cut(response);
   };
   const writerOf = (response: IResponseLike): ((bytes: Uint8Array) => Promise<boolean>) => {
     const known = writers.get(response);
@@ -883,7 +883,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
               // its client went: nothing to report, and the response is let go
               if (error !== undefined && error !== null) {
                 gone = true;
-                response.destroy();
+                cut(response);
               }
               drain();
             }) !== false;
@@ -974,7 +974,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       };
       void whole().catch((error: unknown) => {
         report(error);
-        response.destroy();
+        cut(response);
       });
     }
   };
@@ -1868,7 +1868,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
       // its host failed the 500 as it failed the rest
     }
 
-    exchange.response.destroy();
+    cut(exchange.response);
   };
 
   // judges an exchange the gateway takes, in its socket's turn, then serves it

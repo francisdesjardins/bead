@@ -187,6 +187,13 @@ public sealed class SessionManager<TData> : IDisposable
     /// A session forgotten.
     /// A listener that throws changes nothing, as <see cref="SessionManager{TData}"/> says.
     /// </summary>
+    /// <remarks>
+    /// Under a server, a message's or a close's is told on the transport's thread, ahead of the turn
+    /// that takes it, so a call a listener makes goes ahead of what that message is answered with. A
+    /// listener that blocks there holds its connection, and in memory every connection of its
+    /// transport, and one that waits for an answer that connection would bring does not get it: await
+    /// the call instead.
+    /// </remarks>
     public event Action<Session<TData>>? Deleted;
 
     /// <summary>
@@ -206,6 +213,13 @@ public sealed class SessionManager<TData> : IDisposable
     /// its old.
     /// A listener that throws changes nothing, as <see cref="SessionManager{TData}"/> says.
     /// </summary>
+    /// <remarks>
+    /// Under a server, a message's or a close's is told on the transport's thread, ahead of the turn
+    /// that takes it, so a call a listener makes goes ahead of what that message is answered with. A
+    /// listener that blocks there holds its connection, and in memory every connection of its
+    /// transport, and one that waits for an answer that connection would bring does not get it: await
+    /// the call instead.
+    /// </remarks>
     public event Action<SessionChange<TData, DateTimeOffset>>? LastActivityChanged;
 
     /// <summary>

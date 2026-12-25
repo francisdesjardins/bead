@@ -11,6 +11,14 @@ export const SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT = 'sessionInactivityTimeou
 export const UPDATED_EVENT = 'updated';
 
 /**
+ * The key of a server's router's port: a function its server calls, giving what the router's
+ * disposes threw first. No entry of the package exports it.
+ *
+ * @internal
+ */
+export const DISPOSE_FAILURE: unique symbol = Symbol('bead.dispose-failure');
+
+/**
  * The key of a session manager's port: a function its server calls, giving it where to report what
  * a listener of its events throws. No entry of the package exports it.
  *
@@ -25,6 +33,14 @@ export const REPORT_TO: unique symbol = Symbol('bead.report-to');
  * @internal
  */
 export const FILTERED_DATA_OF: unique symbol = Symbol('bead.filtered-data-of');
+
+/**
+ * The key of the option by which a server gives its router the telling they share, so what its
+ * sessions tell of a message and of a close runs within it. No entry of the package exports it.
+ *
+ * @internal
+ */
+export const TELLING: unique symbol = Symbol('bead.telling');
 
 // types
 

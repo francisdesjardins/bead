@@ -244,6 +244,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   one threw as it was asked. The transports after that one stayed open.
 - On the C# side, a later dispose of a joined transport settles with the first and gives its outcome,
   as on the other sides. It asked each transport again, and stopped twice one that has no dispose.
+- On the TypeScript side, a transport that disposes of its join within its own dispose is asked once.
+  Each of those disposes asked every transport again, until the stack overflowed.
+- On the TypeScript side, a broker participant that its adapter stops or disposes of while it stops
+  asks that adapter once. It let go of its names and stopped the adapter twice.
 - A server's dispose lets go of all it holds when its transport throws as its listeners are taken
   off, and fails with that throw. The TypeScript and C# sides stopped there, the router, the
   sessions and the transport left as they were. The Rust side said nothing of it.
@@ -260,10 +264,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A client's dispose lets go of all it holds when its transport throws as its listeners are taken
   off, and gives that throw. On the TypeScript and C# sides, a later dispose of its router never
   settled, its calls waited for their timeouts and the transport was never disposed of. On the Rust
-  side the client's router ended, and the dispose gave no failure.
+  side the client's router ended, and the dispose gave no failure. On the TypeScript and C# sides,
+  its router's synchronous dispose throws on the first call alone, and its awaited dispose gives the
+  throw each time, one made while the first runs included.
 - On the TypeScript and C# sides, a server's router whose transport throws as its listeners are
-  taken off lets go of all it holds, throws again on a later dispose, and tries that removal again.
-  A server whose router was disposed so fails its own dispose with that throw, where it settled.
+  taken off lets go of all it holds, and its first dispose throws. A later one tries again to take
+  off the listeners that stayed, and returns. One made while the first runs returns as well, and
+  leaves each listener to the first. A server whose router was disposed so, or is being disposed
+  so, fails its own dispose with that first throw, where it settled.
+- On the TypeScript and C# sides, a server's router disposed cleanly throws nothing on a later
+  dispose, though its transport refuses a listener's removal since.
+- On the Rust side, a server's router whose transport panics as its listener is taken off tries
+  again on a later dispose, whether it has a server or not. The listener stayed on that transport.
+- On the C# side, a server's dispose disposes its router before it takes its own listeners off its
+  transport, as on the TypeScript side. A connection that closed in between was lost to its server,
+  and the end of its session was told to nobody.
+- On the TypeScript side, a broker participant refuses a start that its adapter, or a listener of a
+  connection's close, makes within its stop. That start settled with the link down.
+- On the Rust side, a dispose that meets a panic whose payload panics as it is dropped gives an
+  error. It gave `Ok`.
 - On the TypeScript and C# sides, a clock that throws as a timer is cleared no longer leaves a call
   waiting for good. The throw is reported on the router's `error`, and the timer left on that clock
   does nothing when it fires.
@@ -277,6 +296,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   goes on closing silent connections, those of another server over the same transport among them:
   dispose of the server. To keep its transport for another, give it a transport of your own that
   gives no dispose and whose `stop` does nothing.
+- A call made from a `deprecated` listener goes behind the deprecated call it was told of. It went
+  ahead of it. A `deprecated` listener that disposes of its router lets that call go, where the call
+  failed unsent (spec 9.1).
+- On the TypeScript side, a call made from a session's listener as a message comes is sent behind
+  what that message is answered with, and one made as the connection closes fails unsent, as on the
+  Rust side. A listener that deletes the session as a message comes has the failures of its
+  subscriptions sent behind that answer too. Over HTTP, an answer and a push go by two exchanges,
+  and a client may read either first.
 - A gateway's stop and its dispose end every exchange under way, its own listener's and those its
   application routes to it, as the Rust side did. Over HTTP/1.1 the client's connection is closed,
   and over HTTP/2 its stream is reset with `INTERNAL_ERROR`. On the TypeScript side, a mounted
@@ -284,6 +311,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   made the call of a request whose body was still coming. On the C# side, a gateway mapped with
   `MapBeadGateway` ended none, and a gateway on its own listener took 30 seconds to stop with an
   exchange under way or half a request received. It takes about a second at most.
+- On the TypeScript side, an answer cut partway over HTTP/2 resets its stream with `INTERNAL_ERROR`, as
+  on the other sides: a connection that closes before its answer, a client that reads too slowly, a
+  write that fails. The stream ended with `NO_ERROR`, and a browser took the part it had for the whole
+  answer.
 
 ### Security
 

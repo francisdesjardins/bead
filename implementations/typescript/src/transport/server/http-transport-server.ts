@@ -77,6 +77,7 @@ import {
   authorityNamedBy,
   countOf,
   closingOf,
+  cut,
   endClosing,
   endWith,
   ENVELOPE_KINDS,
@@ -540,7 +541,7 @@ export const createHTTPTransportServer = (
 
           // * one whose body still comes is answered before it is whole: its socket closes in stages
           if (exchange.response.headersSent) {
-            exchange.response.destroy();
+            cut(exchange.response);
           } else {
             endClosing(exchange, UNKNOWN_CONNECTION, { clock: platform });
           }
@@ -649,7 +650,7 @@ export const createHTTPTransportServer = (
         paceAnswer(response, {
           bytes: length,
           late: (why) => {
-            response.destroy();
+            cut(response);
             drop(connection, why);
           },
         });
@@ -1458,7 +1459,7 @@ export const createHTTPTransportServer = (
             paceAnswer(response, {
               bytes: bytes.length,
               late: (why) => {
-                response.destroy();
+                cut(response);
                 drop(connection, why);
               },
             });

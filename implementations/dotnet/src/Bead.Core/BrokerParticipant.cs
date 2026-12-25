@@ -729,7 +729,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
     /// Once it settled, its start, a server's start over it, or a client's connect or reconnection
     /// over it links it anew as another incarnation, its transports kept, and resets each peer whose
     /// CLOSE its broker did not take. A stop called again before its next link's start settles with
-    /// the first, and tells nothing; a participant no longer in use is disposed.
+    /// the first, and tells nothing; a participant no longer in use is disposed. An adapter that
+    /// awaits its participant's stop from within one of its own calls waits on itself.
     /// </summary>
     public Task Stop()
     {
@@ -933,7 +934,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
     /// go of, its adapter the application's to dispose. Its start, and a client's connect or
     /// reconnection or a server's start over it, made after it, is its application's misuse, an
     /// <see cref="ObjectDisposedException"/>, refused before anything moves; a stop or a dispose
-    /// after it settles with it.
+    /// after it settles with it. An adapter that awaits it from within one of its own calls waits on
+    /// itself.
     /// </summary>
     public async ValueTask DisposeAsync()
     {
