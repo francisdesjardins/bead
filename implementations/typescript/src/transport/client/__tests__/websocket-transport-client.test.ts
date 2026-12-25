@@ -132,6 +132,7 @@ test('sends the path its pathname writes, octet for octet, in its upgrade', asyn
           resolve();
         });
       });
+      await allClosed();
     }
   }
 });
@@ -804,13 +805,14 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
       });
 
       test('rejects a second connect while the first is connecting, opening one socket only', async () => {
+        const before = sockets.size;
         const first = client.connect({ host, port });
 
         await expect(client.connect({ host, port })).rejects.toBeInstanceOf(ProgrammerError);
         await first;
 
         expect(client.isOpen()).toBe(true);
-        expect(sockets.size).toBe(1);
+        expect(sockets.size - before).toBe(1);
       });
 
       test('rejects a connect while reconnecting', async () => {
