@@ -2411,7 +2411,10 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     public async Task Refuses_each_publication_a_sending_session_held_as_it_ends_keeps_its_link_and_begins_another_for_the_next_spec_15_33()
     {
         await AmqpFixture.Purge("bead.s.interop");
-        await using var linked = BrokerAdapterOf((Id, null));
+        // * its broker a round trip of 300 ms away, so that both publications go before the END that
+        // the first brings: one asked after that END goes on the next session
+        await using var relay = LinkRelay.To(AmqpFixture.Url, TimeSpan.FromMilliseconds(150));
+        await using var linked = BrokerAdapterOf((Id, relay));
         var (_, lost) = HeardOf(linked);
 
         await linked.Start().WaitAsync(Patience, Cancelled);
