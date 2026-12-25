@@ -21,7 +21,7 @@ import {
 import { BROKER_PUBLISHED, createBrokerParticipant } from '../../shared/broker-participant';
 import { CancelError, ProgrammerError } from '../../shared/errors';
 import { createMemoryBroker } from '../../shared/memory-broker';
-import type { BrokerTopic, IBrokerAdapter } from '../../shared/types';
+import type { BrokerTopic, IBrokerAdapter, IBrokerPeer } from '../../shared/types';
 import { createTestClock } from '../../shared/__tests__/fixtures';
 import { heldStartOf } from '../../shared/__tests__/held-adapter';
 import {
@@ -374,7 +374,7 @@ test.describe('createBrokerTransportServer', () => {
     const halfOpen: number[] = [];
 
     server.on('connection', (...[{ request, socket: peer }, connectionHandle]) => {
-      expect([peer.id, request]).toEqual(['ada', undefined]);
+      expect([(peer as IBrokerPeer).id, request]).toEqual(['ada', undefined]);
       opened.push(connectionHandle);
     });
 

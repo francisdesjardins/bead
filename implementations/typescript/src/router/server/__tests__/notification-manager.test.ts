@@ -1,12 +1,13 @@
 import { expect, test } from '@playwright/test';
 import type { TransportServerConnectionHandle } from '../../../transport/server/types';
 import { CredentialScheme } from '../../shared/constants';
-import { createMetricsRegistry } from '../../shared/metrics-registry';
 import {
-  createNotificationManager,
-  PACING_DEFAULTS,
-  ProgrammerError,
-} from '../notification-manager';
+  createMetricsRegistry,
+  type IMetricsRegistryInternal,
+} from '../../shared/metrics-registry';
+import { ProgrammerError } from '../../../transport/shared/errors';
+import { createNotificationManager } from '../notification-manager';
+import { PACING_DEFAULTS } from '../notification-pacing';
 import { presentedOf } from './fixtures';
 
 // helpers
@@ -20,7 +21,7 @@ const NOBODY: TransportServerConnectionHandle = 'type=WS;ip=127.0.0.1;port=50009
 
 test.describe('createNotificationManager', () => {
   test("forgets a removed subscription's metrics series and keeps another connection's series", () => {
-    const registry = createMetricsRegistry();
+    const registry = createMetricsRegistry() as IMetricsRegistryInternal;
     const metrics = registry.attach('server');
     const procedure = { procedureId: 1, procedureName: 'news', serviceId: 10, serviceRevision: 1 };
     const one = metrics.declareResolver(procedure, { notifies: true }).notifying;

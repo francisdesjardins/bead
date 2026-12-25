@@ -1,5 +1,14 @@
 import type { SessionIdentifier } from '../../shared/types';
-import type { IPresented } from '../types';
+import type {
+  INotificationManager,
+  IPresented,
+  IRouterServer,
+  IRouterServerInternal,
+  IRouterServerTransportLike,
+  ISessionManager,
+  ISessionManagerInternal,
+  ISessionManagerTimers,
+} from '../types';
 
 /**
  * What a call presented for the session `identifier` names: its credential's `end`, none when not
@@ -10,4 +19,16 @@ export const presentedOf = (
   { data, end, number = 1 }: { data?: unknown; end?: number | undefined; number?: number } = {}
 ): IPresented => {
   return { number, ownEnd: end, session: { data, end, identifier } };
+};
+
+/** The subscriptions `router` keeps, which its public type leaves out. */
+export const notificationsOf = <Transport extends IRouterServerTransportLike>(
+  router: IRouterServer<Transport>
+): INotificationManager => {
+  return (router as IRouterServerInternal<Transport>).notifications;
+};
+
+/** The timers `sessions` keeps, which its public type leaves out. */
+export const timersOf = <Data>(sessions: ISessionManager<Data>): ISessionManagerTimers => {
+  return (sessions as ISessionManagerInternal<Data>).timers;
 };

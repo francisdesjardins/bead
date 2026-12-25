@@ -8,15 +8,14 @@ import {
   type WorkerTransportClient,
 } from '../transport/client/worker-transport-client';
 import { createClient } from './client';
-import type { IClient, IClientLayers, IClientOptions } from './types';
+import type { IClient, IClientOptions } from './types';
 
 export * from './client';
 
 // interfaces
 
-/** A worker client's layers and options: the transport's, and the rest as a client takes them. */
-export interface IWorkerClientOptions
-  extends Omit<IClientLayers<WorkerTransportClient>, 'transport'>, IClientOptions {
+/** A worker client's options: the transport's, and the rest as a client takes them. */
+export interface IWorkerClientOptions extends IClientOptions {
   /** The transport's options: the worker the server runs in, at least; its clock, every layer's. */
   transport: IWorkerTransportClientOptions;
 }
@@ -39,12 +38,5 @@ export type WorkerClient = IClient<WorkerTransportClient>;
  * void client.connect();
  */
 export const createWorkerClient = (options: IWorkerClientOptions): WorkerClient => {
-  return createClient(
-    {
-      router: options.router,
-      services: options.services,
-      transport: createWorkerTransportClient(options.transport),
-    },
-    options
-  );
+  return createClient({ transport: createWorkerTransportClient(options.transport) }, options);
 };

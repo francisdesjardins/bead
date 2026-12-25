@@ -56,12 +56,8 @@ import type { Data, ITlsOptions, ITransportMessage } from '../shared/types';
 import { assertCount, assertMessageBytes, MAXIMUM_MESSAGE_FRAMES } from '../server/server-bounds';
 import { NORMAL_CLOSURE, POLICY_VIOLATION } from '../shared/websocket-frame';
 import { dispose } from './symbols';
-import {
-  createTransportClient,
-  DEFAULTS,
-  DISCONNECT_DEFAULTS,
-  isFieldValue,
-} from './transport-client';
+import { createTransportClient } from './create-transport-client';
+import { DEFAULTS, DISCONNECT_DEFAULTS, isFieldValue } from './transport-client';
 import type {
   CredentialSource,
   IRawSocketLike,

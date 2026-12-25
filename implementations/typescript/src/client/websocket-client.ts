@@ -11,18 +11,16 @@ import { assertLimitsHoldJwt, presentsJwtOf, takesJwtOf } from '../router/shared
 import { limitsOf } from '../router/shared/router-limits';
 import { assertMessageBytes } from '../transport/server/server-bounds';
 import { createClient } from './client';
-import type { IClient, IClientLayers, IClientOptions } from './types';
+import type { IClient, IClientOptions } from './types';
 
 export * from './client';
 
 // interfaces
 
 /**
- * A WebSocket client's layers and options: the transport's options, and the router, the services
- * and the limits as a client takes them.
+ * A WebSocket client's options: the transport's, and the rest as a client takes them.
  */
-export interface IWebSocketClientOptions
-  extends Omit<IClientLayers<WebSocketTransportClient>, 'transport'>, IClientOptions {
+export interface IWebSocketClientOptions extends IClientOptions {
   /**
    * The transport's options; binary comes as frames, so as `'arraybuffer'` or `'nodebuffer'`. A
    * message is an envelope at most — the limits' `maximumEnvelopeBytes` — unless
@@ -71,8 +69,6 @@ export const createWebSocketClient = (options?: IWebSocketClientOptions): WebSoc
 
   return createClient(
     {
-      router: options?.router,
-      services: options?.services,
       transport: createWebSocketTransportClient({ ...options?.transport, maximumMessageBytes }),
     },
     { ...options, limits }

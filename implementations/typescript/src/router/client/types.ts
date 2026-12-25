@@ -67,11 +67,6 @@ export interface IRouterClient<
   readonly transport: Transport;
 
   /**
-   * Tells `event` to its listeners. What one throws reaches the caller, as with Node's
-   * `EventEmitter`, but for `error`, whose listeners are each called within a guard.
-   */
-  emit<K extends ROUTER_CLIENT_EVENTS>(event: K, ...params: RouterClientEventMap[K]): boolean;
-  /**
    * Every `event` from now on, as its arguments, for `for await`; the signal, a `break` or a throw
    * ends it.
    */
@@ -91,7 +86,6 @@ export interface IRouterClient<
     event: K,
     listener: EmitterListener<RouterClientEventMap[K]>
   ): this;
-  removeAllListeners(event?: ROUTER_CLIENT_EVENTS): this;
   /**
    * Sends a request and resolves with its result, header and payload. With `subscribes`, the call
    * subscribes that notification: bound to its call id before it goes out, and unbound however the
@@ -121,6 +115,18 @@ export interface IRouterClient<
    * once the rest is let go of too, and so does every dispose.
    */
   [Symbol.asyncDispose](): Promise<void>;
+}
+
+/** A client's router with its `emit` and its `removeAllListeners`, which no application is given. */
+export interface IRouterClientInternal<
+  Transport extends IRouterClientTransportLike = IRouterClientTransportLike,
+> extends IRouterClient<Transport> {
+  /**
+   * Tells `event` to its listeners. What one throws reaches the caller, as with Node's
+   * `EventEmitter`, but for `error`, whose listeners are each called within a guard.
+   */
+  emit<K extends ROUTER_CLIENT_EVENTS>(event: K, ...params: RouterClientEventMap[K]): boolean;
+  removeAllListeners(event?: ROUTER_CLIENT_EVENTS): this;
 }
 
 /** What a client's router is built with. */

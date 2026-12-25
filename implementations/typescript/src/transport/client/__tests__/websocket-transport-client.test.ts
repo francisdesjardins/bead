@@ -17,9 +17,7 @@ import {
   ConnectError,
   type Data,
   DisconnectError,
-  dispose,
   type ITransportClient,
-  type ITransportClientInternal,
   PLATFORM_CLOCK,
   ProgrammerError,
   ReadyState,
@@ -29,6 +27,8 @@ import {
   type TRANSPORT_CLIENT_EVENTS,
   type TransportClientEventMap,
 } from '../transport-client';
+import { dispose } from '../symbols';
+import type { ITransportClientInternal } from '../types';
 import * as constants from '../../shared/constants';
 import { SOCKET_MARK } from '../../shared/send-queue';
 import {

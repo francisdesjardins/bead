@@ -74,13 +74,9 @@ import {
   MINIMUM_SEND_BYTES_PER_SECOND,
   SEND_GRACE_PERIOD,
 } from './server-bounds';
-import {
-  createTransportServer,
-  generateHandle,
-  type ITransportServerBound,
-  LOCALHOST,
-  listenOn,
-} from './transport-server';
+import { createTransportServer, generateHandle } from './create-transport-server';
+import { type ITransportServerBound, listenOn } from './listen-on';
+import { LOCALHOST } from './transport-server';
 import { takingOf } from './shared/procedures-taken';
 import { clientAddressOf, trustedProxiesOf } from './trusted-proxies';
 import type {

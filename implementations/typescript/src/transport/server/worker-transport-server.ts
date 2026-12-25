@@ -14,7 +14,7 @@ import { createHold, type IHold } from '../shared/hold';
 import { transferableOf } from '../shared/transferable';
 import type { ITransportMessage, IWorkerMessageEventLike, IWorkerPortLike } from '../shared/types';
 import { takingOf } from './shared/procedures-taken';
-import { createTransportServer, generateHandle } from './transport-server';
+import { createTransportServer, generateHandle } from './create-transport-server';
 import type {
   ITransportServerClientAware,
   ITransportServerStartOptions,

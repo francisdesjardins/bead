@@ -13,10 +13,10 @@ use std::collections::HashMap;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use bead::internal::{CallEnding, NotificationSeries, RouterMetrics, router_metrics_of};
 use bead::testing::{files, instants};
 use bead::{
-    CallEnding, MetricsRegistry, MetricsRegistryOptions, NotificationSeries, Procedure,
-    ProcedureSeries, ProtocolCode, RouterMetrics, RouterSide,
+    MetricsRegistry, MetricsRegistryOptions, Procedure, ProcedureSeries, ProtocolCode, RouterSide,
 };
 use libtest_mimic::{Arguments, Failed, Trial};
 use serde::Deserialize;
@@ -249,8 +249,8 @@ fn play(entry: &Exposition) -> Result<(), Failed> {
         .routers
         .iter()
         .map(|side| match side.as_str() {
-            "client" => Ok(registry.attach(RouterSide::Client)),
-            "server" => Ok(registry.attach(RouterSide::Server)),
+            "client" => Ok(router_metrics_of(&registry, RouterSide::Client)),
+            "server" => Ok(router_metrics_of(&registry, RouterSide::Server)),
             _ => Err(format!("{side} is no side")),
         })
         .collect::<Result<Vec<_>, _>>()?;

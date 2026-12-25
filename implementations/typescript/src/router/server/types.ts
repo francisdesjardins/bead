@@ -289,13 +289,11 @@ export interface ISessionChange<Data, Value> {
 export interface ISessionManager<Data> {
   /** The clock its timers run on, and its activity is read on. */
   readonly clock: IClock;
-  /** Each connection's timers. */
-  readonly timers: ISessionManagerTimers;
 
   connectionHandles(): TransportServerConnectionHandle[];
   /**
    * What it holds right now, for diagnosis: its sessions and the connections it keeps timers for;
-   * timers kept for a connection with no session — set through `timers` — are an anomaly.
+   * timers kept for a connection with no session are an anomaly.
    */
   gauges(): IGauges<TransportServerConnectionHandle>;
   /**
@@ -330,7 +328,6 @@ export interface ISessionManager<Data> {
     event: K,
     listener: EmitterListener<SessionManagerEventMap<Data>[K]>
   ): this;
-  removeAllListeners(event?: SESSION_MANAGER_EVENTS): this;
   /**
    * Restarts the connection timer of a stored session, which only its `connectionHandle` names:
    * `connectionInactivityTimeoutReached` in `timeout` milliseconds, rounded to the nearest whole
@@ -405,6 +402,14 @@ export interface ISessionManager<Data> {
    * it is a {@link DisconnectError}.
    */
   [Symbol.dispose](): void;
+}
+
+/** The manager with its timers and its `removeAllListeners`, which no application is given. */
+export interface ISessionManagerInternal<Data> extends ISessionManager<Data> {
+  /** Each connection's timers. */
+  readonly timers: ISessionManagerTimers;
+
+  removeAllListeners(event?: SESSION_MANAGER_EVENTS): this;
 }
 
 export interface ISessionManagerOptions {
@@ -503,8 +508,6 @@ export interface IRouterServer<
    * A relay reads them, to refuse at the opening what this router would refuse after.
    */
   readonly limits: IRouterLimits;
-  /** Who is subscribed to what; the router fills it, and empties it of each connection that closes. */
-  readonly notifications: INotificationManager;
   readonly transport: Transport;
 
   /**
@@ -544,11 +547,6 @@ export interface IRouterServer<
    */
   endSessionsOf(issuer: string): Promise<void>;
   /**
-   * Tells `event` to its listeners. What one throws reaches the caller, as with Node's
-   * `EventEmitter`, but for `error`, whose listeners are each called within a guard.
-   */
-  emit<K extends ROUTER_SERVER_EVENTS>(event: K, ...params: RouterServerEventMap[K]): boolean;
-  /**
    * Every `event` from now on, as its arguments, for `for await`; the signal, a `break` or a throw
    * ends it.
    */
@@ -574,7 +572,6 @@ export interface IRouterServer<
     event: K,
     listener: EmitterListener<RouterServerEventMap[K]>
   ): this;
-  removeAllListeners(event?: ROUTER_SERVER_EVENTS): this;
   /**
    * Relays each request that names the destination to `target` — a client router this relay calls
    * through, or a connection of its own — and gives its registration: the relay terminates each
@@ -614,6 +611,24 @@ export interface IRouterServer<
    * of too, by every dispose.
    */
   [Symbol.dispose](): void;
+}
+
+/**
+ * A server's router with what no application is given: who is subscribed, its `emit` and its
+ * `removeAllListeners`.
+ */
+export interface IRouterServerInternal<
+  Transport extends IRouterServerTransportLike = IRouterServerTransportLike,
+> extends IRouterServer<Transport> {
+  /** Who is subscribed to what; the router fills it, and empties it of each connection that closes. */
+  readonly notifications: INotificationManager;
+
+  /**
+   * Tells `event` to its listeners. What one throws reaches the caller, as with Node's
+   * `EventEmitter`, but for `error`, whose listeners are each called within a guard.
+   */
+  emit<K extends ROUTER_SERVER_EVENTS>(event: K, ...params: RouterServerEventMap[K]): boolean;
+  removeAllListeners(event?: ROUTER_SERVER_EVENTS): this;
 }
 
 /**

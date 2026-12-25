@@ -600,11 +600,11 @@ fn gives_the_claims_set_of_a_token_that_holds_whole_frozen_to_its_depth() {
     whole_claims();
     let consumer = crate::testing::surface::Consumer::new();
     consumer.refuses(
-        "pub fn check(v: &bead::JwtVerdict) { if let bead::JwtVerdict::Holds { claims, .. } = v { claims.get_mut(\"realm\"); } }",
+        "pub fn check(v: &bead::internal::JwtVerdict) { if let bead::internal::JwtVerdict::Holds { claims, .. } = v { claims.get_mut(\"realm\"); } }",
         ("E0596", "cannot borrow"),
     );
     consumer.refuses(
-        "pub fn check(v: &bead::JwtSessionIdentifier) { if let bead::JwtSessionIdentifier::Sub { sub, .. } = v { sub.clear(); } }",
+        "pub fn check(v: &bead::internal::JwtSessionIdentifier) { if let bead::internal::JwtSessionIdentifier::Sub { sub, .. } = v { sub.clear(); } }",
         ("E0596", "cannot borrow"),
     );
 }

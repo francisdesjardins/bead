@@ -11,6 +11,7 @@ import { createHTTPClient } from '../../client/http-client';
 import { createRouterServer } from '../../router/server/router-server';
 import { FILTERED_DATA_OF } from '../../router/server/constants';
 import { createSessionManager } from '../../router/server/session-manager';
+import { notificationsOf, timersOf } from '../../router/server/__tests__/fixtures';
 import { CredentialScheme, EnvelopeKind } from '../../router/shared/constants';
 import { bytesOf, readEnvelope } from '../../router/shared/envelope';
 import { toSessionToken } from '../../router/shared/identifiers';
@@ -76,6 +77,7 @@ import {
   type IServerOptions,
   type IServerTransportLike,
 } from '../server';
+import type { IServerLayers, IServerLayersInternal } from '../types';
 import { createHTTPServer } from '../http-server';
 import { createWebSocketServer } from '../websocket-server';
 import { createWorkerServer } from '../worker-server';
@@ -83,6 +85,13 @@ import { createWorkerServer } from '../worker-server';
 // helpers
 
 type Handle = TransportServerConnectionHandle;
+
+/** `layers` as `createServer` takes them, with the builders its public type leaves out. */
+const layersOf = <Transport extends IServerTransportLike>(
+  layers: IServerLayersInternal<Transport>
+): IServerLayers<Transport> => {
+  return layers;
+};
 
 const first: Handle = 'type=WS;ip=127.0.0.1;port=50001;ordinal=1';
 
@@ -477,7 +486,7 @@ test.describe('createServer', () => {
     let servicesOptions: IServiceManagerOptions<Handle> | undefined;
 
     await using server = createServer(
-      {
+      layersOf({
         router: (below, options) => {
           const router = createRouterServer(below, options);
 
@@ -499,7 +508,7 @@ test.describe('createServer', () => {
           return sessions;
         },
         transport,
-      },
+      }),
       { closeOnCommandTimeout: true, limits: { maximumPayloadBytes: 8 } }
     );
 
@@ -824,7 +833,7 @@ test.describe('createServer', () => {
       [EnvelopeKind.RESULT, 3],
       [EnvelopeKind.RESULT, 5],
     ]);
-    expect(server.router.notifications.subscriptions()).toEqual([
+    expect(notificationsOf(server.router).subscriptions()).toEqual([
       { callId: 3, connectionHandle: first, procedureId: 5, serviceId: 1 },
     ]);
   });
@@ -858,9 +867,11 @@ test.describe('createServer', () => {
     await sleep(0);
 
     expect(
-      server.router.notifications.candidates(news).map(({ connectionHandle }) => {
-        return connectionHandle;
-      })
+      notificationsOf(server.router)
+        .candidates(news)
+        .map(({ connectionHandle }) => {
+          return connectionHandle;
+        })
     ).toEqual([first]);
     expect(delaysOn(clock)).toEqual([30]);
 
@@ -885,7 +896,7 @@ test.describe('createServer', () => {
     await resolver.notify('flash');
 
     expect(server.sessions.has(first)).toBe(false);
-    expect(server.router.notifications.subscriptions()).toEqual([]);
+    expect(notificationsOf(server.router).subscriptions()).toEqual([]);
     expect(sent).toEqual([]);
     expect(closed).toEqual([]);
   });
@@ -1437,14 +1448,14 @@ test.describe('createServer', () => {
     const relays: unknown[] = [];
     const serverOf = (relay: IServerOptions['relay']) => {
       return createServer(
-        {
+        layersOf({
           router: (below, options) => {
             relays.push(options.relay);
 
             return createRouterServer(below, options);
           },
           transport: createScriptedTransport().transport,
-        },
+        }),
         { relay }
       );
     };
@@ -1535,18 +1546,20 @@ test.describe('createServer', () => {
       ],
       [
         () => {
-          return createServer({
-            router: (below, options) => {
-              return createRouterServer(
-                { ...below, clock: PLATFORM_CLOCK },
-                {
-                  ...options,
-                  clock: undefined,
-                }
-              );
-            },
-            transport: clocked,
-          });
+          return createServer(
+            layersOf({
+              router: (below, options) => {
+                return createRouterServer(
+                  { ...below, clock: PLATFORM_CLOCK },
+                  {
+                    ...options,
+                    clock: undefined,
+                  }
+                );
+              },
+              transport: clocked,
+            })
+          );
         },
         "a server's router runs on the clock of its server, one of its own, and was given another, the platform's",
       ],
@@ -1709,7 +1722,7 @@ test.describe('createServer', () => {
       const gone: Handle = 'type=WS;ip=127.0.0.1;port=50009;ordinal=1';
 
       // a timer set by hand for a connection that is not there
-      server.sessions.timers.setConnectionInactivityTimeout(
+      timersOf(server.sessions).setConnectionInactivityTimeout(
         setTimeout(() => {}, 1_000),
         gone
       );
@@ -1728,7 +1741,7 @@ test.describe('createServer', () => {
         [{ observedValue: 1, output: '1 connections keep timers with no session', status: 'fail' }],
       ]);
 
-      server.sessions.timers.delete(gone);
+      timersOf(server.sessions).delete(gone);
 
       expect(server.health().status).toBe('pass');
       await server[Symbol.asyncDispose]();
@@ -1959,7 +1972,6 @@ test.describe("a session listener's throw, and a timer its clock refuses", () =>
     const byMethod = (manager: ISessionManager<unknown>): ISessionManager<unknown> => {
       const wrapper: ISessionManager<unknown> = {
         clock: manager.clock,
-        timers: manager.timers,
         connectionHandles: () => {
           return manager.connectionHandles();
         },
@@ -1995,9 +2007,6 @@ test.describe("a session listener's throw, and a timer its clock refuses", () =>
         },
         once: (event, listener) => {
           return (manager.once(event, listener), wrapper);
-        },
-        removeAllListeners: (event) => {
-          return (manager.removeAllListeners(event), wrapper);
         },
         resetConnectionInactivityTimeout: (session, timeout) => {
           manager.resetConnectionInactivityTimeout(session, timeout);

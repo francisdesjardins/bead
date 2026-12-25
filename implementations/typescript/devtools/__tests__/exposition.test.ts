@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { CallEnding, createMetricsRegistry } from '../../src/router/shared/metrics-registry';
+import {
+  CallEnding,
+  createMetricsRegistry,
+  type IMetricsRegistryInternal,
+} from '../../src/router/shared/metrics-registry';
 import { answeredOf, metricsOf, quantileOf, samplesOf } from '../exposition';
 
 // helpers
@@ -25,7 +29,7 @@ const STATS = Object.freeze({
 
 /** A server's registry that answered `read` three times, one of them refused, and notified. */
 const answeredExposition = (): string => {
-  const registry = createMetricsRegistry();
+  const registry = createMetricsRegistry() as IMetricsRegistryInternal;
   const server = registry.attach('server');
   const read = server.declareResolver(READ, { notifies: false });
   const counter = server.declareResolver(COUNTER, { notifies: true });
@@ -118,7 +122,7 @@ test.describe('metricsOf', () => {
   });
 
   test('sorts by procedure and by type, made before answered', () => {
-    const registry = createMetricsRegistry();
+    const registry = createMetricsRegistry() as IMetricsRegistryInternal;
     const clock = Object.freeze({
       procedureId: 11,
       procedureName: 'clock',

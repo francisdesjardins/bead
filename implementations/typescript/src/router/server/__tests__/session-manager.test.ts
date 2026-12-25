@@ -10,7 +10,6 @@ import {
 } from '../../../transport/shared/__tests__/fixtures';
 import {
   createSessionManager,
-  createTimers,
   DEFAULTS,
   PLATFORM_CLOCK,
   ProgrammerError,
@@ -19,6 +18,9 @@ import {
   type SESSION_MANAGER_EVENTS,
   type SessionToken,
 } from '../session-manager';
+import { createTimers } from '../session-timers';
+import type { ISessionManagerInternal } from '../types';
+import { timersOf } from './fixtures';
 
 // helpers
 
@@ -511,7 +513,7 @@ test.describe('createSessionManager', () => {
       expect(sessions.delete(first)).toBe(false);
       expect(deleted).toEqual([[{ ...session, connectionInactivityTimeout: 20 }]]);
       // the timer itself is gone, not only the session it would have reached
-      expect(sessions.timers.delete(first)).toBe(false);
+      expect(timersOf(sessions).delete(first)).toBe(false);
       expect(delaysOn(clock)).toEqual([]);
 
       clock.tick(20);
@@ -880,7 +882,7 @@ test.describe('createSessionManager', () => {
       using sessions = createSessionManager<IUser>({ clock });
       const session = sessions.getOrElseSet(first);
 
-      sessions.removeAllListeners();
+      (sessions as ISessionManagerInternal<IUser>).removeAllListeners();
       sessions.updateConnectionInactivityTimeout({ ...session, connectionInactivityTimeout: 20 });
 
       const reached = record(sessions, 'connectionInactivityTimeoutReached');
@@ -1165,7 +1167,7 @@ test.describe('createSessionManager', () => {
 
       expect(delaysOn(clock)).toEqual([]);
       expect(sessions.gauges().counts).toEqual({ sessions: 0, timedConnections: 0 });
-      expect(sessions.timers.delete(first)).toBe(false);
+      expect(timersOf(sessions).delete(first)).toBe(false);
     });
 
     test('dispose stops every timer and forgets every session, without events', () => {
@@ -1187,7 +1189,7 @@ test.describe('createSessionManager', () => {
         sessions[Symbol.dispose]();
 
         expect(sessions.connectionHandles()).toEqual([]);
-        expect(sessions.timers.delete(first)).toBe(false);
+        expect(timersOf(sessions).delete(first)).toBe(false);
       }
 
       expect(delaysOn(clock)).toEqual([]);
@@ -1213,7 +1215,7 @@ test.describe('createSessionManager', () => {
       });
 
       // a timer set by hand for a connection with no session
-      sessions.timers.setConnectionInactivityTimeout(
+      timersOf(sessions).setConnectionInactivityTimeout(
         sessions.clock.setTimeout(() => {}, 1_000),
         second
       );
@@ -1224,7 +1226,7 @@ test.describe('createSessionManager', () => {
         counts: { sessions: 1, timedConnections: 2 },
       });
 
-      sessions.timers.delete(second);
+      timersOf(sessions).delete(second);
       sessions.delete(first);
 
       expect(sessions.gauges()).toMatchObject({

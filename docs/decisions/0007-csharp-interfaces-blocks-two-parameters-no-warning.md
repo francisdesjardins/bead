@@ -211,9 +211,7 @@ held to the side's floor, then the interop ([0006](0006-a-rule-has-its-gate.md))
   constructor, a positional record's primary one among them, and delegate's `Invoke` to at most two
   parameters that are not an options record, then at most one options record, and nothing after
   it; a member the compiler writes for a record, `Deconstruct`, `Equals` and its operators, is read
-  by its record's constructor. It lists `HttpVariable`'s constructor alone, with its reason, the list
-  only shrinking: the transcoding entry's template, variable, segment and readings are read whole
-  with the names one side alone holds, and move once. Its
+  by its record's constructor. No function is excepted. Its
   `Holds_every_public_event_to_two_values_at_most` reads each public event's delegate. The
   reflection the round below refused counted every function; this one reads the public surface and
   what the compiler marks, and runs in seconds. The public

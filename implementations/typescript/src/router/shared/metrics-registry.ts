@@ -75,13 +75,17 @@ export interface IRouterMetrics {
  * given none counts nothing.
  */
 export interface IMetricsRegistry {
+  /** Every series it holds, written as Prometheus scrapes 0.0.4, with its media type. */
+  exposition(): IMetricsExposition;
+}
+
+/** A registry as a router given it reaches it. */
+export interface IMetricsRegistryInternal extends IMetricsRegistry {
   /**
    * What a router of `side` given the registry counts through, its `_OTHER` series made at 0 as it
    * is given it; a router calls it as it is built, and an application never.
    */
   attach(side: RouterSide): IRouterMetrics;
-  /** Every series it holds, written as Prometheus scrapes 0.0.4, with its media type. */
-  exposition(): IMetricsExposition;
 }
 
 /** A registry's exposition: its media type, and its text. */
@@ -893,5 +897,7 @@ export const createMetricsRegistry = (options?: IMetricsRegistryOptions): IMetri
     });
   };
 
-  return { attach, exposition };
+  const registry: IMetricsRegistryInternal = { attach, exposition };
+
+  return registry;
 };

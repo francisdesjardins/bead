@@ -22,18 +22,12 @@
   BrokerPublished	src/transport/shared/types.ts
   BrokerTopic	src/transport/shared/types.ts
   IBrokerAdapter	src/transport/shared/types.ts
-  IBrokerAnswers	src/transport/shared/broker-participant.ts
   IBrokerCapabilities	src/transport/shared/types.ts
-  IBrokerConnection	src/transport/shared/broker-participant.ts
-  IBrokerConnectionOwner	src/transport/shared/broker-participant.ts
   IBrokerDown	src/transport/shared/types.ts
   IBrokerMessage	src/transport/shared/types.ts
   IBrokerParticipant	src/transport/shared/broker-participant.ts
   IBrokerParticipantOptions	src/transport/shared/broker-participant.ts
-  IBrokerParticipantPort	src/transport/shared/broker-participant.ts
-  IBrokerPeer	src/transport/shared/types.ts
   IBrokerPublication	src/transport/shared/types.ts
-  IBrokerServing	src/transport/shared/broker-participant.ts
   IBrokerStart	src/transport/shared/types.ts
   IBrokerSubscription	src/transport/shared/types.ts
   IGauges	src/transport/shared/types.ts
@@ -41,12 +35,10 @@
   MAXIMUM_ENVELOPE_PARTS_BYTES	src/transport/shared/broker-participant.ts
   MINIMUM_BODY_BYTES_PER_SECOND	src/transport/shared/broker-participant.ts
   PARCEL_VERDICTS	src/transport/shared/participant-debug.ts
-  PARTICIPANT_PORT	src/transport/shared/broker-participant.ts
   ParcelVerdict	src/transport/shared/participant-debug.ts
   ROOT	src/transport/shared/broker-participant.ts
   TRANSPORT_BROKER	src/transport/shared/constants.ts
   createBrokerParticipant	src/transport/shared/broker-participant.ts
-  portOf	src/transport/shared/broker-participant.ts
 ./broker-transport-client
   BrokerRefusedError	src/transport/client/broker-transport-client.ts
   BrokerTransportClient	src/transport/client/types.ts
@@ -79,7 +71,6 @@
   GenericError	src/transport/shared/errors.ts
   ICallSession	src/router/shared/types.ts
   IClient	src/client/types.ts
-  IClientLayers	src/client/types.ts
   IClientOptions	src/client/types.ts
   IClientTransportLike	src/client/types.ts
   IClock	src/transport/shared/clock.ts
@@ -124,7 +115,6 @@
   HTTPClient	src/client/http-client.ts
   ICallSession	src/router/shared/types.ts
   IClient	src/client/types.ts
-  IClientLayers	src/client/types.ts
   IClientOptions	src/client/types.ts
   IClientTransportLike	src/client/types.ts
   IClock	src/transport/shared/clock.ts
@@ -274,7 +264,6 @@
   WAIT	src/transport/client/http-transport-client.ts
   WAIT_HEADER	src/transport/shared/constants.ts
   createHTTPTransportClient	src/transport/client/http-transport-client.ts
-  retryAfterOf	src/transport/client/http-transport-client.ts
 ./http-transport-server
   AFTER_HEADER	src/transport/shared/constants.ts
   BEAD_BATCH_MEDIA_TYPE	src/transport/shared/constants.ts
@@ -291,7 +280,6 @@
   HEAD_DELAY_MILLISECONDS	src/transport/server/http-transport-server.ts
   HTTPRequestListener	src/transport/server/types.ts
   HTTPTransportServer	src/transport/server/types.ts
-  HTTP_POLICY_MEMBERS	src/transport/server/http-policy.ts
   HTTP_REFUSALS	src/transport/server/http-server-fields.ts
   IDrawingRequest	src/transport/server/types.ts
   IDrawnConnection	src/transport/server/types.ts
@@ -385,24 +373,6 @@
   MAXIMUM_PACKET_SIZE	src/transport/shared/mqtt-packets.ts
   TRANSPORT_MQTT	src/transport/shared/constants.ts
   createMqttBrokerAdapter	src/transport/shared/mqtt-broker-adapter.ts
-./notification-manager
-  CallId	src/router/shared/types.ts
-  IGauges	src/transport/shared/types.ts
-  INotificationManager	src/router/server/types.ts
-  INotificationManagerOptions	src/router/server/types.ts
-  IPacing	src/router/server/types.ts
-  IProcedureAddress	src/router/shared/types.ts
-  ISubscribingCall	src/router/server/types.ts
-  ISubscription	src/router/server/types.ts
-  NotificationCandidates	src/router/server/types.ts
-  Notifications	src/router/server/types.ts
-  PACING_DEFAULTS	src/router/server/notification-pacing.ts
-  PacingLimitsOptions	src/router/server/types.ts
-  ProcedureId	src/router/shared/types.ts
-  ProgrammerError	src/transport/shared/errors.ts
-  ServiceId	src/router/shared/types.ts
-  SessionIdentifier	src/router/shared/types.ts
-  createNotificationManager	src/router/server/notification-manager.ts
 ./proto
   IJudged	src/router/shared/violations.ts
   IPatternTable	src/proto/pattern.ts
@@ -784,7 +754,6 @@
   escapedOf	src/router/shared/errors.ts
   filterDebug	src/router/shared/debug-filter.ts
   parseDebugFilter	src/router/shared/debug-filter.ts
-  resolveRequestOptions	src/router/shared/service-requester.ts
 ./session-manager
   CONNECTION_INACTIVITY_TIMEOUT_CHANGED_EVENT	src/router/server/constants.ts
   CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT	src/router/server/constants.ts
@@ -800,8 +769,6 @@
   ISessionChange	src/router/server/types.ts
   ISessionManager	src/router/server/types.ts
   ISessionManagerOptions	src/router/server/types.ts
-  ISessionManagerTimers	src/router/server/types.ts
-  ISessionTimeoutIds	src/router/server/types.ts
   LAST_ACTIVITY_CHANGED_EVENT	src/router/server/constants.ts
   LONGEST_TIMER	src/transport/shared/clock.ts
   PLATFORM_CLOCK	src/transport/shared/clock.ts
@@ -817,7 +784,6 @@
   TimeoutId	src/transport/shared/clock.ts
   UPDATED_EVENT	src/router/server/constants.ts
   createSessionManager	src/router/server/session-manager.ts
-  createTimers	src/router/server/session-manager.ts
 ./server
   AccessRefusalStage	src/router/shared/types.ts
   AdmissionFailure	src/router/shared/types.ts
@@ -889,7 +855,6 @@
   requireSession	src/router/server/admissions.ts
   shareLegBSession	src/router/server/admissions.ts
 ./transcoding
-  Arose	src/transcoding/problems.ts
   DEFAULT_CHALLENGE	src/transcoding/problems.ts
   Encoding	src/transcoding/problems.ts
   GENERATED_CODE_SUPPORTS_VERSION_5	src/transcoding/routes.ts
@@ -897,7 +862,6 @@
   HttpMethod	src/transcoding/routes.ts
   HttpPayload	src/transcoding/routes.ts
   IBindingOptions	src/transcoding/binding.ts
-  ICallFailure	src/transcoding/problems.ts
   IHTTPBinding	src/transcoding/binding.ts
   IHTTPCallOptions	src/transcoding/http-caller.ts
   IHTTPCaller	src/transcoding/http-caller.ts
@@ -909,39 +873,18 @@
   IJsonForm	src/transcoding/json-form.ts
   IJsonPlace	src/transcoding/json-form.ts
   IJsonToken	src/transcoding/json-form.ts
-  IProblem	src/transcoding/problems.ts
-  IProblemOptions	src/transcoding/problems.ts
-  IProblemRoute	src/transcoding/problems.ts
-  IRawPath	src/transcoding/templates.ts
   IServerSentEvent	src/transcoding/events.ts
-  ITemplate	src/transcoding/templates.ts
-  IVariable	src/transcoding/templates.ts
   JsonFormError	src/transcoding/json-form.ts
   MAXIMUM_DEPTH	src/transcoding/json-form.ts
   OwnFailure	src/transcoding/problems.ts
-  PROBLEM_MEDIA_TYPE	src/transcoding/problems.ts
   PROTOCOL_TYPES	src/transcoding/problems.ts
   RequestPlace	src/transcoding/json-form.ts
-  STATUS_PHRASES	src/transcoding/problems.ts
-  Segment	src/transcoding/templates.ts
-  TemplateReading	src/transcoding/templates.ts
-  VariablesReading	src/transcoding/templates.ts
   createHTTPBinding	src/transcoding/binding.ts
   createHTTPCaller	src/transcoding/http-caller.ts
   createJsonForm	src/transcoding/json-form.ts
   httpRequesterOf	src/transcoding/http-caller.ts
   httpSubscriberOf	src/transcoding/http-caller.ts
-  isTie	src/transcoding/templates.ts
-  matchesTemplate	src/transcoding/templates.ts
-  parseTemplate	src/transcoding/templates.ts
-  problemOfFailure	src/transcoding/problems.ts
-  problemOfOwn	src/transcoding/problems.ts
-  problemOfRefusal	src/transcoding/problems.ts
-  rawPathOf	src/transcoding/templates.ts
-  routeIndexOf	src/transcoding/templates.ts
   routeOf	src/transcoding/routes.ts
-  templateOf	src/transcoding/templates.ts
-  variablesOf	src/transcoding/templates.ts
 ./transport-client
   CLOSE_EVENT	src/transport/shared/constants.ts
   CancelError	src/transport/shared/errors.ts
@@ -958,10 +901,7 @@
   ITransportClient	src/transport/client/types.ts
   ITransportClientAddressOptions	src/transport/client/types.ts
   ITransportClientConnectOptions	src/transport/client/types.ts
-  ITransportClientDefineOptions	src/transport/client/types.ts
   ITransportClientDisconnectOptions	src/transport/client/types.ts
-  ITransportClientImplementation	src/transport/client/types.ts
-  ITransportClientInternal	src/transport/client/types.ts
   ITransportClientOptions	src/transport/client/types.ts
   ITransportClientReconnectOptions	src/transport/client/types.ts
   ITransportMessage	src/transport/shared/types.ts
@@ -969,7 +909,6 @@
   MESSAGE_EVENT	src/transport/shared/constants.ts
   PLATFORM_CLOCK	src/transport/shared/clock.ts
   ProgrammerError	src/transport/shared/errors.ts
-  READY_STATE_NAMES	src/transport/shared/ready-state.ts
   RECONNECT_DEFAULTS	src/transport/client/transport-client.ts
   ReadyState	src/transport/shared/ready-state.ts
   ReadyStateError	src/transport/shared/errors.ts
@@ -985,21 +924,8 @@
   TransportClientReconnectDelayResolver	src/transport/client/types.ts
   TransportClientReconnectTapCallback	src/transport/client/types.ts
   TransportClientToldEvent	src/transport/client/types.ts
-  createTransportClient	src/transport/client/transport-client.ts
-  dispose	src/transport/client/symbols.ts
-  getReadyState	src/transport/shared/ready-state.ts
   isFieldValue	src/transport/client/transport-client.ts
-  isReadyStateClosed	src/transport/shared/ready-state.ts
-  isReadyStateClosing	src/transport/shared/ready-state.ts
-  isReadyStateConnecting	src/transport/shared/ready-state.ts
-  isReadyStateOpen	src/transport/shared/ready-state.ts
-  isReadyStateReconnecting	src/transport/shared/ready-state.ts
   isReadyStateUninitialized	src/transport/shared/ready-state.ts
-  setReadyStateClosed	src/transport/shared/ready-state.ts
-  setReadyStateClosing	src/transport/shared/ready-state.ts
-  setReadyStateConnecting	src/transport/shared/ready-state.ts
-  setReadyStateOpen	src/transport/shared/ready-state.ts
-  setReadyStateReconnecting	src/transport/shared/ready-state.ts
   setReadyStateUninitialized	src/transport/shared/ready-state.ts
 ./transport-server
   CLOSE_EVENT	src/transport/shared/constants.ts
@@ -1016,24 +942,18 @@
   ITransportMessage	src/transport/shared/types.ts
   ITransportServer	src/transport/server/types.ts
   ITransportServerAddress	src/transport/server/types.ts
-  ITransportServerBound	src/transport/server/transport-server.ts
   ITransportServerClient	src/transport/server/types.ts
   ITransportServerClientAware	src/transport/server/types.ts
   ITransportServerConnection	src/transport/server/types.ts
-  ITransportServerDefineOptions	src/transport/server/types.ts
-  ITransportServerHandleInfo	src/transport/server/types.ts
-  ITransportServerImplementation	src/transport/server/types.ts
   ITransportServerOptions	src/transport/server/types.ts
   ITransportServerRefusal	src/transport/server/types.ts
   ITransportServerStartOptions	src/transport/server/types.ts
   LISTEN_EVENT	src/transport/shared/constants.ts
   LOCALHOST	src/transport/server/transport-server.ts
-  LOCALHOST_DRAWS	src/transport/server/transport-server.ts
   LONGEST_TIMER	src/transport/shared/clock.ts
   MESSAGE_EVENT	src/transport/shared/constants.ts
   PLATFORM_CLOCK	src/transport/shared/clock.ts
   ProgrammerError	src/transport/shared/errors.ts
-  READY_STATE_NAMES	src/transport/shared/ready-state.ts
   REFUSAL_EVENT	src/transport/shared/constants.ts
   ReadyState	src/transport/shared/ready-state.ts
   ReadyStateError	src/transport/shared/errors.ts
@@ -1054,21 +974,7 @@
   TransportServerOnRefusalCallback	src/transport/server/types.ts
   TransportServerResolvedStartOptions	src/transport/server/types.ts
   TransportServerToldEvent	src/transport/server/types.ts
-  createTransportServer	src/transport/server/transport-server.ts
-  generateHandle	src/transport/server/transport-server.ts
-  getReadyState	src/transport/shared/ready-state.ts
-  isReadyStateClosed	src/transport/shared/ready-state.ts
-  isReadyStateClosing	src/transport/shared/ready-state.ts
-  isReadyStateConnecting	src/transport/shared/ready-state.ts
-  isReadyStateOpen	src/transport/shared/ready-state.ts
-  isReadyStateReconnecting	src/transport/shared/ready-state.ts
   isReadyStateUninitialized	src/transport/shared/ready-state.ts
-  listenOn	src/transport/server/transport-server.ts
-  setReadyStateClosed	src/transport/shared/ready-state.ts
-  setReadyStateClosing	src/transport/shared/ready-state.ts
-  setReadyStateConnecting	src/transport/shared/ready-state.ts
-  setReadyStateOpen	src/transport/shared/ready-state.ts
-  setReadyStateReconnecting	src/transport/shared/ready-state.ts
   setReadyStateUninitialized	src/transport/shared/ready-state.ts
 ./websocket-client
   CLIENT_FAILURES	src/router/shared/constants.ts
@@ -1082,7 +988,6 @@
   GenericError	src/transport/shared/errors.ts
   ICallSession	src/router/shared/types.ts
   IClient	src/client/types.ts
-  IClientLayers	src/client/types.ts
   IClientOptions	src/client/types.ts
   IClientTransportLike	src/client/types.ts
   IClock	src/transport/shared/clock.ts
@@ -1250,7 +1155,6 @@
   GenericError	src/transport/shared/errors.ts
   ICallSession	src/router/shared/types.ts
   IClient	src/client/types.ts
-  IClientLayers	src/client/types.ts
   IClientOptions	src/client/types.ts
   IClientTransportLike	src/client/types.ts
   IClock	src/transport/shared/clock.ts
@@ -1383,7 +1287,7 @@
   createWorkerTransportServer	src/transport/server/worker-transport-server.ts
 
 src/client/client.ts createClient
-  const createClient<Transport extends IClientTransportLike>({router: createRouter = createRouterClient, services: createServices = createServiceManager, transport}: IClientLayers<Transport>, options?: IClientOptions): IClient<Transport>
+  const createClient<Transport extends IClientTransportLike>(layers: Pick<IClient<Transport>, 'transport'>, options?: IClientOptions): IClient<Transport>
 src/client/devtools-hook.ts DEVTOOLS_HOOK_KEY
   const DEVTOOLS_HOOK_KEY: typeof DEVTOOLS_HOOK_KEY
 src/client/devtools-hook.ts IDevtoolsHook
@@ -1404,10 +1308,8 @@ src/client/devtools-hook.ts IDevtoolsSource
 src/client/http-client.ts HTTPClient
   type HTTPClient = IClient<HTTPTransportClient>
 src/client/http-client.ts IHTTPClientOptions
-  interface IHTTPClientOptions extends Omit<IClientLayers<HTTPTransportClient>, 'transport'>, IClientOptions
+  interface IHTTPClientOptions extends IClientOptions
     transport?: Omit<IHTTPTransportClientOptions, 'maximumBodyBytes'> | undefined
-    router?: | ((transport: Transport, options: IRouterClientOptions) => IRouterClient<Transport>) | undefined
-    services?: | ((router: IRouterClient<Transport>) => IServiceManagerClient<RouterClientConnectionHandle>) | undefined
     credential?: DefaultCredential | undefined
     credentials?: ICredentials | undefined
     devtools?: boolean | undefined
@@ -1425,11 +1327,6 @@ src/client/types.ts IClient
     disconnect(options?: Parameters<Transport['disconnect']>[0]): Promise<void>
     reconnect(options?: Parameters<Transport['reconnect']>[0]): Promise<void>
     [Symbol.asyncDispose](): Promise<void>
-src/client/types.ts IClientLayers
-  interface IClientLayers<Transport extends IClientTransportLike>
-    router?: | ((transport: Transport, options: IRouterClientOptions) => IRouterClient<Transport>) | undefined
-    services?: | ((router: IRouterClient<Transport>) => IServiceManagerClient<RouterClientConnectionHandle>) | undefined
-    transport: Transport
 src/client/types.ts IClientOptions
   interface IClientOptions
     credential?: DefaultCredential | undefined
@@ -1457,10 +1354,8 @@ src/client/types.ts IClientTransportLike
     resume(): void
     send(message: ITransportMessage): Promise<void>
 src/client/websocket-client.ts IWebSocketClientOptions
-  interface IWebSocketClientOptions extends Omit<IClientLayers<WebSocketTransportClient>, 'transport'>, IClientOptions
+  interface IWebSocketClientOptions extends IClientOptions
     transport?: | (Omit<IWebSocketTransportClientOptions, 'binaryType'> & {binaryType?: 'arraybuffer' | 'nodebuffer' | undefined}) | undefined
-    router?: | ((transport: Transport, options: IRouterClientOptions) => IRouterClient<Transport>) | undefined
-    services?: | ((router: IRouterClient<Transport>) => IServiceManagerClient<RouterClientConnectionHandle>) | undefined
     credential?: DefaultCredential | undefined
     credentials?: ICredentials | undefined
     devtools?: boolean | undefined
@@ -1472,10 +1367,8 @@ src/client/websocket-client.ts WebSocketClient
 src/client/websocket-client.ts createWebSocketClient
   const createWebSocketClient(options?: IWebSocketClientOptions): WebSocketClient
 src/client/worker-client.ts IWorkerClientOptions
-  interface IWorkerClientOptions extends Omit<IClientLayers<WorkerTransportClient>, 'transport'>, IClientOptions
+  interface IWorkerClientOptions extends IClientOptions
     transport: IWorkerTransportClientOptions
-    router?: | ((transport: Transport, options: IRouterClientOptions) => IRouterClient<Transport>) | undefined
-    services?: | ((router: IRouterClient<Transport>) => IServiceManagerClient<RouterClientConnectionHandle>) | undefined
     credential?: DefaultCredential | undefined
     credentials?: ICredentials | undefined
     devtools?: boolean | undefined
@@ -1548,12 +1441,10 @@ src/router/client/types.ts IRouterClient
     readonly limits: IRouterLimits
     readonly sessionToken: SessionToken | undefined
     readonly transport: Transport
-    emit<K extends ROUTER_CLIENT_EVENTS>(event: K, ...params: RouterClientEventMap[K]): boolean
     events<K extends ROUTER_CLIENT_EVENTS>(event: K, options?: IEventIteratorOptions): AsyncIterableIterator<RouterClientEventMap[K], undefined>
     off<K extends ROUTER_CLIENT_EVENTS>(event: K, listener: EmitterListener<RouterClientEventMap[K]>): this
     on<K extends ROUTER_CLIENT_EVENTS>(event: K, listener: EmitterListener<RouterClientEventMap[K]>): this
     once<K extends ROUTER_CLIENT_EVENTS>(event: K, listener: EmitterListener<RouterClientEventMap[K]>): this
-    removeAllListeners(event?: ROUTER_CLIENT_EVENTS): this
     request(payload: Uint8Array, request: IRouterRequest): Promise<IRouterResult>
     [Symbol.dispose](): void
     [Symbol.asyncDispose](): Promise<void>
@@ -1629,8 +1520,6 @@ src/router/server/constants.ts SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT
   const SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT: "sessionInactivityTimeoutReached"
 src/router/server/constants.ts UPDATED_EVENT
   const UPDATED_EVENT: "updated"
-src/router/server/notification-manager.ts createNotificationManager
-  const createNotificationManager(options?: INotificationManagerOptions): INotificationManager
 src/router/server/notification-pacing.ts PACING_DEFAULTS
   const PACING_DEFAULTS: IPacingLimits
 src/router/server/router-server.ts createRouterServer
@@ -1639,8 +1528,6 @@ src/router/server/session-manager.ts DEFAULTS
   type DEFAULTS = typeof DEFAULTS
 src/router/server/session-manager.ts createSessionManager
   const createSessionManager<Data>(options?: ISessionManagerOptions): ISessionManager<Data>
-src/router/server/session-manager.ts createTimers
-  const createTimers(clock: IClock): ISessionManagerTimers
 src/router/server/types.ts IConnectionTarget
   interface IConnectionTarget
     connectionHandle: TransportServerConnectionHandle
@@ -1662,30 +1549,6 @@ src/router/server/types.ts IDestinationRegistration
     readonly destinationId: DestinationId
     readonly isClosed: boolean
     readonly label: string | undefined
-src/router/server/types.ts INotificationManager
-  interface INotificationManager
-    candidates(procedureAddress: IProcedureAddress, recipients?: Recipients<TransportServerConnectionHandle>): NotificationCandidates
-    clean(connectionHandle: TransportServerConnectionHandle): void
-    gauges(): IGauges<TransportServerConnectionHandle>
-    has(callId: CallId, connectionHandle: TransportServerConnectionHandle): boolean
-    readonly notifications: Notifications
-    pacingOf(callId: CallId, connectionHandle: TransportServerConnectionHandle): IPacing | undefined
-    presentedOf(callId: CallId, connectionHandle: TransportServerConnectionHandle): IPresented | undefined
-    seriesOf(callId: CallId, connectionHandle: TransportServerConnectionHandle): INotifyingSeries | undefined
-    register(procedureAddress: IProcedureAddress, subscription: ISubscribingCall): CallId
-    subscriptionOf(procedureAddress: IProcedureAddress, place: ISubscriptionPlace): CallId | undefined
-    subscriptions(connectionHandle?: TransportServerConnectionHandle): ISubscription[]
-    unregister(callId: CallId, connectionHandle: TransportServerConnectionHandle): CallId | undefined
-src/router/server/types.ts INotificationManagerOptions
-  interface INotificationManagerOptions
-    pacing?: PacingLimitsOptions | undefined
-src/router/server/types.ts IPacing
-  interface IPacing
-    readonly isPaused: boolean
-    readonly queuedNotifications: number
-    readonly queuedNotificationBytes: number
-    credit(creditEnd: number): Uint8Array[]
-    offer(notification: IQueuedNotification): PacingOutcome
 src/router/server/types.ts IPacingLimits
   interface IPacingLimits
     maximumQueuedNotificationBytes: number
@@ -1698,19 +1561,16 @@ src/router/server/types.ts IRelayOptions
 src/router/server/types.ts IRouterServer
   interface IRouterServer<Transport extends IRouterServerTransportLike = IRouterServerTransportLike> extends IRouterLike<TransportServerConnectionHandle>
     readonly limits: IRouterLimits
-    readonly notifications: INotificationManager
     readonly transport: Transport
     destinations(): IDestination[]
     dropSubscriptions(connectionHandle: TransportServerConnectionHandle, failure: IFailure): Promise<void>
     endSession(identifier: SessionIdentifier): Promise<void>
     endSessionsOf(issuer: string): Promise<void>
-    emit<K extends ROUTER_SERVER_EVENTS>(event: K, ...params: RouterServerEventMap[K]): boolean
     events<K extends ROUTER_SERVER_EVENTS>(event: K, options?: IEventIteratorOptions): AsyncIterableIterator<RouterServerEventMap[K], undefined>
     gauges(): IGauges<TransportServerConnectionHandle>
     off<K extends ROUTER_SERVER_EVENTS>(event: K, listener: EmitterListener<RouterServerEventMap[K]>): this
     on<K extends ROUTER_SERVER_EVENTS>(event: K, listener: EmitterListener<RouterServerEventMap[K]>): this
     once<K extends ROUTER_SERVER_EVENTS>(event: K, listener: EmitterListener<RouterServerEventMap[K]>): this
-    removeAllListeners(event?: ROUTER_SERVER_EVENTS): this
     registerDestination(target: RelayTarget, options?: IDestinationOptions): IDestinationRegistration
     request(payload: Uint8Array, request: IRouterRequest): Promise<IRouterResult>
     unsubscribe(subscription: ICallAddress<TransportServerConnectionHandle>): boolean
@@ -1777,7 +1637,6 @@ src/router/server/types.ts ISessionChange
 src/router/server/types.ts ISessionManager
   interface ISessionManager<Data>
     readonly clock: IClock
-    readonly timers: ISessionManagerTimers
     connectionHandles(): TransportServerConnectionHandle[]
     gauges(): IGauges<TransportServerConnectionHandle>
     create(connectionHandle: TransportServerConnectionHandle): ISession<Data>
@@ -1790,7 +1649,6 @@ src/router/server/types.ts ISessionManager
     off<K extends SESSION_MANAGER_EVENTS>(event: K, listener: EmitterListener<SessionManagerEventMap<Data>[K]>): this
     on<K extends SESSION_MANAGER_EVENTS>(event: K, listener: EmitterListener<SessionManagerEventMap<Data>[K]>): this
     once<K extends SESSION_MANAGER_EVENTS>(event: K, listener: EmitterListener<SessionManagerEventMap<Data>[K]>): this
-    removeAllListeners(event?: SESSION_MANAGER_EVENTS): this
     resetConnectionInactivityTimeout(session: Pick<ISession<Data>, 'connectionHandle'>, timeout: number): void
     resetSessionInactivityTimeout(session: Pick<ISession<Data>, 'connectionHandle'>, timeout: number): void
     set(session: ISession<Data>): ISession<Data>
@@ -1808,39 +1666,6 @@ src/router/server/types.ts ISessionManagerOptions
     clock?: IClock | undefined
     connectionInactivityTimeout?: number | undefined
     sessionInactivityTimeout?: number | undefined
-src/router/server/types.ts ISessionManagerTimers
-  interface ISessionManagerTimers
-    clearConnectionInactivityTimeout(connectionHandle: TransportServerConnectionHandle): void
-    clearInactivityTimeout(connectionHandle: TransportServerConnectionHandle): void
-    clearSessionInactivityTimeout(connectionHandle: TransportServerConnectionHandle): void
-    create(connectionHandle: TransportServerConnectionHandle): void
-    delete(connectionHandle: TransportServerConnectionHandle): boolean
-    gauges(): IGauges<TransportServerConnectionHandle>
-    setConnectionInactivityTimeout(timeoutId: TimeoutId, connectionHandle: TransportServerConnectionHandle): void
-    setSessionInactivityTimeout(timeoutId: TimeoutId, connectionHandle: TransportServerConnectionHandle): void
-    [Symbol.dispose](): void
-src/router/server/types.ts ISessionTimeoutIds
-  interface ISessionTimeoutIds
-    connectionTimeoutId: TimeoutId | undefined
-    sessionTimeoutId: TimeoutId | undefined
-src/router/server/types.ts ISubscribingCall
-  interface ISubscribingCall extends ICallAddress<TransportServerConnectionHandle>
-    paced?: boolean | undefined
-    presented?: IPresented | undefined
-    series?: INotifyingSeries | undefined
-    callId: CallId
-    connectionHandle: Handle
-src/router/server/types.ts ISubscription
-  interface ISubscription extends IProcedureAddress, ICallAddress<TransportServerConnectionHandle>
-    identifier?: SessionIdentifier | undefined
-    procedureId: ProcedureId
-    serviceId: ServiceId
-    callId: CallId
-    connectionHandle: Handle
-src/router/server/types.ts NotificationCandidates
-  type NotificationCandidates = ISubscription[]
-src/router/server/types.ts Notifications
-  type Notifications = ReadonlyMap<ServiceId, ReadonlyMap<ProcedureId, ReadonlyMap<TransportServerConnectionHandle, ReadonlyMap<string, CallId>>>>
 src/router/server/types.ts PacingLimitsOptions
   type PacingLimitsOptions = {[Key in keyof IPacingLimits]?: IPacingLimits[Key] | undefined}
 src/router/server/types.ts ROUTER_SERVER_EVENTS
@@ -1926,7 +1751,6 @@ src/router/shared/metrics-registry.ts IMetricsExposition
     readonly text: string
 src/router/shared/metrics-registry.ts IMetricsRegistry
   interface IMetricsRegistry
-    attach(side: RouterSide): IRouterMetrics
     exposition(): IMetricsExposition
 src/router/shared/metrics-registry.ts IMetricsRegistryOptions
   interface IMetricsRegistryOptions
@@ -1957,8 +1781,6 @@ src/router/shared/service-requester.ts REQUEST_DEFAULTS
   type REQUEST_DEFAULTS = typeof REQUEST_DEFAULTS
 src/router/shared/service-requester.ts RequestDefaults
   type RequestDefaults = Pick<IResolvedRequestOptions, 'closeOnTimeout' | 'timeout'>
-src/router/shared/service-requester.ts resolveRequestOptions
-  const resolveRequestOptions(defaults: RequestDefaults, options?: IRequestOptions | (ICommandOptions & {connectionHandle: string})): IResolvedRequestOptions
 src/router/shared/types.ts AccessRefusalStage
   type AccessRefusalStage = 'admission' | 'credential'
 src/router/shared/types.ts AdmissionFailure
@@ -2394,12 +2216,10 @@ src/router/shared/types.ts IRouterResult
     payload: Uint8Array
 src/router/shared/types.ts IServiceManager
   interface IServiceManager<Handle extends string = ConnectionHandle> extends IServiceManagerClient<Handle>, IServiceManagerServer<Handle>
-    emit<K extends SERVICE_MANAGER_EVENTS>(event: K, ...params: ServiceManagerEventMap[K]): boolean
     events<K extends SERVICE_MANAGER_EVENTS>(event: K, options?: IEventIteratorOptions): AsyncIterableIterator<ServiceManagerEventMap[K], undefined>
     off<K extends SERVICE_MANAGER_EVENTS>(event: K, listener: EmitterListener<ServiceManagerEventMap[K]>): this
     on<K extends SERVICE_MANAGER_EVENTS>(event: K, listener: EmitterListener<ServiceManagerEventMap[K]>): this
     once<K extends SERVICE_MANAGER_EVENTS>(event: K, listener: EmitterListener<ServiceManagerEventMap[K]>): this
-    removeAllListeners(event?: SERVICE_MANAGER_EVENTS): this
     readonly isDebugging: boolean
     getNotification<RequestPayload, ResponsePayload, NotificationPayload>(procedure: IProcedure, dependencies: INotificationDependencies<RequestPayload, ResponsePayload, NotificationPayload>): INotification<RequestPayload, NotificationPayload>
     getCommandResolver<RequestPayload, ResponsePayload, Failure extends ResolverFailure = ResolverFailure>(procedure: IProcedure, dependencies: IRequestResolverDependencies<RequestPayload, ResponsePayload, Handle>): (callback: RequestResolverCallback<RequestPayload, ResponsePayload, Failure, Handle>) => IRequestResolver<Handle>
@@ -2410,7 +2230,6 @@ src/router/shared/types.ts IServiceManager
 src/router/shared/types.ts IServiceManagerClient
   interface IServiceManagerClient<Handle extends string = ConnectionHandle>
     readonly isDebugging: boolean
-    emit<K extends SERVICE_MANAGER_EVENTS>(event: K, ...params: ServiceManagerEventMap[K]): boolean
     events<K extends SERVICE_MANAGER_EVENTS>(event: K, options?: IEventIteratorOptions): AsyncIterableIterator<ServiceManagerEventMap[K], undefined>
     getNotification<RequestPayload, ResponsePayload, NotificationPayload>(procedure: IProcedure, dependencies: INotificationDependencies<RequestPayload, ResponsePayload, NotificationPayload>): INotification<RequestPayload, NotificationPayload>
     getCommandResolver<RequestPayload, ResponsePayload, Failure extends ResolverFailure = ResolverFailure>(procedure: IProcedure, dependencies: IRequestResolverDependencies<RequestPayload, ResponsePayload, Handle>): (callback: RequestResolverCallback<RequestPayload, ResponsePayload, Failure, Handle>) => IRequestResolver<Handle>
@@ -2418,7 +2237,6 @@ src/router/shared/types.ts IServiceManagerClient
     off<K extends SERVICE_MANAGER_EVENTS>(event: K, listener: EmitterListener<ServiceManagerEventMap[K]>): this
     on<K extends SERVICE_MANAGER_EVENTS>(event: K, listener: EmitterListener<ServiceManagerEventMap[K]>): this
     once<K extends SERVICE_MANAGER_EVENTS>(event: K, listener: EmitterListener<ServiceManagerEventMap[K]>): this
-    removeAllListeners(event?: SERVICE_MANAGER_EVENTS): this
 src/router/shared/types.ts IServiceManagerOptions
   interface IServiceManagerOptions<Handle extends string = ConnectionHandle>
     clock?: IClock | undefined
@@ -2427,7 +2245,6 @@ src/router/shared/types.ts IServiceManagerOptions
 src/router/shared/types.ts IServiceManagerServer
   interface IServiceManagerServer<Handle extends string = ConnectionHandle>
     readonly isDebugging: boolean
-    emit<K extends Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>>(event: K, ...params: ServiceManagerEventMap[K]): boolean
     events<K extends Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>>(event: K, options?: IEventIteratorOptions): AsyncIterableIterator<ServiceManagerEventMap[K], undefined>
     getNotificationResolver<RequestPayload, ResponsePayload, NotificationPayload, Failure extends ResolverFailure = ResolverFailure>(procedure: IProcedure, dependencies: INotificationResolverDependencies<RequestPayload, ResponsePayload, NotificationPayload, Handle>): (callback: NotificationResolverCallback<RequestPayload, ResponsePayload, Failure, Handle>) => INotificationResolver<NotificationPayload, Handle>
     getCommand<RequestPayload, ResponsePayload>(procedure: IProcedure, dependencies: IRequestDependencies<RequestPayload, ResponsePayload>): ICommandRequester<RequestPayload, ResponsePayload, Handle>
@@ -2435,7 +2252,6 @@ src/router/shared/types.ts IServiceManagerServer
     off<K extends Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>>(event: K, listener: EmitterListener<ServiceManagerEventMap[K]>): this
     on<K extends Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>>(event: K, listener: EmitterListener<ServiceManagerEventMap[K]>): this
     once<K extends Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>>(event: K, listener: EmitterListener<ServiceManagerEventMap[K]>): this
-    removeAllListeners(event?: Exclude<SERVICE_MANAGER_EVENTS, 'dropped'>): this
 src/router/shared/types.ts ISessionRequest
   interface ISessionRequest<Handle extends string = ConnectionHandle>
     connectionHandle: Handle
@@ -2551,8 +2367,6 @@ src/server/http-server.ts HTTPServer
 src/server/http-server.ts IHTTPServerOptions
   interface IHTTPServerOptions<Data = unknown> extends Omit<IServerLayers<HTTPTransportServer, Data>, 'transport'>, Omit<IServerOptions, 'clock'>
     transport?: Omit<IHTTPTransportServerOptions, 'maximumBodyBytes'> | undefined
-    router?: | ((transport: Transport, options: IRouterServerOptions) => IRouterServer<Transport>) | undefined
-    services?: | ((router: IRouterServer<Transport>, options: IServiceManagerOptions<TransportServerConnectionHandle>) => IServiceManagerServer<TransportServerConnectionHandle>) | undefined
     sessions?: ((options: {clock: IClock}) => ISessionManager<Data>) | undefined
     credentials?: ICredentials | undefined
     intake?: IntakeLimitsOptions | undefined
@@ -2565,7 +2379,7 @@ src/server/http-server.ts IHTTPServerOptions
 src/server/http-server.ts createHTTPServer
   const createHTTPServer<Data = unknown>(options: IHTTPServerOptions<Data> = {}): HTTPServer<Data>
 src/server/server.ts createServer
-  const createServer<Transport extends IServerTransportLike, Data = unknown>({router: createRouter = createRouterServer, services: createServices = createServiceManager, sessions: createSessions = createSessionManager<Data>, transport}: IServerLayers<Transport, Data>, options?: IServerOptions): IServer<Transport, Data>
+  const createServer<Transport extends IServerTransportLike, Data = unknown>(layers: IServerLayers<Transport, Data>, options?: IServerOptions): IServer<Transport, Data>
 src/server/types.ts IServer
   interface IServer<Transport extends IServerTransportLike = IServerTransportLike, Data = unknown>
     readonly router: IRouterServer<Transport>
@@ -2580,8 +2394,6 @@ src/server/types.ts IServer
     [Symbol.asyncDispose](): Promise<void>
 src/server/types.ts IServerLayers
   interface IServerLayers<Transport extends IServerTransportLike, Data = unknown>
-    router?: | ((transport: Transport, options: IRouterServerOptions) => IRouterServer<Transport>) | undefined
-    services?: | ((router: IRouterServer<Transport>, options: IServiceManagerOptions<TransportServerConnectionHandle>) => IServiceManagerServer<TransportServerConnectionHandle>) | undefined
     sessions?: ((options: {clock: IClock}) => ISessionManager<Data>) | undefined
     transport: Transport
 src/server/types.ts IServerOptions
@@ -2623,8 +2435,6 @@ src/server/types.ts IServerTransportLike
 src/server/websocket-server.ts IWebSocketServerOptions
   interface IWebSocketServerOptions<Data = unknown> extends Omit<IServerLayers<WebSocketTransportServer, Data>, 'transport'>, Omit<IServerOptions, 'clock'>
     transport?: | (Omit<IWebSocketTransportServerOptions, 'binaryType'> & {binaryType?: 'arraybuffer' | 'nodebuffer' | undefined}) | undefined
-    router?: | ((transport: Transport, options: IRouterServerOptions) => IRouterServer<Transport>) | undefined
-    services?: | ((router: IRouterServer<Transport>, options: IServiceManagerOptions<TransportServerConnectionHandle>) => IServiceManagerServer<TransportServerConnectionHandle>) | undefined
     sessions?: ((options: {clock: IClock}) => ISessionManager<Data>) | undefined
     credentials?: ICredentials | undefined
     intake?: IntakeLimitsOptions | undefined
@@ -2641,8 +2451,6 @@ src/server/websocket-server.ts createWebSocketServer
 src/server/worker-server.ts IWorkerServerOptions
   interface IWorkerServerOptions<Data = unknown> extends Omit<IServerLayers<WorkerTransportServer, Data>, 'transport'>, Omit<IServerOptions, 'clock'>
     transport: IWorkerTransportServerOptions
-    router?: | ((transport: Transport, options: IRouterServerOptions) => IRouterServer<Transport>) | undefined
-    services?: | ((router: IRouterServer<Transport>, options: IServiceManagerOptions<TransportServerConnectionHandle>) => IServiceManagerServer<TransportServerConnectionHandle>) | undefined
     sessions?: ((options: {clock: IClock}) => ISessionManager<Data>) | undefined
     credentials?: ICredentials | undefined
     intake?: IntakeLimitsOptions | undefined
@@ -2930,51 +2738,14 @@ src/transcoding/json-form.ts RequestPlace
   type RequestPlace = {readonly parameter: string} | {readonly pointer: string}
 src/transcoding/json-form.ts createJsonForm
   const createJsonForm(schemas: readonly DescMessage[]): IJsonForm
-src/transcoding/problems.ts Arose
-  type Arose = 'answer' | 'client' | 'gateway' | 'server'
 src/transcoding/problems.ts DEFAULT_CHALLENGE
   const DEFAULT_CHALLENGE: "Bearer"
 src/transcoding/problems.ts Encoding
   type Encoding = 'json' | 'proto' | 'raw' | 'text'
-src/transcoding/problems.ts ICallFailure
-  interface ICallFailure
-    readonly arose: Arose
-    readonly code: number
-    readonly credential?: boolean | undefined
-    readonly detail?: string | undefined
-    readonly encoding?: Encoding | undefined
-    readonly place?: RequestPlace | undefined
-    readonly scope: 'application' | 'protocol'
-src/transcoding/problems.ts IProblem
-  interface IProblem
-    readonly body: string
-    readonly fields: Readonly<Record<string, string>>
-    readonly status: number
-src/transcoding/problems.ts IProblemOptions
-  interface IProblemOptions
-    readonly catalogue?: Readonly<Record<string, number>> | undefined
-    readonly challenge?: string | undefined
-    readonly problemTypes?: string | undefined
-    readonly route?: IProblemRoute | undefined
-src/transcoding/problems.ts IProblemRoute
-  interface IProblemRoute
-    readonly body?: string | undefined
-    readonly request: DescMessage
-    readonly variables: readonly string[]
 src/transcoding/problems.ts OwnFailure
   type OwnFailure = 'closed' | 'failed' | 'jwt' | 'timeout' | 'unwritable'
-src/transcoding/problems.ts PROBLEM_MEDIA_TYPE
-  const PROBLEM_MEDIA_TYPE: "application/problem+json"
 src/transcoding/problems.ts PROTOCOL_TYPES
   const PROTOCOL_TYPES: "tag:francisdesjardins.ca,2026:bead/"
-src/transcoding/problems.ts STATUS_PHRASES
-  const STATUS_PHRASES: Readonly<Record<number, string>>
-src/transcoding/problems.ts problemOfFailure
-  const problemOfFailure(failure: ICallFailure, options: IProblemOptions = {}): IProblem
-src/transcoding/problems.ts problemOfOwn
-  const problemOfOwn(own: OwnFailure, detail: string): IProblem
-src/transcoding/problems.ts problemOfRefusal
-  const problemOfRefusal(status: number, detail: string): IProblem
 src/transcoding/routes.ts GENERATED_CODE_SUPPORTS_VERSION_5
   const GENERATED_CODE_SUPPORTS_VERSION_5: true
 src/transcoding/routes.ts HttpMethod
@@ -3005,42 +2776,6 @@ src/transcoding/routes.ts routeOf
     returns readonly request: HttpPayload
     returns readonly result: HttpPayload
     returns readonly routes: readonly IHttpRouteTemplate[]
-src/transcoding/templates.ts IRawPath
-  interface IRawPath
-    readonly segments: readonly string[]
-    readonly verb?: string | undefined
-src/transcoding/templates.ts ITemplate
-  interface ITemplate
-    readonly segments: readonly Segment[]
-    readonly text: string
-    readonly variables: readonly IVariable[]
-    readonly verb?: string | undefined
-src/transcoding/templates.ts IVariable
-  interface IVariable
-    readonly end: number
-    readonly fieldPath: string
-    readonly isMultiSegment: boolean
-    readonly start: number
-src/transcoding/templates.ts Segment
-  type Segment = | {readonly kind: 'literal'; readonly text: string} | {readonly kind: 'star'} | {readonly kind: 'stars'}
-src/transcoding/templates.ts TemplateReading
-  type TemplateReading = | {readonly reason?: undefined; readonly template: ITemplate} | {readonly reason: string; readonly template?: undefined}
-src/transcoding/templates.ts VariablesReading
-  type VariablesReading = | {readonly fieldPath?: undefined; readonly reason?: undefined; readonly variables: Readonly<Record<string, string>>} | {readonly fieldPath: string; readonly reason: string; readonly variables?: undefined}
-src/transcoding/templates.ts isTie
-  const isTie(one: ITemplate, other: ITemplate): boolean
-src/transcoding/templates.ts matchesTemplate
-  const matchesTemplate(template: ITemplate, path: IRawPath): boolean
-src/transcoding/templates.ts parseTemplate
-  const parseTemplate(text: string): TemplateReading
-src/transcoding/templates.ts rawPathOf
-  const rawPathOf(path: string): IRawPath | undefined
-src/transcoding/templates.ts routeIndexOf
-  const routeIndexOf(templates: readonly ITemplate[], path: IRawPath): number | undefined
-src/transcoding/templates.ts templateOf
-  const templateOf(text: string): ITemplate
-src/transcoding/templates.ts variablesOf
-  const variablesOf(template: ITemplate, path: IRawPath): VariablesReading
 src/transport/client/broker-transport-client.ts BrokerRefusedError
   class BrokerRefusedError extends GenericError
     name: string
@@ -3070,26 +2805,20 @@ src/transport/client/http-transport-client.ts WAIT
   const WAIT: 25000
 src/transport/client/http-transport-client.ts createHTTPTransportClient
   const createHTTPTransportClient(options?: IHTTPTransportClientOptions): HTTPTransportClient
-src/transport/client/http-transport-client.ts retryAfterOf
-  const retryAfterOf(value: string | null, now: number): number
 src/transport/client/memory-transport-client.ts CONNECT_DEFAULTS
   const CONNECT_DEFAULTS: Readonly<{address: string; timeout: number}>
 src/transport/client/memory-transport-client.ts createMemoryTransportClient
   const createMemoryTransportClient({clock}: IMemoryTransportClientOptions = {}): MemoryTransportClient
-src/transport/client/symbols.ts dispose
-  const dispose: typeof dispose
 src/transport/client/transport-client.ts DEFAULTS
   type DEFAULTS = typeof DEFAULTS
 src/transport/client/transport-client.ts DISCONNECT_DEFAULTS
   type DISCONNECT_DEFAULTS = typeof DISCONNECT_DEFAULTS
 src/transport/client/transport-client.ts RECONNECT_DEFAULTS
   type RECONNECT_DEFAULTS = typeof RECONNECT_DEFAULTS
-src/transport/client/transport-client.ts createTransportClient
-  const createTransportClient<Socket extends object, ConnectOptions extends ITransportClientConnectOptions>(define: (client: ITransportClientInternal<Socket, ConnectOptions>, options: ITransportClientDefineOptions) => ITransportClientImplementation<ConnectOptions>): ITransportClient<Socket, ConnectOptions>
 src/transport/client/transport-client.ts isFieldValue
   const isFieldValue(value: string): boolean
 src/transport/client/types.ts BrokerTransportClient
-  type BrokerTransportClient = ITransportClient<IBrokerPeer, IBrokerTransportClientConnectOptions>
+  type BrokerTransportClient = ITransportClient<object, IBrokerTransportClientConnectOptions>
 src/transport/client/types.ts ConnectParameters
   type ConnectParameters<ConnectOptions extends ITransportClientConnectOptions> = Record<never, never> extends ConnectOptions ? [options?: ConnectOptions] : [options: ConnectOptions]
 src/transport/client/types.ts CredentialSource
@@ -3177,14 +2906,12 @@ src/transport/client/types.ts ITransportClient
     carries(credential: string): boolean
     connect(...[options]: ConnectParameters<ConnectOptions>): Promise<void>
     disconnect(options?: ITransportClientDisconnectOptions): Promise<void>
-    emit<K extends TRANSPORT_CLIENT_EVENTS>(event: K, ...params: TransportClientEventMap[K]): boolean
     events<K extends TRANSPORT_CLIENT_EVENTS>(event: K, options?: IEventIteratorOptions): AsyncIterableIterator<TransportClientEventMap[K], undefined>
     off<K extends TRANSPORT_CLIENT_EVENTS>(event: K, listener: EmitterListener<TransportClientEventMap[K]>): this
     on<K extends TRANSPORT_CLIENT_EVENTS>(event: K, listener: EmitterListener<TransportClientEventMap[K]>): this
     once<K extends TRANSPORT_CLIENT_EVENTS>(event: K, listener: EmitterListener<TransportClientEventMap[K]>): this
     pause(): void
     reconnect(options?: ITransportClientReconnectOptions): Promise<void>
-    removeAllListeners(event?: TRANSPORT_CLIENT_EVENTS): this
     resume(): void
     send(message: ITransportMessage): Promise<void>
     [Symbol.asyncDispose](): Promise<void>
@@ -3204,54 +2931,10 @@ src/transport/client/types.ts ITransportClientConnectOptions
   interface ITransportClientConnectOptions
     signal?: AbortSignal | undefined
     timeout?: number | undefined
-src/transport/client/types.ts ITransportClientDefineOptions
-  interface ITransportClientDefineOptions
-    readonly dropped: (wasClean: boolean, wasQuick: boolean) => void
-    readonly report: (error: Error) => boolean
-    readonly tell: <K extends TransportClientToldEvent>(event: K, params: TransportClientEventMap[K]) => boolean
 src/transport/client/types.ts ITransportClientDisconnectOptions
   interface ITransportClientDisconnectOptions
     isClean?: boolean | undefined
     isQuick?: boolean | undefined
-src/transport/client/types.ts ITransportClientImplementation
-  interface ITransportClientImplementation<ConnectOptions extends ITransportClientConnectOptions>
-    assertConnect?(options: ConnectOptions): void
-    carries?(credential: string): boolean
-    readonly clock?: IClock | undefined
-    readonly isSecure?: boolean | undefined
-    readonly lifetime?: AbortSignal | undefined
-    connect(options: ConnectOptions): Promise<void>
-    disconnect(options?: ITransportClientDisconnectOptions): Promise<void>
-    pause(): void
-    resume(): void
-    send(message: ITransportMessage): Promise<void>
-    [dispose](): void
-src/transport/client/types.ts ITransportClientInternal
-  interface ITransportClientInternal<Socket extends object = object, ConnectOptions extends ITransportClientConnectOptions = ITransportClientAddressOptions> extends ITransportClient<Socket, ConnectOptions>
-    [dispose](): void
-    isClosed(): boolean
-    isClosing(): boolean
-    isConnecting(): boolean
-    isOpen(): boolean
-    isReconnecting(): boolean
-    isUninitialized(): boolean
-    readonly clock: IClock
-    readonly isSecure: boolean
-    socket: Socket | null
-    carries(credential: string): boolean
-    connect(...[options]: ConnectParameters<ConnectOptions>): Promise<void>
-    disconnect(options?: ITransportClientDisconnectOptions): Promise<void>
-    emit<K extends TRANSPORT_CLIENT_EVENTS>(event: K, ...params: TransportClientEventMap[K]): boolean
-    events<K extends TRANSPORT_CLIENT_EVENTS>(event: K, options?: IEventIteratorOptions): AsyncIterableIterator<TransportClientEventMap[K], undefined>
-    off<K extends TRANSPORT_CLIENT_EVENTS>(event: K, listener: EmitterListener<TransportClientEventMap[K]>): this
-    on<K extends TRANSPORT_CLIENT_EVENTS>(event: K, listener: EmitterListener<TransportClientEventMap[K]>): this
-    once<K extends TRANSPORT_CLIENT_EVENTS>(event: K, listener: EmitterListener<TransportClientEventMap[K]>): this
-    pause(): void
-    reconnect(options?: ITransportClientReconnectOptions): Promise<void>
-    removeAllListeners(event?: TRANSPORT_CLIENT_EVENTS): this
-    resume(): void
-    send(message: ITransportMessage): Promise<void>
-    [Symbol.asyncDispose](): Promise<void>
 src/transport/client/types.ts ITransportClientOptions
   interface ITransportClientOptions
     clock?: IClock | undefined
@@ -3376,8 +3059,6 @@ src/transport/server/hosts-and-origins.ts HOST_REFUSAL
   const HOST_REFUSAL: "host-refused"
 src/transport/server/hosts-and-origins.ts ORIGIN_REFUSAL
   const ORIGIN_REFUSAL: "origin-refused"
-src/transport/server/http-policy.ts HTTP_POLICY_MEMBERS
-  const HTTP_POLICY_MEMBERS: readonly ["bodyBytesBudget", "bodyGracePeriod", "headersTimeout", "hosts", "maximumBodyBytes", "maximumConnections", "maximumConnectionsPerAddress", "minimumBodyBytesPerSecond", "minimumSendBytesPerSecond", "origins", "sendGracePeriod", "trustedProxies", "unnamedProxies"]
 src/transport/server/http-policy.ts IHTTPPolicy
   interface IHTTPPolicy extends IHTTPPolicyOptions
     readonly [POLICY]: true
@@ -3472,22 +3153,10 @@ src/transport/server/server-bounds.ts MINIMUM_SEND_BYTES_PER_SECOND
   const MINIMUM_SEND_BYTES_PER_SECOND: 240
 src/transport/server/server-bounds.ts SEND_GRACE_PERIOD
   const SEND_GRACE_PERIOD: 5000
-src/transport/server/transport-server.ts ITransportServerBound
-  interface ITransportServerBound
-    readonly port: number
-    close(): void
 src/transport/server/transport-server.ts LOCALHOST
   const LOCALHOST: "localhost"
-src/transport/server/transport-server.ts LOCALHOST_DRAWS
-  const LOCALHOST_DRAWS: 8
-src/transport/server/transport-server.ts createTransportServer
-  const createTransportServer<Socket extends object, Request>(define: (server: ITransportServer<Socket, Request>, connections: TransportServerConnections<Socket>, options: ITransportServerDefineOptions<Socket, Request>) => ITransportServerImplementation<Socket>): ITransportServer<Socket, Request>
-src/transport/server/transport-server.ts generateHandle
-  const generateHandle({ip, ordinal, port, type}: ITransportServerHandleInfo): TransportServerConnectionHandle
-src/transport/server/transport-server.ts listenOn
-  const listenOn(bind: (address: string, port: number) => Promise<ITransportServerBound>, options: {address: string; findOpenPort: boolean; port: number; signal?: AbortSignal | undefined}): Promise<{address: string; port: number}>
 src/transport/server/types.ts BrokerTransportServer
-  type BrokerTransportServer = ITransportServer<IBrokerPeer, undefined>
+  type BrokerTransportServer = ITransportServer<object, undefined>
 src/transport/server/types.ts HTTPRequestListener
   type HTTPRequestListener = (request: IHTTPRequestLike, response: IHTTPResponseLike) => void
 src/transport/server/types.ts HTTPTransportServer
@@ -3627,12 +3296,10 @@ src/transport/server/types.ts IJoinedTransportServer
     takesProcedure?(connectionHandle: TransportServerConnectionHandle, address: IProcedureAddress): boolean
     stop(): Promise<void>
     [Symbol.asyncDispose](): Promise<void>
-    emit<K extends keyof E>(event: K, ...params: E[K]): boolean
     events<K extends keyof E>(event: K, options?: IEventIteratorOptions): AsyncIterableIterator<E[K], undefined>
     off<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): End
     on<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): End
     once<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): End
-    removeAllListeners(event?: keyof E): End
 src/transport/server/types.ts IMemoryTransportServerOptions
   type IMemoryTransportServerOptions = ITransportServerOptions
 src/transport/server/types.ts IServerSocketLike
@@ -3661,14 +3328,12 @@ src/transport/server/types.ts ITransportServer
     carriesCredential(connectionHandle: TransportServerConnectionHandle): boolean
     close(connectionHandle: TransportServerConnectionHandle): Promise<boolean>
     isSecure(connectionHandle: TransportServerConnectionHandle): boolean
-    emit<K extends TRANSPORT_SERVER_EVENTS>(event: K, ...params: TransportServerEventMap<Socket, Request>[K]): boolean
     events<K extends TRANSPORT_SERVER_EVENTS>(event: K, options?: IEventIteratorOptions): AsyncIterableIterator<TransportServerEventMap<Socket, Request>[K], undefined>
     gauges(): IGauges<TransportServerConnectionHandle>
     off<K extends TRANSPORT_SERVER_EVENTS>(event: K, listener: EmitterListener<TransportServerEventMap<Socket, Request>[K]>): this
     on<K extends TRANSPORT_SERVER_EVENTS>(event: K, listener: EmitterListener<TransportServerEventMap<Socket, Request>[K]>): this
     once<K extends TRANSPORT_SERVER_EVENTS>(event: K, listener: EmitterListener<TransportServerEventMap<Socket, Request>[K]>): this
     pause(connectionHandle: TransportServerConnectionHandle): void
-    removeAllListeners(event?: TRANSPORT_SERVER_EVENTS): this
     resume(connectionHandle: TransportServerConnectionHandle): void
     send(message: ITransportMessage, connectionHandle: TransportServerConnectionHandle): Promise<void>
     start(options?: ITransportServerStartOptions): Promise<ITransportServerAddress>
@@ -3704,33 +3369,6 @@ src/transport/server/types.ts ITransportServerConnection
   interface ITransportServerConnection<Socket = unknown, Request = unknown>
     readonly request: Request
     readonly socket: Socket
-src/transport/server/types.ts ITransportServerDefineOptions
-  interface ITransportServerDefineOptions<Socket = unknown, Request = unknown>
-    readonly isHeard: (event: TransportServerToldEvent) => boolean
-    readonly report: (error: Error, connectionHandle: TransportServerConnectionHandle | undefined) => boolean
-    readonly tell: <K extends TransportServerToldEvent>(event: K, params: TransportServerEventMap<Socket, Request>[K]) => boolean
-src/transport/server/types.ts ITransportServerHandleInfo
-  interface ITransportServerHandleInfo
-    ip: string
-    ordinal: number
-    port?: number | undefined
-    type: TRANSPORTS
-src/transport/server/types.ts ITransportServerImplementation
-  interface ITransportServerImplementation<Socket = unknown>
-    readonly clock?: IClock | undefined
-    readonly isSecure?: boolean | undefined
-    readonly secure?: boolean | undefined
-    readonly defaults: TransportServerResolvedStartOptions
-    readonly type: TRANSPORTS
-    assertStart?(): void
-    close(connection: ITransportServerClientAware<Socket>): Promise<void>
-    gauges?(): IGauges<TransportServerConnectionHandle>
-    pause(connection: ITransportServerClientAware<Socket>): void
-    resume(connection: ITransportServerClientAware<Socket>): void
-    send(message: ITransportMessage, connection: ITransportServerClientAware<Socket>): Promise<void>
-    start(options: TransportServerResolvedStartOptions & {signal?: AbortSignal | undefined}): Promise<ITransportServerAddress>
-    stop(): Promise<void>
-    takesProcedure?(connectionHandle: TransportServerConnectionHandle, address: IProcedureAddress): boolean
 src/transport/server/types.ts ITransportServerOptions
   interface ITransportServerOptions
     clock?: IClock | undefined
@@ -3890,34 +3528,6 @@ src/transport/shared/amqp-messages.ts MAXIMUM_MESSAGE_SIZE
   const MAXIMUM_MESSAGE_SIZE: 16777216
 src/transport/shared/broker-participant.ts BODY_GRACE_PERIOD
   const BODY_GRACE_PERIOD: 5000
-src/transport/shared/broker-participant.ts IBrokerAnswers
-  interface IBrokerAnswers
-    accept(parcel: IParcel): void
-    fail(error: Error): void
-    refuse(parcel: IParcel): void
-src/transport/shared/broker-participant.ts IBrokerConnection
-  interface IBrokerConnection
-    readonly acceptor: Uint8Array
-    readonly isHalfOpen: boolean
-    readonly opener: Uint8Array
-    readonly partsBytes: number
-    readonly peer: IBrokerPeer
-    readonly unsentBytes: number
-    readonly maximumUnsentBytes: number
-    close(code: number): void
-    forget(): void
-    pause(): void
-    reset(): void
-    resume(): void
-    send(data: Uint8Array, options?: {credential?: string | undefined}): Promise<void>
-src/transport/shared/broker-participant.ts IBrokerConnectionOwner
-  interface IBrokerConnectionOwner
-    readonly opened?: (() => void) | undefined
-    readonly connectionHandle?: (() => string | undefined) | undefined
-    envelope(message: {credential?: string | undefined; data: Uint8Array}): void
-    end(wasClean: boolean, why?: ConnectError): void
-    report(error: Error): boolean
-    subject(): string
 src/transport/shared/broker-participant.ts IBrokerParticipant
   interface IBrokerParticipant
     readonly adapter: IBrokerAdapter
@@ -3954,45 +3564,14 @@ src/transport/shared/broker-participant.ts IBrokerParticipantOptions
     reconnects?: boolean | undefined
     requireDelivery?: BrokerDelivery | undefined
     root?: string | undefined
-src/transport/shared/broker-participant.ts IBrokerParticipantPort
-  interface IBrokerParticipantPort
-    readonly adapter: IBrokerAdapter
-    readonly clock: IClock
-    readonly id: string
-    readonly isSecure: boolean
-    readonly isAdapterUp: boolean
-    readonly isDisposed: boolean
-    readonly names: ReadonlySet<string>
-    readonly stopped: AbortSignal
-    awaitAnswers(opener: Uint8Array, answers: IBrokerAnswers): () => void
-    connect(pair: {acceptor: Uint8Array; isOpener: boolean; opener: Uint8Array; peer: IBrokerPeer}, options: {isSecure?: boolean | undefined; maximumUnsentBytes: number; owner: IBrokerConnectionOwner}): IBrokerConnection
-    drawHalf(): Uint8Array
-    linked(options?: {isStart?: boolean | undefined}): Promise<void>
-    open(name: string, {expiresAfter, opener}: {expiresAfter?: number | undefined; opener: Uint8Array}): Promise<BrokerPublished>
-    refuse(open: IParcel, status: number): void
-    release(name: string): void
-    report(error: Error): void
-    reset(connection: IBrokerConnection): void
-    reserve(names: readonly string[]): void
-    serve(name: string, serving: IBrokerServing): void
-    want(name: string, {group, isWanted}: {group?: string | undefined; isWanted: boolean}): Promise<void>
-src/transport/shared/broker-participant.ts IBrokerServing
-  interface IBrokerServing
-    answerHeld(): void
-    endHeld(options: {isRefused: boolean}): void
-    offer(open: IParcel, name: string): void
 src/transport/shared/broker-participant.ts MAXIMUM_ENVELOPE_PARTS_BYTES
   const MAXIMUM_ENVELOPE_PARTS_BYTES: 16778240
 src/transport/shared/broker-participant.ts MINIMUM_BODY_BYTES_PER_SECOND
   const MINIMUM_BODY_BYTES_PER_SECOND: 240
-src/transport/shared/broker-participant.ts PARTICIPANT_PORT
-  const PARTICIPANT_PORT: unique symbol
 src/transport/shared/broker-participant.ts ROOT
   const ROOT: "bead"
 src/transport/shared/broker-participant.ts createBrokerParticipant
   const createBrokerParticipant(options: IBrokerParticipantOptions): IBrokerParticipant
-src/transport/shared/broker-participant.ts portOf
-  const portOf(participant: IBrokerParticipant): IBrokerParticipantPort
 src/transport/shared/clock.ts IClock
   interface IClock
     readonly Date: {now(): number}
@@ -4216,34 +3795,10 @@ src/transport/shared/participant-debug.ts PARCEL_VERDICTS
   const PARCEL_VERDICTS: Readonly<{readonly ADVISORY: 'advisory'; readonly COPY: 'copy'; readonly DOES_NOT_READ: 'does-not-read'; readonly LOSS: 'loss'; readonly NO_PARCEL: 'no-parcel'; readonly OFF_TOPIC: 'off-topic'; readonly PAIR_NOT_HELD: 'pair-not-held'; readonly RETAINED: 'retained'; readonly TAKEN: 'taken'}>
 src/transport/shared/participant-debug.ts ParcelVerdict
   type ParcelVerdict = (typeof PARCEL_VERDICTS)[keyof typeof PARCEL_VERDICTS]
-src/transport/shared/ready-state.ts READY_STATE_NAMES
-  const READY_STATE_NAMES: Readonly<{readonly 0: 'CONNECTING'; readonly 1: 'OPEN'; readonly 2: 'CLOSING'; readonly 3: 'CLOSED'; readonly 4: 'UNINITIALIZED'; readonly 5: 'RECONNECTING'}>
 src/transport/shared/ready-state.ts ReadyState
   const ReadyState: Readonly<{readonly CONNECTING: 0; readonly OPEN: 1; readonly CLOSING: 2; readonly CLOSED: 3; readonly UNINITIALIZED: 4; readonly RECONNECTING: 5}>
-src/transport/shared/ready-state.ts getReadyState
-  const getReadyState(end: IReadyStateMethods): ReadyState
-src/transport/shared/ready-state.ts isReadyStateClosed
-  const isReadyStateClosed(end: IReadyStateMethods): boolean
-src/transport/shared/ready-state.ts isReadyStateClosing
-  const isReadyStateClosing(end: IReadyStateMethods): boolean
-src/transport/shared/ready-state.ts isReadyStateConnecting
-  const isReadyStateConnecting(end: IReadyStateMethods): boolean
-src/transport/shared/ready-state.ts isReadyStateOpen
-  const isReadyStateOpen(end: IReadyStateMethods): boolean
-src/transport/shared/ready-state.ts isReadyStateReconnecting
-  const isReadyStateReconnecting(end: IReadyStateMethods): boolean
 src/transport/shared/ready-state.ts isReadyStateUninitialized
   const isReadyStateUninitialized(end: IReadyStateMethods): boolean
-src/transport/shared/ready-state.ts setReadyStateClosed
-  const setReadyStateClosed(end: IReadyStateMethods): void
-src/transport/shared/ready-state.ts setReadyStateClosing
-  const setReadyStateClosing(end: IReadyStateMethods): void
-src/transport/shared/ready-state.ts setReadyStateConnecting
-  const setReadyStateConnecting(end: IReadyStateMethods): void
-src/transport/shared/ready-state.ts setReadyStateOpen
-  const setReadyStateOpen(end: IReadyStateMethods): void
-src/transport/shared/ready-state.ts setReadyStateReconnecting
-  const setReadyStateReconnecting(end: IReadyStateMethods): void
 src/transport/shared/ready-state.ts setReadyStateUninitialized
   const setReadyStateUninitialized(end: IReadyStateMethods): void
 src/transport/shared/types.ts BrokerDelivery
@@ -4287,12 +3842,6 @@ src/transport/shared/types.ts IBrokerMessage
     readonly payload: Uint8Array
     readonly topic: BrokerTopic
     settle(): void
-src/transport/shared/types.ts IBrokerPeer
-  interface IBrokerPeer
-    readonly bound: number
-    readonly id: string
-    readonly incarnation: Uint8Array
-    readonly isSecure: boolean
 src/transport/shared/types.ts IBrokerPublication
   interface IBrokerPublication
     readonly expiresAfter?: number | undefined

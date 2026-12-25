@@ -3,10 +3,10 @@
 - **Status**: accepted
 - **Scope**: every side's public surface: its names, `tools/names.tsv` and `tools/check-names.mjs`;
   the parameter rule, an options object, its required members and the conditional type; no tuple;
-  what each side exports, its declared defaults, a router's core and the envelope's codec internal,
-  and the reach of a side's own tests and tools; each side's pinned list, `surface.txt` and
-  `tools/check-surface.mjs`, `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt`, `bead-house`'s
-  surfaces. Each language's rendering is
+  what each side exports, its declared defaults, a router's core, the envelope's codec and what only
+  a side's inside uses internal, and the reach of a side's own tests and tools; each side's pinned
+  list, `surface.txt` and `tools/check-surface.mjs`, `PublicAPI.Shipped.txt` and
+  `PublicAPI.Unshipped.txt`, `bead-house`'s surfaces. Each language's rendering is
   [0007](0007-csharp-interfaces-blocks-two-parameters-no-warning.md)'s for the TypeScript and C#
   sides and [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)'s
   for the Rust side; a command's options and each maker on its side's router
@@ -86,23 +86,22 @@ the Rust side.
 
 **No tuple on the surface.** No public item takes or gives a tuple, on any side: no parameter,
 return, member, type alias or constant holds one at any depth of its type, and no enum variant or
-struct has two or more unnamed fields, a one-field newtype aside (C-NEWTYPE). What a caller
-passes or reads is named. Two things are two parameters; a third essential thing is a record of
-the call, named as every side names it — `RouterRequest`, `NotifyRequest` — or a type that holds
-two of the things, or, on the TypeScript and C# sides, a call made in two, as a notification's
-registration is there, which the Rust side makes one call of two parameters and the options;
-several values given back are a record, which the Rust side makes `#[non_exhaustive]`, as
-`TransportServerClient` is. Two tuples stay, since no caller builds them as a value of Bead's: a
-parameter list's, every element labeled — a TypeScript rest's, an event map's, `Parameters<…>` —
-and a map's entries in their platform's form, `Object.entries`'s pairs and a
-`KeyValuePair<K, V>`, where the Rust side gives the map itself. The rule is stricter than .NET's
-guidance, which allows a named value tuple, and than C-NO-OUT, which allows a tuple return: a
-Rust tuple carries no names, so a named C# tuple has no term-for-term rendering, and a record can
-grow where a tuple cannot. Inside a side, the count of
+struct has two or more unnamed fields, a one-field newtype aside (C-NEWTYPE). What a caller passes
+or reads is named. Two things are two parameters; a third essential thing is a record of the call,
+named as every side names it — `RouterRequest`, `NotifyRequest` — or a type that holds two of the
+things, or, on the TypeScript and C# sides, a call made in two, as a command is there: `to` its
+connection, then its payload and its options; several values given back are a record, which the Rust
+side makes `#[non_exhaustive]`, as `TransportServerClient` is. Two tuples stay, since no caller
+builds them as a value of Bead's: a parameter list's, every element labeled — a TypeScript rest's,
+an event map's, `Parameters<…>` — and a map's entries in their platform's form, `Object.entries`'s
+pairs and a `KeyValuePair<K, V>`, where the Rust side gives the map itself. The rule is stricter
+than .NET's guidance, which allows a named value tuple, and than C-NO-OUT, which allows a tuple
+return: a Rust tuple carries no names, so a named C# tuple has no term-for-term rendering, and a
+record can grow where a tuple cannot. Inside a side, the count of
 [0007](0007-csharp-interfaces-blocks-two-parameters-no-warning.md) and
 [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md) binds every
-function, a tuple counting as one parameter there and nowhere on the surface. A record of the
-call is no options object: it holds the operand, which an options object never does.
+function, a tuple counting as one parameter there and nowhere on the surface. A record of the call
+is no options object: it holds the operand, which an options object never does.
 
 A router's core, which both routers build on, is internal on every side: an application builds on
 the routers, and stands behind a destination by a target it registers with a relay, a client router
@@ -136,6 +135,37 @@ core's inside and ships to applications — a transport — sits with the core: 
 `InternalsVisibleTo` on the C# side, a feature of the core on the Rust side, as tokio keeps `net`.
 Each side pins its surface, members included, to a list its gate holds
 ([0006](0006-a-rule-has-its-gate.md)), so the surface grows by a decision, never by accident.
+
+**What only a side's inside uses is internal**, whichever side holds it, so that an application's
+completion list shows what an application calls. The round is
+[0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)'s, On
+the public API made simpler. Internal by this rule are, among others:
+
+- on the TypeScript side, the functions and types a transport is built with, the notification manager,
+  the port a broker participant opens to its transports, and the gateway's templates, paths and
+  problems;
+- on the C# side, the gateway's templates, paths and problems;
+- on the Rust side, what a `JWT` is judged against and its verdict, what a debug filter is asked, and
+  what a router counts by in a metrics registry. They sit in the hidden `internal`.
+
+A member follows the same rule. What a TypeScript application is given to listen to has `on`, `once`
+and `off`. Its `emit` and `removeAllListeners` are internal: a router hears its transport by the same
+emitter, so an application that took every listener off would leave its client deaf, with no error. An
+application writes a transport of its own by its interface, `IServerTransportLike` on the TypeScript
+side, `IServerTransport` on the C# side and `ServerTransport` on the Rust side.
+
+`IServerLayers` stays public on the TypeScript side, with `transport` and `sessions`: an application
+gives its server's sessions by it, as `IServerOptions` has no `sessions`, an open row of the matrix.
+
+A public name one side alone holds has its reason in its row of `tools/names.tsv`, or reads `alone`
+there until a reading places it. The service layer has names of one side alone, each with its reason:
+
+- on the TypeScript side, `IServiceOutbound`, `ServiceCommands` and `ServiceNotifiers` read a service's
+  types from its descriptors, where beadc writes them for the two other sides. `resolversOf` and what it
+  gives, `ServiceDefiners`, infer a resolver's types from its procedure, where the two other sides state
+  them;
+- on the Rust side, `resolver_of` makes a resolver of an `async fn` and what it is given, and
+  `ResolverCall` is the one call that function answers.
 
 A term renamed on one side is renamed on every side where it applies.
 

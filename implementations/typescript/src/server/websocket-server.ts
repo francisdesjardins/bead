@@ -90,8 +90,6 @@ export const createWebSocketServer = <Data = unknown>(
 
   return createServer<WebSocketTransportServer, Data>(
     {
-      router: options.router,
-      services: options.services,
       sessions: options.sessions,
       transport: createWebSocketTransportServer({
         ...options.transport,

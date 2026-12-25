@@ -91,9 +91,8 @@ The options not taken:
 - **The state read and the connect's end recorded in one hold of the lock.** It closes the window
   too. Taking the connect first is one statement on both sides. In Rust, `disconnect` reads the
   state under the lock itself, so one hold would split it.
-- **Each TypeScript client registering its connect before its timer is armed.** A transport an
-  application writes with `createTransportClient` would keep the gap, which the shared `connect`
-  closes once.
+- **Each TypeScript client registering its connect before its timer is armed.** A client built
+  without the shared `connect` would keep the gap, which that `connect` closes once.
 - **The clock's rule held to a connect and a reconnection's wait.** An HTTP client would be left
   open, hearing nothing, or its refusal unhandled.
 - **A send refused `busy` that fails with what the clock refused, its connection kept.** The same

@@ -58,11 +58,6 @@ export interface IEventIteratorOptions {
 
 /** The event half every transport end shares; each registration returns the end itself. */
 export interface IEventMethods<E extends EmitterEventMap<E>, End> {
-  /**
-   * Tells `event` to its listeners; an `error` within a guard, what a listener of it throws dropped
-   * and the listeners after it told (spec 15.1). Returns whether it had any.
-   */
-  emit<K extends keyof E>(event: K, ...params: E[K]): boolean;
   /** Every `event` from now on, as its arguments, for `for await`. */
   events<K extends keyof E>(
     event: K,
@@ -71,6 +66,21 @@ export interface IEventMethods<E extends EmitterEventMap<E>, End> {
   off<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): End;
   on<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): End;
   once<K extends keyof E>(event: K, listener: EmitterListener<E[K]>): End;
+}
+
+/**
+ * The event half as the end that has it, and its tests, reach it: what tells an event, and what takes
+ * every listener off, a router's among them, which an application never does.
+ */
+export interface IEventMethodsInternal<E extends EmitterEventMap<E>, End> extends IEventMethods<
+  E,
+  End
+> {
+  /**
+   * Tells `event` to its listeners; an `error` within a guard, what a listener of it throws dropped
+   * and the listeners after it told (spec 15.1). Returns whether it had any.
+   */
+  emit<K extends keyof E>(event: K, ...params: E[K]): boolean;
   removeAllListeners(event?: keyof E): End;
 }
 

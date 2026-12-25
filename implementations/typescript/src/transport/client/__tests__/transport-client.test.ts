@@ -3,20 +3,14 @@ import * as entry from '../transport-client';
 import {
   CancelError,
   ConnectError,
-  createTransportClient,
-  dispose,
   type ITransportClient,
   type ITransportClientAddressOptions,
-  type ITransportClientInternal,
-  type ITransportClientDefineOptions,
   ProgrammerError,
   ReconnectError,
-  setReadyStateClosed,
-  setReadyStateClosing,
-  setReadyStateConnecting,
-  setReadyStateOpen,
-  setReadyStateReconnecting,
 } from '../transport-client';
+import { createTransportClient } from '../create-transport-client';
+import { dispose } from '../symbols';
+import type { ITransportClientDefineOptions, ITransportClientInternal } from '../types';
 import * as clocks from '../../shared/clock';
 import * as constants from '../../shared/constants';
 import { createPromise } from '../../shared/create-promise';
@@ -24,6 +18,13 @@ import { createTestClock, delaysOn, type TestClock } from '../../shared/__tests_
 import { noop } from '../../shared/noop';
 import * as errors from '../../shared/errors';
 import * as readyState from '../../shared/ready-state';
+import {
+  setReadyStateClosed,
+  setReadyStateClosing,
+  setReadyStateConnecting,
+  setReadyStateOpen,
+  setReadyStateReconnecting,
+} from '../../shared/ready-state';
 
 /** What a reconnection its signal ended rejects with, as both sides word it. */
 const RECONNECTION_CANCELLED = Object.freeze({
@@ -189,20 +190,8 @@ test.describe('@francisdesjardins/bead/transport-client', () => {
     }
 
     for (const name of [
-      'getReadyState',
-      'isReadyStateClosed',
-      'isReadyStateClosing',
-      'isReadyStateConnecting',
-      'isReadyStateOpen',
-      'isReadyStateReconnecting',
       'isReadyStateUninitialized',
-      'READY_STATE_NAMES',
       'ReadyState',
-      'setReadyStateClosed',
-      'setReadyStateClosing',
-      'setReadyStateConnecting',
-      'setReadyStateOpen',
-      'setReadyStateReconnecting',
       'setReadyStateUninitialized',
     ] as const) {
       expect(entry[name]).toBe(readyState[name]);

@@ -24,7 +24,8 @@ import {
 import { transferableOf } from '../shared/transferable';
 import type { ITransportMessage, IWorkerPortLike } from '../shared/types';
 import { dispose } from './symbols';
-import { createTransportClient, DISCONNECT_DEFAULTS } from './transport-client';
+import { createTransportClient } from './create-transport-client';
+import { DISCONNECT_DEFAULTS } from './transport-client';
 import type {
   ITransportClientConnectOptions,
   IWorkerErrorEventLike,

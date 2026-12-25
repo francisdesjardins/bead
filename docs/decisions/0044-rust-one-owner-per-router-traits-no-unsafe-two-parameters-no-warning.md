@@ -632,8 +632,8 @@ things are two parameters, a third essential thing a record of the call, `Router
 `NotifyRequest`, and several values given back a `#[non_exhaustive]` struct. Two kinds of record
 stay exhaustive, so that a literal builds them: the wire's own, an envelope's header and a failure's
 `FailureRecord`, whose fields the spec fixes; what an application builds to hand in,
-`ProcedureAddress`, `CallAddress`, `CallAsked` and `EnvelopeAsked`; and what generated code builds
-as a constant, `ViolationRule` and `PatternTable` ([0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)).
+`ProcedureAddress` and `CallAddress`; and what generated code builds as a constant, `ViolationRule`
+and `PatternTable` ([0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)).
 
 ### Names, side by side
 

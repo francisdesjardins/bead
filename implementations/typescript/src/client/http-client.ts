@@ -11,18 +11,16 @@ import {
   type IHTTPTransportClientOptions,
 } from '../transport/client/http-transport-client';
 import { createClient } from './client';
-import type { IClient, IClientLayers, IClientOptions } from './types';
+import type { IClient, IClientOptions } from './types';
 
 export * from './client';
 
 // interfaces
 
 /**
- * An HTTP client's layers and options: the transport's options, and the router, the services and
- * the limits as a client takes them.
+ * An HTTP client's options: the transport's, and the rest as a client takes them.
  */
-export interface IHTTPClientOptions
-  extends Omit<IClientLayers<HTTPTransportClient>, 'transport'>, IClientOptions {
+export interface IHTTPClientOptions extends IClientOptions {
   /**
    * The transport's options; the largest answer is the limits' envelope, which they set, and the
    * clock is every layer's. The limits are judged first, as a router judges them, then these (spec
@@ -61,8 +59,6 @@ export const createHTTPClient = (options?: IHTTPClientOptions): HTTPClient => {
 
   return createClient(
     {
-      router: options?.router,
-      services: options?.services,
       transport: createHTTPTransportClient({
         ...options?.transport,
         maximumBodyBytes: limits.maximumEnvelopeBytes,
