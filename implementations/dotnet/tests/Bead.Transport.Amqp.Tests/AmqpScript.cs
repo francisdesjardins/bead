@@ -122,6 +122,21 @@ internal sealed class AmqpScript : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _closing.CancelAsync();
+
+        // ! its accept loop first: a listener stopped between two accepts fails the next with a
+        // NullReferenceException
+        if (_accepting is not null)
+        {
+            try
+            {
+                await _accepting;
+            }
+            catch (Exception reason) when (reason is OperationCanceledException or SocketException or ObjectDisposedException)
+            {
+                // asked to stop
+            }
+        }
+
         _listener.Stop();
 
         List<ScriptedConnection> every;
@@ -134,18 +149,6 @@ internal sealed class AmqpScript : IAsyncDisposable
         foreach (var connection in every)
         {
             connection.Cut();
-        }
-
-        if (_accepting is not null)
-        {
-            try
-            {
-                await _accepting;
-            }
-            catch (Exception reason) when (reason is OperationCanceledException or SocketException or ObjectDisposedException)
-            {
-                // its listener stopped
-            }
         }
 
         _arrived.Dispose();
