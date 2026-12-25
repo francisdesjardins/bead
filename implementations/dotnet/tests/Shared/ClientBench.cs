@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Reflection;
 
 namespace Bead.Tests;
 
@@ -29,6 +30,26 @@ internal sealed record ClientBenchOptions
 
     /// <summary>Lets go of the server's end.</summary>
     public required Func<Task> Release { get; init; }
+}
+
+/// <summary>
+/// A server that answers no connect until this is disposed, by the thread that made it: the lock it
+/// takes to judge one is held.
+/// </summary>
+internal sealed class HeldServer : IDisposable
+{
+    private readonly Lock _gate;
+
+    public HeldServer(IServerTransport server)
+    {
+        _gate = Assert.IsType<Lock>(server.GetType().GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(server));
+        _gate.Enter();
+    }
+
+    public void Dispose()
+    {
+        _gate.Exit();
+    }
 }
 
 /// <summary>

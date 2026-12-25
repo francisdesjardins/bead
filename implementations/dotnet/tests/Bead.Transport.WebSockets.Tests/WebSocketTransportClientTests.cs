@@ -5705,6 +5705,12 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                     return client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = ends.Port, Timeout = call.Timeout, CancellationToken = call.Token });
                 },
                 DisposedAs = typeof(WebSocketException),
+                Holding = ends.Server is { } server
+                    ? () =>
+                    {
+                        return new HeldServer(server);
+                    }
+                : null,
                 Server = ends.Server,
                 Reached = ends.Reached,
                 Quiet = Quiet,

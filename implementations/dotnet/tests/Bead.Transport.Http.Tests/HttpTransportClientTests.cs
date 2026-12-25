@@ -5341,6 +5341,12 @@ public sealed partial class HttpTransportClientTests
                     return client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = ends.Port, Timeout = call.Timeout, CancellationToken = call.Token });
                 },
                 DisposedAs = typeof(HttpRequestException),
+                Holding = ends.Server is { } server
+                    ? () =>
+                    {
+                        return new HeldServer(server);
+                    }
+                : null,
                 Server = ends.Server,
                 Reached = ends.Reached,
                 Quiet = Quiet,
