@@ -320,16 +320,17 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     };
   };
 
-  // what a connection's transport carries beside an envelope the router sends: any credential, or
-  // none, and whether off the machine in the clear, each none when the transport does not say
+  // what a connection's transport carries beside an envelope the router sends: a credential, and off
+  // the machine in the clear, neither when it does not say. ! Asked only as it is read: what it throws
+  // fails the calls that need it alone (spec 9.0)
   const carriageOf = (connectionHandle: TransportServerConnectionHandle) => {
-    const carriesCredential = transport.carriesCredential?.(connectionHandle) ?? false;
-
     return {
       carries: () => {
-        return carriesCredential;
+        return transport.carriesCredential?.(connectionHandle) ?? false;
       },
-      isSecure: transport.isSecure?.(connectionHandle) ?? false,
+      get isSecure() {
+        return transport.isSecure?.(connectionHandle) ?? false;
+      },
     };
   };
 
@@ -716,11 +717,10 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
     const uncarried =
       connectionHandle === undefined
         ? undefined
-        : uncarriedOf(credential, {
-            ...carriageOf(connectionHandle),
-            carried,
-            failures: SERVER_FAILURES,
-          });
+        : uncarriedOf(
+            credential,
+            Object.assign(carriageOf(connectionHandle), { carried, failures: SERVER_FAILURES })
+          );
 
     // a connection not open fails the call as one that closes does, once it started
     if (connectionHandle === undefined) {

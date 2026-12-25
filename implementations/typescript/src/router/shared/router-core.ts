@@ -570,18 +570,19 @@ export const createRouterCore = <Handle extends string>(
         connectionHandle
       );
     };
-    // what the transfer does sets its timer going again — never once it stopped, by what came back as
-    // a send went; nothing waits on it: it keeps no process alive. Gives whether the transfer goes on
+    // what the transfer does sets its timer going again, never once it stopped; it keeps no process
+    // alive. One the clock refuses leaves the one before it running, and ends the transfer with none
+    // before (decision 0011). Gives whether the transfer goes on
     const progress = (): boolean => {
       if (!isOpen) {
         return false;
       }
 
-      clock.clearTimeout(timer);
+      let armed: TimeoutId;
 
       try {
         // silent too long, it ends
-        timer = clock.setTimeout(() => {
+        armed = clock.setTimeout(() => {
           const stalled = {
             ...failures.transferStalled,
             detail: `no credit came for ${String(limits.transferInactivityTimeout)} milliseconds`,
@@ -590,13 +591,21 @@ export const createRouterCore = <Handle extends string>(
           cut(stalled, new FailureError(stalled, { header }));
         }, limits.transferInactivityTimeout);
         // a browser's timer has no `unref`
-        (timer as { unref?: () => unknown }).unref?.();
+        (armed as { unref?: () => unknown }).unref?.();
       } catch (reason) {
-        // a timer its clock refuses: nothing would bound it (decision 0011)
-        cut(failures.procedureFailed, toError(reason));
+        if (timer === undefined) {
+          cut(failures.procedureFailed, toError(reason));
+        } else {
+          onUnarmed(reason, connectionHandle);
+        }
+
+        return isOpen;
       }
 
-      return isOpen;
+      clock.clearTimeout(timer);
+      timer = armed;
+
+      return true;
     };
     // kept before its opening goes, so a credit that comes back as it goes finds it
     const sending = sendings.open(outgoing, {
@@ -1512,11 +1521,26 @@ export const createRouterCore = <Handle extends string>(
             return takesProcedure(connectionHandle, address);
           };
 
-    if (resolver === undefined || isTaken?.({ procedureId, serviceId }) === false) {
-      const isServiceKnown =
-        isTaken === undefined
+    let taken: typeof resolver;
+    let isServiceKnown: boolean;
+
+    try {
+      taken =
+        resolver === undefined || isTaken?.({ procedureId, serviceId }) === false
+          ? undefined
+          : resolver;
+      isServiceKnown =
+        taken === undefined &&
+        (isTaken === undefined
           ? resolvers.hasService(serviceId)
-          : resolvers.hasServiceTaken(serviceId, isTaken);
+          : resolvers.hasServiceTaken(serviceId, isTaken));
+    } catch (reason) {
+      // ! what its transport throws as it is asked: the call is open already, so it is answered, or
+      // nothing would end it (spec 9.0)
+      return (refuseFailed(reason, dispatched), undefined);
+    }
+
+    if (taken === undefined) {
       const unknown = isServiceKnown
         ? {
             ...failures.procedureUnknown,
@@ -1527,7 +1551,7 @@ export const createRouterCore = <Handle extends string>(
       return (refuse(unknown, dispatched), undefined);
     }
 
-    handlers.set(request.header, destination ?? resolver);
+    handlers.set(request.header, destination ?? taken);
 
     // routed, a credential of a scheme this side takes none of — or its destination's handler
     // forwards none of — is refused before it resolves, and before any credit, the schemes it takes
@@ -1550,7 +1574,10 @@ export const createRouterCore = <Handle extends string>(
     const openingBytes =
       header.total === undefined ? undefined : openingBytesOf({ ...header, total: header.total });
 
-    resolveSession({ dispatched, openingBytes, payload, resolver }, { isForwarded, request: came });
+    resolveSession(
+      { dispatched, openingBytes, payload, resolver: taken },
+      { isForwarded, request: came }
+    );
   };
 
   // a chunk no transfer takes: on a call abandoned, one under the credit it granted is late, and

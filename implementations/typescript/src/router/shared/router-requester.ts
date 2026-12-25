@@ -282,9 +282,9 @@ export const createRouterRequester = <Handle extends string>(
     pendingRequest.reject(reason);
   };
 
-  // sets a waiting call's timer going again, which its caller waits on too: past `delay`, a
-  // TimeoutError; none for no positive delay, nor for a call ended already. One the clock refuses
-  // fails the call: thrown before its request goes, cancelled once it went
+  // sets a waiting call's timer going again: past `delay`, a TimeoutError; none for no positive
+  // delay, nor for a call ended already. One the clock refuses leaves the one before it running; with
+  // none before, it fails the call, thrown while nothing of it went (decision 0011)
   const wait = (delay: number | undefined, waiting: IWaitingCall<Handle>): void => {
     const { call, pendingRequest } = waiting;
 
@@ -304,7 +304,11 @@ export const createRouterRequester = <Handle extends string>(
           }, delay)
         : undefined;
     } catch (reason) {
-      if (!pendingRequest.isSent) {
+      if (pendingRequest.timer !== undefined) {
+        return (port.report(toError(reason), call.connectionHandle), undefined);
+      }
+
+      if (!pendingRequest.isSent && pendingRequest.receiving === undefined) {
         throw reason;
       }
 
