@@ -2,8 +2,8 @@
 // Do not edit: regenerate with beadc.
 // Messages: protoc-gen-es 2.17.0, for @bufbuild/protobuf 2.13.0 or later.
 
-import type { IHTTPCallerOptions, IHTTPRequester } from "../../../src/transcoding/transcoding";
-import { createHTTPCaller, GENERATED_CODE_SUPPORTS_VERSION_5, httpRequesterOf, routeOf } from "../../../src/transcoding/transcoding";
+import type { IHTTPCallerOptions, IHTTPRequester } from "../../src/transcoding/transcoding";
+import { createHTTPCaller, GENERATED_CODE_SUPPORTS_VERSION_5, httpRequesterOf, routeOf } from "../../src/transcoding/transcoding";
 import { SignUpProcedures } from "./demo/v1/sign_up_bead";
 import { SignUpRequestSchema, SignUpResponseSchema } from "./demo/v1/sign_up_pb";
 

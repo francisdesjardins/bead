@@ -11,7 +11,7 @@ import { createServer as createBeadServer } from '../src/server/server';
 import { createWebSocketServer } from '../src/server/websocket-server';
 import { createHTTPGateway } from '../src/transcoding/http-gateway';
 import { createMemoryTransportServer } from '../src/transport/server/memory-transport-server';
-import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from './gen/typescript/bead_http';
+import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';
 import { isRole, offer, SILENCE_MILLISECONDS } from './offer';
 import { serverOverMqtt } from './over-mqtt';
 import { pathOf, relayExchanges, relayUpgrades } from './relay';

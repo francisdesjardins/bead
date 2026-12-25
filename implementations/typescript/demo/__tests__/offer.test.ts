@@ -6,7 +6,7 @@ import { createServer } from '../../src/server/server';
 import { violationsOf } from '../../src/service/service';
 import { createMemoryTransportClient } from '../../src/transport/client/memory-transport-client';
 import { createMemoryTransportServer } from '../../src/transport/server/memory-transport-server';
-import { SignUpClient } from '../gen/typescript/demo/v1/sign_up_bead';
+import { SignUpClient } from '../generated/demo/v1/sign_up_bead';
 import { offer } from '../offer';
 
 // constants

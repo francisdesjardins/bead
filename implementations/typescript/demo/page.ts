@@ -32,7 +32,7 @@ import {
 } from './procedures';
 import { drawGlyph, GLYPH_BYTES, GLYPH_SIDE } from './glyph';
 import { createQuietCalls, watchDebug } from './debug';
-import { SignUpProcedures } from './gen/typescript/demo/v1/sign_up_bead';
+import { SignUpProcedures } from './generated/demo/v1/sign_up_bead';
 import { mountPackages } from './packages';
 import { mountScenes } from './scenes';
 import { mountSides } from './sides';

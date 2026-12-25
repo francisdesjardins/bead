@@ -431,6 +431,7 @@ export const RULES = Object.freeze([
       'implementations/typescript/demo/beadc.yaml',
       'implementations/typescript/demo/proto/**',
       'implementations/typescript/demo/gen/**',
+      'implementations/typescript/demo/generated/**',
     ],
     areas: ['typescript', 'mqtt', 'builder'],
   },

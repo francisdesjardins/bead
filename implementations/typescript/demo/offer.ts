@@ -9,7 +9,7 @@ import type { IMetricsRegistry } from '../src/router/shared/metrics-registry';
 import type { IAdmissionRequest, IBeforeRequest } from '../src/router/shared/types';
 import type { IServer, IServerTransportLike } from '../src/server/types';
 import type { TransportServerConnectionHandle } from '../src/transport/server/types';
-import { signUpResolvers, SignUpServer } from './gen/typescript/demo/v1/sign_up_bead';
+import { signUpResolvers, SignUpServer } from './generated/demo/v1/sign_up_bead';
 import { answererOf, askerOf, BURST_CHANGES, CALLS, NOTIFICATIONS, type Role } from './procedures';
 import { drawGlyph } from './glyph';
 import { issueToken } from './token';
