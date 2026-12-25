@@ -193,9 +193,9 @@ The options weighed:
 - **The TypeScript mechanism**: one instance fed by two `net.Server`s loses `node:http`'s guard
   against slow headers unless `listening` is emitted by hand, an internal the transport would lean
   on; two instances, each listening on one family itself, rely on no internals of Node. The HTTP
-  transport's `createServer` is the application's, so calling it twice is a contract the option
-  states: called once per address bound, told it as `{ address }`, every instance configured
-  alike. The WebSocket transport's two `http.Server`s are its own, each with its
+  transport's `createServer`, where it is given, is the application's, so calling it twice is a
+  contract the option states: called once per address bound, told it as `{ address }`, every
+  instance configured alike. The WebSocket transport's two `http.Server`s are its own, each with its
   `WebSocketServer`.
 - **`::1` by default**: not reached by `127.0.0.1`, which the interop, the examples and every
   runner connect by, and no start where IPv6 is off.
@@ -305,18 +305,19 @@ alone; a port another socket holds on either family fails the start, and a port 
 again, eight times at most. **Where the IPv6 loopback is absent**, its bind refused for want of the
 address or of the family, it listens on `127.0.0.1` alone **and reports `127.0.0.1`**, where Kestrel
 reports `localhost`: told, never silent. Both loopbacks leave the capture by the other family no
-address. The TypeScript HTTP transport calls the application's `createServer(listener, { address })`
-once per address it binds, `127.0.0.1` then `::1`, and a port drawn again listens again on the
-instances built; every instance is to be configured alike — a certificate rotated, an SNI context
-added, a timeout, a `tlsClientError` listener — since an application that keeps "the" server would
-reach one family. The C# side binds `IPAddress.Loopback` and `IPAddress.IPv6Loopback` itself in one
-Kestrel application, its port drawn by a socket when `FindOpenPort`, its fallback by rebuilding the
-application on `127.0.0.1` alone; never `ListenLocalhost`. The Rust side binds the two itself, its
-port drawn as the C# side draws it, by one module both its servers share. A listener that couples
-transports, should a decision ever bring one, binds the pair once for those it serves, by this rule.
-The address keeps the network out, and `hosts` a page on the server's own machine that rebinds its
-name to the loopback, which the address cannot; neither stands for the other. A server the network
-reaches is one its application opened, `0.0.0.0` or `::`, and names its hosts.
+address. The TypeScript HTTP transport calls `createServer(listener, { address })`, the
+application's or `node:http`'s when none is given, once per address it binds, `127.0.0.1` then
+`::1`, and a port drawn again listens again on the instances built; every instance is to be
+configured alike — a certificate rotated, an SNI context added, a timeout, a `tlsClientError`
+listener — since an application that keeps "the" server would reach one family. The C# side binds
+`IPAddress.Loopback` and `IPAddress.IPv6Loopback` itself in one Kestrel application, its port drawn
+by a socket when `FindOpenPort`, its fallback by rebuilding the application on `127.0.0.1` alone;
+never `ListenLocalhost`. The Rust side binds the two itself, its port drawn as the C# side draws it,
+by one module both its servers share. A listener that couples transports, should a decision ever
+bring one, binds the pair once for those it serves, by this rule. The address keeps the network out,
+and `hosts` a page on the server's own machine that rebinds its name to the loopback, which the
+address cannot; neither stands for the other. A server the network reaches is one its application
+opened, `0.0.0.0` or `::`, and names its hosts.
 
 **An address given is `localhost` or an IP address, by RFC 3986's grammar**: `localhost`, exactly,
 no other case, no `localhost.` and no name under `.localhost`; or an `IPv4address` or an

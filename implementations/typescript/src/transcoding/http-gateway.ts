@@ -7,6 +7,7 @@
 // dependencies
 
 import { createHash } from 'node:crypto';
+import { createServer as createNodeServer } from 'node:http';
 import { type DescMessage, type Message, toBinary } from '@bufbuild/protobuf';
 import { createClient } from '../client/client';
 import { DisconnectError, FailureError } from '../router/client/router-client';
@@ -163,23 +164,24 @@ export interface IHTTPGatewayOptions extends IHTTPPolicyOptions, IHTTPPolicyOpti
   /** The clock it runs on, and its exchanges' clients; the platform's by default. */
   readonly clock?: IClock | undefined;
   /**
-   * Builds its own listener, `node:http`'s `createServer` or `node:http2`'s, for `start`; none, and
-   * it answers as a handler alone, `listener`, which an application mounts on a server of its own.
-   * Mounted on a server nothing routes, it leaves `Expect` to that server: Node's server sends 100
-   * before the gateway judges the request to a value its token test takes, and answers 417 itself to
-   * any other, a value that holds no member among them; a server that listens to `checkContinue`
-   * writes its own 100. Mounted on a server the transport's `createServer` builds, it judges
-   * `Expect` as on its own. The gateway sets its `headersTimeout` and its
-   * `keepAliveTimeout` to its own `headersTimeout`, its `requestTimeout` to 0 and its
+   * Builds its own listener, for `start`: `node:http`'s `createServer` by default, `node:https`'s
+   * or `node:http2`'s. Given or not, `listener` answers as a handler an application mounts on a
+   * server of its own. Mounted on a server nothing routes, it leaves `Expect` to that server:
+   * Node's server sends 100 before the gateway judges the request to a value its token test takes,
+   * and answers 417 itself to any other, a value that holds no member among them; a server that
+   * listens to `checkContinue` writes its own 100. Mounted on a server the transport's
+   * `createServer` builds, it judges `Expect` as on its own. The gateway sets its `headersTimeout`
+   * and its `keepAliveTimeout` to its own `headersTimeout`, its `requestTimeout` to 0 and its
    * `connectionsCheckingInterval` to a second, where the server has them, and times each HTTP/2
    * session and each TLS handshake to its `headersTimeout` itself. A server that listens to
-   * `checkContinue` or `checkExpectation` itself answers `Expect` itself, the gateway leaving it each
-   * event; otherwise the gateway takes both, and hands each request to `listener` once. A request
-   * listener hands on the response it is given, the same object: the 100 owed is kept against it.
-   * A request the listener keeps for a route of the application's own is handed on with its
-   * `Expect` as it came. A `100-continue` alone gets its 100 as the route first reads the body, once,
-   * whether the read or the route's own `response.writeContinue()` writes it. A route that set its
-   * head before that read has its head sent then, and no 100; none comes once its answer ended.
+   * `checkContinue` or `checkExpectation` itself answers `Expect` itself, the gateway leaving it
+   * each event; otherwise the gateway takes both, and hands each request to `listener` once. A
+   * request listener hands on the response it is given, the same object: the 100 owed is kept
+   * against it. A request the listener keeps for a route of the application's own is handed on with
+   * its `Expect` as it came. A `100-continue` alone gets its 100 as the route first reads the body,
+   * once, whether the read or the route's own `response.writeContinue()` writes it. A route that
+   * set its head before that read has its head sent then, and no 100; none comes once its answer
+   * ended.
    */
   readonly createServer?:
     | ((listener: HTTPRequestListener, options: { address: string }) => IHTTPServerLike)
@@ -243,7 +245,8 @@ export type HTTPGatewayEventMap = {
 export interface IHTTPGateway extends AsyncDisposable {
   /**
    * Answers an exchange whose path one of its routes or its document matches, and gives `true`;
-   * gives `false` for any other, written nothing, for the server it is mounted on to answer.
+   * gives `false` for any other, written nothing, for the server it is mounted on to answer. Its own
+   * listener, which `start` opens, answers every path, 404 where none matches.
    */
   readonly listener: (request: IHTTPRequestLike, response: IHTTPResponseLike) => boolean;
 
@@ -561,7 +564,6 @@ const decodedOf = <T>(read: () => T): T => {
  * const memory = createMemoryTransportServer();
  * const server = createServer({ transport: joinTransports([memory, webSocket]) });
  * const gateway = createHTTPGateway({
- *   createServer: createNodeServer,
  *   document: OPENAPI_DOCUMENT,
  *   routes: HTTP_ROUTES,
  *   transport: memory,
@@ -587,7 +589,6 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     bodyGracePeriod: givenBodyGracePeriod = BODY_GRACE_PERIOD,
     challenge,
     clock = PLATFORM_CLOCK,
-    createServer,
     document,
     headersTimeout: givenHeadersTimeout = HEADERS_TIMEOUT,
     heartbeat: givenHeartbeat = HEARTBEAT,
@@ -610,6 +611,8 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     unnamedProxies,
     window = WINDOW,
   } = options;
+  const createServer: NonNullable<IHTTPGatewayOptions['createServer']> =
+    options.createServer ?? createNodeServer;
 
   // a caller without types may give anything
   const scheme: unknown = authorization;
@@ -2035,7 +2038,10 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
 
   // * a throw of its host's within its own turn, a refusal's writeHead, say, ends its exchange and
   // never reaches Node's `request` emit
-  const listener = (request: IHTTPRequestLike, response: IHTTPResponseLike): boolean => {
+  const handle = (
+    { request, response }: { request: IHTTPRequestLike; response: IHTTPResponseLike },
+    { isMounted }: { isMounted: boolean }
+  ): boolean => {
     const unforeseen = (error: unknown): void => {
       answerUnforeseen(
         { address: 'local', isBodyRead: false, port: undefined, request, response },
@@ -2052,7 +2058,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
         : routesOf(path);
 
       // a handler mounted on another server leaves it every path it serves none of, at once
-      if (createServer === undefined && !isDocument && matching.length === 0) {
+      if (isMounted && !isDocument && matching.length === 0) {
         return false;
       }
 
@@ -2153,7 +2159,9 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
   };
 
   return {
-    listener,
+    listener: (request, response) => {
+      return handle({ request, response }, { isMounted: true });
+    },
 
     off: (event, handler) => {
       emitter.off(event, handler);
@@ -2169,12 +2177,6 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
         throw new ProgrammerError('the gateway is disposed');
       }
 
-      if (createServer === undefined) {
-        throw new ProgrammerError(
-          'a gateway built with no createServer listens on none of its own'
-        );
-      }
-
       assertListeningAddress(address);
 
       // one listener on each address it binds: on localhost, one on each loopback
@@ -2188,7 +2190,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
               return;
             }
 
-            listener(request, response);
+            handle({ request, response }, { isMounted: false });
           },
           { address: host }
         );

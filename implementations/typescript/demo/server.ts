@@ -4,7 +4,6 @@
 
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { WebSocketServer } from 'ws';
 import { createMetricsRegistry } from '../src/router/shared/metrics-registry';
 import type { HealthStatus } from '../src/server/health';
 import { createHTTPServer } from '../src/server/http-server';
@@ -168,7 +167,6 @@ const overWebSocket = createWebSocketServer({
   connectionInactivityTimeout: SILENCE_MILLISECONDS,
   credentials: CREDENTIALS,
   metricsRegistry: METRICS_REGISTRY,
-  transport: { WebSocketServer },
 });
 // behind the relay: the host a page named, and the address the relay says it came from
 const overHTTP = createHTTPServer({
@@ -176,9 +174,6 @@ const overHTTP = createHTTPServer({
   credentials: CREDENTIALS,
   metricsRegistry: METRICS_REGISTRY,
   transport: {
-    createServer: (listener) => {
-      return createServer(listener);
-    },
     // the public port's relay, in this process, on the loopback
     trustedProxies: ['127.0.0.1'],
   },

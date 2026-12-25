@@ -87,6 +87,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `null` on the C# side, where it gave an empty string. In TypeScript, a test for `''` no longer
   compiles; a JavaScript application, which no compiler warns, tests for `undefined`. In C#,
   `connectionHandle.Length` warns, and throws if the warning is ignored.
+- On the TypeScript side, a server finds `node:http` and `ws` itself: `createServer` and
+  `WebSocketServer` are optional. **Breaking:** a gateway's `listener` leaves its host every path it
+  does not serve, whether or not it was given `createServer`, and its `start` listens without one.
 - **Breaking:** beadc refuses a message named `<Service>Outbound`, the name of a type it generates.
 - **Breaking:** the filter of `notify` reads the subscriber's session, `session`, with its data, its end
   and its identifier; `identifier` moves into it. A subscriber in no session has none. After a renewal,

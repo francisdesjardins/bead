@@ -256,6 +256,22 @@ test('WebSocket server closes a client that lets a command go unanswered when to
   }
 });
 
+test('a WebSocket server given no option listens and answers', async () => {
+  await using server = createWebSocketServer();
+  await using client = createWebSocketClient({ transport: { WebSocket } });
+
+  server.services.getRequestResolver(echo, { serializer: text })((request, response) => {
+    return response(request.payload);
+  });
+
+  const { port } = await server.transport.start({ address: host, findOpenPort: true });
+
+  await client.connect({ host, port });
+  await expect(client.services.getRequest(echo, { serializer: text })('hello')).resolves.toBe(
+    'hello'
+  );
+});
+
 test.describe('a WebSocket server and client, carrying transfers', () => {
   const MIB = 1_048_576;
   const small = { chunkBytes: 1_024, maximumEnvelopeBytes: 1_024, windowBytes: 8_192 };

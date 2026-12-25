@@ -181,6 +181,22 @@ test.describe('an HTTP server and client', () => {
     await tcpSocketsClosed();
   });
 
+  test('an HTTP server given no option listens and answers', async () => {
+    await using server = createHTTPServer();
+    await using client = createHTTPClient();
+
+    server.services.getRequestResolver(read, { serializer: text })((request, response) => {
+      return response(`${request.payload} read`);
+    });
+
+    const { port } = await server.transport.start({ address: host, findOpenPort: true });
+
+    await client.connect({ host, port });
+    await expect(client.services.getRequest(read, { serializer: text })('0')).resolves.toBe(
+      '0 read'
+    );
+  });
+
   test('open a session by a request, and answer within it, refusing before it', async () => {
     await using connected = await connectHTTP();
     const { client } = connected;

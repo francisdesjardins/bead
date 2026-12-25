@@ -35,9 +35,11 @@ export interface IWebSocketServerOptions<Data = unknown>
    * `maximumUnsentBytes`, is what a peer that keeps every rule can be owed under the limits, unless
    * it says otherwise. Its clock is every layer's.
    */
-  transport: Omit<IWebSocketTransportServerOptions, 'binaryType'> & {
-    binaryType?: 'arraybuffer' | 'nodebuffer' | undefined;
-  };
+  transport?:
+    | (Omit<IWebSocketTransportServerOptions, 'binaryType'> & {
+        binaryType?: 'arraybuffer' | 'nodebuffer' | undefined;
+      })
+    | undefined;
 }
 
 // types
@@ -48,20 +50,17 @@ export type WebSocketServer<Data = unknown> = IServer<WebSocketTransportServer, 
 
 /**
  * A server over WebSocket: {@link createServer} with a WebSocket transport server, on `ws`'s
- * injected `WebSocketServer`, as its bottom layer.
+ * `WebSocketServer` or the one its options give, as its bottom layer.
  *
  * @example
  * import { createWebSocketServer } from '@francisdesjardins/bead/websocket-server';
  *
- * const server = createWebSocketServer({
- *   closeOnCommandTimeout: true,
- *   transport: { WebSocketServer },
- * });
+ * const server = createWebSocketServer({ closeOnCommandTimeout: true });
  *
  * void server.transport.start({ port });
  */
 export const createWebSocketServer = <Data = unknown>(
-  options: IWebSocketServerOptions<Data>
+  options: IWebSocketServerOptions<Data> = {}
 ): WebSocketServer<Data> => {
   // * its limits first, as its router judges them, the floor of a JWT it takes among them, then its
   // message bound, then its transport's options, none derived from a limit not judged (spec 12.2)
@@ -75,13 +74,13 @@ export const createWebSocketServer = <Data = unknown>(
     limits;
   const maximumMessageBytes = assertMessageBytes('maximumMessageBytes', {
     minimum: maximumEnvelopeBytes,
-    value: options.transport.maximumMessageBytes ?? maximumEnvelopeBytes,
+    value: options.transport?.maximumMessageBytes ?? maximumEnvelopeBytes,
   });
   // * what a peer that keeps every rule can be owed at once (spec 15.12): a chunk a call each way, a
   // window a transfer, and two envelopes of the server's own
   // spec 15.12: the derived bound is at most 2⁵³ − 1
   const maximumUnsentBytes =
-    options.transport.maximumUnsentBytes ??
+    options.transport?.maximumUnsentBytes ??
     Math.min(
       2 * maximumAnsweringCalls * chunkBytes +
         maximumTransfers * windowBytes +

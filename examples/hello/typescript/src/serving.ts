@@ -7,13 +7,11 @@
 // dependencies
 
 import { once } from 'node:events';
-import { createServer as createNodeServer } from 'node:http';
 import { createHTTPGateway } from '@francisdesjardins/bead/http-gateway';
 import { joinTransports } from '@francisdesjardins/bead/joined-transport-server';
 import { createMemoryTransportServer } from '@francisdesjardins/bead/memory-transport-server';
 import { createServer } from '@francisdesjardins/bead/server';
 import { createWebSocketTransportServer } from '@francisdesjardins/bead/websocket-transport-server';
-import { WebSocketServer } from 'ws';
 import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from '../generated/bead_http.ts';
 import { lineOf } from './lines.ts';
 import { offerHello } from './resolvers.ts';
@@ -26,7 +24,7 @@ import { offerHello } from './resolvers.ts';
  * input closes.
  */
 export const serve = async (port: number): Promise<number> => {
-  const webSocket = createWebSocketTransportServer({ WebSocketServer });
+  const webSocket = createWebSocketTransportServer();
   const memory = createMemoryTransportServer();
 
   await using server = createServer<ReturnType<typeof joinTransports>, string>({
@@ -49,9 +47,6 @@ export const serve = async (port: number): Promise<number> => {
   // * the gateway answers each procedure's routes as one more client of this server, one
   // connection an exchange, over the in-memory transport the server takes beside WebSocket
   await using gateway = createHTTPGateway({
-    createServer: (listener) => {
-      return createNodeServer(listener);
-    },
     document: OPENAPI_DOCUMENT,
     problemTypes: HTTP_PROBLEM_TYPES,
     routes: HTTP_ROUTES,
