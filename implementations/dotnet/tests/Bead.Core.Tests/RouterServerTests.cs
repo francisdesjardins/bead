@@ -2337,7 +2337,7 @@ public sealed partial class RouterServerTests : IDisposable
 
         await scheduler.WhenIdle();
         transport.Removing = Acting.Refusing(times);
-        Assert.Equal((Acting.ItsOwn, Acting.ItsOwn), (Acting.ThrownBy(router.Dispose), Acting.ThrownBy(router.Dispose)));
+        Assert.Equal((Acting.ItsOwn, Acting.Settled), (Acting.ThrownBy(router.Dispose), Acting.ThrownBy(router.Dispose)));
         Assert.Equal(Acting.Unanswered, await Acting.OutcomeOf(waiting));
         await scheduler.WhenIdle();
         Assert.Empty(errors);

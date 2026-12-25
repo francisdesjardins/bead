@@ -184,8 +184,9 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     // its dispose's job, posted once: a second dispose posts nothing and settles with it
     private readonly Lock _disposeGate = new();
     private Task? _whenDisposed;
-    // what its transport threw as it was heard no more, which every dispose gives
-    private volatile Exception? _unfollowed;
+    // what its transport threw as it was heard no more, which its first dispose gives, and every
+    // awaited one
+    private readonly LettingGo _lettingGo;
     private readonly TaskScheduler _callbacks;
 
     // what it counts its calls and its notifications through, attached to the registry it was
@@ -261,6 +262,19 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
         // * what a key set's deadline does goes on the router's scheduler, as its other timers' work
         _resolver = new CredentialResolver(options?.Credentials, (_core.Timing, _core.Post));
         Credential = options?.Credential;
+        _lettingGo = new LettingGo(
+            () =>
+            {
+                Transport.Message -= OnMessage;
+            },
+            () =>
+            {
+                Transport.Close -= OnClose;
+            },
+            () =>
+            {
+                Transport.Reconnect -= OnReconnect;
+            });
         transport.Message += OnMessage;
         transport.Close += OnClose;
         transport.Reconnect += OnReconnect;
@@ -708,20 +722,20 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
     /// still waits and cancels the signal of each command it still answers: in two steps (decision
     /// 0045), its mark and its transport heard no more at once, so what is made after fails unsent;
     /// the rest in a job of its own, behind what came before it, the turn it was made in included.
-    /// What its transport throws as it is let go of is thrown once the rest is let go of too, by every
-    /// dispose.
+    /// What its transport throws as it is let go of is thrown once the rest is let go of too, by the
+    /// first dispose alone: a later one returns.
     /// </summary>
     public void Dispose()
     {
-        LetGo();
-
-        if (_unfollowed is { } reason)
+        // * the first alone throws (decision 0003): a later one has nothing left to do
+        if (LetGo() && _lettingGo.Failure is { } reason)
         {
             ExceptionDispatchInfo.Throw(reason);
         }
     }
 
-    private void LetGo()
+    // whether this dispose is its first, which let go of what it holds
+    private bool LetGo()
     {
         var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -731,7 +745,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
         {
             if (_whenDisposed is not null)
             {
-                return;
+                return false;
             }
 
             _whenDisposed = disposed.Task;
@@ -746,26 +760,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             Paced(false);
         });
 
-        try
-        {
-            Steps.RunEach(
-                () =>
-                {
-                    Transport.Message -= OnMessage;
-                },
-                () =>
-                {
-                    Transport.Close -= OnClose;
-                },
-                () =>
-                {
-                    Transport.Reconnect -= OnReconnect;
-                });
-        }
-        catch (Exception reason)
-        {
-            _unfollowed = reason;
-        }
+        _lettingGo.Unfollow();
 
         _core.Post(() =>
         {
@@ -777,7 +772,7 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
                     DropNotifications();
                 });
 
-                if (_unfollowed is { } unfollowed)
+                if (_lettingGo.Failure is { } unfollowed)
                 {
                     // ! a synchronous dispose threw it to its caller: no one may await this task
                     LateFailures.Observe(disposed.Task);
@@ -790,18 +785,20 @@ public sealed class RouterClient : IRouterLike, IRouterTarget, IDisposable, IAsy
             }
             catch (Exception reason)
             {
-                disposed.SetException(_unfollowed ?? reason);
+                disposed.SetException(_lettingGo.Failure ?? reason);
 
                 throw;
             }
         });
+
+        return true;
     }
 
     /// <summary>
     /// Disposes it as <see cref="Dispose"/> does, then settles once what it lets go was let go,
     /// behind what was made before it, the turn it was made in included: a call made before it has
     /// gone to its transport (spec 9.1). It fails with what its transport throws as it is let go of,
-    /// once the rest is let go of too, as every dispose does. A second settles with the first.
+    /// once the rest is let go of too, each time. A second settles with the first.
     /// </summary>
     public async ValueTask DisposeAsync()
     {

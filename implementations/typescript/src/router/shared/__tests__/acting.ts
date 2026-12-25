@@ -26,6 +26,9 @@ import { envelopeOf } from './fixtures';
 /** What a transport throws as a listener is taken off it. */
 export const ITS_OWN = 'its own';
 
+/** What it throws from the second time on. */
+export const NEXT_ONE = 'the next one';
+
 /** What the clock throws as it is asked to clear a timer. */
 export const UNCLEARED = 'the clock would not clear';
 
@@ -66,6 +69,8 @@ const createActing = <E extends EmitterEventMap<E>>() => {
     /** What its dispose, or its stop, waits on. */
     ending: undefined as (() => Promise<void>) | undefined,
     pausing: undefined as (() => void) | undefined,
+    /** Each event a listener was to be taken off, in order. */
+    removals: [] as (keyof E)[],
     removing: undefined as (() => void) | undefined,
     resuming: undefined as (() => void) | undefined,
     sent: 0,
@@ -113,15 +118,15 @@ const createActing = <E extends EmitterEventMap<E>>() => {
         return count === 0 ? [] : [[event, count]];
       });
     },
-    /** Throws as a listener is taken off it: each time, or `times` alone. */
+    /** Throws as a listener is taken off it, each time or `times` alone: {@link ITS_OWN}, then {@link NEXT_ONE}. */
     refuse: (times = Infinity) => {
-      let left = times;
+      let thrown = 0;
 
       control.removing = () => {
-        if (left > 0) {
-          left -= 1;
+        if (thrown < times) {
+          thrown += 1;
 
-          throw new Error(ITS_OWN);
+          throw new Error(thrown === 1 ? ITS_OWN : NEXT_ONE);
         }
       };
     },
@@ -129,6 +134,7 @@ const createActing = <E extends EmitterEventMap<E>>() => {
     shared: {
       clock: acting,
       off: <K extends keyof E>(event: K, listener: EmitterListener<E[K]>) => {
+        control.removals.push(event);
         control.removing?.();
         emitter.off(event, listener);
       },
