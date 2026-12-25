@@ -1574,6 +1574,7 @@ src/router/server/types.ts IRouterServer
     registerDestination(target: RelayTarget, options?: IDestinationOptions): IDestinationRegistration
     request(payload: Uint8Array, request: IRouterRequest): Promise<IRouterResult>
     unsubscribe(subscription: ICallAddress<TransportServerConnectionHandle>): boolean
+    [DISPOSE_FAILURE]?(): Error | undefined
     [Symbol.dispose](): void
     readonly clock: IClock
     readonly failures: IRouterFailures
@@ -1594,6 +1595,7 @@ src/router/server/types.ts IRouterServerDebugInfo
     header: RedactedHeader
 src/router/server/types.ts IRouterServerOptions
   interface IRouterServerOptions
+    [TELLING]?: ITelling | undefined
     clock?: IClock | undefined
     limits?: RouterLimitsOptions | undefined
     credentials?: ICredentials | undefined

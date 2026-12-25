@@ -133,6 +133,59 @@ async fn draws_a_connection_pairs_an_answer_takes_a_same_origin_browser_s_exchan
     started.stop().await;
 }
 
+// spec 15.7; RFC 9113 §8.1
+#[tokio::test]
+async fn resets_over_http_2_the_stream_of_a_request_handed_on_whose_connection_closes_before_its_answer_internal_error()
+ {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
+    let port = started.port;
+    let session = session_of(port).await;
+    let (_, fields, _) = exchanged(
+        &session,
+        (
+            request_of(("POST", port), &[("content-type", BEAD_MEDIA_TYPE)]),
+            None,
+        ),
+    )
+    .await;
+    let handle = Arc::clone(&started.server.clients()[0].connection_handle);
+    let asking = request_of(
+        ("POST", port),
+        &[
+            ("content-type", BEAD_MEDIA_TYPE),
+            (
+                CONNECTION_TOKEN_HEADER,
+                fields[CONNECTION_TOKEN_HEADER].as_str(),
+            ),
+            ("content-length", "8"),
+        ],
+    );
+    let (asked, mut sending) = sent(&session, (asking, false)).await;
+
+    sending
+        .send_data(Bytes::from(envelope_of(REQUEST, (1, 0))), true)
+        .unwrap();
+
+    let asked = patience(PATIENCE, asked).await.unwrap().unwrap();
+
+    assert_eq!(asked.status().as_u16(), 200, "its head, as it is handed on");
+    assert!(started.server.close(&handle).await, "closed");
+
+    // * its read fails: `NO_ERROR` would end it as a whole answer does
+    let mut body = asked.into_body();
+    let ended = patience(PATIENCE, body.data())
+        .await
+        .expect("ended within patience")
+        .map(|read| read.map_err(|error| error.reason()));
+
+    assert_eq!(
+        ended,
+        Some(Err(Some(h2::Reason::INTERNAL_ERROR))),
+        "its stream"
+    );
+    started.stop().await;
+}
+
 // spec 15.12
 #[tokio::test]
 async fn answers_a_preflight_over_http_2_as_over_http_1_1() {

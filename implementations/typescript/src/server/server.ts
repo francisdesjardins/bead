@@ -6,9 +6,11 @@ import {
   CONNECTION_INACTIVITY_TIMEOUT_REACHED_EVENT,
   CREATED_EVENT,
   DELETED_EVENT,
+  DISPOSE_FAILURE,
   FILTERED_DATA_OF,
   REPORT_TO,
   SESSION_INACTIVITY_TIMEOUT_REACHED_EVENT,
+  TELLING,
   UPDATED_EVENT,
 } from '../router/server/constants';
 import {
@@ -21,6 +23,7 @@ import { createSessionManager } from '../router/server/session-manager';
 import type { ISession } from '../router/server/types';
 import { connectionSessionOf } from '../router/shared/call-session';
 import { createServiceManager } from '../router/shared/service-manager';
+import { createTelling } from '../router/shared/telling';
 import type {
   TransportServerConnectionHandle,
   TransportServerEventMap,
@@ -180,6 +183,9 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     options?.connectionInactivityTimeout ?? Infinity
   );
 
+  // its router's too: what its sessions tell of a message and of a close is told within it
+  // (spec 9.0; decision 0045)
+  const telling = createTelling();
   const sessions = createSessions({ clock });
 
   // sessions a builder made on another clock come apart, refused
@@ -326,7 +332,9 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
 
     // refused, the session's timers before it run on: the connection stays, its session with it
     try {
-      isTouched = sessions.touch(connectionHandle);
+      isTouched = telling.heard(() => {
+        return sessions.touch(connectionHandle);
+      });
     } catch (reason) {
       router.report(toError(reason), connectionHandle);
     }
@@ -384,7 +392,9 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   };
 
   const onClose = (_: boolean, connectionHandle: TransportServerConnectionHandle): void => {
-    forgetConnection(connectionHandle);
+    telling.heard(() => {
+      forgetConnection(connectionHandle);
+    });
   };
 
   // what the server hears of its transport, and lets go of as it comes apart
@@ -415,6 +425,7 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   // limits that do not hold together refuse the router: the server lets go of its transport
   try {
     router = createRouter(transport, {
+      [TELLING]: telling,
       clock,
       intake: options?.intake,
       limits: options?.limits,
@@ -580,6 +591,13 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
   // failure is what the dispose gives; the services hold nothing of their own
   const dispose = async (): Promise<void> => {
     const failures: unknown[] = [];
+    // ! async: one that throws as it is asked fails a turn later, once a router's dispose that made
+    // this one threw
+    const disposeTransport = async (): Promise<void> => {
+      await (Symbol.asyncDispose in transport
+        ? (transport as unknown as AsyncDisposable)[Symbol.asyncDispose]()
+        : transport.stop());
+    };
 
     try {
       // ! the router first: marked before any code of the application's runs, so a call made once a
@@ -601,11 +619,17 @@ export const createServer = <Transport extends IServerTransportLike, Data = unkn
     }
 
     try {
-      await (Symbol.asyncDispose in transport
-        ? (transport as unknown as AsyncDisposable)[Symbol.asyncDispose]()
-        : transport.stop());
+      await disposeTransport();
     } catch (reason) {
       failures.push(reason);
+    }
+
+    // ! read last: a router disposed already threw to its own caller, and one whose dispose made
+    // this one may have thrown since
+    const kept = router[DISPOSE_FAILURE]?.();
+
+    if (kept !== undefined) {
+      throw kept;
     }
 
     if (failures.length > 0) {

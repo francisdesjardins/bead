@@ -2438,6 +2438,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   clearInterval(timer: TimeoutId | <span class="tok-keyword">undefined</span>): <span class="tok-keyword">void</span>;
   clearTimeout(timer: TimeoutId | <span class="tok-keyword">undefined</span>): <span class="tok-keyword">void</span>;
   setInterval(callback: () =&gt; <span class="tok-keyword">void</span>, delay: number): TimeoutId;
+  /** Calls <span class="tok-string">`callback`</span> once, <span class="tok-string">`delay`</span> milliseconds later, never within <span class="tok-keyword">this</span> call. */
   setTimeout(callback: () =&gt; <span class="tok-keyword">void</span>, delay: number): TimeoutId;
 }</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/clock.ts"><code>implementations/typescript/src/transport/shared/clock.ts</code></a></figcaption></figure>
     <p class="space">
@@ -4859,6 +4860,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
   clearInterval(timer: TimeoutId | <span class="tok-keyword">undefined</span>): <span class="tok-keyword">void</span>;
   clearTimeout(timer: TimeoutId | <span class="tok-keyword">undefined</span>): <span class="tok-keyword">void</span>;
   setInterval(callback: () =&gt; <span class="tok-keyword">void</span>, delay: number): TimeoutId;
+  /** Calls <span class="tok-string">`callback`</span> once, <span class="tok-string">`delay`</span> milliseconds later, never within <span class="tok-keyword">this</span> call. */
   setTimeout(callback: () =&gt; <span class="tok-keyword">void</span>, delay: number): TimeoutId;
 }</code></pre><figcaption><a href="https://github.com/francisdesjardins/bead/blob/main/implementations/typescript/src/transport/shared/clock.ts"><code>implementations/typescript/src/transport/shared/clock.ts</code></a></figcaption></figure>
     <p class="space">

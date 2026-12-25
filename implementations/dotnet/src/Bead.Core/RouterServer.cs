@@ -305,8 +305,13 @@ public sealed class RouterServer : IRouterLike, IDisposable
     // that connection (decision 0046)
     private readonly RouterIntake _intake;
 
-    // what its dispose threw first, which a later one gives too
-    private Exception? _failure;
+    // what its disposes threw first, kept for its server, and its listeners still to take off
+    private readonly LettingGo _lettingGo;
+
+    // ! told apart from its core's mark, which its server sets ahead of its dispose
+    private int _isDisposeMade;
+    private readonly TaskCompletionSource _firstEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile Task _forgotten = Task.CompletedTask;
 
     // whether its transport names the procedures its connections take, asked once as it is built:
     // its core asks the transport of each request only then (spec 9.11)
@@ -378,6 +383,19 @@ public sealed class RouterServer : IRouterLike, IDisposable
         _notifications.OnRegister = OnSubscribed;
         _notifications.OnRemove = OnUnsubscribed;
         _notifications.SeriesOf = _core.NotifyingSeriesOf;
+        _lettingGo = new LettingGo(
+            () =>
+            {
+                Transport.Connection -= OnConnection;
+            },
+            () =>
+            {
+                Transport.Message -= OnMessage;
+            },
+            () =>
+            {
+                Transport.Close -= OnClose;
+            });
         transport.Connection += OnConnection;
         transport.Message += OnMessage;
         transport.Close += OnClose;
@@ -844,43 +862,42 @@ public sealed class RouterServer : IRouterLike, IDisposable
     /// cancels the signal of each call it still answers: in two steps (decision 0045), its mark and
     /// its transport heard no more at once, so what is made after fails unsent; what it holds let go
     /// in a job of its own, behind what came before it, the turn it was made in included. What its
-    /// transport throws as it is let go of is thrown once the rest is let go of too, by every dispose.
+    /// transport throws as it is let go of is thrown once the rest is let go of too, by the first
+    /// dispose alone. One made while the first runs returns. A later one takes off the listeners whose
+    /// removal failed, and returns.
     /// </summary>
     public void Dispose()
     {
+        var isFirst = Interlocked.Exchange(ref _isDisposeMade, 1) == 0;
+
         _core.MarkDisposed();
 
         // * a transport outlives its router: each connection it paused resumed before it hears no
         // more, and none paused after (decision 0046)
         _intake.End(Resume);
 
-        // * run again by a later dispose: a listener whose removal threw is taken off then
-        try
+        // ! while the first one runs, on any thread, each removal is its own to ask for: what a later one
+        // met would be kept once the first returned, and told to nobody. Once it ended, a later one takes
+        // off a listener whose removal threw
+        if (isFirst || _firstEnded.Task.IsCompleted)
         {
-            Steps.RunEach(
-                () =>
-                {
-                    Transport.Connection -= OnConnection;
-                },
-                () =>
-                {
-                    Transport.Message -= OnMessage;
-                },
-                () =>
-                {
-                    Transport.Close -= OnClose;
-                },
-                () =>
-                {
-                    WhenDisposed = _core.Loop.RunBehind(LetGo);
-                });
-        }
-        catch (Exception reason)
-        {
-            Interlocked.CompareExchange(ref _failure, reason, null);
+            _lettingGo.Unfollow();
         }
 
-        if (_failure is { } failure)
+        _lettingGo.Attempt(() =>
+        {
+            _forgotten = _core.Loop.RunBehind(LetGo);
+        });
+
+        // * the first alone (decision 0003): its server reads the kept failure
+        if (!isFirst)
+        {
+            return;
+        }
+
+        _firstEnded.SetResult();
+
+        if (_lettingGo.Failure is { } failure)
         {
             ExceptionDispatchInfo.Throw(failure);
         }
@@ -903,11 +920,26 @@ public sealed class RouterServer : IRouterLike, IDisposable
     }
 
     /// <summary>
-    /// Settles once what <see cref="Dispose"/> ran on the core's scheduler: the sessions kept, the
-    /// subscriptions and the notifications forgotten — their timers stopped — and what waited
-    /// rejected, not merely posted.
+    /// Settles once its first <see cref="Dispose"/> ended, which may be under way as a later one is
+    /// made, and what it ran on the core's scheduler did: the sessions kept, the subscriptions and the
+    /// notifications forgotten, their timers stopped, and what waited rejected, not merely posted.
     /// </summary>
-    internal Task WhenDisposed { get; private set; } = Task.CompletedTask;
+    internal Task WhenDisposed
+    {
+        get
+        {
+            return Task.WhenAll(_firstEnded.Task, _forgotten);
+        }
+    }
+
+    /// <summary>What its disposes threw first, which its server's own fails with.</summary>
+    internal Exception? DisposeFailure
+    {
+        get
+        {
+            return _lettingGo.Failure;
+        }
+    }
 
     // what a request of the router's own asks that no server does: a programmer's error
     private static Exception? MisuseOf(RouterRequest request)

@@ -16,7 +16,7 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use super::*;
 use crate::NEVER;
 use crate::platform::JoinHandle;
-use crate::testing::closed_port::drawn_non_ephemeral;
+use crate::testing::closed_port::{drawn_non_ephemeral, listeners_on};
 use crate::testing::{Instant, SteppingClock, patience, rest};
 use crate::transport::RouterClientTransport;
 
@@ -517,21 +517,6 @@ async fn refuses_a_second_start_while_the_first_is_still_starting() {
     stopped(&server).await;
 }
 
-// `port`, taken on each loopback this machine has by a listener that is no server's
-fn listeners_on(port: u16) -> Vec<std::net::TcpListener> {
-    use crate::net::loopbacks::{is_absent, listener_on};
-
-    ["127.0.0.1", "::1"]
-        .into_iter()
-        .filter_map(
-            |address| match listener_on(address.parse().unwrap(), port) {
-                Err(error) if address == "::1" && is_absent(&error) => None,
-                listener => Some(listener.unwrap()),
-            },
-        )
-        .collect()
-}
-
 // a start of `server`'s life at `options`, listening, then held until its gate is let go of
 fn started_and_held(
     server: &WebSocketTransportServer,
@@ -589,7 +574,7 @@ async fn stops_as_it_starts_its_start_failed_and_its_port_free_once_the_stop_set
         assert_eq!(server.ready_state(), ReadyState::Closing, "{said}");
         patience(PATIENCE, ending).await.unwrap().unwrap();
 
-        let listeners = listeners_on(options.port.unwrap());
+        let listeners = listeners_on(options.port.unwrap()).unwrap();
 
         assert_eq!(server.ready_state(), ReadyState::Closed, "{said}");
         assert_eq!(
@@ -603,7 +588,7 @@ async fn stops_as_it_starts_its_start_failed_and_its_port_free_once_the_stop_set
         );
         drop(listeners);
         rest(Duration::from_millis(2_500)).await;
-        drop(listeners_on(options.port.unwrap()));
+        drop(listeners_on(options.port.unwrap()).unwrap());
         drop(held);
     }
 }

@@ -969,6 +969,66 @@ public sealed class WebSocketServerTests
         }));
     }
 
+    // decision 0013: a listener that blocks its thread holds what that thread serves alone
+    [Fact]
+    public async Task A_session_listener_that_blocks_over_a_WebSocket_holds_no_connection_but_its_own()
+    {
+        await using var server = new WebSocketServer<string>();
+        await using var held = new WebSocketClient();
+        await using var other = new WebSocketClient();
+        using var gate = new ManualResetEventSlim();
+        var blocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var opened = new ConcurrentQueue<string>();
+
+        server.Services.GetRequestResolver(OpenSession, TextAnswered)((request, response) =>
+        {
+            // its last activity long past, so the next message moves it whatever the clock reads
+            server.Sessions.Set(server.Sessions.Create(request.ConnectionHandle) with { LastActivity = DateTimeOffset.UnixEpoch });
+            opened.Enqueue(request.ConnectionHandle);
+
+            return response.Answer("");
+        });
+        server.Services.GetRequestResolver(Echo, TextAnswered)((request, response) =>
+        {
+            return response.Answer(request.Payload);
+        });
+
+        var port = await PortOf(server);
+
+        foreach (var client in new[] { held, other })
+        {
+            await Connect(client, port);
+            await client.Services.GetRequest(OpenSession, TextAsked)("me").WaitAsync(Patience, Cancelled);
+        }
+
+        Assert.True(opened.TryPeek(out var first));
+        server.Sessions.LastActivityChanged += (change) =>
+        {
+            if (change.Session.ConnectionHandle == first)
+            {
+                blocked.TrySetResult(true);
+                // ! bounded: a gate nobody opens would hold the server's dispose
+                gate.Wait(Generous, CancellationToken.None);
+            }
+        };
+
+        try
+        {
+            var waiting = held.Services.GetRequest(Echo, TextAsked)("held");
+
+            // the listener is within its wait before the other connection speaks
+            Assert.True(await blocked.Task.WaitAsync(Patience, Cancelled));
+            Assert.Equal("other", await other.Services.GetRequest(Echo, TextAsked)("other").WaitAsync(Patience, Cancelled));
+
+            gate.Set();
+            Assert.Equal("held", await waiting.WaitAsync(Patience, Cancelled));
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
     [Fact]
     public async Task Subscribe_get_the_notification_that_doubles_its_result_and_unsubscribe_by_call_id()
     {

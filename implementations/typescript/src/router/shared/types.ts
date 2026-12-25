@@ -1916,7 +1916,9 @@ export type ServiceManagerEventMap = {
   debug: [error: unknown, info: IDebugEvent];
   /**
    * A deprecated procedure was called; its `deprecation` says what to use instead, when it says.
-   * What a listener throws is reported on the router's `error`, and changes nothing.
+   * Told once the call is handed to its router, so what a listener calls goes behind it. A listener
+   * that calls a deprecated procedure is told of that call too, without end: let it make none, or
+   * stop itself. What a listener throws is reported on the router's `error`, and changes nothing.
    */
   deprecated: [procedure: IProcedure];
   /**

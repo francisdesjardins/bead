@@ -105,14 +105,14 @@ export interface IRouterClient<
    * a {@link DisconnectError}, and aborts the signal of each of the server's requests still being
    * answered with one. Nothing more goes out, not even a cancel: a request or an answer after it is
    * a {@link DisconnectError}. What its transport throws as it is let go of is thrown once the rest
-   * is let go of too, by every dispose.
+   * is let go of too, by the first dispose alone: a later one returns.
    */
   [Symbol.dispose](): void;
   /**
    * What `await using` calls: the dispose `using` makes, settling once what it lets go was let go —
    * behind a call made before it, in a later turn when made within a telling (spec 9.0, 9.1); a
    * second settles with the first. It rejects with what its transport throws as it is let go of,
-   * once the rest is let go of too, and so does every dispose.
+   * once the rest is let go of too, each time.
    */
   [Symbol.asyncDispose](): Promise<void>;
 }

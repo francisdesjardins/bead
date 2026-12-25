@@ -3376,6 +3376,8 @@ impl BrokerParticipant {
     /// reconnection over it links it anew as another incarnation, its transports kept, and resets
     /// each peer whose CLOSE its broker did not take. A stop called again before its next link's
     /// start settles with the first, and tells nothing; a participant no longer in use is disposed.
+    /// An adapter that awaits its participant's stop from within one of its own calls waits on
+    /// itself.
     pub fn stop(&self) -> BoxFuture<()> {
         let config = &self.inner.config;
         let (record, told, (relinking, relinked)) = {
@@ -3525,7 +3527,8 @@ impl BrokerParticipant {
     /// Stops it, then ends it for good (spec 15.21): its listener on its adapter let go of, its
     /// adapter the application's to dispose. Its start, and a client's connect or reconnection or a
     /// server's start over it, made after it, is its application's misuse, refused before anything
-    /// moves; a stop or a dispose after it settles with it.
+    /// moves; a stop or a dispose after it settles with it. An adapter that awaits it from within
+    /// one of its own calls waits on itself.
     pub fn dispose(&self) -> BoxFuture<()> {
         let config = &self.inner.config;
         let (record, told) = {
