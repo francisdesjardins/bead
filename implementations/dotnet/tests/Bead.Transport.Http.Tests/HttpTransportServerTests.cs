@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
@@ -356,11 +357,11 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         return reason.HttpRequestError == HttpRequestError.ResponseEnded || reason.InnerException is IOException or SocketException;
     }
 
-    private static async Task Until(Func<bool> condition)
+    private static async Task Until(Func<bool> condition, TimeSpan? patience = null)
     {
         var watch = Stopwatch.StartNew();
 
-        while (!condition() && watch.Elapsed < Patience)
+        while (!condition() && watch.Elapsed < (patience ?? Patience))
         {
             await Task.Delay(5, Cancelled);
         }
@@ -3104,6 +3105,62 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Equal(0x2, Assert.IsType<HttpProtocolException>(reset).ErrorCode);
     }
 
+    // spec 15.12; RFC 9113 §5.4.2, §7
+    [Theory]
+    [InlineData(EnvelopeKind.Result)]
+    [InlineData(EnvelopeKind.Notification)]
+    public async Task Resets_over_HTTP_2_the_stream_of_an_answer_and_of_a_listen_s_batch_that_its_client_takes_too_slowly_INTERNAL_ERROR(EnvelopeKind kind)
+    {
+        // ! 20,000 bytes, past the 4,096 Kestrel takes of a stream's body whatever its client reads
+        const int Bytes = 20_000;
+
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, MinimumSendBytesPerSecond = 1_000_000, SendGracePeriod = TimeSpan.FromMilliseconds(200) });
+        await MoveToNonEphemeral();
+
+        using var http = SecureClient();
+        using var drew = await Fetch(http, Over(With(PostOf(SecureUrl, (null, null)), (HttpTransport.ListenHeader, "?1")), HttpVersion.Version20));
+        await using var tls = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+        tls.InitialWindow = 0;
+
+        var token = HeaderOf(drew, HttpTransport.ConnectionTokenHeader)!;
+        var isAnswer = kind == EnvelopeKind.Result;
+        var stream = isAnswer
+            ? await tls.Post([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, token)], EnvelopeOf(EnvelopeKind.Request, 1))
+            : await tls.Post([(":method", "GET"), (":authority", $"{Host}:{_port}"), (HttpTransport.ConnectionTokenHeader, token), (HttpTransport.AfterHeader, "0"), (HttpTransport.WaitHeader, "20000")], []);
+
+        await Until(() =>
+        {
+            return !_connections.IsEmpty && (!isAnswer || !_messages.IsEmpty);
+        });
+
+        var sending = _server.Send(new TransportMessage(EnvelopeOf(kind, (isAnswer ? 1u : 2u, Bytes)), false), _connections.Last());
+
+        Assert.Equal(new TlsStream(stream, 0, false, 0x2), await tls.Taken((taken) =>
+        {
+            return taken.IsWhole || taken.Reset is not null;
+        }, Patience));
+
+        // an answer's send fails with it, and a batch's settled as its outbox took it
+        if (isAnswer)
+        {
+            await Assert.ThrowsAnyAsync<IOException>(() =>
+            {
+                return sending.WaitAsync(Patience, Cancelled);
+            });
+        }
+        else
+        {
+            await sending.WaitAsync(Patience, Cancelled);
+        }
+
+        await Until(() =>
+        {
+            return !_closes.IsEmpty;
+        });
+        Assert.Equal([(false, _connections.Last())], _closes);
+    }
+
     // spec 15.12; RFC 9113 §6.9.1
     [Fact]
     public async Task Resets_over_HTTP_2_the_answer_left_unread_past_its_deadline_and_keeps_one_that_waits_behind_it_for_their_session_s_window()
@@ -3164,6 +3221,73 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         });
         await sends[1].WaitAsync(Patience, Cancelled);
         Assert.Equal([(false, _connections.First())], _closes);
+    }
+
+    // spec 15.7, 15.12; RFC 9113 §9.1
+    [Fact]
+    public async Task Ends_an_HTTP_2_session_whose_socket_takes_nothing_more_within_2_seconds_of_headers_timeout_past_its_answer_s_drop_its_send_failed_at_its_deadline()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, HeadersTimeout = TimeSpan.FromSeconds(2), MinimumSendBytesPerSecond = 1_000_000_000, SendGracePeriod = TimeSpan.FromMilliseconds(200) });
+
+        // Kestrel's own count of its open sockets, by their port
+        var sockets = 0L;
+        using var listener = new MeterListener();
+
+        listener.InstrumentPublished = (instrument, listening) =>
+        {
+            if (instrument.Name == "kestrel.active_connections")
+            {
+                listening.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, change, tags, _) =>
+        {
+            foreach (var tag in tags)
+            {
+                if (tag.Key == "server.port" && tag.Value is int port && port == _port)
+                {
+                    Interlocked.Add(ref sockets, change);
+                }
+            }
+        });
+        listener.Start();
+
+        await using var relay = new SlowRelay((_port, 100_000_000));
+        using var http = SecureClient(initialWindow: 16 * 1_048_576);
+        var url = new Uri($"https://{Host}:{relay.Port}/bead");
+        using var drew = await Fetch(http, Over(PostOf(url, (null, null)), HttpVersion.Version20));
+        var asking = Fetch(http, Over(PostOf(url, (HeaderOf(drew, HttpTransport.ConnectionTokenHeader), EnvelopeOf(EnvelopeKind.Request, 1))), HttpVersion.Version20));
+
+        await Until(() =>
+        {
+            return !_messages.IsEmpty && Interlocked.Read(ref sockets) == 1;
+        });
+
+        // * its client reads its socket no more
+        relay.Hold();
+
+        var elapsed = Stopwatch.StartNew();
+        var sending = _server.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Result, (1, 67_108_864)), false), _connections.Last());
+
+        await Assert.ThrowsAnyAsync<IOException>(() =>
+        {
+            return sending.WaitAsync(Patience, Cancelled);
+        });
+
+        // its deadline, a second of check and the 2 s of 15.12
+        Assert.InRange(elapsed.Elapsed, TimeSpan.Zero, TimeSpan.FromMilliseconds(3_200));
+        elapsed.Restart();
+        await Until(() =>
+        {
+            return Interlocked.Read(ref sockets) == 0;
+        }, TimeSpan.FromSeconds(10));
+
+        // headers timeout, the 2 s of 15.12 and those of its close
+        Assert.InRange(elapsed.Elapsed, TimeSpan.FromMilliseconds(1_900), TimeSpan.FromSeconds(7));
+
+        // its client may hold the head already, or wait for it still
+        http.CancelPendingRequests();
+        await ((Task)asking).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
     }
 
     // spec 15.12

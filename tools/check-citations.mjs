@@ -123,7 +123,7 @@ export const UNTESTED = Object.freeze([
  * cell of a row spec/check.py's AHEAD holds ahead left out. A count over it fails; lowered as tests
  * land.
  */
-export const UNTESTED_OPEN = 26;
+export const UNTESTED_OPEN = 24;
 
 // the group of the floors and of the count each kind is counted in
 const GROUP = Object.freeze({

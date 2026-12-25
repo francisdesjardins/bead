@@ -1945,7 +1945,9 @@ still holds something past its deadline is dropped, as Kestrel holds a response 
 bytes: it waits until its socket took the last of them, whatever that socket takes after it, and one
 that still waits past its deadline loses its exchange (section 15.7). Over HTTP/2 it waits for its
 stream's window and its session's as it waits for the socket
-([RFC 9113 §5.2.1](https://www.rfc-editor.org/rfc/rfc9113#section-5.2.1)). Where one socket carries
+([RFC 9113 §5.2.1](https://www.rfc-editor.org/rfc/rfc9113#section-5.2.1)), and past its deadline its
+stream alone is reset, `INTERNAL_ERROR`, its session kept with its other streams
+([RFC 9113 §5.4.2](https://www.rfc-editor.org/rfc/rfc9113#section-5.4.2)). Where one socket carries
 several answers, the time one waits behind another it was handed before, and which waits still, moves
 its deadline by as much. An envelope that would take
 what waits for a WebSocket's socket past `maximumUnsentBytes` drops it too. The server reports each
@@ -1994,9 +1996,10 @@ A socket an HTTP server reads heads on — its transport's, a gateway's, a WebSo
 its upgrade — with no answer under way reads a request's head whole within `headersTimeout`, or its
 server closes it ([RFC 9112 §9.5](https://www.rfc-editor.org/rfc/rfc9112#section-9.5)). The time
 counts from its open, under TLS from its handshake's end, and again in full from the end of its last
-answer; a head read whole stops it. Over HTTP/2 the same holds of a session: a PING
+answer, or from its drop past its deadline; a head read whole stops it. Over HTTP/2 the same holds of a session: a PING
 ([RFC 9113 §6.7](https://www.rfc-editor.org/rfc/rfc9113#section-6.7)) or a SETTINGS stops nothing,
-and a session with an answer under way is kept. It closes past its time, and within 2 seconds of
+and a session with an answer under way is kept. An answer dropped past its deadline is no longer under
+way, though its reset still waits for a socket that takes nothing. It closes past its time, and within 2 seconds of
 it, on the platform's clock: over HTTP/1.1 without another response, or with HTTP's 408 where the
 socket sent nothing, as its platform writes it; over HTTP/2 by a GOAWAY of `NO_ERROR` where its
 platform writes one ([RFC 9113 §6.8](https://www.rfc-editor.org/rfc/rfc9113#section-6.8)), its

@@ -2256,6 +2256,91 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     expect(closes).toEqual([[false, handles[0]]]);
   });
 
+  // spec 15.7, 15.12; RFC 9113 §9.1
+  test("ends an HTTP/2 session whose socket takes nothing more within 2 seconds of headers timeout past its answer's drop, its send failed at its deadline", async () => {
+    test.skip(process.platform === 'win32', 'Windows takes the one write of any answer whole');
+    await using started = await startSecure({
+      headersTimeout: 2_000,
+      minimumSendBytesPerSecond: 1_000_000_000,
+      sendGracePeriod: 200,
+    });
+    const { port, server } = started;
+
+    started.session.destroy();
+    await using relay = await createSlowRelay(port, { bytesPerSecond: 100_000_000 });
+    const session = connectHTTP2(`https://${host}:${String(relay.port)}`, {
+      ca: TLS_FIXTURE.cert,
+      settings: { initialWindowSize: 134_217_728 },
+    });
+
+    session.on('error', () => {});
+    session.on('connect', () => {
+      session.setLocalWindowSize(134_217_728);
+    });
+
+    try {
+      const token = await drawnOverHTTP2(session);
+      const heard = new Promise((resolve) => {
+        server.on('message', resolve);
+      });
+      const asking = session.request({
+        ':method': 'POST',
+        ':path': '/bead',
+        'content-type': BEAD_MEDIA_TYPE,
+        'content-length': '8',
+        [CONNECTION_TOKEN_HEADER]: token,
+      });
+
+      asking.on('error', () => {});
+      asking.end(envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 }));
+      await heard;
+      await expect
+        .poll(() => {
+          return server.gauges().counts['http2Sessions'];
+        })
+        .toBe(1);
+
+      // * its client reads its socket no more
+      relay.hold();
+
+      const begun = performance.now();
+      const sent = await server
+        .send(
+          { data: envelopeOf(ENVELOPE_KINDS.RESULT, { callId: 1, extra: 67_108_864 }) },
+          handleOfLast(server)
+        )
+        .then(
+          () => {
+            return 'settled';
+          },
+          (reason: unknown) => {
+            return (reason as Error).message;
+          }
+        );
+
+      // its deadline, a second of check and the 2 s of 15.12
+      expect(sent).toBe('the exchange closed before its answer went out');
+      expect(performance.now() - begun).toBeLessThan(3_200);
+
+      const dropped = performance.now();
+
+      await expect
+        .poll(
+          () => {
+            return server.gauges().counts['http2Sessions'];
+          },
+          { intervals: [20], timeout: 10_000 }
+        )
+        .toBe(0);
+
+      // headers timeout, the 2 s of 15.12 and those of its close
+      expect(performance.now() - dropped).toBeGreaterThan(1_900);
+      expect(performance.now() - dropped).toBeLessThan(7_000);
+    } finally {
+      session.destroy();
+    }
+  });
+
   // spec 15.12
   test('keeps a client that reads all along through a small answer and a large one, over HTTP/1.1 and HTTP/2, whichever goes first', async () => {
     test.setTimeout(60_000);

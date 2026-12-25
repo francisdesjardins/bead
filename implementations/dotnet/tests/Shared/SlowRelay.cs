@@ -13,6 +13,7 @@ internal sealed class SlowRelay : IAsyncDisposable
     private readonly CancellationTokenSource _ended = new();
     private readonly Task _accepting;
     private volatile bool _isFree;
+    private volatile bool _isHeld;
 
     /// <summary>A relay to the port given, reading so many bytes a second.</summary>
     public SlowRelay((int Port, int BytesPerSecond) server)
@@ -34,6 +35,12 @@ internal sealed class SlowRelay : IAsyncDisposable
     public void Free()
     {
         _isFree = true;
+    }
+
+    /// <summary>From now on, reads nothing of what its server writes.</summary>
+    public void Hold()
+    {
+        _isHeld = true;
     }
 
     public async ValueTask DisposeAsync()
@@ -90,6 +97,11 @@ internal sealed class SlowRelay : IAsyncDisposable
         while ((read = await way.From.ReadAsync(buffer, _ended.Token)) > 0)
         {
             await way.To.WriteAsync(buffer.AsMemory(0, read), _ended.Token);
+
+            if (_isHeld)
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, _ended.Token);
+            }
 
             if (!_isFree)
             {

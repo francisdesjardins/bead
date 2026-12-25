@@ -380,7 +380,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   answer the client had taken was judged late when a larger one behind it kept the socket busy past
   `sendGracePeriod`, and the socket was closed with everything on it. The defect was in 0.19.0. A
   small answer that a client leaves unread over HTTP/2 is held to the pace too, where it was never
-  judged, and past its deadline its session is closed.
+  judged.
+- On the Rust side, an answer that waits past its deadline over HTTP/2 has its stream reset with
+  `INTERNAL_ERROR`, as on the other sides, and its `send` fails, a small one's too. Its session was
+  closed, with every other client on it.
+- An HTTP/2 session whose client reads nothing more from its socket ends past `headersTimeout` once its
+  last answer was dropped. On the TypeScript and C# sides it stayed until its client went, and on the
+  C# side the `send` of an answer caught partway failed only then: it fails at its deadline. The Rust
+  side closed such a session at the deadline, and now leaves it that time.
 - Over HTTP/2, an answer no longer loses its client for the time it waits behind another of its
   session. A client that left one answer unread could fill the session's window, and the answers
   waiting for that window were dropped first.
