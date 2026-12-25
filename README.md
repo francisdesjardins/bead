@@ -69,7 +69,7 @@ await greeter.notifications.countDown({ from: 3 }, async ({ remaining }) => {
   folder to a C# server and a TypeScript client that talk.
 - To decide whether it fits, read [How Bead fits together](docs/guides/architecture-overview.md),
   which sets it beside gRPC-Web, Connect and SignalR.
-- For a `JWT`, reconnection, Prometheus or the DevTools panel, there are
+- For a `JWT`, sessions, roles, reconnection, Prometheus or the DevTools panel, there are
   [recipes](docs/guides/cookbook-realtime.md).
 - To know the protocol, read [the page](https://beadproto.dev/) first, then
   [the specification](spec/spec.md).

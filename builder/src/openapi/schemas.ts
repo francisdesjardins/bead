@@ -84,13 +84,13 @@ const WELL_KNOWN: Readonly<Record<string, Schema>> = Object.freeze({
     format: 'date-time',
     pattern: TIMESTAMP_PATTERN,
     description:
-      "A google.protobuf.Timestamp: RFC 3339's date-time, written in UTC with Z. A day past its month's end, and an instant outside 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z, are refused, which no pattern holds.",
+      "A google.protobuf.Timestamp: RFC 3339's date-time, written in UTC with Z. A day past its month's end, and an instant outside 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999999Z, are refused, which its pattern does not hold.",
   },
   'google.protobuf.Duration': {
     type: 'string',
     pattern: DURATION_PATTERN,
     description:
-      'A google.protobuf.Duration: its seconds, then s. One past ±315,576,000,000 seconds is refused, which no pattern holds.',
+      'A google.protobuf.Duration: its seconds, then s. One past ±315,576,000,000 seconds is refused, which its pattern does not hold.',
   },
   'google.protobuf.FieldMask': {
     type: 'string',

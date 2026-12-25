@@ -401,8 +401,7 @@
   <p class="space">
     In a page or in Node, the TypeScript side depends on no package. A project
     adds the optional peers it uses: protobuf-es, MQTT.js, rhea or undici. A WebSocket server in
-    Node also takes <code>ws</code>'s <code>WebSocketServer</code>, which its application installs
-    and passes to it.
+    Node also needs <code>ws</code>, which its application installs and the server loads by itself.
   </p>
 </section>
 
@@ -1862,7 +1861,7 @@
   <p>
     The joined transport gives one router, one admission, one handling of sessions, and each
     service offered once, whatever the call's transport. It is <code>joinTransports</code> on the
-    TypeScript side, and <code>JoinedServerTransport</code> on the C# and Rust sides. Each connection
+    TypeScript side, and <code>JoinedTransportServer</code> on the C# and Rust sides. Each connection
     stays its transport's. That is how the <a href="#transcodage">HTTP/JSON gateway</a> calls its
     application's server. Each transport takes the procedures it is given, every one by default. A
     request to any other is answered as one to no procedure, <code>SERVICE_UNKNOWN</code> or
