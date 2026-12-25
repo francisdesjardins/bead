@@ -1,4 +1,4 @@
-# alone: typescript 269, csharp 48, rust 75
+# alone: typescript 269, csharp 48, rust 74
 # concept	typescript	csharp	rust	class
 ACCEPT_TIMEOUT	ACCEPT_TIMEOUT [constant]	-	ACCEPT_TIMEOUT [constant]	same
 AccessRefusal	IAccessRefusal [record]	AccessRefusal [record]	AccessRefusal [record]	same
@@ -68,9 +68,10 @@ ConnectionHandle	ConnectionHandle [scalar]	-	ConnectionHandle [scalar]	same
 ConnectionTarget	IConnectionTarget [record]	ConnectionTarget [record]	-	same
 Credential	Credential [choice]	Credential [record]	Credential [choice]	same
 Credentials	ICredentials [record]	Credentials [record]	Credentials [record]	same
-CredentialProvider	-	-	CredentialProvider [function type]	own: the function's type a WebSocket client's connect and a broker adapter's password take, which the other sides write in place, TypeScript's ({ signal }) => string | Promise<string> and C#'s Func<CancellationToken, ValueTask<string>> (0044, 0050)
+CredentialProvider	-	-	CredentialProvider [function type]	own: the function's type a `CredentialSource` and a broker adapter's password take, which the other sides write in place, TypeScript's ({ signal }) => string | Promise<string> and C#'s Func<CancellationToken, ValueTask<string>> (0044, 0050)
 CredentialProviderError	-	-	CredentialProviderError [record]	own: a Result's error, where the other sides throw (0044)
 CredentialScheme	CredentialScheme [choice]	CredentialScheme [choice]	CredentialScheme [choice]	same
+CredentialSource	CredentialSource [choice]	CredentialSource [record]	CredentialSource [choice]	same
 CreditHeader	ICreditHeader [record]	CreditHeader [record]	CreditHeader [record]	same
 DebugDirection	DebugDirection [choice]	DebugDirection [choice]	DebugDirection [choice]	same
 DebugEvent	IDebugEvent [record]	DebugEvent [record]	DebugEvent [record]	same
@@ -582,7 +583,6 @@ NotificationManagerOptions	INotificationManagerOptions [record]	-	-	alone
 NotificationResolverOf	-	-	NotificationResolverOf [record]	alone
 Notifications	Notifications [record]	-	-	alone
 NotificationSeries	-	-	NotificationSeries [record]	alone
-NotifyFilter	-	-	NotifyFilter [function type]	alone
 notifying_of	-	-	notifying_of [function]	alone
 NotifyingDescriptor	-	-	NotifyingDescriptor [record]	alone
 NotifyingName	NotifyingName [record]	-	-	alone

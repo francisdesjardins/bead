@@ -19,7 +19,7 @@ import {
 import type {
   Credential,
   DefaultCredential,
-  ICallSession,
+  ICredentialSession,
   ICredentials,
   IJwtKeySet,
   IRouterLimits,
@@ -61,7 +61,10 @@ export interface ICredentialResolver {
    * set, whose ask goes on for the others.
    * No rejection carries the credential.
    */
-  resolve(request: ICredentialRequest, signal: AbortSignal): Promise<ICallSession | undefined>;
+  resolve(
+    request: ICredentialRequest,
+    signal: AbortSignal
+  ): Promise<ICredentialSession | undefined>;
 }
 
 /**
@@ -690,7 +693,7 @@ export const createCredentialResolver = (
       onRefused: ((reason: string) => void) | undefined;
       signal: AbortSignal;
     }
-  ): Promise<ICallSession | undefined> => {
+  ): Promise<ICredentialSession | undefined> => {
     const verdict = await verdictOf(token, request);
 
     // refused by the step of section 13.8 that refused it, which an access refused tells
@@ -714,7 +717,7 @@ export const createCredentialResolver = (
       onRefused,
       signal,
     }: { onRefused: ((reason: string) => void) | undefined; signal: AbortSignal }
-  ): Promise<ICallSession | undefined> => {
+  ): Promise<ICredentialSession | undefined> => {
     const session: unknown = await verify?.(carried, signal);
 
     if (session === undefined) {

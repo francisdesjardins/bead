@@ -125,20 +125,21 @@ values, as `ChunkOutcome.Refused` does. A send on a connection not open throws a
 `DisconnectException`; an error's `cause` is its `InnerException`; a programmer's error is .NET's
 own exception, by [0047](0047-every-side-shows-one-public-surface.md)'s table, an
 `ObjectDisposedException`'s message the side's own words (the Framework Design Guidelines' Dispose
-pattern); and a failure is a `FailureException`. Data alike, which the TypeScript side compares by their
-structure, is the data's own `Equals`, or the comparer `SessionManagerOptions.DataComparer` names. A
-field that may be absent, `null` or a value, as a header's credential, is a nullable `Credential`, a
-record of its `CredentialScheme` and what that scheme holds — an `OPAQUE` one's `SessionToken`, a
-`JWT`'s token, a scheme to come's bytes — where the TypeScript side's is a union of its schemes;
-both name the field `credential`, `Credential`, on a request and on an answer alike
+pattern); and a failure is a `FailureException`. Data alike, which the TypeScript side compares by
+their structure, is the data's own `Equals`, or the comparer `SessionManagerOptions.DataComparer`
+names. A field that may be absent, `null` or a value, as a header's credential, is a nullable
+`Credential`, a record of its `CredentialScheme` and what that scheme holds — an `OPAQUE` one's
+`SessionToken`, a `JWT`'s token, a scheme to come's bytes — where the TypeScript side's is a union
+of its schemes; both name the field `credential`, `Credential`, on a request and on an answer alike
 ([0010](0010-a-request-presents-a-credential-of-a-scheme.md)). A TypeScript union an option carries
 is one member, a sealed record holding one of its arms, as `Credential` holds its scheme's and
 `TransportClientReconnectOptions.Delay`, a `TransportClientReconnectDelay`, a wait or a
-`TransportClientReconnectDelayResolver` ([0047](0047-every-side-shows-one-public-surface.md)). A secret
-given or asked at each attempt is two members of one name on every side, by
-[0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md):
-a WebSocket client's `Credential` and `CredentialProvider`, a broker adapter's `Password` and
-`PasswordProvider`
+`TransportClientReconnectDelayResolver` ([0047](0047-every-side-shows-one-public-surface.md)), and
+as a WebSocket connect's `Credential`, a `CredentialSource`, holds a credential or what gives it at
+each attempt
+([0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md)). A
+broker adapter's password, given or asked at each link's start, is two members of one name on every
+side, `Password` and `PasswordProvider`
 ([0040](0040-a-brokers-adapter-offers-bytes-at-topics-and-bead-keeps-its-own-credit-credential-and-heartbeat.md)).
 **A type is built by its constructor; a factory converts or derives.** That is the Framework Design
 Guidelines' "Do prefer constructors over Factories" and "Do use a Factory for conversion style

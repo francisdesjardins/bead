@@ -379,7 +379,7 @@ export const audiencesOf = (aud: unknown): readonly string[] => {
 };
 
 /** Whether a token's `aud` names one of `audiences`. */
-const namesAudience = (aud: unknown, audiences: readonly string[]): boolean => {
+export const namesAudience = (aud: unknown, audiences: readonly string[]): boolean => {
   return audiencesOf(aud).some((name) => {
     return audiences.includes(name);
   });

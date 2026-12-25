@@ -38,7 +38,7 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
     /// </summary>
     public List<(uint CallId, ProcedureAddress Procedure)> Drop(string connectionHandle)
     {
-        return Drop(new Subscriber { ConnectionHandle = connectionHandle });
+        return Drop(new SubscriptionPlace { ConnectionHandle = connectionHandle });
     }
 
     /// <summary>
@@ -46,7 +46,7 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
     /// established subscription it bounds, and each call waiting, which no longer waits. A call in
     /// flight is left to its own answer.
     /// </summary>
-    public List<(uint CallId, ProcedureAddress Procedure)> Drop(Subscriber place)
+    public List<(uint CallId, ProcedureAddress Procedure)> Drop(SubscriptionPlace place)
     {
         var connectionHandle = place.ConnectionHandle;
 
@@ -57,7 +57,7 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
         {
             foreach (var (holder, successor) in waiting.ToList())
             {
-                if (successor.Session?.Identifier == place.Identifier)
+                if (successor.Presented?.Session.Identifier == place.Identifier)
                 {
                     waiting.Remove(holder);
                     successors.Add(successor);
@@ -177,7 +177,7 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
             return null;
         }
 
-        var holder = answer.Notifies ? notifications.SubscriptionOf(answer.Procedure, call.Subscriber) : null;
+        var holder = answer.Notifies ? notifications.SubscriptionOf(answer.Procedure, call.Place) : null;
 
         // a notification's successful answer subscribes the connection under the request's call id,
         // before it goes out, so no notification sent once the requester has its answer can miss it
@@ -199,7 +199,7 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
                 _waiting[connectionHandle] = waiting;
             }
 
-            waiting[held] = new Waiting(callId, paced, answer.Procedure) { Session = call.Session };
+            waiting[held] = new Waiting(callId, paced, answer.Procedure) { Presented = call.Presented };
         }
 
         if (!isSubscribed)
@@ -224,7 +224,7 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
     /// </summary>
     public uint Subscribe(SubscribingCall call, ProcedureAddress procedure)
     {
-        if (notifications.SubscriptionOf(procedure, call.Subscriber) is { } holder)
+        if (notifications.SubscriptionOf(procedure, call.Place) is { } holder)
         {
             return holder;
         }
@@ -319,18 +319,18 @@ internal sealed class SubscriptionPlaces(NotificationManager notifications, Func
             return;
         }
 
-        var call = new SubscribingCall(waiting.CallId, connectionHandle, waiting.Paced) { Session = waiting.Session };
+        var call = new SubscribingCall(waiting.CallId, connectionHandle, waiting.Paced) { Presented = waiting.Presented };
 
-        if (notifications.SubscriptionOf(waiting.Procedure, call.Subscriber) is null)
+        if (notifications.SubscriptionOf(waiting.Procedure, call.Place) is null)
         {
             notifications.Register(waiting.Procedure, call);
         }
     }
 
     // a call answered while another holds its place, the procedure, whether it asked to be paced,
-    // and the session it runs in, its place's
+    // and what it presented for the session of its place
     private sealed record Waiting(uint CallId, bool Paced, ProcedureAddress Procedure)
     {
-        public CallSession? Session { get; init; }
+        public Presented? Presented { get; init; }
     }
 }

@@ -697,7 +697,11 @@ internal sealed class CredentialResolver
                 Identifier = new SessionIdentifier { Scheme = CredentialScheme.Jwt, Issuer = identifier.Issuer, Sid = identifier.Sid, Sub = identifier.Sub },
                 End = verdict.End,
             },
-            null);
+            null)
+        {
+            // ! a relay holds a JWT to its destinations' audiences, among which this side's may not be
+            IsForDestination = !JwtVerifier.NamesAudience(verdict.Claims, _audiences),
+        };
     }
 
     // an ELSEWHERE, by the application's verifier, held by none without one: its end rounded up to a

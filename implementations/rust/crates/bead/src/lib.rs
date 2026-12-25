@@ -165,8 +165,7 @@ pub use managers::service::{
     Request, RequestDefaults, RequestDependencies, RequestOptions, RequestProps,
     RequestResolverDependencies, ResolverCallback, ResolverOf, Response, ServiceCall,
     ServiceManager, ServiceManagerClient, ServiceManagerOptions, ServiceManagerServer,
-    ServiceRouter, Subscriber, SubscriberFilter, Traced, TracedError, TracedValue, Unsubscribe,
-    Validate, ValidateOptions,
+    ServiceRouter, Traced, TracedError, TracedValue, Unsubscribe, Validate, ValidateOptions,
 };
 pub use managers::sessions::{Session, SessionEvent, SessionManagerOptions};
 pub use memory::{
@@ -190,7 +189,7 @@ pub use net::bounds::{HEADERS_TIMEOUT, MINIMUM_SEND_BYTES_PER_SECOND, SEND_GRACE
 #[cfg(feature = "websocket")]
 pub use net::bounds::{MAXIMUM_MESSAGE_FRAMES, MESSAGE_BYTES_BUDGET};
 #[cfg(any(feature = "websocket", feature = "mqtt"))]
-pub use net::credential::{CredentialProvider, CredentialProviderError};
+pub use net::credential::{CredentialProvider, CredentialProviderError, CredentialSource};
 pub use payloads::{CodecRefusal, JsonCodec, JsonOf, PayloadCodec, RawCodec, TextCodec};
 pub use router::admissions::{
     BeforeRequest, require_credential, require_session, share_leg_b_session,
@@ -207,15 +206,15 @@ pub use router::relay::{
     RelayTarget,
 };
 pub use router::server::{
-    ActivityListener, Call, EnvelopeListener, ErrorListener, NotifyFilter, RefusalListener,
-    RouterServer, RouterServerOptions, SessionOf, SessionRequest, SessionTokenProvider,
+    ActivityListener, Call, EnvelopeListener, ErrorListener, RefusalListener, RouterServer,
+    RouterServerOptions, SessionOf, SessionRequest, SessionTokenProvider,
 };
 pub use router::types::{
     AccessRefusal, AccessRefusalStage, BoxFuture, CallAddress, CallSession, ConnectionHandle,
     Gauges, INTAKE_DEFAULTS, IntakeLimits, IntakeLimitsOptions, LIMIT_DEFAULTS, NotifyRequest,
     Recipients, RequestCredential, ResolvedRequestOptions, RouterActivity, RouterAnswer,
     RouterError, RouterLimits, RouterLimitsOptions, RouterRequest, RouterResult, SessionIdentifier,
-    Signal, SignalReason, TransportMessage,
+    Signal, SignalReason, Subscriber, SubscriberFilter, TransportMessage,
 };
 pub use server::{
     Health, HealthCheck, HealthStatus, LayerGauges, Server, ServerGauges, ServerOptions,

@@ -7,14 +7,13 @@ import { entriesOf, gaugesOf } from '../../transport/shared/gauges';
 import type { IGauges } from '../../transport/shared/types';
 import { sessionKeyOf } from '../shared/call-session';
 import type { INotifyingSeries } from '../shared/metrics-registry';
+import type { CallId, ICallAddress, IProcedureAddress, SessionIdentifier } from '../shared/types';
 import type {
-  CallId,
-  ICallAddress,
-  IProcedureAddress,
-  ISubscriber,
-  SessionIdentifier,
-} from '../shared/types';
-import type { INotificationManager, ISubscribingCall } from './types';
+  INotificationManager,
+  IPresented,
+  ISubscribingCall,
+  ISubscriptionPlace,
+} from './types';
 
 // types
 
@@ -24,14 +23,13 @@ type ServerCall = ICallAddress<TransportServerConnectionHandle>;
 // interfaces
 
 /**
- * A call answered while another holds its place, the procedure it would take the place for, the
- * session it holds it in, whether it asked to be paced there, and the series it counts into.
+ * A call answered while another holds its place, the procedure it would take the place for, whether
+ * it asked to be paced there, what it presented, and the series it counts into.
  */
 interface IWaiting extends IProcedureAddress {
   callId: CallId;
-  end: number | undefined;
-  identifier: SessionIdentifier | undefined;
   paced: boolean | undefined;
+  presented: IPresented | undefined;
   series: INotifyingSeries | undefined;
 }
 
@@ -56,7 +54,7 @@ export interface ISubscriptionPlaces {
    * longer waits. A call in flight, registered from the moment it subscribes and still owed its
    * answer, is left to that answer.
    */
-  drop(subscriber: ISubscriber<TransportServerConnectionHandle>): ISubscribed[];
+  drop(place: ISubscriptionPlace): ISubscribed[];
   /** The subscribing calls in flight and those waiting for a place, counted, and their connections. */
   gauges(): IGauges<TransportServerConnectionHandle>;
   /**
@@ -84,6 +82,16 @@ export interface ISubscriptionPlaces {
   /** Takes a subscription away, as its requester asks; whether the connection held it. */
   unsubscribe(call: ServerCall): boolean;
 }
+
+// helpers
+
+/** Where a call holds its subscription: its credential's session, or its connection's. */
+const placeOf = ({
+  connectionHandle,
+  presented,
+}: Pick<ISubscribingCall, 'connectionHandle' | 'presented'>): ISubscriptionPlace => {
+  return { connectionHandle, identifier: presented?.session.identifier };
+};
 
 // definition
 
@@ -167,16 +175,16 @@ export const createSubscriptionPlaces = ({
     if (
       successor !== undefined &&
       isConnected(connectionHandle) &&
-      notifications.subscriptionOf(successor, {
-        connectionHandle,
-        identifier: successor.identifier,
-      }) === undefined
+      notifications.subscriptionOf(
+        successor,
+        placeOf({ connectionHandle, presented: successor.presented })
+      ) === undefined
     ) {
-      const { callId, end, identifier, paced, procedureId, series, serviceId } = successor;
+      const { callId, paced, presented, procedureId, series, serviceId } = successor;
 
       notifications.register(
         { procedureId, serviceId },
-        { callId, connectionHandle, end, identifier, paced, series }
+        { callId, connectionHandle, paced, presented, series }
       );
     }
   };
@@ -199,13 +207,13 @@ export const createSubscriptionPlaces = ({
     },
     drop: ({ connectionHandle, identifier }) => {
       const sessionKey = sessionKeyOf(identifier);
-      const isOfSession = (held: { identifier?: SessionIdentifier | undefined }): boolean => {
-        return sessionKeyOf(held.identifier) === sessionKey;
+      const isOfSession = (held: SessionIdentifier | undefined): boolean => {
+        return sessionKeyOf(held) === sessionKey;
       };
       // a call waiting on one in flight already believes it is subscribed: it ends as one that is
       const calls = waiting.get(connectionHandle);
       const successors = [...(calls?.entries() ?? [])].filter(([, successor]) => {
-        return isOfSession(successor);
+        return isOfSession(successor.presented?.session.identifier);
       });
 
       for (const [holder] of successors) {
@@ -220,7 +228,9 @@ export const createSubscriptionPlaces = ({
         ...notifications
           .subscriptions(connectionHandle)
           .filter((held) => {
-            return isOfSession(held) && !isInFlight({ callId: held.callId, connectionHandle });
+            return (
+              isOfSession(held.identifier) && !isInFlight({ callId: held.callId, connectionHandle })
+            );
           })
           .map(({ callId }) => {
             return { callId, series: notifications.seriesOf(callId, connectionHandle) };
@@ -255,7 +265,7 @@ export const createSubscriptionPlaces = ({
         return undefined;
       }
 
-      const holder = notifies ? notifications.subscriptionOf(procedure, call) : undefined;
+      const holder = notifies ? notifications.subscriptionOf(procedure, placeOf(call)) : undefined;
 
       // a notification's successful answer subscribes the connection under the request's call id,
       // when its resolver did not and the connection holds no place for it yet, before it goes out,
@@ -276,9 +286,8 @@ export const createSubscriptionPlaces = ({
 
         calls.set(holder, {
           callId,
-          end: call.end,
-          identifier: call.identifier,
           paced: call.paced,
+          presented: call.presented,
           series: call.series,
           ...procedure,
         });
@@ -299,7 +308,7 @@ export const createSubscriptionPlaces = ({
       };
     },
     subscribe: (call, procedure) => {
-      const holder = notifications.subscriptionOf(procedure, call);
+      const holder = notifications.subscriptionOf(procedure, placeOf(call));
 
       // the first subscription is kept, and nothing is in flight for this call
       if (holder !== undefined) {

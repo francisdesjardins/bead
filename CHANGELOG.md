@@ -88,6 +88,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   compiles; a JavaScript application, which no compiler warns, tests for `undefined`. In C#,
   `connectionHandle.Length` warns, and throws if the warning is ignored.
 - **Breaking:** beadc refuses a message named `<Service>Outbound`, the name of a type it generates.
+- **Breaking:** the filter of `notify` reads the subscriber's session, `session`, with its data, its end
+  and its identifier; `identifier` moves into it. A subscriber in no session has none. After a renewal,
+  a `JWT`'s session gives the data of the token that ends last, and an `ELSEWHERE`'s that of the call
+  that came last, or none once that credential has ended (spec 13.10).
+- **Breaking:** a `JWT` that a relay verified no longer moves the end of its session on this side's
+  connection when its `aud` does not name this side (spec 13.10). A client that renews such a token by
+  relayed calls alone loses its subscriptions at the end of the last token it presented to this server.
+  One whose `aud` names both goes on as before.
+- **Breaking:** a WebSocket connect takes its credential by one option, `credential`: the credential,
+  or what gives it at each attempt. `credentialProvider`, `CredentialProvider` and
+  `credential_provider` go. In C#, a function is given as `new(Renew)`; in Rust, the value by
+  `Some("…".into())`. An application that still gives `credentialProvider` connects with no credential
+  and is told nothing when it is written in JavaScript, or in TypeScript with options that reach the
+  call by a variable of no declared type or by a spread.
 - **Breaking:** a transport server's stop or dispose that comes as it starts ends that start. The
   start fails, "the transport server stopped as it started", what it bound is let go, and the server
   may start again after a stop. The stop was refused, "the transport server is starting", and a
@@ -216,6 +230,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# side, a client in memory goes from open to closed as it closes, never through closing.
 - On the TypeScript side, an AMQP link that ends as it starts says that it ended before its OPEN and
   sessions.
+- A credential's session no longer kept, ended by the application or left with no subscription, ends
+  with the credential of the call that opens it anew. It took the later end of the session kept before.
 - On the TypeScript side, a signal given to a broker server's start, or to a broker client's
   connect, gives up that start or that connect alone, with a `CancelError`. It ended the link its
   participant shares with its other servers and clients, which failed too.

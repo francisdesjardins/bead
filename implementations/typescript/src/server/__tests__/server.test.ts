@@ -9,6 +9,7 @@ import { offerInterop } from '../../../interop/handlers';
 import { createClient } from '../../client/client';
 import { createHTTPClient } from '../../client/http-client';
 import { createRouterServer } from '../../router/server/router-server';
+import { FILTERED_DATA_OF } from '../../router/server/constants';
 import { createSessionManager } from '../../router/server/session-manager';
 import { CredentialScheme, EnvelopeKind } from '../../router/shared/constants';
 import { bytesOf, readEnvelope } from '../../router/shared/envelope';
@@ -254,6 +255,28 @@ const createSessionServer = (
 };
 
 const forever = { connectionInactivityTimeout: Infinity, sessionInactivityTimeout: Infinity };
+
+/** What `run` gives, and how many structured clones were made meanwhile. */
+const countingClones = async <Result>(
+  run: () => Promise<Result>
+): Promise<{ clones: number; result: Result }> => {
+  const { structuredClone: clone } = globalThis;
+  let clones = 0;
+
+  globalThis.structuredClone = (value, cloneOptions) => {
+    clones += 1;
+
+    return clone(value, cloneOptions);
+  };
+
+  try {
+    const result = await run();
+
+    return { clones, result };
+  } finally {
+    globalThis.structuredClone = clone;
+  }
+};
 
 /** A procedure nobody answers: a request for it passes no `beforeRequest`. */
 const unknown: IProcedure = { ...echo, procedureId: 99, procedureName: 'unknown' };
@@ -2071,6 +2094,125 @@ test.describe("a session listener's throw, and a timer its clock refuses", () =>
       expect(heard, String(isSpread)).toEqual([first]);
       expect(reports, String(isSpread)).toEqual(isSpread ? [[failure, first]] : []);
     }
+  });
+
+  test("copies a connection's session once for every filter that reads it, anew once it is set or its data updated, and for no filter that does not", async () => {
+    const scripted = createScriptedTransport();
+
+    await using server = createServer<IServerTransportLike, { name: string }>({
+      transport: scripted.transport,
+    });
+    const { sessions } = server;
+    const resolver = server.services.getNotificationResolver(greet, {
+      serializer: { ...text, encodeNotification: text.encode },
+    })((_request, response) => {
+      return response('subscribed');
+    });
+    /** The clones made as `count` notifications went, their filter reading the session or not. */
+    const notifyCounting = (count: number, isRead: boolean) => {
+      const seen: unknown[] = [];
+
+      return countingClones(async () => {
+        for (let index = 0; index < count; index += 1) {
+          await resolver.notify('to none', {
+            filter: (subscriber) => {
+              if (isRead) {
+                seen.push(subscriber.session?.data, subscriber.session?.data);
+              }
+
+              return false;
+            },
+          });
+        }
+
+        return seen;
+      });
+    };
+
+    scripted.open(first);
+    sessions.set({ ...sessions.create(first), data: { name: 'ada' } });
+    scripted.ask(first, { opensSubscription: true, procedure: greet });
+    await expect
+      .poll(() => {
+        return scripted.sent.length;
+      })
+      .toBe(1);
+
+    expect((await notifyCounting(2, false)).clones).toBe(0);
+
+    const read = await notifyCounting(2, true);
+    const [copy] = read.result;
+
+    expect(read.clones).toBe(1);
+    expect(copy).toEqual({ name: 'ada' });
+    expect(
+      read.result.every((each) => {
+        return each === copy;
+      })
+    ).toBe(true);
+
+    sessions.updateData({ ...sessions.create(first), data: { name: 'bob' } });
+
+    expect(await notifyCounting(1, true)).toEqual({
+      clones: 1,
+      result: [{ name: 'bob' }, { name: 'bob' }],
+    });
+
+    sessions.set({ ...sessions.create(first), data: { name: 'carol' } });
+
+    expect(await notifyCounting(1, true)).toEqual({
+      clones: 1,
+      result: [{ name: 'carol' }, { name: 'carol' }],
+    });
+
+    // activity, or a timeout moved, copies nothing anew
+    sessions.touch(first);
+    sessions.updateSessionInactivityTimeout({
+      ...sessions.create(first),
+      sessionInactivityTimeout: 60_000,
+    });
+
+    expect((await notifyCounting(1, true)).clones).toBe(0);
+
+    sessions.delete(first);
+
+    expect(await notifyCounting(1, true)).toEqual({ clones: 0, result: [undefined, undefined] });
+  });
+
+  test("reads a connection's session for a filter by get, from a session manager that has no copy to give", async () => {
+    const { [FILTERED_DATA_OF]: _, ...manager } = createSessionManager<string>();
+    const scripted = createScriptedTransport();
+
+    await using server = createServer<IServerTransportLike, string>({
+      sessions: () => {
+        return manager;
+      },
+      transport: scripted.transport,
+    });
+    const resolver = server.services.getNotificationResolver(greet, {
+      serializer: { ...text, encodeNotification: text.encode },
+    })((_request, response) => {
+      return response('subscribed');
+    });
+    const seen: unknown[] = [];
+
+    scripted.open(first);
+    server.sessions.set({ ...server.sessions.create(first), data: 'ada' });
+    scripted.ask(first, { opensSubscription: true, procedure: greet });
+    await expect
+      .poll(() => {
+        return scripted.sent.length;
+      })
+      .toBe(1);
+    await resolver.notify('to none', {
+      filter: ({ session }) => {
+        seen.push(session);
+
+        return false;
+      },
+    });
+
+    expect(seen).toEqual([{ data: 'ada' }]);
   });
 
   test('closes a connection whose timer its clock refuses as it opens, the refusal reported with it, and nothing keeps it', async () => {

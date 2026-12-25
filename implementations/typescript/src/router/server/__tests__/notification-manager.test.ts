@@ -7,6 +7,7 @@ import {
   PACING_DEFAULTS,
   ProgrammerError,
 } from '../notification-manager';
+import { presentedOf } from './fixtures';
 
 // helpers
 
@@ -120,17 +121,21 @@ test.describe('createNotificationManager', () => {
     };
 
     notifications.register(procedure, { callId: 1, connectionHandle: first });
-    notifications.register(procedure, { callId: 3, connectionHandle: first, identifier: grace });
+    notifications.register(procedure, {
+      callId: 3,
+      connectionHandle: first,
+      presented: presentedOf(grace),
+    });
     notifications.register(procedure, {
       callId: 5,
       connectionHandle: first,
-      identifier: graceElsewhere,
+      presented: presentedOf(graceElsewhere),
     });
     // its sub in another case: another session
     notifications.register(procedure, {
       callId: 7,
       connectionHandle: first,
-      identifier: graceUpper,
+      presented: presentedOf(graceUpper),
     });
 
     // a second of one session is refused, a copy of its identifier the same session
@@ -138,7 +143,7 @@ test.describe('createNotificationManager', () => {
       return notifications.register(procedure, {
         callId: 9,
         connectionHandle: first,
-        identifier: { ...grace },
+        presented: presentedOf({ ...grace }),
       });
     }).toThrow(ProgrammerError);
     expect(placesOf()).toEqual([1, 3, 5, 7]);

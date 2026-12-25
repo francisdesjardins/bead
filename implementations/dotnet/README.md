@@ -101,23 +101,24 @@ client.Router.CredentialWithdrawn += async (_) =>
     token = await SignIn();
     client.Router.Credential = Credential.Elsewhere($"Bearer {token}");
 
-    // a new connection, whose upgrade the provider gives the new credential
+    // a new connection, whose upgrade carries the new credential
     await client.Reconnect();
 };
 await client.Connect(new WebSocketTransportClientConnectOptions
 {
     Host = "localhost",
     Port = port,
-    CredentialProvider = (_) =>
+    Credential = new((_) =>
     {
         return ValueTask.FromResult($"Bearer {token}");
-    },
+    }),
 });
 ```
 
-`CredentialProvider` is asked at each attempt, reconnections included. Attempts that share a provider wait
-for each other, so stop when its token is cancelled. The router's credential must hold the same bytes as the
-upgrade, or the call fails before it goes. A server reads no credential from an upgrade with an `Origin`.
+A connect's `Credential` is a string, or `new(…)` of a function asked for one at each attempt, reconnections
+included. Attempts that share a function wait for each other, so stop when its token is cancelled. The
+router's credential must hold the same bytes as the upgrade, or the call fails before it goes. A server reads
+no credential from an upgrade with an `Origin`.
 
 ### TLS and localhost
 
@@ -296,6 +297,15 @@ On the server, `Notify` reaches every subscriber. `To(connectionHandle)` narrows
 but one. Each gives a `Notify` of its own, and `Filter`, in `NotifyOptions`, narrows it further. A notification
 to a handle no connection has reaches nobody. `Outbound` holds all four as delegates, so a test can give a
 resolver one of its own.
+
+A filter reads the subscriber's `ConnectionHandle` and its `Session`: the session its subscription is in as the
+notification goes, with its `Data`, its `End` and its `Identifier`. A subscriber in no session has none. Once a
+client renews its `JWT`, `Session.Data` holds the claims of the token that ends last. An `ELSEWHERE`'s session
+holds what your verifier made of the last call, and no data once that credential has ended.
+
+To withdraw a role before its token ends, refuse that token's `jti` in both the hook and the filter, then call
+`server.Router.EndSession(identifier)`. Ending the session alone is not enough: a token that still holds opens
+a new one.
 
 A command goes to one connection, by `To(connectionHandle).Command.<Name>`, and fails when that connection is
 closed.

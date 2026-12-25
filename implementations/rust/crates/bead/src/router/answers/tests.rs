@@ -30,6 +30,7 @@ fn result_transfer_diagnostics_name_its_dispatch_and_its_unsettled_sends() {
         },
         handler: std::sync::Mutex::new(None),
         session: std::sync::Mutex::new(None),
+        presented: std::sync::Mutex::new(None),
         answered: std::sync::Mutex::new(None),
         origin: (None, None),
         run: crate::router::parts::ResolverRun::default(),

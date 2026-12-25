@@ -3,26 +3,51 @@ using System.Globalization;
 namespace Bead;
 
 /// <summary>
-/// A call that subscribes: where it is, whether its request asked it paced, and the session it runs
-/// in, which bounds what it subscribes.
+/// Where a subscription to a procedure is held (spec 11.3): its connection, and the identifier of
+/// the credential's session it is in, none for its connection's.
+/// </summary>
+internal readonly record struct SubscriptionPlace
+{
+    // ! a key, compared whole: a member that changes while it is held would miss every lookup
+
+    /// <summary>Its connection.</summary>
+    public required string ConnectionHandle { get; init; }
+
+    /// <summary>Its credential's session's identifier; none for its connection's session.</summary>
+    public SessionIdentifier? Identifier { get; init; }
+}
+
+/// <summary>
+/// What a call presented for the credential's session it runs in (spec 13.10): that session, with its
+/// own credential's data, that credential's own end, which may be sooner than the session's, and the
+/// number of its request, which orders what settles in any order.
+/// </summary>
+/// <param name="Session">The session its call runs in, a credential's.</param>
+/// <param name="OwnEnd">Its credential's own end, in whole milliseconds since the epoch; none for one that never ends.</param>
+/// <param name="Number">The number its router drew as it took the request.</param>
+internal readonly record struct Presented(CallSession Session, long? OwnEnd, long Number);
+
+/// <summary>
+/// A call that subscribes: where it is, whether its request asked it paced, and what it presented,
+/// whose session bounds what it subscribes.
 /// </summary>
 /// <param name="CallId">Its call id.</param>
 /// <param name="ConnectionHandle">Its connection.</param>
 /// <param name="Paced">Whether it is paced.</param>
 internal readonly record struct SubscribingCall(uint CallId, string ConnectionHandle, bool Paced)
 {
-    /// <summary>Its call's session: a credential's, by its identifier, or none for its connection's.</summary>
-    public CallSession? Session { get; init; }
+    /// <summary>What it presented for its credential's session; none for its connection's.</summary>
+    public Presented? Presented { get; init; }
 
     /// <summary>
-    /// Who it subscribes, the place of its subscription (spec 11.3): its connection, and its session's
-    /// identifier, none for its connection's, which a call presenting none or OPAQUE counts as.
+    /// The place of its subscription: its connection, and its session's identifier, none for its
+    /// connection's, which a call presenting none or OPAQUE counts as.
     /// </summary>
-    public Subscriber Subscriber
+    public SubscriptionPlace Place
     {
         get
         {
-            return new Subscriber { ConnectionHandle = ConnectionHandle, Identifier = Session?.Identifier };
+            return new SubscriptionPlace { ConnectionHandle = ConnectionHandle, Identifier = Presented?.Session.Identifier };
         }
     }
 }
@@ -47,7 +72,7 @@ internal sealed class NotificationManager(PacingLimits limits)
 {
     // in the order they were made, as a JavaScript map keeps them: a session's end fails them, and a
     // notification goes to them, in that order
-    private readonly Dictionary<ProcedureAddress, OrderedDictionary<Subscriber, uint>> _candidates = [];
+    private readonly Dictionary<ProcedureAddress, OrderedDictionary<SubscriptionPlace, uint>> _candidates = [];
     private readonly Dictionary<string, OrderedDictionary<uint, Target>> _targets = [];
 
     // the limits each pacing queues to, refused as it is made when one is none
@@ -191,6 +216,17 @@ internal sealed class NotificationManager(PacingLimits limits)
             : (null, null);
     }
 
+    /// <summary>
+    /// What the call of the subscription under <paramref name="callId"/> presented; none for its
+    /// connection's session, or for no subscription.
+    /// </summary>
+    public Presented? PresentedOf(uint callId, string connectionHandle)
+    {
+        return _targets.TryGetValue(connectionHandle, out var targets) && targets.TryGetValue(callId, out var target)
+            ? target.Presented
+            : null;
+    }
+
     /// <summary>The pacing of the subscription under <paramref name="callId"/>, when it is paced.</summary>
     public NotificationPacing? PacingOf(uint callId, string connectionHandle)
     {
@@ -206,7 +242,7 @@ internal sealed class NotificationManager(PacingLimits limits)
     /// </summary>
     public uint Register(ProcedureAddress procedure, SubscribingCall call)
     {
-        if (SubscriptionOf(procedure, call.Subscriber) is { } holder)
+        if (SubscriptionOf(procedure, call.Place) is { } holder)
         {
             throw new InvalidOperationException(
                 string.Create(CultureInfo.InvariantCulture, $"{call.ConnectionHandle} is subscribed to {procedure.ServiceId}/{procedure.ProcedureId} in that session under call {holder} already"));
@@ -229,11 +265,12 @@ internal sealed class NotificationManager(PacingLimits limits)
             _targets[call.ConnectionHandle] = targets;
         }
 
-        candidates[call.Subscriber] = call.CallId;
+        candidates[call.Place] = call.CallId;
         targets[call.CallId] = new Target(
-            new Subscription(call.CallId, call.ConnectionHandle, procedure) { Session = call.Session?.Identifier },
+            new Subscription(call.CallId, call.ConnectionHandle, procedure) { Session = call.Place.Identifier },
             call.Paced ? new NotificationPacing(_limits) : null)
         {
+            Presented = call.Presented,
             Series = SeriesOf?.Invoke(procedure),
         };
         OnRegister?.Invoke(call);
@@ -247,11 +284,11 @@ internal sealed class NotificationManager(PacingLimits limits)
     /// </summary>
     public uint? SubscriptionOf(ProcedureAddress procedure, string connectionHandle)
     {
-        return SubscriptionOf(procedure, new Subscriber { ConnectionHandle = connectionHandle });
+        return SubscriptionOf(procedure, new SubscriptionPlace { ConnectionHandle = connectionHandle });
     }
 
     /// <summary>The call id a place holds its subscription to <paramref name="procedure"/> under.</summary>
-    public uint? SubscriptionOf(ProcedureAddress procedure, Subscriber place)
+    public uint? SubscriptionOf(ProcedureAddress procedure, SubscriptionPlace place)
     {
         return _candidates.TryGetValue(procedure, out var candidates) && candidates.TryGetValue(place, out var callId)
             ? callId
@@ -297,7 +334,7 @@ internal sealed class NotificationManager(PacingLimits limits)
     private void Remove(Target target)
     {
         var (callId, connectionHandle, procedure) = target.Subscription;
-        var place = new Subscriber { ConnectionHandle = connectionHandle, Identifier = target.Subscription.Session };
+        var place = new SubscriptionPlace { ConnectionHandle = connectionHandle, Identifier = target.Subscription.Session };
 
         if (_targets.TryGetValue(connectionHandle, out var targets))
         {
@@ -322,10 +359,12 @@ internal sealed class NotificationManager(PacingLimits limits)
         OnRemove?.Invoke(target.Subscription);
     }
 
-    // one subscription, its pacing when its request asked for one, and the series its
-    // notifications count into
+    // one subscription, its pacing when its request asked for one, what its call presented, and the
+    // series its notifications count into
     private sealed record Target(Subscription Subscription, NotificationPacing? Pacing)
     {
+        public Presented? Presented { get; init; }
+
         public NotifyingSeries? Series { get; init; }
     }
 }

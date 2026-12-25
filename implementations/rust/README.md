@@ -120,8 +120,14 @@ links are secure. Anywhere else the call fails before it goes, with `DESTINATION
 
 `RequestCredential::Elsewhere(value)` stands for a credential the transport carries beside the envelope. Over
 HTTP it is the `Authorization` of each `POST`. Over WebSocket it is the `Authorization` of the upgrade, given
-to the connect as `credential` or `credential_provider`, so changing it means connecting again. The router's
-credential must hold the same bytes as the upgrade.
+to the connect as `credential`, so changing it means connecting again. The connect takes a string, or a
+closure asked for one at each attempt, reconnections included. Attempts that share a closure wait for each
+other, so stop when its token is cancelled. The router's credential must hold the same bytes as the upgrade.
+
+```rust
+options.credential = Some("Bearer x".into());
+options.credential = Some((|_signal| renew()).into());
+```
 
 ### TLS and localhost
 
@@ -267,6 +273,16 @@ caller
     )
     .await;
 ```
+
+A filter reads the subscriber's `connection_handle` and its `session`: the session its subscription is in as
+the notification goes, with its `data`, its `end` and its `identifier`. A subscriber in no session has none.
+Once a client renews its `JWT`, the session's `data` holds the claims of the token that ends last. An
+`ELSEWHERE`'s session holds what your verifier made of the last call, and no data once that credential has
+ended.
+
+To withdraw a role before its token ends, refuse that token's `jti` in both the hook and the filter, then call
+`server.router().end_session(identifier)`. Ending the session alone is not enough: a token that still holds
+opens a new one.
 
 A command goes to one connection, by `hello.to(&handle).command()`, and fails when that connection is closed.
 When nobody answers it in time, `close_on_command_timeout`, in `ServerOptions`, closes that connection.

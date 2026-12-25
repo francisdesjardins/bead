@@ -358,17 +358,23 @@ decode (`PAYLOAD_UNDECODABLE`). _Matrix:_ the feature row "The service layer".
 - Two arguments, a third the day a filter needs the call's server: a change of every filter
   written.
 - One argument at the options, two at the router: two shapes of one filter.
+- One argument with the identifier of the session alone: a filter by role then asks the application
+  to keep each session's data a second time, by its identifier.
 - **One argument everywhere, `ISubscriber` and `Subscriber`: the subscription's connection and the
-  identifier of the session holding it. Chosen**, so that a server, or a session's data, joins the
-  object later without breaking a filter. `ISubscriber` is the TypeScript side's word for that very
-  pair, generic over the handle, in the shared types.
+  session holding it, none for a subscription in no session. Chosen**, so that a filter reads what a
+  resolver reads of its call's session, its data, its end and its identifier, and so that a server
+  joins the object later without breaking a filter. `ISubscriber` is generic over the handle, in the
+  shared types.
+
+The session is read as the notification goes, so its data may differ from what the call that
+subscribed ran with. [0010](0010-a-request-presents-a-credential-of-a-scheme.md) says which
+credential gives it (spec 13.10).
 
 On the C# side, `Subscriber` is a `readonly record struct` of `init` properties, with no positional
 parameters, as `NotifyOptions` is a record of `init` properties. A positional record would break, at
 the day a member joins it, every filter that deconstructs it (CS8129, CS8130), matches it by
 position (CS8129) or constructs one (CS7036); with `init` properties, the same filters compile once
-a third member joins. `Subscriber` names that pair wherever the C# side holds it, its notification
-manager included, its session's member `Identifier`: one name for one pair, as 0003 asks.
+a third member joins.
 
 The C# router's `Notify` takes the same filter: `NotifyRequest` is a sealed record of `init`
 properties, `Procedure`, `Filter` and `Key`, and `IRouterLike.Notify` two overloads, one of a
@@ -376,8 +382,9 @@ payload and one of the reason a value did not write, the TypeScript union's two 
 union, and the Rust router's `notify` takes a `Result`, so every side hands an unwritten
 notification to its router alike.
 
-_Conformance:_ none; a filter is the server's own. _Matrix:_ none; every side hands an unwritten
-notification to its router alike.
+_Conformance:_ `spec/conversations.json`, by the interop service's `tick`, which notifies the
+sessions that name a role. _Matrix:_ the feature rows "A credential's session" and "The service
+layer".
 
 **8. A notification asked for again at another window.**
 
@@ -1230,10 +1237,14 @@ connection when none is given: the type is `Recipients` on every side.
 **A notify filter takes one argument.**
 
 ```ts
-/** Who holds a subscription: a connection, in a session of its own (a credential's, named by its identifier; its connection's, none). */
+/** Who holds a subscription: a connection, and the session it is in. */
 export interface ISubscriber<Handle extends string = ConnectionHandle> {
   readonly connectionHandle: Handle;
-  readonly identifier?: SessionIdentifier | undefined;
+  /**
+   * The session its subscription is in as the notification goes; none when it is in none. Its data
+   * is the session's (spec 13.10), which may differ from what the call that subscribed ran with.
+   */
+  readonly session?: ICallSession | undefined;
 }
 
 export interface INotifyOptions<Handle extends string = ConnectionHandle> {
@@ -1243,14 +1254,14 @@ export interface INotifyOptions<Handle extends string = ConnectionHandle> {
 ```
 
 ```csharp
-/// <summary>Who holds a subscription: a connection, and the identifier of the session holding it; none for its connection's.</summary>
+/// <summary>Who holds a subscription: a connection, and the session it is in.</summary>
 public readonly record struct Subscriber
 {
     /// <summary>Its connection.</summary>
     public required string ConnectionHandle { get; init; }
 
-    /// <summary>Its credential's session's identifier; none for its connection's session.</summary>
-    public SessionIdentifier? Identifier { get; init; }
+    /// <summary>The session its subscription is in as the notification goes; null when it is in none.</summary>
+    public CallSession? Session { get; init; }
 }
 
 // NotifyOptions.Filter and NotifyRequest.Filter: Func<Subscriber, bool>?
@@ -1269,10 +1280,31 @@ Task Notify(ReadOnlyMemory<byte> payload, NotifyRequest request);
 Task Notify(Exception unwritten, NotifyRequest request);
 ```
 
-The router's `notify` takes the same filter, so one shape exists; the C# side's notification manager
-holds `Subscriber`. The TypeScript side's `notify(payload: Uint8Array | Error, { filter?, key?,
-procedure, recipients? })` and the C# side's two overloads are one shape, the overloads the union's
-two arms.
+On the Rust side, `Subscriber` has the member `session: Option<Arc<CallSession>>`. A subscription in
+its connection's session has that one, with no identifier, and one in a credential's session has the
+credential's. A procedure admitted by `none` or by a hook lets a call in no session subscribe (spec
+11.3, 13.6): its `session` is absent until its connection logs in. A filter that throws sends the
+notification to nobody.
+
+A filter by role leaves out a subscriber in no session, and one whose token was withdrawn:
+
+```ts
+const rolesOf = (session: ICallSession | undefined): readonly unknown[] => {
+  const { jti, roles } = (session?.data ?? {}) as { jti?: unknown; roles?: unknown };
+
+  return withdrawn.has(jti) || !Array.isArray(roles) ? [] : roles;
+};
+
+await notify.orderChanged(order, {
+  filter: ({ session }) => {
+    return rolesOf(session).includes('admin');
+  },
+});
+```
+
+The router's `notify` takes the same filter, so one shape exists. The TypeScript side's
+`notify(payload: Uint8Array | Error, { filter?, key?, procedure, recipients? })` and the C# side's
+two overloads are one shape, the overloads the union's two arms.
 
 **A notification asked for again at another window is refused**, after the procedure's identity,
 as another name, revision, deprecation or limit is: a `ProgrammerError` naming both windows (`… is
@@ -1704,14 +1736,17 @@ resolvers let go.
 What this record and those it links decide of it: a call in one form, a service's server with no
 session type, connections named by `to`, `toEach` and `toOthers`, one word on every side for five
 names ([0003](0003-one-word-one-meaning.md)), a transport's `error` with no connection that gives
-none ([0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)), and
+none ([0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)),
 a setter beside each option of a Rust call
-([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)). The rest is
-ahead, and the answers say how it is to behave: a filter that reads its subscriber's session, one
-option for a connect's credential, resolvers over the application's dependencies, a TypeScript server
-that finds `node:http` and `ws` itself, and the names each side stops exporting. What a disposed Rust
-router lets go of is judged again by a round of its own, and the objections on it alone are left to
-that round. The first round's objections, each with its answer:
+([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)), a filter
+that reads its subscriber's session ([0010](0010-a-request-presents-a-credential-of-a-scheme.md)),
+and one option for a connect's credential
+([0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md)). The
+rest is ahead, and the answers say how it is to behave: resolvers over the application's
+dependencies, a TypeScript server that finds `node:http` and `ws` itself, and the names each side
+stops exporting. What a disposed Rust router lets go of is judged again by a round of its own, and
+the objections on it alone are left to that round. The first round's objections, each with its
+answer:
 
 | Objection                                                                                                                                                                                                         | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

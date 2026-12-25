@@ -27,6 +27,14 @@ export const DISPOSE_FAILURE: unique symbol = Symbol('bead.dispose-failure');
 export const REPORT_TO: unique symbol = Symbol('bead.report-to');
 
 /**
+ * The key of the function by which a session manager gives its server a session's data for
+ * notifications' filters. No entry of the package exports it.
+ *
+ * @internal
+ */
+export const FILTERED_DATA_OF: unique symbol = Symbol('bead.filtered-data-of');
+
+/**
  * The key of the option by which a server gives its router the telling they share, so what its
  * sessions tell of a message and of a close runs within it. No entry of the package exports it.
  *

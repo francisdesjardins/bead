@@ -81,6 +81,20 @@ public static class InteropHandlers
         };
     }
 
+    // whether a session names a role: the name login gave, or one of its claims' roles
+    private static bool NamesRole(CallSession? session, string role)
+    {
+        return session?.Data switch
+        {
+            string name => name == role,
+            JsonElement { ValueKind: JsonValueKind.Object } data when data.TryGetProperty("roles", out var roles) && roles.ValueKind == JsonValueKind.Array => roles.EnumerateArray().Any((each) =>
+            {
+                return each.ValueKind == JsonValueKind.String && each.GetString() == role;
+            }),
+            _ => false,
+        };
+    }
+
     // a credential's session's identifier, as endSession takes it: an object of these members alone,
     // each a string — {"issuer","sub"} or {"issuer","sid"}, a JWT's; {"id"}, an ELSEWHERE's
     private static SessionIdentifier IdentifierOf(JsonElement request)
@@ -448,13 +462,15 @@ public static class InteropHandlers
             }
         });
 
-        // notifies the subscription its call's session holds on its own connection, then lets the
-        // ticks of that session it was the last for answer, before it does
+        // notifies the subscription its call's session holds on its own connection, or, given a role,
+        // each one there whose session names it, then lets the ticks of its call's session it was the
+        // last for answer, before it does
         interop.On(InteropProcedures.Tick, async (request, response) =>
         {
             var connectionHandle = request.ConnectionHandle;
             var session = request.Session?.Identifier;
             var key = request.Payload.TryGetProperty("key", out var given) ? given.GetString() : null;
+            var role = request.Payload.TryGetProperty("role", out var named) ? named.GetString() : null;
             var due = new List<Hold>();
 
             // its notifier to one connection, made as the generated server's To makes it
@@ -464,7 +480,7 @@ public static class InteropHandlers
                 {
                     Filter = (subscriber) =>
                     {
-                        return subscriber.Identifier == session;
+                        return role is null ? subscriber.Session?.Identifier == session : NamesRole(subscriber.Session, role);
                     },
                     Key = key,
                 });

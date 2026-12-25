@@ -775,7 +775,7 @@ impl Connected {
                     .map_err(|error| error.to_string())?;
                 let mut options = WebSocketTransportClientConnectOptions::new(HOST, ports.port);
 
-                options.credential = credential.map(str::to_owned);
+                options.credential = credential.map(Into::into);
 
                 let connect = client.connect(&options);
 

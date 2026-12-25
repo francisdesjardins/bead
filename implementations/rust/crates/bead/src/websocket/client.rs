@@ -32,7 +32,7 @@ use crate::judgement::connect_target::ConnectTarget;
 use crate::life::{ClientLife, ConnectEnd, FirstEnd};
 use crate::lock::locked;
 use crate::net::bounds::hold_count;
-use crate::net::credential::{CredentialProvider, CredentialProviderError};
+use crate::net::credential::{CredentialProvider, CredentialProviderError, CredentialSource};
 use crate::net::dial::{ClientSocket, dial};
 use crate::net::racing::{RacingOptions, Resolve};
 use crate::net::target::{Target, target_of};
@@ -138,18 +138,17 @@ pub struct WebSocketTransportClientConnectOptions {
     /// What gives the connect up: one cancelled already refuses it before anything moves. Its own
     /// connect's alone: a reconnection replays the rest of these options, never this signal.
     pub signal: Option<CancellationToken>,
-    /// The credential its upgrade carries, written as given in its `Authorization` (spec 15.2),
-    /// which its server hands beside every envelope of the connection; an empty one is none.
-    /// Visible ASCII, spaces and tabs, none first or last (RFC 9110 §5.5), over `wss` or to a host
-    /// on the loopback (spec 13.4): any other, or one given beside `credential_provider`, is refused
-    /// as the connect is asked, nothing changed.
-    pub credential: Option<String>,
-    /// What hands the credential its upgrade carries, at each attempt, held to the rules of
-    /// `credential` as the connect is asked. One call is pending per provider at a time: another
-    /// attempt with the same provider waits for its earlier call to settle, then calls anew. What it
-    /// fails with fails that attempt, its cause; a value that is no field value is refused, which a
-    /// reconnection does not try again.
-    pub credential_provider: Option<CredentialProvider>,
+    /// The credential its upgrade carries, or what hands it at each attempt, written as given in its
+    /// `Authorization` (spec 15.2), which its server hands beside every envelope of the connection;
+    /// an empty one is none. Visible ASCII, spaces and tabs, none first or last (RFC 9110 §5.5),
+    /// over `wss` or to a host on the loopback (spec 13.4): any other is refused as the connect is
+    /// asked, nothing changed.
+    ///
+    /// One call is pending per provider at a time: another attempt with the same provider waits for
+    /// its earlier call to settle, then calls anew. What it fails with fails that attempt, its
+    /// cause; a value it hands that is no field value is refused, which a reconnection does not try
+    /// again.
+    pub credential: Option<CredentialSource>,
     /// The subprotocols its upgrade offers: none when none.
     pub protocols: Option<Vec<String>>,
 }
@@ -166,14 +165,13 @@ impl WebSocketTransportClientConnectOptions {
             timeout: None,
             signal: None,
             credential: None,
-            credential_provider: None,
             protocols: None,
         }
     }
 }
 
 impl fmt::Debug for WebSocketTransportClientConnectOptions {
-    // ! whether it carries a credential, never the credential
+    // ! where its credential comes from, never the credential
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("WebSocketTransportClientConnectOptions")
@@ -182,11 +180,7 @@ impl fmt::Debug for WebSocketTransportClientConnectOptions {
             .field("pathname", &self.pathname)
             .field("secured", &self.secured)
             .field("timeout", &self.timeout)
-            .field("has_credential", &self.credential.is_some())
-            .field(
-                "has_credential_provider",
-                &self.credential_provider.is_some(),
-            )
+            .field("credential", &self.credential)
             .field("protocols", &self.protocols)
             .finish_non_exhaustive()
     }
@@ -345,28 +339,20 @@ impl fmt::Debug for WebSocketTransportClient {
     }
 }
 
-// a connect's credential, refused before anything moves: one beside a provider, one a field cannot
-// carry as it is, and one its upgrade would carry off the machine in the clear (spec 13.4), the
-// upgrade being where it would cross, judged on the host its connect read
+// a connect's credential, refused before anything moves: one a field cannot carry as it is, and
+// one its upgrade would carry off the machine in the clear (spec 13.4), the upgrade being where it
+// would cross, judged on the host its connect read
 fn assert_credential(
     target: &ConnectTarget,
     options: &WebSocketTransportClientConnectOptions,
 ) -> Result<(), ProgrammerError> {
-    if options.credential.is_some() && options.credential_provider.is_some() {
-        return Err(ProgrammerError::new(
-            "a connect takes a credential or a credential provider, not both",
-        ));
-    }
-
-    if let Some(credential) = &options.credential
+    if let Some(CredentialSource::Value(credential)) = &options.credential
         && !is_field_value(credential)
     {
         return Err(ProgrammerError::new(NO_FIELD_VALUE));
     }
 
-    if (options.credential.is_some() || options.credential_provider.is_some())
-        && !(options.secured.unwrap_or(false) || target.is_loopback)
-    {
+    if options.credential.is_some() && !(options.secured.unwrap_or(false) || target.is_loopback) {
         return Err(ProgrammerError::new(
             "a credential never crosses off the machine in the clear: connect over wss, or to a host on the loopback",
         ));
@@ -465,9 +451,12 @@ impl ClientInner {
         &self,
         (options, signal): (&WebSocketTransportClientConnectOptions, &CancellationToken),
     ) -> Result<Option<String>, TransportError> {
-        let credential = match &options.credential_provider {
-            None => options.credential.clone(),
-            Some(provider) => Some(self.provided(provider, signal).await?),
+        let credential = match &options.credential {
+            None => None,
+            Some(CredentialSource::Value(credential)) => Some(credential.clone()),
+            Some(CredentialSource::Provider(provider)) => {
+                Some(self.provided(provider, signal).await?)
+            }
         };
 
         Ok(credential.filter(|credential| !credential.is_empty()))

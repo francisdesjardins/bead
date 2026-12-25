@@ -167,11 +167,12 @@ nothing of it, and the browser's check, `--features testing --target wasm32-unkn
 `bead::internal` re-exports each codec's reader under the same `cfg`, and the fuzz project, outside
 the workspace, turns the features on in its own manifest, which no application's build unifies with.
 The socket layer and `bead::rustls` build under any of `websocket`, `http` and `mqtt`;
-`CredentialProvider` and `CredentialProviderError` sit in a module of their own under `websocket` or
-`mqtt`, still at the root by the same names: a broker adapter's password provider is that type;
-`amqp` joins both. `mqtt` builds MQTT 5 over a WebSocket of subprotocol `mqtt` with the `websocket`
-feature's crates; `amqp`, with AMQP 1.0's binding, over TCP and TLS alone. No crate joins
-`Cargo.lock` with `mqtt`, and `deny.toml` is unchanged.
+`CredentialSource`, `CredentialProvider` and `CredentialProviderError` sit in a module of their own
+under `websocket` or `mqtt`, still at the root by the same names: a WebSocket connect's credential
+is the first, and a broker adapter's password provider the second; `amqp` joins both. `mqtt` builds
+MQTT 5 over a WebSocket of subprotocol `mqtt` with the `websocket` feature's crates; `amqp`, with
+AMQP 1.0's binding, over TCP and TLS alone. No crate joins `Cargo.lock` with `mqtt`, and `deny.toml`
+is unchanged.
 
 ### The names and the options
 
@@ -184,8 +185,8 @@ binding brings to the Rust side; and the bindings' connect timeouts, 30 s, `MQTT
 and `AMQP_CONNECT_TIMEOUT`, each named by its owner, since the root's `CONNECT_TIMEOUT` is the
 transport client's 10 s: `MQTT_CONNECT_TIMEOUT` a row of the Rust side's own, which names the
 TypeScript module's `CONNECT_TIMEOUT`, and `AMQP_CONNECT_TIMEOUT` one with its binding.
-`CredentialProvider`'s row names the function's type a WebSocket client's connect and a broker
-adapter's password take, which the other sides write in place.
+`CredentialProvider`'s row names the function's type a `CredentialSource` and a broker adapter's
+password take, which the other sides write in place.
 
 `MqttBrokerAdapterOptions::new(url, id)` is `#[non_exhaustive]`, not `Copy`, with no `Default`, its
 two required settings its constructor's, every other field a public `Option`: `password`,

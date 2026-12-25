@@ -253,7 +253,7 @@ fn keyword_options_of(port: u16, given: Given) -> KeywordOptions {
         client.client = Some(options);
     }
 
-    connect.credential = given.credential;
+    connect.credential = given.credential.map(Into::into);
 
     let services = KeywordServices {
         class: WiringClassService {

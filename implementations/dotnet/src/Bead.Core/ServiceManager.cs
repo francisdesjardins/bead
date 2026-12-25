@@ -391,17 +391,18 @@ public interface IResponse<TPayload>
 /// <typeparam name="TResponse">What a result carries.</typeparam>
 public delegate Task RequestResolverCallback<TRequest, TResponse>(RequestProps<TRequest> request, IResponse<TResponse> response);
 
-/// <summary>
-/// Who holds a subscription: a connection, and the identifier of the session holding it — a
-/// credential's; none for its connection's (spec 11.3).
-/// </summary>
+/// <summary>Who holds a subscription: a connection, and the session its subscription is in (spec 11.3).</summary>
 public readonly record struct Subscriber
 {
     /// <summary>Its connection.</summary>
     public required string ConnectionHandle { get; init; }
 
-    /// <summary>Its credential's session's identifier; none for its connection's session.</summary>
-    public SessionIdentifier? Identifier { get; init; }
+    /// <summary>
+    /// The session its subscription is in as the notification goes, a credential's or its
+    /// connection's; none when it is in none. Its data is the session's (spec 13.10), which may differ
+    /// from what the call that subscribed ran with, and none once the credential it came with ended.
+    /// </summary>
+    public CallSession? Session { get; init; }
 }
 
 /// <summary>What a notification goes to: its procedure, which connections and subscriptions, and its key.</summary>
@@ -424,8 +425,8 @@ public sealed record NotifyRequest
 public sealed record NotifyOptions
 {
     /// <summary>
-    /// Whether a subscriber gets it, by its connection and the identifier of the session that holds
-    /// its subscription: those of one user, say.
+    /// Whether a subscriber gets it, by its connection and the session its subscription is in: those of
+    /// one user, or of one role, say.
     /// </summary>
     public Func<Subscriber, bool>? Filter { get; init; }
 

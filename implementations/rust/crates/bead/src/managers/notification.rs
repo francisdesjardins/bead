@@ -12,7 +12,7 @@ use crate::failure::ProcedureAddress;
 use crate::metrics::NotificationSeries;
 use crate::ordered::Ordered;
 use crate::router::types::{
-    ConnectionHandle, Gauges, Recipients, SessionIdentifier, session_key_of,
+    ConnectionHandle, Gauges, PresentedSession, Recipients, SessionIdentifier, session_key_of,
 };
 
 #[cfg(test)]
@@ -212,21 +212,32 @@ pub(crate) struct Subscription {
     pub(crate) identifier: Option<SessionIdentifier>,
 }
 
-/// A call that subscribes: where, in which session, until when, paced or not, counted where.
+/// A call that subscribes: where, what it presented for a credential's session, none for its
+/// connection's, paced or not, counted where.
 #[derive(Debug, Clone)]
 pub(crate) struct SubscribingCall {
     pub(crate) call_id: u32,
     pub(crate) connection_handle: ConnectionHandle,
-    pub(crate) end: Option<i64>,
-    pub(crate) identifier: Option<SessionIdentifier>,
+    pub(crate) presented: Option<PresentedSession>,
     pub(crate) paced: bool,
     pub(crate) series: Option<NotificationSeries>,
+}
+
+impl SubscribingCall {
+    /// The identifier of the credential's session it subscribes in; none for its connection's.
+    pub(crate) fn identifier(&self) -> Option<&SessionIdentifier> {
+        identifier_of(self.presented.as_ref())
+    }
+}
+
+fn identifier_of(presented: Option<&PresentedSession>) -> Option<&SessionIdentifier> {
+    presented.and_then(|presented| presented.session.identifier.as_ref())
 }
 
 #[derive(Debug, Clone)]
 struct Target {
     procedure: ProcedureAddress,
-    identifier: Option<SessionIdentifier>,
+    presented: Option<PresentedSession>,
     session_key: String,
     pacing: Option<Pacing>,
     series: Option<NotificationSeries>,
@@ -278,6 +289,18 @@ impl NotificationManager {
             .get(handle)
             .and_then(|calls| calls.get(&call_id))
             .and_then(|target| target.series.clone())
+    }
+
+    /// What the call of a subscription presented; none for one in its connection's session.
+    pub(crate) fn presented_of(
+        &self,
+        call_id: u32,
+        handle: &ConnectionHandle,
+    ) -> Option<&PresentedSession> {
+        self.targets
+            .get(handle)
+            .and_then(|calls| calls.get(&call_id))
+            .and_then(|target| target.presented.as_ref())
     }
 
     /// The call id of the subscription a connection holds to `procedure` in a session.
@@ -338,11 +361,7 @@ impl NotificationManager {
             call_id,
             connection_handle: Arc::clone(handle),
             procedure,
-            identifier: self
-                .targets
-                .get(handle)
-                .and_then(|calls| calls.get(&call_id))
-                .and_then(|target| target.identifier.clone()),
+            identifier: identifier_of(self.presented_of(call_id, handle)).cloned(),
         })
     }
 
@@ -354,7 +373,7 @@ impl NotificationManager {
     ) -> Result<u32, ProgrammerError> {
         let handle = &call.connection_handle;
 
-        if let Some(holder) = self.subscription_of(procedure, (handle, call.identifier.as_ref())) {
+        if let Some(holder) = self.subscription_of(procedure, (handle, call.identifier())) {
             return Err(ProgrammerError::new(format!(
                 "{handle} is subscribed to {}/{} in that session under call {holder} already",
                 procedure.service_id, procedure.procedure_id
@@ -368,7 +387,7 @@ impl NotificationManager {
             )));
         }
 
-        let session_key = session_key_of(call.identifier.as_ref());
+        let session_key = session_key_of(call.identifier());
 
         let limits = self.limits;
 
@@ -390,7 +409,7 @@ impl NotificationManager {
                 call.call_id,
                 Target {
                     procedure,
-                    identifier: call.identifier.clone(),
+                    presented: call.presented.clone(),
                     session_key,
                     pacing: call.paced.then(|| Pacing::new(limits)),
                     series: call.series.clone(),
@@ -436,7 +455,7 @@ impl NotificationManager {
             call_id,
             connection_handle: Arc::clone(handle),
             procedure: target.procedure,
-            identifier: target.identifier,
+            identifier: identifier_of(target.presented.as_ref()).cloned(),
         })
     }
 
@@ -450,7 +469,7 @@ impl NotificationManager {
                     call_id,
                     connection_handle: Arc::clone(held),
                     procedure: target.procedure,
-                    identifier: target.identifier.clone(),
+                    identifier: identifier_of(target.presented.as_ref()).cloned(),
                 })
             })
             .collect()

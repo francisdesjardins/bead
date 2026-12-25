@@ -224,8 +224,8 @@ public sealed class CallSessionTests
             new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "é" });
 
         // where a subscription is held: the connection's session apart from every credential's
-        Assert.NotEqual(new Subscriber { ConnectionHandle = "first" }, new Subscriber { ConnectionHandle = "first", Identifier = grace });
-        Assert.Equal(new Subscriber { ConnectionHandle = "first", Identifier = grace }, new Subscriber { ConnectionHandle = "first", Identifier = grace with { } });
-        Assert.NotEqual(new Subscriber { ConnectionHandle = "first", Identifier = grace }, new Subscriber { ConnectionHandle = "second", Identifier = grace });
+        Assert.NotEqual(new SubscriptionPlace { ConnectionHandle = "first" }, new SubscriptionPlace { ConnectionHandle = "first", Identifier = grace });
+        Assert.Equal(new SubscriptionPlace { ConnectionHandle = "first", Identifier = grace }, new SubscriptionPlace { ConnectionHandle = "first", Identifier = grace with { } });
+        Assert.NotEqual(new SubscriptionPlace { ConnectionHandle = "first", Identifier = grace }, new SubscriptionPlace { ConnectionHandle = "second", Identifier = grace });
     }
 }

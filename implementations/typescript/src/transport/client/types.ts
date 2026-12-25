@@ -338,6 +338,14 @@ export type TransportClientOnMessageCallback = EmitterListener<
   TransportClientEventMap[MESSAGE_EVENT]
 >;
 
+/**
+ * What a connection's credential comes from: the credential itself, or a function that hands it at
+ * each attempt, its `signal` aborted once the attempt ends.
+ */
+export type CredentialSource =
+  | string
+  | ((options: { signal: AbortSignal }) => string | Promise<string>);
+
 /** A reconnection's wait, in milliseconds, or a function of the previous one and the attempt. */
 export type TransportClientReconnectDelay = number | TransportClientReconnectDelayResolver;
 export type TransportClientReconnectDelayResolver = (
@@ -455,29 +463,25 @@ export interface IWebSocketConstructor {
 export interface IWebSocketTransportClientConnectOptions extends ITransportClientAddressOptions {
   /**
    * The credential its upgrade carries, in its `Authorization`, as given (spec 15.2): what a call
-   * presenting `ELSEWHERE` over it stands for at its server, resolved per request; a reconnection
-   * writes it again. Refused with a {@link ProgrammerError}, the state untouched, beside a
-   * `credentialProvider`; when it is no field value — anything but visible ASCII, spaces and tabs,
+   * presenting `ELSEWHERE` over it stands for at its server, resolved per request. A string is
+   * written again by a reconnection; a function is asked at each attempt, the first connect's and
+   * every reconnection's, before its upgrade goes, where a credential past its end is renewed, as
+   * SignalR's `accessTokenFactory` is. Refused with a {@link ProgrammerError}, the state untouched:
+   * when it is neither a function nor a field value, anything but visible ASCII, spaces and tabs,
    * or a space or a tab first or last (RFC 9110 §5.5); over a URL that leaves the machine in the
    * clear, `ws://` off the loopback (spec 13.4), the upgrade being where it would cross; and over a
-   * `WebSocket` constructor without `ws`'s shape — a page's, Node's global — which writes no field
+   * `WebSocket` constructor without `ws`'s shape, a page's or Node's global, which writes no field
    * of its caller's choosing: a page presents a `JWT`.
-   */
-  credential?: string | undefined;
-  /**
-   * What hands the credential its upgrade awaits at each attempt, the first connect's and
-   * every reconnection's, before its upgrade goes, with the call's `signal`: where a credential
-   * past its end is renewed, as SignalR's `accessTokenFactory` is. Refused as `credential` is, and
-   * beside it. What it throws fails that attempt, its cause, which a reconnection counts as a refused
+   *
+   * What a function throws fails that attempt, its cause, which a reconnection counts as a refused
    * connect; a value it hands that is no field value fails it with a {@link ProgrammerError}, which
-   * a reconnection does not try again.
-   * Only one call is pending per provider identity. Attempts are sequential: another attempt using
-   * the same provider waits for its earlier call to settle, then calls anew; another provider asks
-   * at once. The attempt's signal is aborted in a later turn once it ends, opened or not.
-   * Cancellation, timeout and disposal bound each wait. The provider's own cancellation is its
-   * failure while the attempt's signal stays live.
+   * a reconnection does not try again. Only one call is pending per function, by its identity:
+   * another attempt using the same one waits for its earlier call to settle, then calls anew;
+   * another function is asked at once. The attempt's signal is aborted in a later turn once it
+   * ends, opened or not. Cancellation, timeout and disposal bound each wait. The function's own
+   * cancellation is its failure while the attempt's signal stays live.
    */
-  credentialProvider?: ((options: { signal: AbortSignal }) => string | Promise<string>) | undefined;
+  credential?: CredentialSource | undefined;
   /**
    * The path the server answers on, written as spec 15.40 writes it: the URL Standard's `pathname`
    * setter, `|` as `%7C`; `/` by default. One whose written path holds `%00` is a

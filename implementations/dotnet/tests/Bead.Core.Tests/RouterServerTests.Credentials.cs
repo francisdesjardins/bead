@@ -25,6 +25,16 @@ public sealed partial class RouterServerTests
 
     private const string Audience = "bead-interop";
 
+    // the audience of the destination behind a relay, another than its own
+    private const string Destination = "https://device.example";
+
+    private const long Minute = 60_000;
+
+    // the roles of a token that names one
+    private static readonly string[] Admin = ["admin"];
+
+    private static readonly SessionIdentifier Grace = new() { Scheme = CredentialScheme.Jwt, Issuer = Issuer, Sub = "grace" };
+
     // an HS256 key of 32 bytes, and its JWK, which names it by the kid "first"
     private static readonly byte[] Secret = [.. Enumerable.Repeat((byte)1, 32)];
 
@@ -253,6 +263,67 @@ public sealed partial class RouterServerTests
         Assert.Empty(Reported());
     }
 
+    // the roles a session's claims name, as an application's filter reads them; none in no session
+    private static List<string?> RolesOf(CallSession? session)
+    {
+        return session?.Data is JsonElement claims && claims.TryGetProperty("roles", out var roles) && roles.ValueKind == JsonValueKind.Array
+            ? [.. roles.EnumerateArray().Select((role) =>
+            {
+                return role.GetString();
+            })]
+            : [];
+    }
+
+    // a client of a server subscribed to news in no session: what notifies it, what it heard, and
+    // when it heard "to all"
+    private static async Task<(INotificationResolver<string> News, List<string> Heard, Task Last)> SubscribedInNone(ServiceLink link)
+    {
+        var heard = new List<string>();
+        var last = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var news = link.Server.Services.GetNotificationResolver(News, new NotificationResolverDependencies<string, string, string> { Serializer = Text })((_, response) =>
+        {
+            return response.Answer("subscribed");
+        });
+
+        await link.Client.Services.GetNotification(News, new NotificationDependencies<string, string, string> { Serializer = Text }).Register("subscribe", (payload) =>
+        {
+            heard.Add(payload);
+
+            if (payload == "to all")
+            {
+                last.SetResult();
+            }
+
+            return Task.CompletedTask;
+        }).WaitAsync(Patience, Cancelled);
+
+        return (news, heard, last.Task);
+    }
+
+    // a call in flight whose session ends by `leave` opens it anew as it is answered, and its own end
+    // is the session's; one `isLate` subscribes by its answer alone
+    private static async Task PlayOpenedAnew(bool isLate, Func<Reading, Task> leave)
+    {
+        using var reading = new Reading(isLate);
+
+        reading.Present(SubscribingOf(1), reading.JwtOf("of 120", 120));
+        await reading.Answered(1);
+        reading.Present(SubscribingOf(3, procedure: Other), reading.JwtOf("of 30", 30));
+        await reading.Entered.WaitAsync(Patience, Cancelled);
+        await leave(reading).WaitAsync(Patience, Cancelled);
+        reading.Release();
+        await reading.Answered(3);
+
+        var before = reading.Failed();
+
+        Assert.Equal(["of 30 until 30"], await reading.Reads(Other));
+        await reading.AdvanceBy((30 * Minute) - 1);
+        Assert.Equal(before, reading.Failed());
+        await reading.AdvanceBy(1);
+        Assert.Equal([.. before, "first failure 3 SessionRequired"], reading.Failed());
+        Assert.Empty(reading.Errors);
+    }
+
     // definition
 
     [Fact]
@@ -385,13 +456,21 @@ public sealed partial class RouterServerTests
     }
 
     [Fact]
-    public async Task Hands_the_filter_one_subscriber_its_connection_and_its_session_s_identifier()
+    public async Task Hands_the_filter_one_subscriber_its_connection_and_its_session_its_data_its_end_and_its_identifier()
     {
         var seen = new List<Subscriber>();
+        var end = _time.GetUtcNow().ToUnixTimeMilliseconds() + (60 * Minute);
 
-        StartKeeping();
+        StartVerifying((carried, _) =>
+        {
+            return ValueTask.FromResult<ElsewhereSession?>(new ElsewhereSession { Id = carried, Data = $"{carried}'s", End = end });
+        });
+        NotifierOf((_, response) =>
+        {
+            return response.Answer("subscribed");
+        });
         Deliver(First, SubscribingOf(1));
-        SubscribeElsewhere(First, (3, "ada +5000"));
+        SubscribeElsewhere(First, (3, "ada"));
         await Settle();
 
         await Router.Notify(BytesOf("to none"), new NotifyRequest
@@ -409,9 +488,424 @@ public sealed partial class RouterServerTests
         Assert.Equal(
             [
                 new Subscriber { ConnectionHandle = First },
-                new Subscriber { ConnectionHandle = First, Identifier = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "ada" } },
+                new Subscriber
+                {
+                    ConnectionHandle = First,
+                    Session = new CallSession { Data = "ada's", End = end, Identifier = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "ada" } },
+                },
             ],
             seen);
+    }
+
+    [Fact]
+    public async Task Hands_the_filter_no_session_for_a_subscription_held_in_none()
+    {
+        await using var link = await ServiceLink.Open();
+        var (news, heard, last) = await SubscribedInNone(link);
+        var seen = new List<Subscriber>();
+
+        await news.Notify("to admins", new NotifyOptions
+        {
+            Filter = (subscriber) =>
+            {
+                seen.Add(subscriber);
+
+                return RolesOf(subscriber.Session).Contains("admin");
+            },
+        }).WaitAsync(Patience, Cancelled);
+        await news.Notify("to all").WaitAsync(Patience, Cancelled);
+        await last.WaitAsync(Patience, Cancelled);
+
+        Assert.Equal([new Subscriber { ConnectionHandle = ServiceLink.Handle }], seen);
+        Assert.Equal(["to all"], heard);
+    }
+
+    [Fact]
+    public async Task Hands_the_filter_the_connection_s_session_as_it_is_when_the_notification_goes()
+    {
+        await using var link = await ServiceLink.Open();
+        var (news, heard, last) = await SubscribedInNone(link);
+        var sessions = link.Server.Sessions;
+        var seen = new List<CallSession?>();
+
+        Task NotifyAda(string payload)
+        {
+            return news.Notify(payload, new NotifyOptions
+            {
+                Filter = (subscriber) =>
+                {
+                    seen.Add(subscriber.Session);
+
+                    return subscriber.Session?.Data is "ada";
+                },
+            }).WaitAsync(Patience, Cancelled);
+        }
+
+        await NotifyAda("before");
+        sessions.Set(sessions.Create(ServiceLink.Handle) with { Data = "ada" });
+        await NotifyAda("as ada");
+        sessions.UpdateData(sessions.Create(ServiceLink.Handle) with { Data = "bob" });
+        await NotifyAda("as bob");
+
+        // a new session, in place of the one before
+        sessions.Set(sessions.Create(ServiceLink.Handle) with { Data = "ada" });
+        await NotifyAda("as ada again");
+        await news.Notify("to all").WaitAsync(Patience, Cancelled);
+        await last.WaitAsync(Patience, Cancelled);
+
+        Assert.Equal([null, new CallSession { Data = "ada" }, new CallSession { Data = "bob" }, new CallSession { Data = "ada" }], seen);
+        Assert.Equal(["as ada", "as ada again", "to all"], heard);
+        Assert.Empty(link.Reported);
+    }
+
+    [Fact]
+    public async Task Keeps_the_data_of_the_JWT_whose_end_the_session_keeps_in_either_order_they_settle_while_it_is_kept()
+    {
+        foreach (var isReversed in new[] { false, true })
+        {
+            using var reading = new Reading();
+
+            await reading.RenewInFlight((("of 120", 120), ("of 90", 90)), isReversed);
+
+            Assert.Equal(["of 120 until 120"], await reading.Reads(News));
+            Assert.Empty(reading.Errors);
+        }
+    }
+
+    [Fact]
+    public async Task Keeps_the_data_of_the_JWT_that_ends_last_when_one_that_ends_sooner_is_presented_after_it()
+    {
+        using var reading = new Reading();
+
+        reading.Present(SubscribingOf(1), reading.JwtOf("of 60", 60));
+        await reading.Answered(1);
+        Assert.Equal(["of 60 until 60"], await reading.Reads(News));
+
+        reading.Present(RequestOf(3), reading.JwtOf("of 120", 120));
+        await reading.Answered(3);
+        Assert.Equal(["of 120 until 120"], await reading.Reads(News));
+
+        reading.Present(RequestOf(5), reading.JwtOf("of 30", 30));
+        await reading.Answered(5);
+        Assert.Equal(["of 120 until 120"], await reading.Reads(News));
+    }
+
+    [Fact]
+    public async Task Keeps_the_data_of_the_JWT_that_ends_last_when_one_that_ends_sooner_subscribes()
+    {
+        using var reading = new Reading();
+
+        reading.Present(SubscribingOf(1), reading.JwtOf("of 120", 120));
+        await reading.Answered(1);
+        reading.Present(SubscribingOf(3, procedure: Other), reading.JwtOf("of 30", 30));
+        await reading.Entered.WaitAsync(Patience, Cancelled);
+        Assert.Equal(["of 120 until 120"], await reading.Reads(Other));
+
+        reading.Release();
+        await reading.Answered(3);
+        Assert.Equal(["of 120 until 120"], await reading.Reads(Other));
+        Assert.Equal(["of 120 until 120"], await reading.Reads(News));
+    }
+
+    [Fact]
+    public async Task Gives_a_session_the_data_of_the_JWT_presented_last_when_two_end_together_in_either_order_they_settle_while_it_is_kept()
+    {
+        foreach (var isReversed in new[] { false, true })
+        {
+            using var reading = new Reading();
+
+            await reading.RenewInFlight((("presented first", 60), ("presented last", 60)), isReversed);
+
+            Assert.Equal(["presented last until 60"], await reading.Reads(News));
+        }
+    }
+
+    [Fact]
+    public async Task Takes_nothing_of_a_credential_that_settled_before_its_session_was_kept()
+    {
+        using var reading = new Reading();
+
+        reading.Present(RequestOf(1), reading.JwtOf("of 120", 120));
+        await reading.Answered(1);
+        reading.Present(SubscribingOf(3), reading.JwtOf("of 60", 60));
+        await reading.Answered(3);
+        Assert.Equal(["of 60 until 60"], await reading.Reads(News));
+
+        // presented after the one that opens its session, and settled before it
+        using var carrying = new Reading();
+
+        carrying.Carry(SubscribingOf(1), "opening");
+        carrying.Carry(RequestOf(3), "settled before");
+        await carrying.Verify("settled before", 120);
+        await carrying.Answered(3);
+        await carrying.Verify("opening", 60);
+        await carrying.Answered(1);
+        Assert.Equal(["opening until 60"], await carrying.Reads(News));
+    }
+
+    [Fact]
+    public async Task Gives_an_ELSEWHERE_s_session_what_its_verifier_made_of_the_call_that_came_last_its_end_none_or_sooner_in_either_order_they_settle_while_it_is_kept()
+    {
+        foreach (var isReversed in new[] { false, true })
+        {
+            foreach (var minutes in new int?[] { null, 10 })
+            {
+                using var reading = new Reading();
+
+                async Task SettleLast()
+                {
+                    await reading.Verify("came last", minutes);
+                    await reading.Answered(5);
+                }
+
+                reading.Carry(SubscribingOf(1), "kept");
+                await reading.Verify("kept", 60);
+                await reading.Answered(1);
+                reading.Carry(RequestOf(3), "came first");
+                reading.Carry(RequestOf(5), "came last");
+
+                if (isReversed)
+                {
+                    await SettleLast();
+                }
+
+                await reading.Verify("came first", 90);
+                await reading.Answered(3);
+
+                if (!isReversed)
+                {
+                    await SettleLast();
+                }
+
+                Assert.Equal([minutes is null ? "came last until none" : "came last until 90"], await reading.Reads(News));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Hands_the_filter_an_ELSEWHERE_s_session_with_no_data_once_the_credential_that_gave_it_has_ended_and_with_the_next_call_s_data_after()
+    {
+        using var reading = new Reading();
+
+        reading.Carry(SubscribingOf(1), "of 480");
+        await reading.Verify("of 480", 480);
+        await reading.Answered(1);
+        reading.Carry(RequestOf(3), "of 10");
+        await reading.Verify("of 10", 10);
+        await reading.Answered(3);
+        await reading.AdvanceBy((10 * Minute) - 1);
+        Assert.Equal(["of 10 until 480"], await reading.Reads(News));
+
+        await reading.AdvanceBy(1);
+        Assert.Equal(
+            [
+                new CallSession
+                {
+                    End = reading.EndOf(480),
+                    Identifier = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "ada" },
+                },
+            ],
+            await reading.SessionsRead(News));
+
+        reading.Carry(RequestOf(5), "of 31");
+        await reading.Verify("of 31", 31);
+        await reading.Answered(5);
+        Assert.Equal(["of 31 until 480"], await reading.Reads(News));
+    }
+
+    [Fact]
+    public async Task Hands_the_filter_the_call_s_own_session_once_its_session_ended_before_its_answer()
+    {
+        using var reading = new Reading();
+
+        reading.Present(SubscribingOf(1), reading.JwtOf("of 120", 120));
+        await reading.Answered(1);
+        reading.Present(SubscribingOf(3, procedure: Other), reading.JwtOf("of 30", 30));
+        await reading.Entered.WaitAsync(Patience, Cancelled);
+        Assert.Equal(["of 120 until 120"], await reading.Reads(Other));
+
+        await reading.Router.EndSession(Grace).WaitAsync(Patience, Cancelled);
+        Assert.Equal(["first failure 1 SessionRequired"], reading.Failed());
+        Assert.Equal(["of 30 until 30"], await reading.Reads(Other));
+
+        // nor is it read past that end, its call still in flight
+        await reading.AdvanceBy(30 * Minute);
+        Assert.Equal(["no data until 30"], await reading.Reads(Other));
+    }
+
+    [Fact]
+    public Task Ends_a_session_opened_anew_with_the_credential_that_opened_it_never_with_the_end_kept_before()
+    {
+        return PlayOpenedAnew(isLate: false, (reading) =>
+        {
+            return reading.Router.EndSession(Grace);
+        });
+    }
+
+    [Fact]
+    public Task Ends_a_session_opened_anew_with_the_credential_that_opened_it_its_last_subscription_gone_before_the_answer()
+    {
+        return PlayOpenedAnew(isLate: true, async (reading) =>
+        {
+            Assert.True(await reading.Router.Unsubscribe(new CallAddress(1, First)));
+            Assert.Equal(0, (await reading.Router.Gauges()).Counts["credentialSessions"]);
+        });
+    }
+
+    [Fact]
+    public async Task Gives_a_session_nothing_of_a_JWT_its_relay_verified_for_a_destination_alone_neither_its_data_nor_its_end()
+    {
+        // a later end, then the same end, which the one presented last would take
+        foreach (var minutes in new[] { 120, 60 })
+        {
+            using var reading = new Reading();
+
+            reading.Present(SubscribingOf(1), reading.JwtOf("here", 60));
+            await reading.Answered(1);
+            reading.Present(To(7, RequestOf(3)), reading.JwtOf("there", minutes, new() { ["aud"] = Destination, ["roles"] = Admin }));
+            await reading.Answered(3);
+
+            // it crossed, its call run with its own data and its own end
+            Assert.Equal([First, Second, First], reading.ConnectionsSent());
+            Assert.Equal([$"there until {minutes}"], reading.Routed);
+            Assert.Equal(["here until 60"], await reading.Reads(News));
+
+            await reading.AdvanceBy((60 * Minute) - 1);
+            Assert.Empty(reading.Failed());
+            await reading.AdvanceBy(1);
+            Assert.Equal(["first failure 1 SessionRequired"], reading.Failed());
+            Assert.Empty(reading.Errors);
+        }
+    }
+
+    [Fact]
+    public async Task Gives_a_session_the_data_and_the_end_of_a_JWT_its_relay_verified_once_its_audience_names_this_side_too()
+    {
+        using var reading = new Reading();
+        var aud = new[] { Audience, Destination };
+
+        reading.Present(SubscribingOf(1), reading.JwtOf("first", 60, new() { ["aud"] = aud }));
+        await reading.Answered(1);
+        reading.Present(To(7, RequestOf(3)), reading.JwtOf("second", 120, new() { ["aud"] = aud, ["roles"] = Admin }));
+        await reading.Answered(3);
+        Assert.Equal([First, Second, First], reading.ConnectionsSent());
+        Assert.Equal(["second until 120"], await reading.Reads(News));
+
+        await reading.AdvanceBy(61 * Minute);
+        await reading.Router.Notify(BytesOf("to admins"), new NotifyRequest
+        {
+            Procedure = News.Address,
+            Filter = (subscriber) =>
+            {
+                return RolesOf(subscriber.Session).Contains("admin");
+            },
+        }).WaitAsync(Patience, Cancelled);
+        Assert.Equal(["first notification 1 to admins"], reading.Sent().Skip(3));
+
+        await reading.AdvanceBy(59 * Minute);
+        Assert.Equal(["first failure 1 SessionRequired"], reading.Failed());
+        Assert.Empty(reading.Errors);
+    }
+
+    [Fact]
+    public async Task Gives_an_ELSEWHERE_s_session_what_its_verifier_made_of_a_relayed_call()
+    {
+        using var reading = new Reading();
+
+        reading.Carry(SubscribingOf(1), "here");
+        await reading.Verify("here", 60);
+        await reading.Answered(1);
+        reading.Carry(To(7, RequestOf(3)), "relayed");
+        await reading.Verify("relayed", 120);
+        await reading.Answered(3);
+        Assert.Equal([First, Second, First], reading.ConnectionsSent());
+        Assert.Equal(["relayed until 120"], await reading.Reads(News));
+    }
+
+    [Fact]
+    public async Task Leaves_out_a_role_withdrawn_while_its_token_still_holds_once_the_hook_and_the_filter_read_it_withdrawn()
+    {
+        var withdrawn = new HashSet<string>();
+        var entered = new TaskCompletionSource();
+        var token = Credential.Jwt(SignedOf(new Dictionary<string, object>
+        {
+            ["aud"] = Audience,
+            ["exp"] = _time.GetUtcNow().ToUnixTimeSeconds() + 3_600,
+            ["iss"] = Issuer,
+            ["jti"] = "one",
+            ["roles"] = Admin,
+            ["sub"] = "grace",
+        }));
+
+        bool IsAdmin(CallSession? session)
+        {
+            return session?.Data is JsonElement claims
+                && !(claims.TryGetProperty("jti", out var jti) && withdrawn.Contains(jti.GetString() ?? string.Empty))
+                && RolesOf(session).Contains("admin");
+        }
+
+        Start(new RouterServerOptions
+        {
+            Credentials = new Credentials { Audience = Audience, Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }] },
+        });
+        _transport.Open(First);
+
+        var dependencies = new NotificationResolverDependencies<string, string, string>
+        {
+            BeforeRequest = new BeforeRequest((request) =>
+            {
+                return IsAdmin(request.Session);
+            }),
+            Serializer = Text,
+        };
+        var toAdmins = new NotifyOptions
+        {
+            Filter = (subscriber) =>
+            {
+                return IsAdmin(subscriber.Session);
+            },
+        };
+        var news = Services.GetNotificationResolver(News, dependencies)((_, response) =>
+        {
+            return response.Answer("subscribed");
+        });
+        var flash = Services.GetNotificationResolver(Other, dependencies)(async (_, response) =>
+        {
+            entered.SetResult();
+            await _released.Task;
+            await response.Answer("subscribed");
+        });
+
+        Deliver(First, Presenting(SubscribingOf(1), token));
+        await Settle();
+
+        // admitted while the role holds, and answered once it is withdrawn
+        Deliver(First, Presenting(SubscribingOf(3, procedure: Other), token));
+        await entered.Task.WaitAsync(Patience, Cancelled);
+        await news.Notify("to admins", toAdmins).WaitAsync(Patience, Cancelled);
+        withdrawn.Add("one");
+        await news.Notify("to admins, withdrawn", toAdmins).WaitAsync(Patience, Cancelled);
+        await news.Notify("to all").WaitAsync(Patience, Cancelled);
+        await Router.EndSession(Grace).WaitAsync(Patience, Cancelled);
+        _released.SetResult();
+        await Settle();
+        await flash.Notify("to admins, withdrawn", toAdmins).WaitAsync(Patience, Cancelled);
+        await flash.Notify("to all").WaitAsync(Patience, Cancelled);
+        Deliver(First, Presenting(SubscribingOf(5), token));
+        await Settle();
+
+        Assert.Equal(
+            [
+                "first result 1 subscribed",
+                "first notification 1 to admins",
+                "first notification 1 to all",
+                "first failure 1 SessionRequired",
+                "first result 3 subscribed",
+                "first notification 3 to all",
+                "first failure 5 AccessDenied",
+            ],
+            SentSince());
+        Assert.Empty(Reported());
     }
 
     [Fact]
@@ -444,7 +938,7 @@ public sealed partial class RouterServerTests
             Procedure = News.Address,
             Filter = (subscriber) =>
             {
-                return subscriber.Identifier?.Id == "ada";
+                return subscriber.Session?.Identifier?.Id == "ada";
             },
         }).WaitAsync(Patience, Cancelled);
         await Router.Notify(BytesOf("to all"), new NotifyRequest { Procedure = News.Address }).WaitAsync(Patience, Cancelled);
@@ -542,6 +1036,25 @@ public sealed partial class RouterServerTests
         DeliverElsewhere(First, (7, "ada +3000"));
         await Settle();
         Assert.Equal(["first result 7 ada 3000"], SentSince());
+
+        // a call that resolved before the session was kept brings its end as it subscribes in it
+        NotifierOf(
+            (_, response) =>
+            {
+                return response.Answer("ok");
+            },
+            Other);
+        _transport.Carrying(First, (EnvelopeCodec.WriteEnvelope(Presenting(SubscribingOf(9, "late"), Credential.Elsewhere())), "ada +9000"));
+        await Settle();
+        _transport.Carrying(First, (EnvelopeCodec.WriteEnvelope(Presenting(SubscribingOf(11, "in", Other), Credential.Elsewhere())), "ada +3000"));
+        await Settle();
+        _released.SetResult();
+        await Settle();
+        Assert.Equal(["first result 11 ok", "first result 9 ok"], SentSince());
+        await AdvanceBy(8_999);
+        Assert.Empty(SentSince());
+        await AdvanceBy(1);
+        Assert.Equal(["first failure 11 SessionRequired", "first failure 9 SessionRequired"], SentSince());
     }
 
     [Fact]
@@ -1502,5 +2015,326 @@ public sealed partial class RouterServerTests
         public int Asks { get; set; }
 
         public int Ran { get; set; }
+    }
+
+    // a router whose echo answers, whose news subscribes as it answers, and whose other answers once
+    // released, subscribed at once, or by its answer alone when late. Its key set and its verifier
+    // answer as the test settles them, and a request that names destination 7 is answered by the
+    // second connection, which verifies Destination. A session is read as its data's name and its end,
+    // in minutes past the start
+    private sealed class Reading : IDisposable
+    {
+        private const string LateKid = "late";
+
+        private readonly long _start;
+        private readonly FakeTimeProvider _time = new();
+        private readonly SerialScheduler _scheduler = new();
+        private readonly ScriptedTransport _transport = new();
+        private readonly TaskCompletionSource<IReadOnlyList<JwtSetKey>> _keys = new();
+        private readonly Dictionary<string, TaskCompletionSource<ElsewhereSession?>> _settling = [];
+        private readonly Dictionary<uint, TaskCompletionSource> _answers = [];
+        private readonly TaskCompletionSource _entered = new();
+        private readonly TaskCompletionSource _released = new();
+
+        public Reading(bool isLate = false)
+        {
+            _start = _time.GetUtcNow().ToUnixTimeMilliseconds();
+            _transport.Clock = _time;
+            _transport.Later = _scheduler.Post;
+            Router = new RouterServer(_transport, new RouterServerOptions
+            {
+                Credentials = new Credentials
+                {
+                    Audience = Audience,
+                    Keys = [new JwtKey { Algorithm = JwtAlgorithm.Hs256, Issuer = Issuer, Jwk = Jwk }],
+                    KeySet = new JwtKeySet
+                    {
+                        Issuers = [Issuer],
+                        Ask = (_, _) =>
+                        {
+                            return new ValueTask<IReadOnlyList<JwtSetKey>>(_keys.Task);
+                        },
+                    },
+                    Verify = (carried, _) =>
+                    {
+                        return new ValueTask<ElsewhereSession?>(SettlingOf(carried).Task);
+                    },
+                },
+                Relay = new RelayOptions
+                {
+                    BeforeRoute = new BeforeRequest((request) =>
+                    {
+                        Routed.Add(ReadOf(request.Session));
+
+                        return true;
+                    }),
+                    Verifies = true,
+                },
+                ResolverScheduler = _scheduler,
+                Scheduler = _scheduler,
+            });
+            Router.Error += (reason, _) =>
+            {
+                Errors.Add(reason);
+            };
+            _transport.OnSend = (connectionHandle, envelope) =>
+            {
+                if (envelope.Header is ResultHeader or FailureHeader)
+                {
+                    AnswerOf(envelope.Header.CallId).TrySetResult();
+                }
+                else if (connectionHandle == Second && envelope.Header is RequestHeader)
+                {
+                    _scheduler.Post(() =>
+                    {
+                        _transport.Deliver(Second, EnvelopeCodec.WriteEnvelope(ResultOf(envelope.Header.CallId)));
+                    });
+                }
+            };
+
+            var services = new ServiceManager(Router);
+            var dependencies = new NotificationResolverDependencies<string, string, string> { Serializer = Text };
+
+            services.GetRequestResolver(Echo, new RequestResolverDependencies<string, string> { Serializer = Text })((_, response) =>
+            {
+                return response.Answer("echoed");
+            });
+            services.GetNotificationResolver(News, dependencies)((_, response) =>
+            {
+                return response.Answer("subscribed");
+            });
+            services.GetNotificationResolver(Other, dependencies)(async (_, response) =>
+            {
+                if (!isLate)
+                {
+                    await response.RegisterNotification();
+                }
+
+                _entered.SetResult();
+                await _released.Task;
+                await response.Answer("subscribed");
+            });
+            _transport.Open(First);
+            _transport.Open(Second);
+            Router.RegisterDestination(new ConnectionTarget(Second), new DestinationOptions { Audience = Destination, DestinationId = 7 });
+        }
+
+        public RouterServer Router { get; }
+
+        public List<Exception> Errors { get; } = [];
+
+        // what the relay's admission read of each session it was asked of
+        public List<string> Routed { get; } = [];
+
+        // settled once the call to other runs
+        public Task Entered
+        {
+            get
+            {
+                return _entered.Task;
+            }
+        }
+
+        // an end `minutes` past the start
+        public long EndOf(int minutes)
+        {
+            return _start + (minutes * Minute);
+        }
+
+        // a JWT of grace's named `name`, whose session ends `minutes` past the start
+        public Credential JwtOf(string name, int minutes, Dictionary<string, object>? claims = null)
+        {
+            return SignedJwtOf((name, minutes, "first"), claims);
+        }
+
+        // a request presenting a JWT, on the first connection
+        public void Present(Envelope request, Credential credential)
+        {
+            _transport.Deliver(First, EnvelopeCodec.WriteEnvelope(Presenting(request, credential)));
+        }
+
+        // a request presenting ELSEWHERE, on the first connection, with what its transport carried
+        public void Carry(Envelope request, string carried)
+        {
+            _transport.Carrying(First, (EnvelopeCodec.WriteEnvelope(Presenting(request, Credential.Elsewhere())), carried));
+        }
+
+        // settles the verifier with ada's session, its data what was carried, its end `minutes` past
+        // the start, none for none
+        public Task Verify(string carried, int? minutes)
+        {
+            SettlingOf(carried).SetResult(new ElsewhereSession { Id = "ada", Data = carried, End = minutes is { } given ? EndOf(given) : null });
+
+            return Settle();
+        }
+
+        // lets the call to other answer
+        public void Release()
+        {
+            _released.SetResult();
+        }
+
+        // settles once a call was answered, and what its answer does was done
+        public async Task Answered(uint callId)
+        {
+            await AnswerOf(callId).Task.WaitAsync(Patience, Cancelled);
+            await Settle();
+        }
+
+        public async Task AdvanceBy(long milliseconds)
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(milliseconds));
+            await Settle();
+        }
+
+        // a session of a JWT of 60 minutes, kept, then two tokens presented one after the other, the
+        // second settling first when `isReversed`: a key the key set has yet to give holds the slower
+        public async Task RenewInFlight(((string Name, int Minutes) First, (string Name, int Minutes) Second) presented, bool isReversed)
+        {
+            var (first, second) = presented;
+            var (quick, slow) = isReversed ? (5u, 3u) : (3u, 5u);
+
+            Present(SubscribingOf(1), JwtOf("kept", 60));
+            await Answered(1);
+            Present(RequestOf(3), SignedJwtOf((first.Name, first.Minutes, isReversed ? LateKid : "first")));
+            Present(RequestOf(5), SignedJwtOf((second.Name, second.Minutes, isReversed ? "first" : LateKid)));
+            await Answered(quick);
+            Assert.False(AnswerOf(slow).Task.IsCompleted);
+            _keys.SetResult([new JwtSetKey { Algorithm = JwtAlgorithm.Hs256, Jwk = JwkOf(LateKid) }]);
+            await Answered(slow);
+        }
+
+        // what a filter reads of each subscription to `procedure`
+        public async Task<List<CallSession?>> SessionsRead(Procedure procedure)
+        {
+            var seen = new List<CallSession?>();
+
+            await Router.Notify(BytesOf(Probe), new NotifyRequest
+            {
+                Procedure = procedure.Address,
+                Filter = (subscriber) =>
+                {
+                    seen.Add(subscriber.Session);
+
+                    return false;
+                },
+            }).WaitAsync(Patience, Cancelled);
+
+            return seen;
+        }
+
+        public async Task<List<string>> Reads(Procedure procedure)
+        {
+            return [.. (await SessionsRead(procedure)).Select(ReadOf)];
+        }
+
+        // what was sent, in order: the connection, the kind, the call id, and a failure's code or a
+        // payload's text
+        public List<string> Sent()
+        {
+            return [.. _transport.Sent.Select((entry) =>
+            {
+                var (connectionHandle, envelope) = entry;
+                var said = envelope.Failure is { } failure ? CodeOf(failure) : TextOf(envelope.Payload);
+
+                return $"{NameOf(connectionHandle)} {envelope.Kind.ToString().ToLowerInvariant()} {envelope.Header.CallId} {said}";
+            })];
+        }
+
+        public List<string> Failed()
+        {
+            return [.. Sent().Where((sent) =>
+            {
+                return sent.StartsWith("first failure", StringComparison.Ordinal);
+            })];
+        }
+
+        // the connection each envelope went to, in order
+        public List<string> ConnectionsSent()
+        {
+            return [.. _transport.Sent.Select((entry) =>
+            {
+                return entry.ConnectionHandle;
+            })];
+        }
+
+        public void Dispose()
+        {
+            Router.Dispose();
+        }
+
+        // a JWT of grace's under the key a kid names. ! A session ends 60 s past its token's exp
+        private Credential SignedJwtOf((string Name, int Minutes, string Kid) token, Dictionary<string, object>? claims = null)
+        {
+            var claimed = new Dictionary<string, object>
+            {
+                ["aud"] = Audience,
+                ["exp"] = (EndOf(token.Minutes) / 1_000) - 60,
+                ["iss"] = Issuer,
+                ["name"] = token.Name,
+                ["sub"] = "grace",
+            };
+
+            foreach (var (claim, value) in claims ?? [])
+            {
+                claimed[claim] = value;
+            }
+
+            return Credential.Jwt(SignedOf(claimed, token.Kid));
+        }
+
+        private string ReadOf(CallSession? session)
+        {
+            if (session is null)
+            {
+                return "no session";
+            }
+
+            var name = session.Data switch
+            {
+                JsonElement claims => claims.GetProperty("name").GetString(),
+                string carried => carried,
+                _ => "no data",
+            };
+            var minutes = session.End is { } end ? ((end - _start) / Minute).ToString(CultureInfo.InvariantCulture) : "none";
+
+            return $"{name} until {minutes}";
+        }
+
+        private TaskCompletionSource<ElsewhereSession?> SettlingOf(string carried)
+        {
+            lock (_settling)
+            {
+                if (!_settling.TryGetValue(carried, out var settling))
+                {
+                    settling = new TaskCompletionSource<ElsewhereSession?>();
+                    _settling[carried] = settling;
+                }
+
+                return settling;
+            }
+        }
+
+        private TaskCompletionSource AnswerOf(uint callId)
+        {
+            lock (_answers)
+            {
+                if (!_answers.TryGetValue(callId, out var answer))
+                {
+                    answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _answers[callId] = answer;
+                }
+
+                return answer;
+            }
+        }
+
+        private async Task Settle()
+        {
+            for (var round = 0; round < 3; round += 1)
+            {
+                await _scheduler.WhenIdle().WaitAsync(Patience, Cancelled);
+            }
+        }
     }
 }

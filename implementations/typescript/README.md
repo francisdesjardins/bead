@@ -115,12 +115,12 @@ client.router.on('credentialWithdrawn', () => {
   void signIn().then(async (renewed) => {
     token = renewed;
     client.router.credential = elsewhere();
-    // a new connection, whose upgrade the provider gives the new credential
+    // a new connection, whose upgrade carries the new credential
     await client.reconnect();
   });
 });
 await client.connect({
-  credentialProvider: () => {
+  credential: () => {
     return elsewhere().carried;
   },
   host: 'localhost',
@@ -128,10 +128,10 @@ await client.connect({
 });
 ```
 
-`credentialProvider` is asked at each attempt, reconnections included. Attempts that share a provider wait
-for each other, so stop asking when its `signal` aborts. The router's `ELSEWHERE` must hold the same bytes
-as the upgrade, or the call fails before it goes. The server reads no credential from an upgrade that
-carries an `Origin`.
+A connect's `credential` is a string, or a function asked for one at each attempt, reconnections included.
+Attempts that share a function wait for each other, so stop asking when its `signal` aborts. The router's
+`ELSEWHERE` must hold the same bytes as the upgrade, or the call fails before it goes. The server reads no
+credential from an upgrade that carries an `Origin`.
 
 ### TLS and localhost in Node
 
@@ -358,6 +358,15 @@ and admits only by returning `true`. A call it refuses is answered `ACCESS_DENIE
 `toEach(connectionHandles)` to each connection of a list, and `toOthers(connectionHandle)` to every connection
 but one. Each gives a `notify` of its own, and its `filter` option narrows it further. A notification to a
 handle no connection has reaches nobody.
+
+A filter reads the subscriber's `connectionHandle` and its `session`: the session its subscription is in as
+the notification goes, with its `data`, its `end` and its `identifier`. A subscriber in no session has none.
+Once a client renews its `JWT`, `session.data` holds the claims of the token that ends last. An `ELSEWHERE`'s
+session holds what your verifier made of the last call, and no data once that credential has ended.
+
+To withdraw a role before its token ends, refuse that token's `jti` in both the hook and the filter, then call
+`server.router.endSession(identifier)`. Ending the session alone is not enough: a token that still holds
+opens a new one.
 
 A command goes to one connection, by `to(connectionHandle).command.<name>`, and fails when that connection is
 closed. When nobody answers it in time, `closeOnCommandTimeout: true` on the server closes that connection.

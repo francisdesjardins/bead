@@ -2397,7 +2397,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
       await client.connect({
         host,
         port: portOf(server),
-        credentialProvider: ({ signal }) => {
+        credential: ({ signal }) => {
           signal.addEventListener(
             'abort',
             () => {
@@ -2435,7 +2435,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
       const connecting = client.connect({
         host,
         port: portOf(server),
-        credentialProvider: () => {
+        credential: () => {
           asked.push(isCalling);
           return BEARER;
         },
@@ -2470,7 +2470,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
         client.connect({
           host,
           port: portOf(server),
-          credentialProvider: () => {
+          credential: () => {
             drop(client);
             return BEARER;
           },
@@ -2520,7 +2520,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
           port: 8080,
           timeout: 100,
           signal: cancelling.signal,
-          credentialProvider: () => {
+          credential: () => {
             entered.resolve();
             return answer.promise;
           },
@@ -2565,7 +2565,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
             port: 8080,
             timeout: 100,
             signal: cancelling.signal,
-            credentialProvider: ({ signal }) => {
+            credential: ({ signal }) => {
               entered.resolve(signal);
               return answer.promise;
             },
@@ -2629,7 +2629,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
       try {
         const first = client.connect({
           ...target,
-          credentialProvider: provider,
+          credential: provider,
           signal: cancelling.signal,
         });
         const failed = first.catch((reason: unknown) => {
@@ -2640,7 +2640,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
         expect(await failed).toBeInstanceOf(CancelError);
         await client.connect({
           ...target,
-          credentialProvider: () => {
+          credential: () => {
             otherCalls += 1;
             return BEARER;
           },
@@ -2650,7 +2650,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
         expect(client.isOpen()).toBe(true);
         expect(client.carries(BEARER)).toBe(true);
         await client.disconnect({ isQuick: true });
-        const held = client.connect({ ...target, credentialProvider: provider, timeout: 100 });
+        const held = client.connect({ ...target, credential: provider, timeout: 100 });
         const refused = held.catch((reason: unknown) => {
           return reason;
         });
@@ -2663,7 +2663,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
         } else {
           answer.resolve('Bearer abandoned');
         }
-        await client.connect({ ...target, credentialProvider: provider });
+        await client.connect({ ...target, credential: provider });
         expect(calls).toBe(2);
         expect(otherCalls).toBe(1);
         expect(client.isOpen()).toBe(true);
@@ -2725,7 +2725,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
             .connect({
               host,
               port: portOf(server),
-              credentialProvider: provider,
+              credential: provider,
               signal: cancelling.signal,
             })
             .catch((reason: unknown) => {
@@ -2737,7 +2737,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
           const second = client.connect({
             host,
             port: portOf(server),
-            credentialProvider: provider,
+            credential: provider,
           });
           const outcome = second.catch((reason: unknown) => {
             return reason;
@@ -2816,7 +2816,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
             .connect({
               host,
               port: portOf(server),
-              credentialProvider: provider,
+              credential: provider,
               signal: cancelling.signal,
             })
             .catch((reason: unknown) => {
@@ -2830,7 +2830,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
             .connect({
               host,
               port: portOf(server),
-              credentialProvider: provider,
+              credential: provider,
               signal: waiting.signal,
               timeout: 100,
             })
@@ -2894,7 +2894,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
         host,
         port: 8080,
         timeout: 100,
-        credentialProvider: ({ signal }) => {
+        credential: ({ signal }) => {
           signal.addEventListener(
             'abort',
             () => {
@@ -2927,7 +2927,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
       client.connect({
         host,
         port: 8080,
-        credentialProvider: () => {
+        credential: () => {
           throw reason;
         },
       })
@@ -3041,7 +3041,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
     const client = createWebSocketTransportClient({ WebSocket: Ws });
 
     await client.connect({
-      credentialProvider: ({ signal }) => {
+      credential: ({ signal }) => {
         signals.push(signal);
         handed += 1;
 
@@ -3099,7 +3099,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
     const failing = createWebSocketTransportClient({ WebSocket: Ws });
     const reason: unknown = await failing
       .connect({
-        credentialProvider: () => {
+        credential: () => {
           throw away;
         },
         host,
@@ -3141,7 +3141,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
 
     // the upgrade itself would carry it in the clear, a provider's alike, which is never called
     let called = 0;
-    const credentialProvider = () => {
+    const credential = () => {
       called += 1;
 
       return BEARER;
@@ -3149,7 +3149,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
 
     for (const faraway of [
       { ...target, credential: BEARER, host: '192.0.2.1' },
-      { ...target, credentialProvider, host: 'example.com' },
+      { ...target, credential, host: 'example.com' },
     ]) {
       await expect(client.connect(faraway)).rejects.toThrow(
         new ProgrammerError(
@@ -3169,7 +3169,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
 
     await provided.connect({
       ...target,
-      credentialProvider: () => {
+      credential: () => {
         called += 1;
 
         return handed;
@@ -3205,7 +3205,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
     });
 
     const connecting = client.connect({
-      credentialProvider: ({ signal }) => {
+      credential: ({ signal }) => {
         entered.resolve(signal);
 
         return answer.promise;
@@ -3249,22 +3249,56 @@ test.describe('WebSocketTransportClient, what it carries', () => {
     expect(sockets.size).toBe(before);
   });
 
-  test('refuses a credential and a credential provider given together', async () => {
+  test('refuses a credential that is neither a string nor a function', async () => {
     const client = createWebSocketTransportClient({ WebSocket: Ws });
 
-    await expect(
-      client.connect({
-        credential: BEARER,
-        credentialProvider: () => {
-          return BEARER;
+    for (const credential of [12, null, true, {}, Promise.resolve(BEARER)]) {
+      await expect(
+        client.connect({ credential: credential as unknown as string, host, port: 8_080 })
+      ).rejects.toThrow(
+        new ProgrammerError(
+          'a credential holds visible ASCII, spaces and tabs alone, none first or last'
+        )
+      );
+    }
+
+    expect(client.isUninitialized()).toBe(true);
+  });
+
+  test('types its credential as a string or a function that gives one', () => {
+    const renew = (): Promise<string> => {
+      return Promise.resolve(BEARER);
+    };
+    const given: (string | undefined)[] = [undefined];
+    const taken: IWebSocketTransportClientConnectOptions[] = [
+      { credential: BEARER, host, port: 8_080 },
+      { credential: renew, host, port: 8_080 },
+      {
+        credential: ({ signal }) => {
+          return signal.aborted ? '' : BEARER;
         },
         host,
         port: 8_080,
-      })
-    ).rejects.toThrow(
-      new ProgrammerError('a connect takes a credential or a credential provider, not both')
-    );
-    expect(client.isUninitialized()).toBe(true);
+      },
+      { credential: given[0] ?? renew, host, port: 8_080 },
+      { credential: given[0], host, port: 8_080 },
+      // @ts-expect-error -- a credential is no number
+      { credential: 12, host, port: 8_080 },
+      {
+        // @ts-expect-error -- what a function gives is a string
+        credential: () => {
+          return 12;
+        },
+        host,
+        port: 8_080,
+      },
+      // @ts-expect-error -- the function is given, not the promise it makes
+      { credential: renew(), host, port: 8_080 },
+      // @ts-expect-error -- one option takes both
+      { credentialProvider: renew, host, port: 8_080 },
+    ];
+
+    expect(taken).toHaveLength(9);
   });
 
   // a platform's: a page's script writes no field of its own choosing on an upgrade (WHATWG
@@ -3289,7 +3323,7 @@ test.describe('WebSocketTransportClient, what it carries', () => {
       for (const given of [
         { credential: BEARER },
         {
-          credentialProvider: () => {
+          credential: () => {
             called += 1;
 
             return BEARER;
@@ -5334,19 +5368,6 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
       ],
       // its host before its credential, which a host refused leaves unjudged
       [{ credential: BEARER, host: 'x y', port: 8_080 }, ws.Spied, NO_HOST],
-      // a credential and a provider both before a credential in the clear
-      [
-        {
-          credential: BEARER,
-          credentialProvider: () => {
-            return BEARER;
-          },
-          host: 'evil.example',
-          port: 8_080,
-        },
-        ws.Spied,
-        'a connect takes a credential or a credential provider, not both',
-      ],
       // a credential in the clear before a constructor without ws's shape
       [{ credential: BEARER, host: 'evil.example', port: 8_080 }, platform.Spied, IN_THE_CLEAR],
     ] as const) {
@@ -5415,7 +5436,7 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
     await using credited = createWebSocketTransportClient({ WebSocket: spiedOf(WsClient) });
     const refused = await settledOf(() => {
       return credited.connect({
-        credentialProvider: () => {
+        credential: () => {
           provided.push('asked');
 
           return BEARER;

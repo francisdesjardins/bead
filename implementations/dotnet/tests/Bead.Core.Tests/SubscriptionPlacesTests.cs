@@ -246,7 +246,7 @@ public sealed class SubscriptionPlacesTests
         var grace = new SessionIdentifier { Scheme = CredentialScheme.Elsewhere, Id = "grace" };
         var inGrace = (uint callId) =>
         {
-            return SubscribingOf(callId) with { Session = new CallSession { Identifier = grace } };
+            return SubscribingOf(callId) with { Presented = new Presented(new CallSession { Identifier = grace }, null, 1) };
         };
 
         places.Settle(SubscribingOf(1), Subscribing);
@@ -258,8 +258,8 @@ public sealed class SubscriptionPlacesTests
         Assert.Equal([1u, 3u, 5u], Held(notifications));
 
         Assert.Equal([1u], CallIdsOf(places.Drop(First)));
-        Assert.Equal([3u, 5u], CallIdsOf(places.Drop(new Subscriber { ConnectionHandle = First, Identifier = grace with { } })));
-        Assert.Empty(places.Drop(new Subscriber { ConnectionHandle = First, Identifier = grace with { Id = "Grace" } }));
+        Assert.Equal([3u, 5u], CallIdsOf(places.Drop(new SubscriptionPlace { ConnectionHandle = First, Identifier = grace with { } })));
+        Assert.Empty(places.Drop(new SubscriptionPlace { ConnectionHandle = First, Identifier = grace with { Id = "Grace" } }));
     }
 
     [Fact]
