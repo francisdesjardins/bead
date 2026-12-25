@@ -330,10 +330,16 @@ internal static class ClientContract
         await using var bench = await benches.Live(TimeProvider.System);
         var gate = Assert.IsType<Lock>(bench.Client.GetType().GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(bench.Client));
         var continuations = new HeldContinuations((ClientBench.Patience, Cancelled));
-        var connecting = continuations.Begin(() =>
+        Task connecting;
+
+        // ! answered once the call returned: a connect answered within it opens with no turn to hold
+        using (bench.Hold())
         {
-            return bench.Connect(Cancelled);
-        });
+            connecting = continuations.Begin(() =>
+            {
+                return bench.Connect(Cancelled);
+            });
+        }
 
         for (var turn = 0; turn < before; turn += 1)
         {
