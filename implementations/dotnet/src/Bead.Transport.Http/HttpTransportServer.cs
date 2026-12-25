@@ -7,6 +7,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -1396,7 +1397,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             return Interlocked.Read(ref unsent);
         }
 
-        var pace = new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = bytesPerSecond, SendGracePeriod = grace, Clock = platform });
+        var pace = new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = bytesPerSecond, SendGracePeriod = grace, Clock = platform, Queue = QueueOf(context) });
 
         pace.Hand(bytes.Length);
 
@@ -1420,6 +1421,12 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         }
 
         return Volatile.Read(ref isLate);
+    }
+
+    // the answers its connection carries: over HTTP/1.1 Kestrel serves one at a time
+    private static SendQueue? QueueOf(HttpContext context)
+    {
+        return context.Features.Get<IConnectionItemsFeature>() is { } connection ? SendQueue.Of(connection.Items) : null;
     }
 
     // ! a connection dropped behind a bound of its own (spec 15.9, 15.12), its exchange lost, as an

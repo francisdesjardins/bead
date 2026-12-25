@@ -2,18 +2,20 @@ import { EventEmitter, once } from 'node:events';
 import {
   createServer,
   type IncomingHttpHeaders,
-  type IncomingMessage,
+  IncomingMessage,
   type ServerResponse,
 } from 'node:http';
 import {
   type ClientHttp2Session,
+  type ClientHttp2Stream,
   connect as connectHTTP2,
   constants as http2Constants,
   createSecureServer,
   createServer as createHTTP2Server,
 } from 'node:http2';
-import { request as requestHTTPS } from 'node:https';
+import { Agent, request as requestHTTPS } from 'node:https';
 import { connect as connectTcp, type Socket } from 'node:net';
+import type { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { connect as connectTLS } from 'node:tls';
 import { gzipSync } from 'node:zlib';
@@ -80,6 +82,7 @@ import {
 import { createFakeHTTPServer } from './fake-http-server';
 import { NO_HOST_FORMS } from './no-host-forms';
 import {
+  bodyOctetsOf,
   HEADERS_NEVER_WHOLE,
   idleEndsOverHTTP2,
   PING,
@@ -89,6 +92,7 @@ import {
   streamEndOf,
   tlsSocketOn,
 } from './raw-http2';
+import { createSlowRelay } from './slow-relay';
 import { TLS_FIXTURE } from './tls-fixture';
 import {
   BEARER,
@@ -1997,6 +2001,22 @@ const askedOverHTTP2 = async (
   return { body, stream };
 };
 
+/** The handle of the connection `server` drew last. */
+const handleOfLast = ({
+  clients,
+}: Pick<
+  ReturnType<typeof createHTTPTransportServer>,
+  'clients'
+>): TransportServerConnectionHandle => {
+  const last = clients.at(-1);
+
+  if (last === undefined) {
+    throw new Error('the connection is drawn');
+  }
+
+  return last.connectionHandle;
+};
+
 /** A transport server under TLS, HTTP/2 and HTTP/1.1 on one port, and a session to it. */
 const startSecure = async (options: Partial<IHTTPTransportServerOptions> = {}) => {
   const server = createHTTPTransportServer({
@@ -2118,8 +2138,8 @@ test.describe('createHTTPTransportServer, over TLS', () => {
           await heard;
         }
 
-        await server
-          .send(
+        const sent = await outcomeOf(
+          server.send(
             {
               data:
                 kind === 'answer'
@@ -2128,7 +2148,13 @@ test.describe('createHTTPTransportServer, over TLS', () => {
             },
             client.connectionHandle
           )
-          .catch(() => {});
+        );
+
+        // an answer's send fails with it, and a notification's settled as its outbox took it
+        expect([kind, sent]).toEqual([
+          kind,
+          kind === 'answer' ? 'the exchange closed before its answer went out' : 'settled',
+        ]);
         await closed;
         await expect
           .poll(() => {
@@ -2145,6 +2171,236 @@ test.describe('createHTTPTransportServer, over TLS', () => {
         session.destroy();
       }
     }
+  });
+
+  // spec 15.12; RFC 9113 §6.9.1
+  test("resets over HTTP/2 the answer left unread past its deadline, and keeps one that waits behind it for their session's window", async () => {
+    // 1 MiB takes 2.1 s at the rate, and 20,000 bytes have the grace alone
+    await using started = await startSecure({
+      minimumSendBytesPerSecond: 500_000,
+      sendGracePeriod: 200,
+    });
+    const { port, server, session } = started;
+    const closes: [boolean, string][] = [];
+    const sends: Promise<unknown>[] = [];
+
+    server.on('close', (wasClean, connectionHandle) => {
+      closes.push([wasClean, connectionHandle]);
+    });
+
+    // ! its streams' windows are wide, so what holds an answer is its session's, 65,535 octets
+    await using raw = await rawSessionOverHTTP2(port, { initialWindowSize: 8 * 1_048_576 });
+    const handles: TransportServerConnectionHandle[] = [];
+
+    for (const [stream, extra] of [
+      [1, 1_048_576],
+      [3, 20_000],
+    ] as const) {
+      const token = await drawnOverHTTP2(session);
+      const handle = handleOfLast(server);
+      const heard = new Promise((resolve) => {
+        server.on('message', resolve);
+      });
+
+      handles.push(handle);
+      raw.request(stream, {
+        body: envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 }),
+        fields: [
+          ['content-type', BEAD_MEDIA_TYPE],
+          [CONNECTION_TOKEN_HEADER, token],
+        ],
+        path: '/bead',
+      });
+      await heard;
+      sends.push(
+        server.send({ data: envelopeOf(ENVELOPE_KINDS.RESULT, { callId: 1, extra }) }, handle).then(
+          () => {
+            return 'settled';
+          },
+          (reason: unknown) => {
+            return (reason as Error).message;
+          }
+        )
+      );
+      // the first fills the session's window before the second is handed
+      await raw.until((frames) => {
+        return bodyOctetsOf(frames, 1) === 65_535;
+      }, 5_000);
+    }
+
+    await raw.until((frames) => {
+      return (
+        streamEndOf(frames, 1).reset !== undefined || streamEndOf(frames, 3).reset !== undefined
+      );
+    }, 8_000);
+    expect([streamEndOf(raw.frames, 1).reset, streamEndOf(raw.frames, 3).reset]).toEqual([
+      INTERNAL_ERROR,
+      undefined,
+    ]);
+
+    // its client gives the window back, and the second is read whole
+    raw.widen(0, 65_535);
+    await raw.until((frames) => {
+      return streamEndOf(frames, 3).isWhole;
+    }, 5_000);
+    expect(streamEndOf(raw.frames, 3)).toEqual({
+      isAfterReset: false,
+      isWhole: true,
+      reset: undefined,
+      status: 200,
+    });
+    expect(bodyOctetsOf(raw.frames, 3)).toBe(20_008);
+    expect(await Promise.all(sends)).toEqual([
+      'the exchange closed before its answer went out',
+      'settled',
+    ]);
+    expect(closes).toEqual([[false, handles[0]]]);
+  });
+
+  // spec 15.12
+  test('keeps a client that reads all along through a small answer and a large one, over HTTP/1.1 and HTTP/2, whichever goes first', async () => {
+    test.setTimeout(60_000);
+    await using started = await startSecure({
+      minimumSendBytesPerSecond: 100_000,
+      sendGracePeriod: 1_000,
+    });
+    const { port, server } = started;
+    const told: unknown[] = [];
+
+    server.on('error', (error) => {
+      told.push(error);
+    });
+    server.on('close', (...close) => {
+      told.push(close);
+    });
+
+    // 100 bytes have 1 s, and 16 MiB 168 s. The client reads 300,000 bytes a second for 5 s, then
+    // freely: the grace, a second of check, one of a platform's heartbeat and the 2 s of 15.12
+    await using relays = new AsyncDisposableStack();
+    const reading = async ({
+      extras,
+      isHTTP2,
+    }: {
+      extras: readonly number[];
+      isHTTP2: boolean;
+    }) => {
+      const relay = relays.use(await createSlowRelay(port, { bytesPerSecond: 300_000 }));
+      const url = `https://${host}:${String(relay.port)}`;
+      const agent = new Agent({ ca: TLS_FIXTURE.cert, keepAlive: true, maxSockets: 1 });
+      const session = isHTTP2
+        ? connectHTTP2(url, { ca: TLS_FIXTURE.cert, settings: { initialWindowSize: 16_777_216 } })
+        : undefined;
+
+      session?.on('error', () => {});
+      session?.on('connect', () => {
+        session.setLocalWindowSize(67_108_864);
+      });
+
+      // one exchange: its answer's connection token, and the length of its body
+      const exchange = async (
+        body: Uint8Array,
+        token?: string
+      ): Promise<{ length: number; token: string }> => {
+        const fields = {
+          'content-type': BEAD_MEDIA_TYPE,
+          'content-length': String(body.length),
+          ...(token === undefined ? {} : { [CONNECTION_TOKEN_HEADER]: token }),
+        };
+        const asking =
+          session?.request({ ':method': 'POST', ':path': '/bead', ...fields }) ??
+          requestHTTPS(`${url}/bead`, { agent, headers: fields, method: 'POST' });
+        const answered = new Promise<{ fields: IncomingHttpHeaders; from: Readable }>((resolve) => {
+          asking.once('response', (response: IncomingHttpHeaders | IncomingMessage) => {
+            resolve(
+              response instanceof IncomingMessage
+                ? { fields: response.headers, from: response }
+                : { fields: response, from: asking as ClientHttp2Stream }
+            );
+          });
+        });
+
+        asking.on('error', () => {});
+        asking.end(body);
+
+        const answer = await answered;
+        let length = 0;
+
+        for await (const chunk of answer.from) {
+          length += (chunk as Buffer).length;
+        }
+
+        return { length, token: String(answer.fields[CONNECTION_TOKEN_HEADER]) };
+      };
+
+      const drawn: { extra: number; handle: TransportServerConnectionHandle; token: string }[] = [];
+
+      for (const extra of extras) {
+        const { token } = await exchange(new Uint8Array(0));
+
+        drawn.push({ extra, handle: handleOfLast(server), token });
+      }
+
+      return async (): Promise<number[]> => {
+        const freed = setTimeout(relay.free, 5_000);
+        const lengths: Promise<{ length: number }>[] = [];
+
+        for (const { extra, handle, token } of drawn) {
+          const heard = new Promise<void>((resolve) => {
+            server.on('message', (_, from) => {
+              if (from === handle) {
+                resolve();
+              }
+            });
+          });
+
+          lengths.push(exchange(envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 }), token));
+          await heard;
+          void outcomeOf(
+            server.send({ data: envelopeOf(ENVELOPE_KINDS.RESULT, { callId: 1, extra }) }, handle)
+          );
+
+          // a small one that goes first is read before the large one is asked for
+          if (extra < 1_000 && lengths.length === 1) {
+            await lengths[0];
+          }
+
+          await sleep(200);
+        }
+
+        const read = await Promise.all(lengths);
+
+        clearTimeout(freed);
+        session?.destroy();
+        agent.destroy();
+
+        return read.map(({ length }) => {
+          return length;
+        });
+      };
+    };
+
+    const small = 92;
+    const large = 16 * 1_048_576;
+
+    // ! drawn one after another, since a connection is told by its handle alone, then read at once
+    const reads = [
+      await reading({ extras: [small, large], isHTTP2: false }),
+      await reading({ extras: [small, large], isHTTP2: true }),
+      await reading({ extras: [large, small], isHTTP2: true }),
+    ];
+
+    expect(
+      await Promise.all(
+        reads.map((read) => {
+          return read();
+        })
+      )
+    ).toEqual([
+      [small + 8, large + 8],
+      [small + 8, large + 8],
+      [large + 8, small + 8],
+    ]);
+    expect(told).toEqual([]);
   });
 
   // spec 15.12

@@ -730,8 +730,8 @@ each caller that brings one (section 2.4), so it judges the floor of section 12.
 after the timeout. It holds what comes and what goes by the bounds of section 15.12 of `spec.md`, by
 their names and their defaults: `bodyBytesBudget`, `maximumBodyBytes`, `headersTimeout`,
 `minimumBodyBytesPerSecond` and `bodyGracePeriod` for what comes; `minimumSendBytesPerSecond`,
-`sendGracePeriod` and `maximumUnsentBytes` for an answer and a stream that go out, a stream's
-response dropped past either as a WebSocket's connection is, which closes its exchange's connection.
+`sendGracePeriod` and `maximumUnsentBytes` for an answer and a stream that go out: a response past
+either is dropped before its end, which closes its exchange's connection.
 Its `maximumBodyBytes`, 16,778,240, and its `maximumUnsentBytes`, 184,551,424, are taken over the
 defaults of section 12.2 of `spec.md` whatever limits its exchanges take. A gateway whose limits
 raise its exchanges' envelope or their transfers SHOULD be given both over them, and a

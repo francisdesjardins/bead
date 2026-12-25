@@ -1813,8 +1813,8 @@ could not be written, a request unanswered past the exchange timeout, 5 minutes 
 envelope still refused `busy` past it from its first send (section 15.6) — closes the connection at
 both ends, as a socket that drops does;
 the exchanges it handed on are cut, never answered. So does the 404 marked
-`connection-unknown`. An answer whose socket still holds it past its deadline (section 15.12) is an
-answer that could not be written. A request handed on is never refused: when its connection closes,
+`connection-unknown`. An answer that still waits for its client past its deadline (section 15.12) is
+an answer that could not be written. A request handed on is never refused: when its connection closes,
 its exchange gets its 200 head and is cut, and a cut that overtakes the head on its way leaves the
 exchange lost, which its client counts so. A connection with no exchange under way for its
 inactivity timeout, 5 minutes by default, closes.
@@ -1941,7 +1941,13 @@ pace, and at a WebSocket's address to a bound besides. Each envelope handed move
 deadline to the later of now plus the longer of `sendGracePeriod` and the time its bytes take at
 `minimumSendBytesPerSecond`, and the deadline before plus that time; a connection whose socket
 still holds something past its deadline is dropped, as Kestrel holds a response to its
-`MinResponseDataRate`; over HTTP, its exchange is lost (section 15.7). An envelope that would take
+`MinResponseDataRate`. Over HTTP each answer has a deadline of its own, and is judged by its own
+bytes: it waits until its socket took the last of them, whatever that socket takes after it, and one
+that still waits past its deadline loses its exchange (section 15.7). Over HTTP/2 it waits for its
+stream's window and its session's as it waits for the socket
+([RFC 9113 §5.2.1](https://www.rfc-editor.org/rfc/rfc9113#section-5.2.1)). Where one socket carries
+several answers, the time one waits behind another it was handed before, and which waits still, moves
+its deadline by as much. An envelope that would take
 what waits for a WebSocket's socket past `maximumUnsentBytes` drops it too. The server reports each
 drop, naming the bound. A dropped WebSocket connection closes with no closing handshake, its close
 unclean, since a peer that does not read would read no close frame waiting behind what it does not

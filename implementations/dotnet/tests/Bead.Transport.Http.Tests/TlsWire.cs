@@ -23,6 +23,12 @@ internal sealed record TlsAnswer(int? Status, string? Refusal, uint? Reset, uint
 internal sealed record TlsEnd(bool IsWhole, uint? Reset);
 
 /// <summary>
+/// What came of one stream of a session: its DATA's octets, whether its END_STREAM came, and the code
+/// a RST_STREAM reset it with.
+/// </summary>
+internal sealed record TlsStream(int Stream, int Octets, bool IsWhole, uint? Reset);
+
+/// <summary>
 /// A socket of the tests' own over TLS, trusting the certificate given alone, which writes by hand
 /// what <see cref="HttpClient"/> will not, since it derives <c>:authority</c> from its URI and judges
 /// a <c>Host</c> itself: over HTTP/2 (RFC 9113), offered by ALPN, its preface, an empty SETTINGS and
@@ -42,9 +48,14 @@ internal sealed class TlsWire : IAsyncDisposable
     private const byte Settings = 0x4;
     private const byte Ping = 0x6;
     private const byte GoAway = 0x7;
+    private const byte WindowUpdate = 0x8;
     private const byte EndStream = 0x1;
     private const byte EndHeaders = 0x4;
     private const byte Acknowledged = 0x1;
+    private const ushort InitialWindowSize = 0x4;
+
+    // the most a frame carries before a server's SETTINGS raise it (RFC 9113 §4.2)
+    private const int FrameBytes = 16_384;
 
     // the fields of RFC 7541's static table a response's status is written by (Appendix A)
     private static readonly Dictionary<int, int> StaticStatuses = new() { [8] = 200, [9] = 204, [10] = 206, [11] = 304, [12] = 400, [13] = 404, [14] = 500 };
@@ -63,6 +74,15 @@ internal sealed class TlsWire : IAsyncDisposable
 
     // whether the last HEADERS a stream was answered with ended it
     private bool _isEnded;
+
+    // what came of each stream Taken read, by its number
+    private readonly Dictionary<int, TlsStream> _streams = [];
+
+    /// <summary>
+    /// The window its SETTINGS give each stream (RFC 9113 §6.5.2), set before its first request; the
+    /// protocol's own 65,535 octets when null.
+    /// </summary>
+    public uint? InitialWindow { get; set; }
 
     private TlsWire(TcpClient tcp, SslStream tls)
     {
@@ -233,11 +253,21 @@ internal sealed class TlsWire : IAsyncDisposable
         }
     }
 
-    // the connection's preface and an empty SETTINGS, the server's own acknowledged
+    // the connection's preface and its SETTINGS, empty but for the window given, the server's own
+    // acknowledged
     private async Task Begin()
     {
+        var settings = Array.Empty<byte>();
+
+        if (InitialWindow is { } window)
+        {
+            settings = new byte[6];
+            BinaryPrimitives.WriteUInt16BigEndian(settings, InitialWindowSize);
+            BinaryPrimitives.WriteUInt32BigEndian(settings.AsSpan(2), window);
+        }
+
         await _tls.WriteAsync(Preface, Cancelled);
-        await _tls.WriteAsync(FrameOf((Settings, 0, 0), []), Cancelled);
+        await _tls.WriteAsync(FrameOf((Settings, 0, 0), settings), Cancelled);
 
         // ! the server's SETTINGS acknowledged before the request goes, so nothing is written once a
         // session may end: a write that meets a session Kestrel ended draws a reset, which takes its
@@ -445,6 +475,78 @@ internal sealed class TlsWire : IAsyncDisposable
         }
 
         return new TlsEnd(isWhole, null);
+    }
+
+    /// <summary>
+    /// A request of the fields and the body given on the session's next stream, nothing read of what
+    /// comes: its stream, which <see cref="Taken"/> follows beside the session's others.
+    /// </summary>
+    public async Task<int> Post(IReadOnlyList<(string Name, string Value)> fields, byte[] body)
+    {
+        if (_nextStream == 1)
+        {
+            await Begin();
+        }
+
+        var stream = await Headed(fields, EndHeaders);
+
+        for (var at = 0; at + FrameBytes < body.Length; at += FrameBytes)
+        {
+            await Send(body[at..(at + FrameBytes)], false);
+        }
+
+        await Send(body[^(body.Length == 0 ? 0 : ((body.Length - 1) % FrameBytes) + 1)..], true);
+
+        return stream;
+    }
+
+    /// <summary>
+    /// The octets given added to the window of the stream given, the session's when 0 (RFC 9113
+    /// §6.9). What <see cref="Taken"/> reads gives none back by itself.
+    /// </summary>
+    public async Task Widen(int stream, int octets)
+    {
+        var increment = new byte[4];
+
+        BinaryPrimitives.WriteInt32BigEndian(increment, octets);
+        await _tls.WriteAsync(FrameOf((WindowUpdate, 0, stream), increment), Cancelled);
+    }
+
+    /// <summary>
+    /// The first stream of the session of which the condition given holds, as its frames are read:
+    /// what came of it so far. A session that ends, or the bound given past, fails.
+    /// </summary>
+    public async Task<TlsStream> Taken(Func<TlsStream, bool> condition, TimeSpan within)
+    {
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+
+        bound.CancelAfter(within);
+
+        while (await ReadFrameWithin(bound.Token) is { } frame)
+        {
+            var (type, flags, number, payload) = frame;
+
+            Assert.True(type != GoAway, "the session ended");
+
+            if (type is not (Data or ResetStream))
+            {
+                continue;
+            }
+
+            var before = _streams.GetValueOrDefault(number) ?? new TlsStream(number, 0, false, null);
+            var after = type == Data
+                ? before with { Octets = before.Octets + payload.Length, IsWhole = before.IsWhole || (flags & EndStream) != 0 }
+                : before with { Reset = BinaryPrimitives.ReadUInt32BigEndian(payload) };
+
+            _streams[number] = after;
+
+            if (condition(after))
+            {
+                return after;
+            }
+        }
+
+        throw new TimeoutException($"nothing of the kind came within {within}: {string.Join(", ", _streams.Values)}");
     }
 
     /// <summary>A POST on the next client stream of the same HTTP/2 session.</summary>

@@ -64,6 +64,7 @@ import {
   MINIMUM_SEND_BYTES_PER_SECOND,
   resetOn,
   SEND_GRACE_PERIOD,
+  sendQueueOf,
 } from './server-bounds';
 import { withPolicy } from './http-policy';
 import { takingOf } from './shared/procedures-taken';
@@ -595,6 +596,7 @@ export const createHTTPTransportServer = (
             late: () => {
               late(lateOf(pace));
             },
+            queue: sendQueueOf(response),
             unsent: () => {
               return response.writableFinished ? 0 : Math.max(1, response.writableLength ?? 1);
             },
@@ -1428,8 +1430,11 @@ export const createHTTPTransportServer = (
           const { response } = exchange;
 
           return createPromise((resolve, reject) => {
+            // ! over HTTP/2 a stream's reset ends its response by `finish` too, what it held unwritten
             response.on('finish', () => {
-              resolve();
+              if (response.writableFinished) {
+                resolve();
+              }
             });
             response.on('close', () => {
               if (!response.writableFinished) {
@@ -1455,6 +1460,7 @@ export const createHTTPTransportServer = (
             paceAnswer(response, {
               bytes: bytes.length,
               late: (why) => {
+                reject(new GenericError('the exchange closed before its answer went out'));
                 cut(response);
                 drop(connection, why);
               },

@@ -375,9 +375,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   made the call of a request whose body was still coming. On the C# side, a gateway mapped with
   `MapBeadGateway` ended none, and a gateway on its own listener took 30 seconds to stop with an
   exchange under way or half a request received. It takes about a second at most.
-- On the TypeScript side, an answer cut partway over HTTP/2 resets its stream with `INTERNAL_ERROR`, as
-  on the other sides: a connection that closes before its answer, a client that reads too slowly, a
-  write that fails. The stream ended with `NO_ERROR`, and a browser took the part it had for the whole
+- On the Rust side, an HTTP server and a gateway on its own listener keep a client that reads. A small
+  answer the client had taken was judged late when a larger one behind it kept the socket busy past
+  `sendGracePeriod`, and the socket was closed with everything on it. The defect was in 0.19.0. A
+  small answer that a client leaves unread over HTTP/2 is held to the pace too, where it was never
+  judged, and past its deadline its session is closed.
+- Over HTTP/2, an answer no longer loses its client for the time it waits behind another of its
+  session. A client that left one answer unread could fill the session's window, and the answers
+  waiting for that window were dropped first.
+- On the TypeScript side, `send` fails for an answer dropped past its deadline over HTTP/2. It
+  succeeded, though the client never had the answer whole.
+- On the TypeScript side, an answer cut partway over HTTP/2 resets its stream with `INTERNAL_ERROR`: a
+  connection that closes before its answer, a client that reads too slowly, a write that fails. The stream ended with `NO_ERROR`, and a browser took the part it had for the whole
   answer.
 - On the Rust side, a disposed server or client lets go of its resolvers, its services' admission hooks
   and what they hold, a resolver still running as it ends. The dispose does not wait for them to drop.

@@ -16,7 +16,7 @@ use tokio::sync::oneshot;
 
 use crate::clock::SharedClock;
 use crate::failure::byte_count_of;
-use crate::http::wire::Flow;
+use crate::http::wire::{Flow, Sending};
 use crate::lock::locked;
 use crate::net::bounds::{SendPace, SendPaceHooks, SendPaceOptions};
 use crate::router::types::{BoxFuture, RouterError};
@@ -141,6 +141,8 @@ impl OutletState {
 /// What both ends of a response share: its state, and what it is held to.
 pub(crate) struct OutletShared {
     state: Mutex<OutletState>,
+    // its last slice on its way to its socket, on its own listener, which outlives its body
+    sending: Arc<Mutex<Option<Sending>>>,
     settings: OutletSettings,
 }
 
@@ -233,6 +235,11 @@ impl OutletShared {
     }
 }
 
+// 1 while the last slice a body gave waits on its way to its socket, 0 otherwise
+fn is_waiting(sending: &Mutex<Option<Sending>>) -> u64 {
+    u64::from(locked(sending).as_ref().is_some_and(Sending::is_waiting))
+}
+
 /// What writes a response, once its exchange is judged: its head, its slices, its end, or its
 /// cut. Cloned, it writes the same response.
 #[derive(Clone, Debug)]
@@ -253,6 +260,7 @@ impl Outlet {
             Self {
                 shared: Arc::new(OutletShared {
                     state: Mutex::new(state),
+                    sending: Arc::default(),
                     settings,
                 }),
             },
@@ -301,6 +309,17 @@ impl Outlet {
 
             state.commit();
             state.unsent = state.unsent.saturating_add(length);
+
+            let bytes = match &self.shared.settings.flow {
+                Some(flow) => {
+                    let (bytes, sending) = flow.sending(bytes);
+
+                    *locked(&self.shared.sending) = Some(sending);
+                    bytes
+                }
+                None => bytes,
+            };
+
             state.slices.push_back(Slice { bytes, taken });
             state.wake();
 
@@ -387,17 +406,12 @@ impl Outlet {
         state.is_gone || state.is_cut
     }
 
-    // what waits for its reader: its slices, and on its own listener a socket that holds what was
-    // written to it
+    // what waits for its reader: its slices, and on its own listener the last one its body gave
+    // while it is on its way to its socket
     fn unsent_of(&self, state: &OutletState) -> u64 {
-        let blocked = self
-            .shared
-            .settings
-            .flow
-            .as_ref()
-            .is_some_and(|flow| flow.is_blocked());
-
-        state.unsent.saturating_add(u64::from(blocked))
+        state
+            .unsent
+            .saturating_add(is_waiting(&self.shared.sending))
     }
 
     // the pace its reader is held to: late, the response is dropped, and on its own listener its
@@ -407,14 +421,15 @@ impl Outlet {
         let options = settings.pace;
         let unsent: Weak<OutletShared> = Arc::downgrade(&self.shared);
         let late: Weak<OutletShared> = Arc::downgrade(&self.shared);
-        let (watched, flow) = (settings.flow.clone(), settings.flow.clone());
+        let (sending, flow) = (Arc::clone(&self.shared.sending), settings.flow.clone());
         let report = Arc::clone(&settings.report);
         let pace = SendPace::new(
             SendPaceHooks {
-                // * once its body is let go, what its socket still holds alone
+                queue: settings.flow.as_ref().map(|flow| flow.queue()),
+                // * once its body is let go, its last slice on its way alone
                 unsent: Box::new(move || {
                     unsent.upgrade().map_or_else(
-                        || u64::from(watched.as_ref().is_some_and(|flow| flow.is_blocked())),
+                        || is_waiting(&sending),
                         |shared| {
                             let outlet = Self { shared };
                             let state = locked(&outlet.shared.state);

@@ -12,6 +12,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
 use crate::platform::JoinHandle;
+use crate::testing::slow_relay::SlowRelay;
+use crate::testing::wire::ResponseReader;
 use crate::testing::{Instant, no_host_forms};
 
 // the options of a server under the fixture's TLS
@@ -1951,4 +1953,290 @@ async fn is_secure_under_tls_whatever_it_listens_on_or_on_a_loopback_host_alone_
 
     assert!(!started.server.is_secure(&handle), "told it is not");
     started.stop().await;
+}
+
+// a small answer's bytes past its header, and a large one's
+const SMALL: usize = 92;
+const LARGE: usize = 16_777_216;
+
+// an exchange to come: its connection, and how many bytes its answer holds past its header
+struct Ask {
+    handle: ConnectionHandle,
+    token: String,
+    extra: usize,
+}
+
+// what draws the connection of each answer of `extras`, over sockets of their own
+async fn asks_of(started: &Started, extras: [usize; 2]) -> [Ask; 2] {
+    let mut asks = Vec::new();
+
+    for extra in extras {
+        let answered = https_of(started.port, &Post::default().request(started.port)).await;
+        let drawn = started.recorder.told().connections;
+
+        asks.push(Ask {
+            handle: Arc::clone(drawn.last().unwrap()),
+            token: answered.head.fields[CONNECTION_TOKEN_HEADER].clone(),
+            extra,
+        });
+    }
+
+    asks.try_into().ok().unwrap()
+}
+
+// `ask`'s answer sent once its request is heard
+async fn answered(started: &Started, ask: &Ask) {
+    patience(PATIENCE, async {
+        while !started
+            .recorder
+            .told()
+            .messages
+            .iter()
+            .any(|(_, handle)| *handle == ask.handle)
+        {
+            rest(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let message = TransportMessage {
+        data: Bytes::from(envelope_of(RESULT, (1, ask.extra))),
+        credential: None,
+        address: None,
+        port: None,
+        may_overtake: false,
+        is_text: false,
+    };
+
+    drop(started.server.send(message, &ask.handle).unwrap());
+}
+
+// the lengths of two answers one after the other on one HTTP/1.1 socket
+async fn read_in_turn(started: &Started, (port, asks): (u16, [Ask; 2])) -> Vec<usize> {
+    let mut stream = secured(port, HTTP_1_1).await;
+    let mut read = vec![0_u8; 65_536];
+    let mut lengths = Vec::new();
+
+    for ask in &asks {
+        let mut reader = ResponseReader::new();
+        let request = Post {
+            token: Some(&ask.token),
+            body: envelope_of(REQUEST, (1, 0)),
+            ..Post::default()
+        };
+
+        rest(Duration::from_millis(200)).await;
+        stream.write_all(&request.request(port)).await.unwrap();
+        answered(started, ask).await;
+
+        while reader.response().is_none() && reader.failed().is_none() {
+            match stream.read(&mut read).await {
+                Ok(0) | Err(_) => reader.end(),
+                Ok(count) => reader.feed(&read[..count]),
+            }
+        }
+
+        lengths.push(reader.response().map_or(0, |response| response.body.len()));
+    }
+
+    lengths
+}
+
+// the length of an answer of h2's, what came of it where it did not come whole
+async fn length_of(response: h2::client::ResponseFuture) -> usize {
+    let Ok(response) = response.await else {
+        return 0;
+    };
+    let mut body = response.into_body();
+    let mut length = 0_usize;
+
+    while let Some(Ok(data)) = body.data().await {
+        length = length.saturating_add(data.len());
+        body.flow_control().release_capacity(data.len()).ok();
+    }
+
+    length
+}
+
+// the lengths of two answers of one HTTP/2 session, a small first one read before the second goes
+async fn read_at_once(started: &Started, (port, asks): (u16, [Ask; 2])) -> Vec<usize> {
+    let (session, connection) = h2::client::Builder::new()
+        .initial_window_size(16_777_216)
+        .initial_connection_window_size(67_108_864)
+        .handshake::<_, Bytes>(secured(port, H2).await)
+        .await
+        .unwrap();
+
+    drop(crate::testing::spawn(async move {
+        connection.await.ok();
+    }));
+
+    let mut lengths = Vec::new();
+    let mut reads = Vec::new();
+
+    for ask in &asks {
+        let request = request_of(
+            ("POST", port),
+            &[
+                ("content-type", BEAD_MEDIA_TYPE),
+                (CONNECTION_TOKEN_HEADER, &ask.token),
+            ],
+        );
+        let (response, mut stream) = sent(&session, (request, false)).await;
+
+        stream
+            .send_data(Bytes::from(envelope_of(REQUEST, (1, 0))), true)
+            .unwrap();
+        answered(started, ask).await;
+
+        if ask.extra == SMALL && reads.is_empty() {
+            lengths.push(length_of(response).await);
+        } else {
+            reads.push(crate::testing::spawn(length_of(response)));
+        }
+
+        rest(Duration::from_millis(200)).await;
+    }
+
+    for reading in reads {
+        lengths.push(reading.await.unwrap());
+    }
+
+    lengths
+}
+
+// spec 15.12
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn keeps_a_client_that_reads_all_along_through_a_small_answer_and_a_large_one_over_http_1_1_and_http_2_whichever_goes_first()
+ {
+    let started = started_secure(&HttpTransportServerOptions {
+        minimum_send_bytes_per_second: Some(100_000),
+        send_grace_period: Some(Duration::from_secs(1)),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+
+    // 100 bytes have 1 s, and 16 MiB 168 s. The client reads 300,000 bytes a second for 5 s, then
+    // freely: the grace, a second of check, one of a platform's heartbeat and the 2 s of 15.12
+    let mut relays = Vec::new();
+
+    for _ in 0..3 {
+        relays.push(SlowRelay::to(started.port, 300_000).await.unwrap());
+    }
+
+    // * drawn one after another, since a connection is told by its handle alone, then read at once
+    let first = asks_of(&started, [SMALL, LARGE]).await;
+    let second = asks_of(&started, [SMALL, LARGE]).await;
+    let third = asks_of(&started, [LARGE, SMALL]).await;
+    let (in_turn, small_first, large_first, ()) = tokio::join!(
+        read_in_turn(&started, (relays[0].port(), first)),
+        read_at_once(&started, (relays[1].port(), second)),
+        read_at_once(&started, (relays[2].port(), third)),
+        async {
+            rest(Duration::from_secs(5)).await;
+
+            for relay in &relays {
+                relay.free();
+            }
+        },
+    );
+
+    assert_eq!(
+        (in_turn, small_first, large_first),
+        (
+            vec![SMALL + 8, LARGE + 8],
+            vec![SMALL + 8, LARGE + 8],
+            vec![LARGE + 8, SMALL + 8]
+        ),
+        "each read whole"
+    );
+
+    let told = started.recorder.told();
+
+    assert_eq!(told.errors, vec![], "nothing reported");
+    assert_eq!(told.closes, vec![], "no connection lost");
+    drop(relays);
+    started.stop().await;
+}
+
+// a session of windows as wide as `window`, driven until `held` is told, its socket then read no
+// more, and kept
+async fn session_held(
+    port: u16,
+    (window, held): (u32, Arc<tokio::sync::Notify>),
+) -> h2::client::SendRequest<Bytes> {
+    let (session, mut connection) = h2::client::Builder::new()
+        .initial_window_size(window)
+        .initial_connection_window_size(window)
+        .handshake::<_, Bytes>(secured(port, H2).await)
+        .await
+        .unwrap();
+
+    drop(crate::testing::spawn(async move {
+        tokio::select! {
+            _ended = &mut connection => {}
+            () = held.notified() => core::future::pending::<()>().await,
+        }
+    }));
+
+    session
+}
+
+// spec 15.7, 15.12: row `What a server ends over HTTP/2 past an answer's deadline` of
+// docs/support.md, where the other sides reset one stream
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ends_over_http_2_the_whole_session_of_an_answer_that_waits_past_its_deadline_for_its_window_or_its_socket()
+ {
+    for (window, extra, is_stuck) in [(65_535, 1_048_576, false), (134_217_728, 67_108_864, true)] {
+        let started = started_secure(&HttpTransportServerOptions {
+            minimum_send_bytes_per_second: Some(1_000_000_000),
+            send_grace_period: Some(Duration::from_millis(200)),
+            ..HttpTransportServerOptions::default()
+        })
+        .await;
+        let held = Arc::new(tokio::sync::Notify::new());
+        let session = session_held(started.port, (window, Arc::clone(&held))).await;
+        let asks = asks_of(&started, [extra, SMALL]).await;
+        let mut streams = Vec::new();
+
+        // two connections, a request of each on one session, the second left unanswered
+        for ask in &asks {
+            let request = request_of(
+                ("POST", started.port),
+                &[
+                    ("content-type", BEAD_MEDIA_TYPE),
+                    (CONNECTION_TOKEN_HEADER, &ask.token),
+                ],
+            );
+            let (response, mut stream) = sent(&session, (request, false)).await;
+
+            stream
+                .send_data(Bytes::from(envelope_of(REQUEST, (1, 0))), true)
+                .unwrap();
+            streams.push((response, stream));
+        }
+
+        started.recorder.messages(2).await;
+        assert_eq!(gauge(&started.server, "http2Sessions"), 1, "one session");
+
+        if is_stuck {
+            held.notify_one();
+        }
+
+        answered(&started, &asks[0]).await;
+
+        let mut closes = started.recorder.closes(2).await;
+        let mut lost: Vec<_> = asks
+            .iter()
+            .map(|ask| (false, Arc::clone(&ask.handle)))
+            .collect();
+
+        closes.sort();
+        lost.sort();
+        assert_eq!(closes, lost, "both lost, stuck: {is_stuck}");
+        assert_eq!(gauge(&started.server, "http2Sessions"), 0, "its session");
+        drop(streams);
+        started.stop().await;
+    }
 }

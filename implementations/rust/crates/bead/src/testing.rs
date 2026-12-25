@@ -46,6 +46,8 @@ pub mod scripted;
 pub(crate) mod service_port;
 #[cfg(test)]
 pub(crate) mod sessions;
+#[cfg(feature = "http")]
+pub mod slow_relay;
 pub mod surface;
 #[cfg(test)]
 mod tests;

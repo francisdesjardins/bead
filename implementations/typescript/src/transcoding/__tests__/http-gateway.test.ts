@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import {
+  Agent,
   createServer as createNodeServer,
   type IncomingMessage,
   type Server,
@@ -62,12 +63,14 @@ import {
 import { createFakeHTTPServer } from '../../transport/server/__tests__/fake-http-server';
 import { NO_HOST_FORMS } from '../../transport/server/__tests__/no-host-forms';
 import {
+  bodyOctetsOf,
   idleEndsOverHTTP2,
   PREFACE_AND_SETTINGS,
   rawResetOverHTTP2,
   rawSessionOverHTTP2,
   streamEndOf,
 } from '../../transport/server/__tests__/raw-http2';
+import { createSlowRelay } from '../../transport/server/__tests__/slow-relay';
 import { TLS_FIXTURE } from '../../transport/server/__tests__/tls-fixture';
 import {
   GOOD_CREDENTIAL,
@@ -448,6 +451,7 @@ const bookOn = async (
 /** A gateway under TLS, HTTP/2 and HTTP/1.1 on one port, over the transcoding service. */
 const startSecureTranscoding = (
   options: {
+    document?: string;
     headersTimeout?: number;
     hosts?: readonly string[];
     maximumBodyBytes?: number;
@@ -5066,6 +5070,98 @@ test('resets over HTTP/2 the stream of an answer and of an event its reader leav
       return 'the response is dropped: minimumSendBytesPerSecond 1000000 after sendGracePeriod 200ms';
     })
   );
+});
+
+// spec 15.12; transcoding 10.2; RFC 9113 §6.9.1
+test("resets over HTTP/2 the response left unread past its deadline, and keeps one that waits behind it for their session's window", async () => {
+  // a slice of the document takes 2.2 s at the rate, and the echo of 20,000 characters 0.7 s
+  await using fixture = await startSecureTranscoding({
+    document: ' '.repeat(1_048_576),
+    minimumSendBytesPerSecond: 30_000,
+    sendGracePeriod: 200,
+  });
+  const reported = reportedBy(fixture.gateway);
+
+  // ! its streams' windows are wide, so what holds a response is its session's, 65,535 octets
+  await using raw = await rawSessionOverHTTP2(fixture.port, { initialWindowSize: 8 * 1_048_576 });
+
+  raw.request(1, { method: 'GET', path: '/openapi.json' });
+  await raw.until((frames) => {
+    return bodyOctetsOf(frames, 1) === 65_535;
+  }, 5_000);
+  raw.request(3, {
+    body: new TextEncoder().encode(JSON.stringify({ aString: 'a'.repeat(20_000) })),
+    fields: [['content-type', 'application/json']],
+    path: '/api/Transcoding/echo',
+  });
+  await raw.until((frames) => {
+    return streamEndOf(frames, 1).reset !== undefined || streamEndOf(frames, 3).reset !== undefined;
+  }, 8_000);
+  expect([streamEndOf(raw.frames, 1).reset, streamEndOf(raw.frames, 3).reset]).toEqual([
+    http2Constants.NGHTTP2_INTERNAL_ERROR,
+    undefined,
+  ]);
+
+  // its client gives the window back, and the second is read whole
+  raw.widen(0, 65_535);
+  await raw.until((frames) => {
+    return streamEndOf(frames, 3).isWhole;
+  }, 5_000);
+  expect(bodyOctetsOf(raw.frames, 3)).toBeGreaterThan(20_000);
+  expect(reported).toEqual([
+    'the response is dropped: minimumSendBytesPerSecond 30000 after sendGracePeriod 200ms',
+  ]);
+});
+
+// spec 15.12; transcoding 10.2
+test('keeps a client that reads all along through a small response then a large one on one socket', async () => {
+  test.setTimeout(60_000);
+  const document = ' '.repeat(16 * 1_048_576);
+  await using fixture = await startTranscoding({
+    document,
+    minimumSendBytesPerSecond: 5_000,
+    sendGracePeriod: 1_000,
+  });
+  const reported = reportedBy(fixture.gateway);
+
+  // the small one has 1 s, and a slice of the document 13 s. The client reads 300,000 bytes a
+  // second for 5 s, then freely: the grace, a second of check, one of a platform's heartbeat and the
+  // 2 s of 15.12
+  await using relay = await createSlowRelay(fixture.port, { bytesPerSecond: 300_000 });
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const lengthOf = async (path: string, body?: string): Promise<number> => {
+    const asking = httpRequest({
+      agent,
+      headers: { 'content-type': 'application/json' },
+      host: '127.0.0.1',
+      method: body === undefined ? 'GET' : 'POST',
+      path,
+      port: relay.port,
+    });
+
+    asking.end(body);
+
+    const [answer] = (await once(asking, 'response')) as [IncomingMessage];
+    let length = 0;
+
+    for await (const chunk of answer) {
+      length += (chunk as Buffer).length;
+    }
+
+    return length;
+  };
+
+  try {
+    expect(await lengthOf('/api/Transcoding/echo', '{}')).toBeGreaterThan(0);
+
+    const freed = setTimeout(relay.free, 5_000);
+
+    expect(await lengthOf('/openapi.json')).toBe(document.length);
+    clearTimeout(freed);
+    expect(reported).toEqual([]);
+  } finally {
+    agent.destroy();
+  }
 });
 
 test('counts the slices its body has not taken with the one it would add', async () => {

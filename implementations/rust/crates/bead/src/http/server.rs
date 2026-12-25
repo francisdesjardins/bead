@@ -11,7 +11,7 @@ use core::time::Duration;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::SystemTime;
 
@@ -35,7 +35,7 @@ use crate::http::fields::{
     unknown_connection,
 };
 use crate::http::wire::{
-    AnswerBody, Answered, Cut, Flow, Malformed, WireOptions, response_of, serve,
+    AnswerBody, Answered, Cut, Flow, Malformed, Sending, WireOptions, response_of, serve,
 };
 use crate::http_policy::HttpPolicy;
 use crate::identity::procedures_taken_of;
@@ -381,8 +381,6 @@ struct Listen {
     responder: Responder,
     timer: Option<Arc<dyn Timer>>,
     flow: Arc<Flow>,
-    // whether hyper took its batch, which its pace reads
-    taken: Arc<AtomicBool>,
 }
 
 // what a listen's future holds of it until its head: a future dropped first ends its listen
@@ -1134,7 +1132,6 @@ impl ServerInner {
                 responder,
                 timer: None,
                 flow,
-                taken: Arc::new(AtomicBool::new(false)),
             },
         );
 
@@ -1240,12 +1237,12 @@ impl ServerInner {
             Some((batch, first)) => {
                 let length = u64::try_from(batch.len()).unwrap_or(u64::MAX);
                 let flow = Arc::clone(&listen.flow);
-                let taken = Arc::clone(&listen.taken);
+                let (batch, sending) = flow.sending(batch);
 
                 listen.responder.batch((batch, first));
                 // ! held to its pace: one past its deadline is an answer that could not be
                 // written, which drops its connection at both ends (spec 15.7, 15.12)
-                self.pace((connection, flow), (length, taken));
+                self.pace((connection, flow), (length, sending));
             }
         }
     }
@@ -1261,8 +1258,6 @@ impl ServerInner {
         if let Some(timer) = &listen.timer {
             timer.cancel();
         }
-
-        listen.taken.store(true, Ordering::SeqCst);
 
         let connection = listen.connection;
         let Some(drawn) = state.drawn.get_mut(&connection) else {
@@ -1649,7 +1644,6 @@ impl ServerInner {
                     )
                     .map(str::to_owned),
 
-                    taken: None,
                     answered: None,
                     sides: 2,
                 },
@@ -2277,10 +2271,6 @@ impl ServerInner {
                 slow.cancel();
             }
 
-            if let Some(taken) = &exchange.taken {
-                taken.store(true, Ordering::SeqCst);
-            }
-
             if let Some(answered) = exchange.answered.take() {
                 answered.send(is_whole).ok();
             }
@@ -2348,33 +2338,21 @@ impl ServerInner {
         })
     }
 
-    // an answer's bytes, held to the pace its socket takes them at
-    fn pace_answer(&self, (state, id): (&mut ServerState, u64), (bytes, flow): (u64, Arc<Flow>)) {
-        let Some(exchange) = state.exchanges.get_mut(&id) else {
-            return;
-        };
-        let taken = Arc::new(AtomicBool::new(false));
-
-        exchange.taken = Some(Arc::clone(&taken));
-        self.pace((Arc::clone(&exchange.connection), flow), (bytes, taken));
-    }
-
-    // `bytes` held to the pace `connection`'s socket takes them at, until `taken` says hyper took
-    // them whole and its socket holds nothing more; one its socket still holds past its deadline
-    // is lost, which drops its connection at both ends (spec 15.7, 15.12)
+    // `bytes` held to the pace `connection`'s socket takes them at, while `sending` says they wait;
+    // one that waits past its deadline is lost, which drops its connection at both ends (spec
+    // 15.7, 15.12)
     fn pace(
         &self,
         (connection, flow): (ConnectionHandle, Arc<Flow>),
-        (bytes, taken): (u64, Arc<AtomicBool>),
+        (bytes, sending): (u64, Sending),
     ) {
         let server = Weak::clone(&self.me);
         let options = self.settings.pace;
-        let (held, unsent, kept) = (taken, Arc::clone(&flow), Arc::clone(&flow));
+        let kept = Arc::clone(&flow);
         let pace = SendPace::new(
             SendPaceHooks {
-                unsent: Box::new(move || {
-                    u64::from(!held.load(Ordering::SeqCst) || unsent.is_blocked())
-                }),
+                queue: Some(flow.queue()),
+                unsent: Box::new(move || u64::from(sending.is_waiting())),
                 late: Box::new(move || {
                     flow.abort();
 
@@ -2757,8 +2735,13 @@ impl ServerTransport for HttpTransportServer {
             timer.cancel();
         }
 
+        let (bytes, sending) = flow.sending(bytes);
+
         exchange.responder.answer((bytes, closing));
-        inner.pace_answer((&mut state, id), (length, flow));
+
+        let connection = Arc::clone(&exchange.connection);
+
+        inner.pace((connection, flow), (length, sending));
         drop(state);
 
         Ok(Sent::Later(Box::pin(async move {

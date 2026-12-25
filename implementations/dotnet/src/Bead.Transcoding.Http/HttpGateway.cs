@@ -8,6 +8,7 @@ using Bead.Protobuf;
 using Google.Protobuf;
 using Google.Protobuf.Reflection;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -1776,7 +1777,7 @@ public sealed class HttpGateway : IAsyncDisposable
             return Interlocked.Read(ref unsent);
         }
 
-        var pace = new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = _options.MinimumSendBytesPerSecond, SendGracePeriod = _options.SendGracePeriod });
+        var pace = new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = _options.MinimumSendBytesPerSecond, SendGracePeriod = _options.SendGracePeriod, Queue = QueueOf(context) });
 
         pace.Hand(bytes.Length);
         var body = context.Response.Body;
@@ -1803,6 +1804,12 @@ public sealed class HttpGateway : IAsyncDisposable
             Interlocked.Exchange(ref unsent, 0);
             pace.Stop();
         }
+    }
+
+    // the answers its connection carries: over HTTP/1.1 Kestrel serves one at a time
+    private static SendQueue? QueueOf(HttpContext context)
+    {
+        return context.Features.Get<IConnectionItemsFeature>() is { } connection ? SendQueue.Of(connection.Items) : null;
     }
 
     // what every response a gateway writes carries but its document's (6.2)

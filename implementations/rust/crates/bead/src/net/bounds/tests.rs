@@ -107,6 +107,7 @@ fn pace_of(
 
     SendPace::new(
         SendPaceHooks {
+            queue: None,
             unsent: Box::new(move || unsent.load(Ordering::SeqCst)),
             late,
         },
@@ -195,6 +196,68 @@ fn moves_its_deadline_by_the_time_each_envelope_takes_the_later_of_now_and_the_d
     clock.beat(1);
 
     assert!(clock.is_cancelled(1), "its check stopped");
+}
+
+#[test]
+fn counts_none_of_the_time_what_it_judges_waits_behind_another_of_its_queue_and_judges_it_by_its_own_once_that_one_ends()
+ {
+    let clock = Arc::new(HandClock::default());
+    let queue = Arc::new(SendQueue::default());
+    let unsent = Arc::new(AtomicU64::new(1));
+    let lates = Arc::new(Mutex::new(Vec::new()));
+    let handed = |name: &'static str, bytes: u64| {
+        let (waiting, told) = (Arc::clone(&unsent), Arc::clone(&lates));
+        let shared: SharedClock = Arc::<HandClock>::clone(&clock);
+        let pace = SendPace::new(
+            SendPaceHooks {
+                queue: Some(Arc::clone(&queue)),
+                unsent: Box::new(move || waiting.load(Ordering::SeqCst)),
+                late: Box::new(move || told.lock().unwrap().push(name)),
+            },
+            (options_of(1_000, 1_500), shared),
+        );
+
+        pace.hand(bytes);
+        pace
+    };
+    let pass = |seconds: usize| {
+        for _ in 0..seconds {
+            clock.pass(1_000);
+
+            for index in 0..clock.schedules().len() {
+                clock.beat(index);
+            }
+        }
+
+        lates.lock().unwrap().clone()
+    };
+
+    // 4,500 bytes take 4.5 s at the rate, and the two behind them have the grace alone
+    let paces = [
+        handed("first", 4_500),
+        handed("second", 10),
+        handed("third", 10),
+    ];
+
+    assert!(pass(4).is_empty(), "each within its time");
+    assert_eq!(pass(1), ["first"], "past its 4.5 s");
+
+    // the second has its own 1.5 s from there, then the third its own
+    assert_eq!(pass(1), ["first"], "the second's grace begun");
+    assert_eq!(pass(1), ["first", "second"], "past its 1.5 s");
+    assert_eq!(pass(1), ["first", "second"], "the third's grace begun");
+
+    // taken, it leaves its queue, and one handed then waits behind none
+    unsent.store(0, Ordering::SeqCst);
+    pass(1);
+    unsent.store(1, Ordering::SeqCst);
+
+    let fourth = handed("fourth", 10);
+
+    assert_eq!(pass(1), ["first", "second"], "the fourth within its grace");
+    assert_eq!(pass(1), ["first", "second", "fourth"], "past its 1.5 s");
+    assert!(locked(&queue.places).waiting.is_empty(), "none waits");
+    drop((paces, fourth));
 }
 
 #[test]

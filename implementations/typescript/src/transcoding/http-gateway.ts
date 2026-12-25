@@ -103,6 +103,7 @@ import {
   MINIMUM_SEND_BYTES_PER_SECOND,
   resetOn,
   SEND_GRACE_PERIOD,
+  sendQueueOf,
 } from '../transport/server/server-bounds';
 import { createTransportServerLife } from '../transport/server/shared/transport-server-life';
 import { type ITransportServerBound, listenOn } from '../transport/server/listen-on';
@@ -821,6 +822,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     const sendPace = createSendPace(
       {
         clock: platform,
+        queue: sendQueueOf(response),
         unsent,
         late: () => {
           dropWriter(

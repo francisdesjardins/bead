@@ -16,6 +16,7 @@ import {
   MINIMUM_SEND_BYTES_PER_SECOND,
   resetOn,
   SEND_GRACE_PERIOD,
+  type SendQueue,
 } from '../server-bounds';
 
 // helpers
@@ -202,6 +203,68 @@ test.describe('createSendPace', () => {
 
     expect(platform.cleared).toContain(platform.armed[1]?.handle);
     expect(platform.countTimers()).toBe(0);
+  });
+
+  // spec 15.12
+  test('counts none of the time what it judges waits behind another of its queue, and judges it by its own once that one ends', async () => {
+    const platform = createTestClock();
+    const queue: SendQueue = new Set();
+    const lates: string[] = [];
+    let unsent = 1;
+    const handed = (name: string, bytes: number): void => {
+      createSendPace(
+        {
+          clock: platform,
+          late: () => {
+            lates.push(name);
+          },
+          queue,
+          unsent: () => {
+            return unsent;
+          },
+        },
+        { minimumSendBytesPerSecond: 1_000, sendGracePeriod: 1_500 }
+      ).hand(bytes);
+    };
+
+    // 4,500 bytes take 4.5 s at the rate, and the two behind them have the grace alone
+    handed('first', 4_500);
+    handed('second', 10);
+    handed('third', 10);
+    await platform.tickAsync(4_000);
+
+    expect(lates).toEqual([]);
+
+    await platform.tickAsync(1_000);
+
+    expect(lates).toEqual(['first']);
+
+    // the second has its own 1.5 s from there, then the third its own
+    await platform.tickAsync(1_000);
+
+    expect(lates).toEqual(['first']);
+
+    await platform.tickAsync(1_000);
+
+    expect(lates).toEqual(['first', 'second']);
+
+    await platform.tickAsync(1_000);
+
+    expect(lates).toEqual(['first', 'second']);
+
+    // taken, it leaves its queue, and one handed then waits behind none
+    unsent = 0;
+    await platform.tickAsync(1_000);
+    unsent = 1;
+    handed('fourth', 10);
+    await platform.tickAsync(1_000);
+
+    expect(lates).toEqual(['first', 'second']);
+
+    await platform.tickAsync(1_000);
+
+    expect(lates).toEqual(['first', 'second', 'fourth']);
+    expect(queue.size).toBe(0);
   });
 
   test("holds none at a rate of 0, and its defaults are Kestrel's, 240 bytes a second past 5 s", () => {

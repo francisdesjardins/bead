@@ -4,6 +4,7 @@
 
 use core::fmt;
 use core::time::Duration;
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use crate::clock::{Schedule, SharedClock, Timer};
@@ -82,8 +83,65 @@ pub(crate) fn late_of(pace: &SendPaceOptions) -> String {
     )
 }
 
+/// The answers one socket carries at once, as an HTTP/2 session does, in the order it was handed
+/// them: the time one waits behind another counts against that other alone (spec 15.12), as Kestrel
+/// holds a session's responses to one `MinResponseDataRate`.
+#[derive(Debug, Default)]
+pub(crate) struct SendQueue {
+    places: Mutex<Places>,
+}
+
+#[derive(Debug, Default)]
+struct Places {
+    waiting: BTreeSet<u64>,
+    last: u64,
+}
+
+impl SendQueue {
+    // an answer handed to the socket: its place, behind each that waits still
+    fn enter(self: &Arc<Self>) -> Place {
+        let mut places = locked(&self.places);
+
+        places.last = places.last.saturating_add(1);
+
+        let number = places.last;
+
+        places.waiting.insert(number);
+        drop(places);
+
+        Place {
+            queue: Arc::clone(self),
+            number,
+        }
+    }
+}
+
+// an answer's place in its socket's queue, left as it is dropped: it waits no more
+struct Place {
+    queue: Arc<SendQueue>,
+    number: u64,
+}
+
+impl Place {
+    // whether an answer handed before it still waits
+    fn is_behind(&self) -> bool {
+        locked(&self.queue.places)
+            .waiting
+            .first()
+            .is_some_and(|first| *first < self.number)
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        locked(&self.queue.places).waiting.remove(&self.number);
+    }
+}
+
 /// What a pace hears of its socket: what waits for it, and that what waits is late.
 pub(crate) struct SendPaceHooks {
+    /// The answers its socket carries beside what it judges, over HTTP; none otherwise.
+    pub(crate) queue: Option<Arc<SendQueue>>,
     /// What waits for the socket right now, in bytes.
     pub(crate) unsent: Box<dyn Fn() -> u64 + Send + Sync>,
     /// What waits passed its deadline: told once.
@@ -92,6 +150,10 @@ pub(crate) struct SendPaceHooks {
 
 struct PaceState {
     deadline: Option<Duration>,
+    // when it was last judged, or began to be, and whether it then waited behind another
+    judged: Duration,
+    was_behind: bool,
+    place: Option<Place>,
     timer: Option<Arc<dyn Timer>>,
 }
 
@@ -106,8 +168,8 @@ struct PaceInner {
 /// `MinResponseDataRate` (spec 15.12): each envelope of _S_ bytes handed moves the deadline to the
 /// later of now plus the longer of the grace and _S_ at the rate, and the deadline before plus that
 /// time. While what it is told waits is more than none, it is judged each second, and it hears,
-/// once, that what waits is past its deadline; nothing waiting, no deadline runs. A rate of 0 holds
-/// none. Its clock is the platform's, whatever clock the server is given, since it bounds what the
+/// once, that what waits is past its deadline; nothing waiting, no deadline runs. The time it waits
+/// behind another of its queue moves its deadline as much. A rate of 0 holds none. Its clock is the platform's, whatever clock the server is given, since it bounds what the
 /// platform's socket does, as the heartbeat does (decision 0011).
 #[derive(Clone)]
 pub(crate) struct SendPace {
@@ -136,6 +198,9 @@ impl SendPace {
                 clock,
                 state: Mutex::new(PaceState {
                     deadline: None,
+                    judged: Duration::ZERO,
+                    was_behind: false,
+                    place: None,
                     timer: None,
                 }),
             }),
@@ -163,6 +228,10 @@ impl SendPace {
         }));
 
         if state.timer.is_none() {
+            state.judged = now;
+            state.place = inner.hooks.queue.as_ref().map(SendQueue::enter);
+            state.was_behind = state.place.as_ref().is_some_and(Place::is_behind);
+
             let weak = Arc::downgrade(inner);
             let armed = inner.clock.arm(
                 Schedule::Every(CHECK),
@@ -190,6 +259,7 @@ impl SendPace {
             let mut state = locked(&self.inner.state);
 
             state.deadline = None;
+            state.place = None;
             state.timer.take()
         };
 
@@ -208,9 +278,25 @@ impl SendPace {
             return;
         }
 
-        let is_late = locked(&inner.state)
-            .deadline
-            .is_some_and(|deadline| inner.clock.monotonic() > deadline);
+        let now = inner.clock.monotonic();
+        let mut state = locked(&inner.state);
+
+        // * the time since it was last judged is not its own where it waited behind another, the
+        // second in which that other ended included
+        if state.was_behind {
+            let waited = now.saturating_sub(state.judged);
+
+            state.deadline = state
+                .deadline
+                .map(|deadline| deadline.saturating_add(waited));
+        }
+
+        state.judged = now;
+        state.was_behind = state.place.as_ref().is_some_and(Place::is_behind);
+
+        let is_late = state.deadline.is_some_and(|deadline| now > deadline);
+
+        drop(state);
 
         if is_late {
             self.stop();

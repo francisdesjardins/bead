@@ -131,6 +131,73 @@ internal sealed record SendPaceOptions
 #pragma warning disable RS0030 // the unit's default, for a server that holds no platform's clock
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 #pragma warning restore RS0030
+
+    /// <summary>The answers its socket carries beside what it judges, over HTTP; none otherwise.</summary>
+    public SendQueue? Queue { get; init; }
+}
+
+/// <summary>
+/// The answers one socket carries at once, as an HTTP/2 session does, in the order it was handed
+/// them: the time one waits behind another counts against that other alone (spec 15.12), as
+/// Kestrel holds a session's responses to one <c>MinResponseDataRate</c>.
+/// </summary>
+internal sealed class SendQueue
+{
+    // what a connection's items keep its queue under
+    private static readonly object Key = new();
+
+    private readonly Lock _gate = new();
+    private readonly SortedSet<long> _waiting = [];
+    private long _last;
+
+    /// <summary>The queue of the connection whose items these are, made by the first who asks.</summary>
+    public static SendQueue Of(IDictionary<object, object?> items)
+    {
+        // ! a connection's items hold no lock of their own, and its streams ask at once
+        lock (items)
+        {
+            if (items.TryGetValue(Key, out var kept) && kept is SendQueue known)
+            {
+                return known;
+            }
+
+            var made = new SendQueue();
+
+            items[Key] = made;
+
+            return made;
+        }
+    }
+
+    /// <summary>An answer handed to the socket: its place, behind each that waits still.</summary>
+    public long Enter()
+    {
+        lock (_gate)
+        {
+            _last += 1;
+            _waiting.Add(_last);
+
+            return _last;
+        }
+    }
+
+    /// <summary>The answer of a place waits no more.</summary>
+    public void Leave(long place)
+    {
+        lock (_gate)
+        {
+            _waiting.Remove(place);
+        }
+    }
+
+    /// <summary>Whether an answer handed before that of a place still waits.</summary>
+    public bool IsBehind(long place)
+    {
+        lock (_gate)
+        {
+            return _waiting.Count > 0 && _waiting.Min < place;
+        }
+    }
 }
 
 /// <summary>
@@ -138,8 +205,8 @@ internal sealed record SendPaceOptions
 /// <c>MinResponseDataRate</c> (spec 15.12): each envelope of <i>S</i> bytes handed moves the deadline
 /// to the later of now plus the longer of the grace and <i>S</i> at the rate, and the deadline
 /// before plus that time. While what it is told waits is more than none, it is judged each second,
-/// and it hears, once, that what waits is past its deadline; nothing waiting, no deadline runs. A
-/// rate of 0 holds none.
+/// and it hears, once, that what waits is past its deadline; nothing waiting, no deadline runs. The
+/// time it waits behind another of its queue moves its deadline as much. A rate of 0 holds none.
 /// </summary>
 internal sealed class SendPace
 {
@@ -147,6 +214,9 @@ internal sealed class SendPace
     private readonly SendPaceOptions _options;
     private readonly Lock _gate = new();
     private long? _deadline;
+    private long _judged;
+    private long? _place;
+    private bool _isBehind;
     private ITimer? _timer;
 
     /// <summary>A pace that hears <c>Late</c> once what <c>Unsent</c> says waits is past its deadline.</summary>
@@ -174,6 +244,14 @@ internal sealed class SendPace
         lock (_gate)
         {
             _deadline = _deadline is { } before ? Math.Max(earliest, Later(before, takes)) : earliest;
+
+            if (_timer is null)
+            {
+                _judged = now;
+                _place = _options.Queue?.Enter();
+                _isBehind = IsBehind();
+            }
+
             _timer ??= clock.CreateTimer(
                 (_) =>
                 {
@@ -193,7 +271,19 @@ internal sealed class SendPace
             _timer?.Dispose();
             _timer = null;
             _deadline = null;
+
+            if (_place is { } place)
+            {
+                _options.Queue?.Leave(place);
+                _place = null;
+            }
         }
+    }
+
+    // whether another of its queue waits before it, under its lock
+    private bool IsBehind()
+    {
+        return _place is { } place && _options.Queue is { } queue && queue.IsBehind(place);
     }
 
     // a timestamp of the pace's clock, a span later
@@ -216,7 +306,18 @@ internal sealed class SendPace
 
         lock (_gate)
         {
-            isLate = _deadline is { } deadline && _options.Clock.GetTimestamp() > deadline;
+            var now = _options.Clock.GetTimestamp();
+
+            // * the time since it was last judged is not its own where it waited behind another, the
+            // second in which that other ended included
+            if (_isBehind)
+            {
+                _deadline += now - _judged;
+            }
+
+            _judged = now;
+            _isBehind = IsBehind();
+            isLate = _deadline is { } deadline && now > deadline;
         }
 
         if (isLate)

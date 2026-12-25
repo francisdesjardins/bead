@@ -20,6 +20,23 @@ export interface ISendPace {
   stop(): void;
 }
 
+/**
+ * The answers one socket carries at once and still holds, in the order it was handed them: each a
+ * place its pace takes as it begins to judge, and leaves as it stops.
+ */
+export type SendQueue = Set<object>;
+
+/** What a pace hears of what it judges. */
+export interface ISendPaceHooks {
+  clock: IClock;
+  /** What waits passed its deadline: told once. */
+  late: () => void;
+  /** The answers its socket carries beside what it judges, over HTTP; none otherwise. */
+  queue?: SendQueue | undefined;
+  /** What waits for the socket right now, in bytes. */
+  unsent: () => number;
+}
+
 /** What a socket's pace is held to: the slowest it may take what waits, past a grace. */
 export interface ISendPaceOptions {
   /** The slowest, in bytes a second, a socket may take what waits for it; 0 holds none. */
@@ -531,6 +548,34 @@ export const resetOn = (
   return undefined;
 };
 
+// the answers each socket carries, by its HTTP/2 session or its HTTP/1.1 socket
+const queues = new WeakMap<object, SendQueue>();
+
+/**
+ * The answers of the socket `response` goes by: its session's over HTTP/2, and over HTTP/1.1 its
+ * socket's, which writes the answers to pipelined requests in turn. One that shows neither, a test's
+ * own, has a queue of its own.
+ */
+export const sendQueueOf = (response: object): SendQueue => {
+  // Node's own, its response's request and HTTP/2's stream
+  const { req, stream } = response as {
+    readonly req?: { readonly socket?: object | null };
+    readonly stream?: { readonly session?: object };
+  };
+  const carrier = (stream === undefined ? req?.socket : stream.session) ?? response;
+  const known = queues.get(carrier);
+
+  if (known !== undefined) {
+    return known;
+  }
+
+  const queue: SendQueue = new Set();
+
+  queues.set(carrier, queue);
+
+  return queue;
+};
+
 // definition
 
 /**
@@ -538,22 +583,35 @@ export const resetOn = (
  * `MinResponseDataRate` (spec 15.12): each envelope of _S_ bytes handed moves the deadline to the
  * later of now plus the longer of `sendGracePeriod` and _S_ at `minimumSendBytesPerSecond`, and the
  * deadline before plus that time. While `unsent` says something waits, it is judged each second,
- * and `late` hears once it waits past its deadline; nothing waiting, no deadline runs. Its timer
+ * and `late` hears once it waits past its deadline; nothing waiting, no deadline runs. The time it
+ * waits behind another of its `queue` moves its deadline as much, and counts against that other
+ * alone, as Kestrel holds a session's responses to one `MinResponseDataRate`. Its timer
  * runs on `clock`, its stack's platform clock, whatever clock the server is given, since it bounds
  * what the platform's socket does, as the heartbeat does (decision 0011); it keeps no process
  * alive. A rate of 0 holds none.
  */
 export const createSendPace = (
-  { clock, late, unsent }: { clock: IClock; late: () => void; unsent: () => number },
+  { clock, late, queue, unsent }: ISendPaceHooks,
   { minimumSendBytesPerSecond, sendGracePeriod }: ISendPaceOptions
 ): ISendPace => {
   let deadline: number | undefined;
   let timer: TimeoutId | undefined;
+  // when it was last judged, or began to be, and whether it then waited behind another
+  let judged = 0;
+  let wasBehind = false;
+  const place = {};
 
   const stop = (): void => {
     clock.clearInterval(timer);
     timer = undefined;
     deadline = undefined;
+    queue?.delete(place);
+  };
+
+  const isBehind = (): boolean => {
+    const [first] = queue ?? [];
+
+    return first !== undefined && first !== place;
   };
 
   const check = (): void => {
@@ -561,7 +619,18 @@ export const createSendPace = (
       return (stop(), undefined);
     }
 
-    if (deadline !== undefined && clock.performance.now() > deadline) {
+    const now = clock.performance.now();
+
+    // * the time since it was last judged is not its own where it waited behind another, the second
+    // in which that other ended included
+    if (deadline !== undefined && wasBehind) {
+      deadline += now - judged;
+    }
+
+    judged = now;
+    wasBehind = isBehind();
+
+    if (deadline !== undefined && now > deadline) {
       stop();
       late();
     }
@@ -582,6 +651,9 @@ export const createSendPace = (
       deadline = deadline === undefined ? earliest : Math.max(earliest, deadline + takes);
 
       if (timer === undefined) {
+        queue?.add(place);
+        judged = now;
+        wasBehind = isBehind();
         timer = clock.setInterval(check, CHECK_MILLISECONDS);
         (timer as { unref?: () => unknown }).unref?.();
       }

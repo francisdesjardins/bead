@@ -2,6 +2,7 @@
 //! `HttpTransportServerTests`: its connections, its exchanges and their ends, its refusals, its
 //! bounds and its options.
 
+use core::sync::atomic::Ordering;
 use core::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};

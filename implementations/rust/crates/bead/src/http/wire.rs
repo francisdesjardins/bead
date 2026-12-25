@@ -33,7 +33,7 @@ use tokio_util::sync::CancellationToken;
 use crate::clock::{HyperTimer, Schedule, SharedClock};
 use crate::judgement::head::{MAXIMUM_HEAD_BYTES, MAXIMUM_HEAD_FIELDS};
 use crate::lock::locked;
-use crate::net::bounds::{LINGER, SendPace};
+use crate::net::bounds::{LINGER, SendPace, SendQueue};
 use crate::net::linger::close_in_stages;
 use crate::net::listening::{unless_cancelled, unmarked, within};
 use crate::net::tls::H2;
@@ -62,6 +62,8 @@ impl Error for Cut {}
 #[derive(Debug, Default)]
 pub(crate) struct Flow {
     blocked: AtomicBool,
+    // how often its socket was asked to flush: each time, no layer above it held a byte
+    flushes: AtomicU64,
     is_http2: AtomicBool,
     lingers: AtomicBool,
     heads: AtomicU64,
@@ -73,6 +75,8 @@ pub(crate) struct Flow {
     abort: CancellationToken,
     // the paces its answers are held to, each until it judges nothing waits
     paces: Mutex<Vec<SendPace>>,
+    // the answers it still holds, in the order it was handed them
+    queue: Arc<SendQueue>,
 }
 
 impl Flow {
@@ -84,6 +88,27 @@ impl Flow {
     /// Whether its socket held the last bytes written to it, unwritten.
     pub(crate) fn is_blocked(&self) -> bool {
         self.blocked.load(Ordering::SeqCst)
+    }
+
+    /// The answers its socket still holds, which a pace takes its place among.
+    pub(crate) fn queue(&self) -> Arc<SendQueue> {
+        Arc::clone(&self.queue)
+    }
+
+    /// `bytes` on their way to its socket, and what tells whether they wait for it still.
+    pub(crate) fn sending(self: &Arc<Self>, bytes: Bytes) -> (Bytes, Sending) {
+        let left = Arc::new(AtomicU64::new(HELD));
+        let sending = Sending {
+            flow: Arc::clone(self),
+            left: Arc::clone(&left),
+        };
+        let owned = Bytes::from_owner(Owned {
+            bytes,
+            flow: Arc::clone(self),
+            left,
+        });
+
+        (owned, sending)
     }
 
     /// An answer went before its request's body was whole: its socket closes in stages once its
@@ -170,6 +195,47 @@ impl Drop for UnderWay {
     }
 }
 
+// what an answer's `left` reads while a layer above its socket holds one of its bytes
+const HELD: u64 = u64::MAX;
+
+/// An answer's bytes on their way to its socket, whatever that socket holds after them.
+#[derive(Clone)]
+pub(crate) struct Sending {
+    flow: Arc<Flow>,
+    // its flow's flushes as the last of its bytes left the layers above the socket
+    left: Arc<AtomicU64>,
+}
+
+impl Sending {
+    /// Whether they wait still: in a layer above their socket, a stream's window closed among the
+    /// reasons, or in a socket that takes nothing and was not found empty since.
+    pub(crate) fn is_waiting(&self) -> bool {
+        let left = self.left.load(Ordering::SeqCst);
+
+        left == HELD || (self.flow.is_blocked() && self.flow.flushes.load(Ordering::SeqCst) <= left)
+    }
+}
+
+// * an answer's bytes as `Bytes` owns them: dropped once hyper, h2 and TLS let every slice go
+struct Owned {
+    bytes: Bytes,
+    flow: Arc<Flow>,
+    left: Arc<AtomicU64>,
+}
+
+impl AsRef<[u8]> for Owned {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        self.left
+            .store(self.flow.flushes.load(Ordering::SeqCst), Ordering::SeqCst);
+    }
+}
+
 // a socket whose writes its flow watches
 struct Watched<S> {
     socket: S,
@@ -222,8 +288,9 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
         self.socket.is_write_vectored()
     }
 
-    // a socket's flush holds nothing of its own, and says nothing of what it holds
+    // a socket's flush holds nothing of its own: asked for once the layers above it are empty
     fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.flow.flushes.fetch_add(1, Ordering::SeqCst);
         Pin::new(&mut self.get_mut().socket).poll_flush(context)
     }
 

@@ -19,6 +19,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use bead::testing::slow_relay::SlowRelay;
 use bead::testing::wire::{Exchange, ExchangeOptions, Response};
 use bead::testing::{no_host_forms, patience, rest};
 use bead::{
@@ -8165,6 +8166,57 @@ async fn paces_every_response_body_and_reports_its_send_bound() {
 
         fixture.dispose().await.expect("disposed");
     }
+}
+
+// spec 15.12; transcoding 10.2
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keeps_a_client_that_reads_all_along_through_a_small_response_then_a_large_one_on_one_socket()
+ {
+    let document = Bytes::from(vec![b' '; 16_777_216]);
+    let length = document.len();
+    let fixture = started_with((
+        |options: &mut HttpGatewayOptions| {
+            options.document = Some(document);
+            options.minimum_send_bytes_per_second = Some(5_000);
+            options.send_grace_period = Some(Duration::from_secs(1));
+        },
+        true,
+    ))
+    .await;
+    let reported = reported_by(&fixture);
+
+    // the small one has 1 s, and a slice of the document 13 s. The client reads 300,000 bytes a
+    // second for 5 s, then freely: the grace, a second of check, one of a platform's heartbeat and
+    // the 2 s of 15.12
+    let relay = SlowRelay::to(fixture.port, 300_000).await.expect("a relay");
+    let exchange = opened(
+        relay.port(),
+        format!("POST /api/Transcoding/echo HTTP/1.1\r\nhost: {HOST}\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{{}}").as_bytes(),
+    )
+    .await;
+    let small = exchange.response(PATIENCE).await.expect("the small one");
+
+    assert_eq!(small.head.status, 200, "the small one");
+    exchange.pass();
+    exchange
+        .write(format!("GET /openapi.json HTTP/1.1\r\nhost: {HOST}\r\n\r\n").as_bytes())
+        .await
+        .expect("the document asked");
+
+    let (large, ()) = tokio::join!(exchange.response(Duration::from_secs(40)), async {
+        rest(Duration::from_secs(5)).await;
+        relay.free();
+    });
+
+    assert_eq!(
+        large.map(|response| response.body.len()),
+        Ok(length),
+        "the document whole"
+    );
+    assert_eq!(*locked(&reported), Vec::<String>::new());
+
+    drop(exchange);
+    fixture.dispose().await.expect("disposed");
 }
 
 // transcoding 10.2

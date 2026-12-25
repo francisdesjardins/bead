@@ -4453,6 +4453,88 @@ public sealed class HttpGatewayTests
         }
     }
 
+    // spec 15.12; transcoding 10.2; RFC 9113 §6.9.1
+    [Fact]
+    public async Task Resets_over_HTTP_2_the_response_left_unread_past_its_deadline_and_keeps_one_that_waits_behind_it_for_their_session_s_window()
+    {
+        await using var service = await TranscodingService.Start();
+
+        // a slice of the document takes 2.2 s at the rate, and the echo of 20,000 characters 0.7 s
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { Document = new byte[1_048_576], MinimumSendBytesPerSecond = 30_000, SendGracePeriod = TimeSpan.FromMilliseconds(200) });
+        var reported = ReportedBy(gateway);
+        var (application, port) = await MountedOverTls(gateway);
+
+        await using (application)
+        {
+            // ! its streams' windows are wide, so what holds a response is its session's, 65,535 octets
+            await using var tls = await TlsWire.Open(port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+            tls.InitialWindow = 8 * 1_048_576;
+
+            static bool IsOver(TlsStream stream)
+            {
+                return stream.IsWhole || stream.Reset is not null;
+            }
+
+            var unread = await tls.Post([(":method", "GET"), (":path", "/openapi.json"), (":authority", $"127.0.0.1:{port}")], []);
+
+            await tls.Taken((stream) =>
+            {
+                return stream.Octets == 65_535;
+            }, Patience);
+
+            var behind = await tls.Post([(":path", "/api/Transcoding/echo"), (":authority", $"127.0.0.1:{port}"), ("content-type", "application/json")], Encoding.ASCII.GetBytes($"{{\"aString\":\"{new string('a', 20_000)}\"}}"));
+
+            Assert.Equal(new TlsStream(unread, 65_535, false, 0x2), await tls.Taken(IsOver, Patience));
+
+            // its client gives the window back, and the second is read whole
+            await tls.Widen(0, 65_535);
+
+            var read = await tls.Taken(IsOver, Patience);
+
+            Assert.Equal((behind, true, null), (read.Stream, read.IsWhole, read.Reset));
+            Assert.InRange(read.Octets, 20_000, 21_000);
+        }
+
+        Assert.Equal(["the response is dropped: minimumSendBytesPerSecond 30000 after sendGracePeriod 200ms"], reported);
+    }
+
+    // spec 15.12; transcoding 10.2
+    [Fact]
+    public async Task Keeps_a_client_that_reads_all_along_through_a_small_response_then_a_large_one_on_one_socket()
+    {
+        var document = new byte[16 * 1_048_576];
+
+        // the small one has 1 s, and a slice of the document 13 s; read at 300,000 bytes a second for
+        // 5 s, then freely: the grace, a second of check, one of Kestrel's heartbeat and the 2 s of 15.12
+        var started = await Started((options) =>
+        {
+            return options with { Document = document, MinimumSendBytesPerSecond = 5_000, SendGracePeriod = TimeSpan.FromSeconds(1) };
+        });
+        var reported = ReportedBy(started.Gateway);
+
+        try
+        {
+            await using var relay = new SlowRelay((started.Port, 300_000));
+            using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{relay.Port}") };
+            using var small = await client.SendAsync(Json("/api/Transcoding/echo", "{}"), Cancelled);
+
+            await small.Content.ReadAsByteArrayAsync(Cancelled);
+
+            var reading = client.GetByteArrayAsync("/openapi.json", Cancelled);
+
+            await Task.Delay(TimeSpan.FromSeconds(5), Cancelled);
+            Assert.False(reading.IsCompleted);
+            relay.Free();
+            Assert.Equal(document.Length, (await reading.WaitAsync(Patience, Cancelled)).Length);
+            Assert.Empty(reported);
+        }
+        finally
+        {
+            await Stopped(started);
+        }
+    }
+
     // spec 15.12; transcoding 10.1; RFC 9113 §8.1: an answer written before its request's body
     // ended ends its stream
     [Fact]
