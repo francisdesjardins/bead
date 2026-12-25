@@ -143,13 +143,18 @@ stores nothing and tells nothing. What the refusal then does depends on what goe
 - **A timer a side restarts of its own runs on**, the one before it kept, and the refusal is
   reported on the router's `error` with the connection: an inactivity timer as a message comes, a
   credential's session as its credential is renewed (spec 13.10), and a call's wait, on each side of
-  it, as a chunk comes, as a credit does, and as its result opens (spec 12.8). Under a clock that
-  goes on refusing, each chunk and each credit is a report, and the last timer armed ends the call.
+  it, as a chunk comes, as a credit does, and as its result opens or is admitted (spec 12.8). A call
+  whose result waits for the budget is bounded by that wait, so a credit whose timer is refused
+  leaves it waiting. Under a clock that goes on refusing, each chunk and each credit is a report,
+  and the last timer armed ends the call.
 - **What nothing bounds any more takes its safe side**, the refusal reported the same way. A
   connection is closed (spec 13.7), and a credential's session ends (spec 13.10). A request's
   transfer, as it opens or as the budget admits it, is answered `PROCEDURE_FAILED` and holds nothing
   (spec 12.8). A call id stays reserved, and a call abandoned, until its connection closes (spec
   10.3, 12.9).
+- **An opening whose wait for the budget is refused ends at once**, whatever timer its call has:
+  those behind it would wait as long as it does (spec 12.4, 12.8). A request's is answered
+  `PROCEDURE_FAILED`, the refusal reported. A result's fails its call with the clock's error.
 
 No refusal ends a router. A connection left with no timer to bound its silence, as it opens or as
 its session or its last listen ends, is closed in a later turn than the event that met the refusal:
@@ -270,13 +275,21 @@ refuses. Twins hold it on each side:
 - `a call whose timer its clock refuses past its first keeps the timer it had, the refusal reported`;
 - `a result comes whole though its clock refuses each timer behind its call's own`;
 - `a result that comes as its request goes and whose timer its clock refuses fails its call, which is cancelled`;
-- `a result whose timer its clock refuses at a credit keeps the timer it had, the refusal reported`.
+- `a result whose timer its clock refuses at a credit keeps the timer it had, the refusal reported`;
+- `a call whose result waits for the budget ends with that wait, whether a credit of its request sets a timer going or its clock refuses it`.
 
 What a transport throws as its router asks it of a connection or a procedure fails its call as a
 refused timer does: `what a transport throws once a credential resolved fails its call and is
 reported`, and `what a transport throws as it is asked of a procedure or of a relay's target fails
 its call and is reported`. Its router asks only what a request needs: `a relayed request crosses
-though its target's transport throws as it is asked what that request does not need`.
+though its target's transport throws as it is asked what that request does not need`. A relay's
+target may be a connection or a client's router: what either's transport throws takes this road.
+
+A call of the side's own fails with the throw itself, before anything of it goes. It is counted
+`error` (`debugging.md` 9.3, 9.6), and reported nowhere, since its caller holds it: `a server's own
+call whose transport throws as it is asked what the call needs fails with that throw, counted an
+error and reported nowhere` on a server, and `fails a call with what its transport throws as it is
+asked what the call needs, nothing sent, and asks nothing of one that presents none` on a client.
 
 ## The Tenth Man
 
@@ -285,7 +298,7 @@ the round of the broker's core, which
 [0038](0038-over-a-broker-a-connection-is-placed-once-at-its-open-named-by-both-its-ends.md) keeps.
 
 The decision met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) in
-nine rounds here, and in two more on durations, which
+ten rounds here, and in two more on durations, which
 [0014](0014-every-place-that-takes-a-duration-is-a-row-of-one-file.md) holds. Its objections, each
 with the answer that holds:
 
@@ -433,3 +446,23 @@ Judged: `spec/spec.md` at 9.0, 9.2, 9.11, 10.3, 11.7, 12.7, 12.8, 13.4, 13.6 and
 `PendingCalls.cs`, `CallIds.cs`, `Relay.cs`, `router/core.rs`, `router/requester.rs`,
 `router/answers.rs`, `router/parts.rs`, `router/server.rs` and `router/relay.rs`; dissent by
 claude-opus-5-6 at xhigh effort.
+
+### On the timers a router arms, a third round
+
+The round was bounded to what the second one's corrections added.
+
+| Objection                                                                                                                                                                                                                                                                                                                                                                                                  | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| V1 (revises round 2, U3). On the Rust side, one relayed request ends the whole server when its target is a client's router whose transport panics as it is asked `is_secure` or `carries`. No answer goes, and the next request gets none either                                                                                                                                                           | Accepted. U3's answer covered a connection as the target alone. Both questions to a client's router are asked within a guard, which [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md) wants at every site that calls the application's code. The request is answered `PROCEDURE_FAILED`, reported with the connection it came on, and the router goes on. TypeScript and C# did this already. On TypeScript, `isSecure` is now read only when the request needs it, for a client's router as for a connection. The spec's 9.0 names a relay's target, and the two twins play a client's router |
+| V2. A server's own call whose transport throws as it is asked what the call needs ends three ways. TypeScript throws out of `request()` and counts nothing, C# fails the call with the throw, and Rust fails it as `UNREACHABLE`, a `failure`, with the panic reported as well                                                                                                                             | Accepted. C# is right by `debugging.md` 9.3, where a call starts and then ends in the same turn, and 9.6, where "anything else its router fails it with" is an `error`. The three sides fail the call with the throw, count an `error` and report nothing. C# also asked `IsSecure` for an `ELSEWHERE` its transport had just said it does not carry, and no longer does                                                                                                                                                                                                                                                          |
+| V3. A client's own call asks its transport `isSecure` whatever it presents, on the TypeScript and Rust sides. A call that presents no credential throws out of `request()` on one and panics in its caller on the other                                                                                                                                                                                    | Accepted, with what the check of the objection added: `carries`, asked for an `ELSEWHERE`, did the same. Both are asked only as the credential needs them, and what they throw fails the call as V2 says                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| V4 (revises round 2, U1). On the Rust side, the wait for the budget sits in the call's timer. A credit of the request replaces it, so a result refused at 15 s by the other sides waits until the budget frees or the call times out, 40 s with a credit at 10 s. As the budget admits the result, the timer a credit armed is let go of, and a call that has a timer ends when its clock refuses the next | Accepted. The budget's wait moves to the result's transfer, where a request's is on every side, and the admission lets go of that alone. U1's reading, that the call's timer at an admission is the budget's, was wrong once a credit had come. The change brought out a case on the two other sides. A credit whose timer the clock refuses, during the budget's wait, ended the call, though that wait bounds it. The refusal is now reported and the wait goes on, on every side                                                                                                                                               |
+| V5. On the C# side, a server's call to a connection that closed is judged by its credential first. It fails as `UNREACHABLE` for an `ELSEWHERE` and `SESSION_REQUIRED` for an `OPAQUE`, where the others fail it as a disconnection                                                                                                                                                                        | Accepted. `debugging.md` 9.7 counts it `closed`. The connection's state is read first, then the credential. The twin on a command to a connection not open plays one of each scheme                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| V6. Spec 12.8 can be read as keeping a call's timer when its result's wait for the budget is refused, where every side ends the call                                                                                                                                                                                                                                                                       | Accepted. The behaviour stands and the text says it: such an opening ends at once whatever timer its call has, since it would hold back those behind it. A twin plays a call with a timeout of its own                                                                                                                                                                                                                                                                                                                                                                                                                            |
+
+Judged: `spec/spec.md` at 9.0, 12.4 and 12.8, `spec/debugging.md` at 9.3, 9.6 and 9.7, this record,
+[0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md),
+`docs/support.md`, `router-requester.ts`, `call-session.ts`, `router-server.ts`, `router-client.ts`,
+`relay.ts`, `RouterCore.Requester.cs`, `CallSession.cs`, `Relay.cs`, `call_session.rs`,
+`router/core.rs`, `router/requester.rs`, `router/server.rs`, `router/client.rs` and
+`router/relay.rs`; dissent by claude-opus-5-6 at xhigh effort.

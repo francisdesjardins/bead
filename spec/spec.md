@@ -400,12 +400,13 @@ came on — and puts nothing on the wire. What it _answers_ goes back on the wir
 call id. What it _drops in silence_ it does neither. A failure a side answers for an error of its
 own — a resolver that throws, a verifier or an admission that fails, a result it cannot send, a
 transfer's timer its clock refuses (section 12.8), what its transport throws as it is asked about a
-connection or a procedure, an answer leg A cannot carry (section 14.5), an envelope's or a payload's
-codec that throws other than its refusal (sections 9.6 and 17.2) — MUST NOT carry any detail of that
-error, an exception's message least of all: the error is reported, that of a result cut short as
-section 12.7 says, and `PROCEDURE_FAILED` so answered carries no detail. Its code alone tells the
-requester how far its call went (section 8.1), as a generic message is all an unexpected error
-returns to its consumer in OWASP's Application Security Verification Standard ([ASVS 5.0
+connection, a relay's target or a procedure, an answer leg A cannot carry (section 14.5), an
+envelope's or a payload's codec that throws other than its refusal (sections 9.6 and 17.2) — MUST
+NOT carry any detail of that error, an exception's message least of all: the error is reported, that
+of a result cut short as section 12.7 says, and `PROCEDURE_FAILED` so answered carries no detail.
+Its code alone tells the requester how far its call went (section 8.1), as a generic message is all
+an unexpected error returns to its consumer in OWASP's Application Security Verification Standard
+([ASVS 5.0
 §16.5.1](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x25-V16-Security-Logging-and-Error-Handling.md)).
 A side tells its application what it reports in the turn that raised it, as it does all it tells it,
 an envelope it traces among them. What that application does with the side from within a telling — a
@@ -844,14 +845,17 @@ whole ends its call as the stall above has it.
 12.8. While a payload or its result goes as a transfer, the transfer's inactivity governs the call:
 each chunk placed and each credit that grants sets it going again. The call's own timeout counts the
 wait for its answer, afresh once the last chunk of its request went. An opening that waits for the
-budget is held by its wait alone (section 12.4); its admission's credit sets its inactivity going. A
-timer the clock refuses leaves the one before it running, and the refusal is reported (section 9.0):
-at a chunk, at a credit, and as a result opens while its call's own timeout runs. Where none runs
-before it, nothing would bound the transfer, which ends at once: as it opens, as it begins to wait
-for the budget, or as the budget admits it. A request received is answered `PROCEDURE_FAILED`, and
-the refusal reported. A request sent fails its call before any of it goes. A result ends its call
-with the clock's error at the side that meets the refusal: the requester cancels the call, or the
-side that answers fails its resolver's answer and tells the requester `PROCEDURE_FAILED`.
+budget is held by its wait alone (section 12.4): a credit of its call's request does not put off its
+end, and one whose timer the clock refuses does not end it. Its admission's credit sets its
+inactivity going. A timer the clock refuses leaves the one before it running, and the refusal is
+reported (section 9.0): at a chunk, at a credit, and as a result opens or is admitted while a timer
+of its call runs. Where none runs before it, nothing would bound the transfer, which ends at once:
+as it opens, or as the budget admits it. An opening whose wait for the budget the clock refuses ends
+at once as well, whatever timer its call has, since it would hold back those behind it. A request
+received is answered `PROCEDURE_FAILED`, and the refusal reported. A request sent fails its call
+before any of it goes. A result ends its call with the clock's error at the side that meets the
+refusal: the requester cancels the call, or the side that answers fails its resolver's answer and
+tells the requester `PROCEDURE_FAILED`.
 
 12.9. A call that received a transfer keeps its call id a while once it ends. The side that answered
 holds it abandoned for `transferInactivityTimeout`, `maximumTransfers` per connection at most, the
