@@ -111,17 +111,21 @@ const isDataOf = (next: IPresented, held: IPresented): boolean => {
  * the longest one holds, in place of the one before — so a wall clock set by hand takes effect at the
  * next due. An end reached as it is read is taken in a turn of its own, past the answer of the call
  * that kept it. At its end, by its identifier or its issuer, `onEnd` ends what it bounds on its
- * connection.
+ * connection. A timer the clock refuses is told to `onUnarmed`: a renewal then moves nothing, and a
+ * session no timer bounds ends as one whose end is reached.
  */
 export const createCredentialSessions = ({
   clock,
   notifications,
   onEnd,
+  onUnarmed,
 }: {
   clock: IClock;
   notifications: INotificationManager;
   /** Ends what a credential's session bounds on its connection: it ended. */
   onEnd: (place: Required<ISubscriptionPlace>) => Promise<void>;
+  /** Hears what the clock refused a session's timer with. */
+  onUnarmed: (reason: unknown, connectionHandle: TransportServerConnectionHandle) => void;
 }): ICredentialSessions => {
   // by connection, then by the key the identifier gives
   const kept = new Map<TransportServerConnectionHandle, Map<string, IKept>>();
@@ -156,57 +160,73 @@ export const createCredentialSessions = ({
     return onEnd({ connectionHandle, identifier });
   };
 
-  // * the wall clock read again, never counted down: the time left ends the session, or arms the
-  // timer toward its end in place of the one before
-  const time = (session: IKept): void => {
-    clock.clearTimeout(session.timer);
-    session.timer = undefined;
-    session.timing += 1;
+  // * the wall clock read again, never counted down: the time left to `next` ends the session, or
+  // arms the timer toward it. Gives whether the session took that end: a renewal whose timer the
+  // clock refuses does not
+  const time = (session: IKept, next: number | undefined): boolean => {
+    const remaining = next === undefined ? undefined : next - Math.floor(clock.Date.now());
+    const timing = session.timing + 1;
+    // whether it is kept still, and was not timed again
+    const isCurrent = (): boolean => {
+      return (
+        session.timing === timing &&
+        keptOf(session.identifier, session.connectionHandle) === session
+      );
+    };
+    let timer: TimeoutId | undefined;
 
-    if (session.end === undefined) {
-      return;
+    if (remaining !== undefined && remaining > 0) {
+      // ! armed before the one it replaces is let go of (decision 0011)
+      try {
+        timer = clock.setTimeout(
+          () => {
+            if (isCurrent()) {
+              session.timer = undefined;
+              time(session, session.end);
+            }
+          },
+          Math.min(remaining, LONGEST_TIMER)
+        );
+      } catch (reason) {
+        onUnarmed(reason, session.connectionHandle);
+
+        if (next !== session.end) {
+          return false;
+        }
+      }
     }
 
-    const remaining = session.end - Math.floor(clock.Date.now());
+    clock.clearTimeout(session.timer);
+    session.end = next;
+    session.timer = timer;
+    session.timing = timing;
 
     // ! ended in a turn of its own, no timer armed: a session kept by a subscribing call — its
     // resolver's, or its answer's, which reaches its transport in the turn it goes — ends past that
     // answer, never on a call still owed one; one timed again or forgotten meanwhile ends nothing
-    if (remaining <= 0) {
-      const { timing } = session;
-
-      return (
-        queueMicrotask(() => {
-          if (
-            session.timing === timing &&
-            keptOf(session.identifier, session.connectionHandle) === session
-          ) {
-            void end(session);
-          }
-        }),
-        undefined
-      );
+    if (next !== undefined && timer === undefined) {
+      queueMicrotask(() => {
+        if (isCurrent()) {
+          void end(session);
+        }
+      });
     }
 
-    session.timer = clock.setTimeout(
-      () => {
-        time(session);
-      },
-      Math.min(remaining, LONGEST_TIMER)
-    );
+    return true;
   };
 
   // what a call presented, brought to the session kept, whatever the order resolutions settle in
   const bring = (session: IKept, presented: IPresented): void => {
     const moved = laterOf(session.end, presented.ownEnd);
+    const isTaken = moved === session.end || time(session, moved);
 
-    if (isDataOf(presented, session.presented)) {
+    // ! a `JWT`'s data is that of the token whose end the session keeps (spec 13.10): one whose end
+    // it did not take gives it none
+    if (
+      isDataOf(presented, session.presented) &&
+      (isTaken || presented.session.identifier.scheme !== CredentialScheme.JWT)
+    ) {
       session.presented = presented;
-    }
-
-    if (moved !== session.end) {
-      session.end = moved;
-      time(session);
     }
   };
 
@@ -240,7 +260,7 @@ export const createCredentialSessions = ({
 
     sessions.set(sessionKeyOf(identifier), created);
     kept.set(connectionHandle, sessions);
-    time(created);
+    time(created, created.end);
   };
 
   // a subscription gone: its session, once it holds none, is kept no more

@@ -151,19 +151,21 @@ export const budgetWaitOf = ({
  * came, on every connection, holding its place and its bytes and none of the budget. Each
  * connection receives `maximumTransfers` at once. `sendCredit` sends a credit a transfer is
  * granted; a chunk before the last carries `payloadBytesPerChunk`, exactly, the last that many at
- * most. A transfer's wait and its inactivity run on `clock`.
+ * most. A transfer's wait and its inactivity run on `clock`: a timer it refuses as a transfer opens
+ * is thrown, nothing opened, and any other is told to `onUnarmed`.
  */
 export const createReceivingTransfers = <Handle extends string>({
   clock,
   failures,
   limits,
+  onUnarmed,
   payloadBytesPerChunk,
   sendCredit,
 }: {
   clock: IClock;
   failures: Pick<
     IRouterFailures,
-    'capacityExceeded' | 'chunkInvalid' | 'creditExceeded' | 'payloadTooLarge'
+    'capacityExceeded' | 'chunkInvalid' | 'creditExceeded' | 'payloadTooLarge' | 'procedureFailed'
   >;
   limits: Pick<
     IRouterLimits,
@@ -174,6 +176,7 @@ export const createReceivingTransfers = <Handle extends string>({
     | 'transferInactivityTimeout'
     | 'windowBytes'
   >;
+  onUnarmed?: ((reason: unknown, connectionHandle: Handle) => void) | undefined;
   payloadBytesPerChunk: number;
   sendCredit: (call: ICallAddress<Handle>, creditEnd: number) => void;
 }): IReceivingTransfers<Handle> => {
@@ -195,15 +198,33 @@ export const createReceivingTransfers = <Handle extends string>({
     state.timer = undefined;
   };
 
-  // sets a transfer's timer going again, when one governs it; it keeps no process alive
-  const touch = (state: IHeld): void => {
-    stop(state);
+  // a timer that keeps no process alive
+  const arm = (callback: () => void, delay: number): TimeoutId => {
+    const timer = clock.setTimeout(callback, delay);
 
-    if (state.onStall !== undefined) {
-      state.timer = clock.setTimeout(state.onStall, limits.transferInactivityTimeout);
-      // a browser's timer has no `unref`
-      (state.timer as { unref?: () => unknown }).unref?.();
+    // a browser's timer has no `unref`
+    (timer as { unref?: () => unknown }).unref?.();
+
+    return timer;
+  };
+
+  // the timer of a transfer's inactivity, when one governs it
+  const inactivityOf = ({ onStall }: IHeld): TimeoutId | undefined => {
+    return onStall === undefined ? undefined : arm(onStall, limits.transferInactivityTimeout);
+  };
+
+  // sets a transfer's timer going again; one the clock refuses leaves the one before running
+  const touch = (state: IHeld, { call }: IReceiving<Handle>): void => {
+    let timer: TimeoutId | undefined;
+
+    try {
+      timer = inactivityOf(state);
+    } catch (reason) {
+      return (onUnarmed?.(reason, call.connectionHandle), undefined);
     }
+
+    stop(state);
+    state.timer = timer;
   };
 
   // gives a transfer's bytes back, and what it reserved of the budget
@@ -246,8 +267,23 @@ export const createReceivingTransfers = <Handle extends string>({
       }
 
       waiting.delete(receiving);
+
+      let timer: TimeoutId | undefined;
+
+      try {
+        timer = inactivityOf(state);
+      } catch (reason) {
+        // nothing would bound it once admitted: it is refused in its place
+        end(receiving, state);
+        onUnarmed?.(reason, receiving.call.connectionHandle);
+        state.onRefused?.(failures.procedureFailed);
+
+        continue;
+      }
+
+      stop(state);
+      state.timer = timer;
       admit(state);
-      touch(state);
       state.onAdmitted?.();
       grant(receiving);
     }
@@ -426,35 +462,32 @@ export const createReceivingTransfers = <Handle extends string>({
         total,
       };
 
+      // ! armed before anything is held: a clock that refuses it opens nothing (decision 0011)
+      if (isAdmitted) {
+        state.timer = inactivityOf(state);
+        admit(state);
+      } else {
+        if (onRefused !== undefined) {
+          state.timer = arm(() => {
+            onRefused(waitedOf(total));
+
+            // * its end walks the openings that wait, whatever its refusal did with it
+            const current = held.get(receiving);
+
+            if (current !== undefined) {
+              end(receiving, current);
+              admitWaiting();
+            }
+          }, budgetWait);
+        }
+
+        waiting.set(receiving, state);
+      }
+
       held.set(receiving, state);
       connection.transfers += 1;
       connections.set(connectionHandle, connection);
       buffered += opening.length;
-
-      if (isAdmitted) {
-        admit(state);
-        touch(state);
-
-        return receiving;
-      }
-
-      waiting.set(receiving, state);
-
-      if (onRefused !== undefined) {
-        state.timer = clock.setTimeout(() => {
-          onRefused(waitedOf(total));
-
-          // * its end walks the openings that wait, whatever its refusal did with it
-          const current = held.get(receiving);
-
-          if (current !== undefined) {
-            end(receiving, current);
-            admitWaiting();
-          }
-        }, budgetWait);
-        // a browser's timer has no `unref`
-        (state.timer as { unref?: () => unknown }).unref?.();
-      }
 
       return receiving;
     },
@@ -488,7 +521,7 @@ export const createReceivingTransfers = <Handle extends string>({
       } else if (outcome === ChunkOutcome.PLACED) {
         buffered += bytes.length;
         state.received += bytes.length;
-        touch(state);
+        touch(state, receiving);
       }
 
       return outcome;

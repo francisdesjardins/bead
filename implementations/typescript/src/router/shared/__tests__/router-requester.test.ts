@@ -2596,6 +2596,9 @@ test.describe('createRouterRequester', () => {
       {
         activity: port.activity,
         failures: SERVER_FAILURES,
+        heard: (listener) => {
+          return listener();
+        },
         isCallIdInUse: () => {
           return false;
         },

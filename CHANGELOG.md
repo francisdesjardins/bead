@@ -161,6 +161,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** a gateway's start that its stop or its dispose meets fails, "the gateway stopped as
   it started", where it gave its address. Its own listener takes nothing once its stop began, and a
   second dispose settles with the first.
+- On the TypeScript side, an admission that answers its own call and then refuses it now sends the
+  refusal, as the other sides do. It sent the answer.
 
 ### Added
 
@@ -213,6 +215,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   timer it had runs on. Met as a connection opens, or as its session or its last listen ends, the
   connection is closed. The TypeScript and C# sides left such a connection open with no timer, and
   the Rust side closed one at a message and said nothing at a listen's end.
+- On the TypeScript side, what an application does with its router from within an admission, a
+  notification's `filter`, `sessionOf`, `sessionTokenOf`, `onCallId`, `onSent` or a listener of a
+  call's signal goes behind what the router is sending, as on the other sides. A router disposed there
+  lost the answer to that call, and a session deleted in a `filter` had its subscriber told
+  `SESSION_REQUIRED` ahead of the notification.
 - On the TypeScript side, a client's `activity` tells a notification that does not decode, as the
   other sides do.
 - A connect ended twice before it settles fails by the first end on every side: its cancel, its

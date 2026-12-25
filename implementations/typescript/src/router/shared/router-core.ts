@@ -232,10 +232,17 @@ export const createRouterCore = <Handle extends string>(
     transferOf,
     wholeBytes,
   } = placement;
+  // a timer the clock refused, of what goes on without it or ends for want of it (decision 0011)
+  const onUnarmed = (reason: unknown, connectionHandle: Handle): void => {
+    heard(() => {
+      port.report(toError(reason), connectionHandle);
+    });
+  };
   const receivings = createReceivingTransfers<Handle>({
     clock,
     failures,
     limits,
+    onUnarmed,
     payloadBytesPerChunk,
     sendCredit: ({ callId, connectionHandle }, creditEnd) => {
       sendReporting(
@@ -259,6 +266,7 @@ export const createRouterCore = <Handle extends string>(
     onSettle: ({ transfer }) => {
       receivings.settle(transfer);
     },
+    onUnarmed,
   });
   // * what each connection's transport handed within this task, paused past a bound and resumed in
   // the next, whatever a turn threw; what the port throws as it pauses or resumes is reported
@@ -312,7 +320,9 @@ export const createRouterCore = <Handle extends string>(
       },
       // none given, none announced: a side without it announces no session
       sessionTokenOf: (connectionHandle) => {
-        return port.sessionTokenOf?.(connectionHandle);
+        return heard(() => {
+          return port.sessionTokenOf?.(connectionHandle);
+        });
       },
       trace: (direction, envelope) => {
         heard(() => {
@@ -405,6 +415,7 @@ export const createRouterCore = <Handle extends string>(
         });
       },
       failures,
+      heard,
       isCallIdInUse: (callId, connectionHandle) => {
         return port.isCallIdInUse?.(callId, connectionHandle) === true;
       },
@@ -547,37 +558,45 @@ export const createRouterCore = <Handle extends string>(
       stop();
       reject(controller.signal.reason);
     };
+    // it ends short of its result: its answer fails with `reason`, and the peer is told `failure`
+    const cut = (failure: IFailure, reason: unknown): void => {
+      if (metrics !== undefined) {
+        answeringCalls.end({ connectionHandle, header: request }, endingOf(failure));
+      }
+
+      fail(reason);
+      sendReporting(
+        { failure, header: { callId, kind: EnvelopeKind.FAILURE }, kind: EnvelopeKind.FAILURE },
+        connectionHandle
+      );
+    };
     // what the transfer does sets its timer going again — never once it stopped, by what came back as
-    // a send went; nothing waits on it: it keeps no process alive
-    const progress = (): void => {
+    // a send went; nothing waits on it: it keeps no process alive. Gives whether the transfer goes on
+    const progress = (): boolean => {
       if (!isOpen) {
-        return;
+        return false;
       }
 
       clock.clearTimeout(timer);
-      // silent too long, it ends, and the peer is told
-      timer = clock.setTimeout(() => {
-        const stalled = {
-          ...failures.transferStalled,
-          detail: `no credit came for ${String(limits.transferInactivityTimeout)} milliseconds`,
-        };
 
-        if (metrics !== undefined) {
-          answeringCalls.end({ connectionHandle, header: request }, stalled.code);
-        }
+      try {
+        // silent too long, it ends
+        timer = clock.setTimeout(() => {
+          const stalled = {
+            ...failures.transferStalled,
+            detail: `no credit came for ${String(limits.transferInactivityTimeout)} milliseconds`,
+          };
 
-        fail(new FailureError(stalled, { header }));
-        sendReporting(
-          {
-            failure: stalled,
-            header: { callId, kind: EnvelopeKind.FAILURE },
-            kind: EnvelopeKind.FAILURE,
-          },
-          connectionHandle
-        );
-      }, limits.transferInactivityTimeout);
-      // a browser's timer has no `unref`
-      (timer as { unref?: () => unknown }).unref?.();
+          cut(stalled, new FailureError(stalled, { header }));
+        }, limits.transferInactivityTimeout);
+        // a browser's timer has no `unref`
+        (timer as { unref?: () => unknown }).unref?.();
+      } catch (reason) {
+        // a timer its clock refuses: nothing would bound it (decision 0011)
+        cut(failures.procedureFailed, toError(reason));
+      }
+
+      return isOpen;
     };
     // kept before its opening goes, so a credit that comes back as it goes finds it
     const sending = sendings.open(outgoing, {
@@ -606,7 +625,11 @@ export const createRouterCore = <Handle extends string>(
     });
 
     controller.signal.addEventListener('abort', onAbort, { once: true });
-    progress();
+
+    if (!progress()) {
+      return promise;
+    }
+
     pending += 1;
     deliver(
       {
@@ -853,6 +876,14 @@ export const createRouterCore = <Handle extends string>(
     void refusing(failure, dispatched);
   };
 
+  // refuses a request for a failure of this side's own: PROCEDURE_FAILED, and why reported
+  const refuseFailed = (reason: unknown, dispatched: IDispatched<Handle>): void => {
+    heard(() => {
+      port.report(toError(reason), dispatched.connectionHandle);
+    });
+    refuse(failures.procedureFailed, dispatched);
+  };
+
   // hands a request to its resolver in a later turn, none if its call ended meanwhile: one that
   // throws before it returns fails as one that rejects, reported unless its signal was aborted first
   // and this side did not answer its call PROCEDURE_FAILED
@@ -950,7 +981,10 @@ export const createRouterCore = <Handle extends string>(
     let refusal: IFailure | undefined;
 
     try {
-      refusal = resolver.admit?.(request);
+      // ! within the telling: what it does with the side goes behind its own refusal (spec 9.0)
+      refusal = heard(() => {
+        return resolver.admit?.(request);
+      });
     } catch (reason) {
       heard(() => {
         port.report(toError(reason), request.connectionHandle);
@@ -1072,13 +1106,15 @@ export const createRouterCore = <Handle extends string>(
     heard(() => {
       port.onCancel?.(callId, connectionHandle);
     });
-    controller?.abort(new CancelError(`call ${String(callId)} was cancelled by its requester`));
+    heard(() => {
+      controller?.abort(new CancelError(`call ${String(callId)} was cancelled by its requester`));
+    });
   };
 
   // a request admitted on the call's session, then where it goes: refused — a subscription where
   // nothing goes back, a payload past its limit, a transfer's opening refused — dispatched, or its
   // transfer opened, whose first credit goes only now
-  const admitRouted = ({ dispatched, openingBytes, payload, resolver }: IRouted<Handle>): void => {
+  const enter = ({ dispatched, openingBytes, payload, resolver }: IRouted<Handle>): void => {
     const { connectionHandle, header, session } = dispatched;
     const { callId, total } = header;
     const refusal = refusalOf(resolver, { connectionHandle, header, session });
@@ -1155,6 +1191,16 @@ export const createRouterCore = <Handle extends string>(
     receivings.grant(transfer);
   };
 
+  // ! what an entry throws, its transport's or its clock's, fails its call, reported: once a
+  // credential resolved, nothing waits on the turn it runs in
+  const admitRouted = (routed: IRouted<Handle>): void => {
+    try {
+      enter(routed);
+    } catch (reason) {
+      refuseFailed(reason, routed.dispatched);
+    }
+  };
+
   // the call's session, as `SessionOf` says, from what its request came with, then its admission
   // on it; while it resolves, its call id stays held, and what settles once its call ended is
   // dropped
@@ -1166,7 +1212,7 @@ export const createRouterCore = <Handle extends string>(
     }: { isForwarded: boolean; request: ISessionRequest<Handle> & ITransportCarried }
   ): void => {
     const { dispatched } = routed;
-    const { connectionHandle, controller } = dispatched;
+    const { controller } = dispatched;
     const { credential } = request.header;
     const { signal } = controller;
 
@@ -1201,10 +1247,7 @@ export const createRouterCore = <Handle extends string>(
         return (refuse({ ...failures.capacityExceeded, detail }, dispatched), undefined);
       }
 
-      heard(() => {
-        port.report(toError(reason), connectionHandle);
-      });
-      refuse(failures.procedureFailed, dispatched);
+      refuseFailed(reason, dispatched);
     };
 
     const isLater = resolvesLater(credential);
@@ -1252,7 +1295,11 @@ export const createRouterCore = <Handle extends string>(
     }
 
     try {
-      resolution = port.sessionOf?.(request, signal);
+      // ! within the telling, a verifier's first steps among it: what it does with the side goes
+      // behind what this turn answers (spec 9.0)
+      resolution = heard(() => {
+        return port.sessionOf?.(request, signal);
+      });
     } catch (reason) {
       if (!isLater) {
         return (fail(reason), undefined);
@@ -1786,9 +1833,11 @@ export const createRouterCore = <Handle extends string>(
     // cancel; a resolver hears its call's rejection a microtask later, its signal aborted
     rejected.reject(reason);
 
-    for (const controller of aborted) {
-      controller.abort(new DisconnectError(reason));
-    }
+    heard(() => {
+      for (const controller of aborted) {
+        controller.abort(new DisconnectError(reason));
+      }
+    });
   };
 
   return {

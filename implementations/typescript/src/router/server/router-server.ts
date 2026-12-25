@@ -246,6 +246,9 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         detail: CREDENTIAL_SESSION_ENDED,
       });
     },
+    onUnarmed: (reason, connectionHandle) => {
+      report(toError(reason), connectionHandle);
+    },
   });
   const { notifications } = credentialSessions;
   // the audience a JWT names to move a session kept here (spec 13.10)
@@ -696,7 +699,9 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
           ? {}
           : presentedCredentialOf(requestOptions.credential, {
               failures: SERVER_FAILURES,
-              token: options?.sessionTokenOf?.(named),
+              token: telling.heard(() => {
+                return options?.sessionTokenOf?.(named);
+              }),
             });
     } catch (reason) {
       if (!(reason instanceof FailureError)) {
@@ -778,14 +783,17 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
         // * its subscriber alone, as the filter's type has it: the subscription's call stays here
         return (
           filter === undefined ||
-          filter({
-            connectionHandle,
-            // read as the filter asks it: one that never does copies nothing
-            get session() {
-              return identifier === undefined
-                ? options?.[CONNECTION_SESSION_OF]?.(connectionHandle)
-                : credentialSessions.readBy(subscription);
-            },
+          // ! within the telling: a session it ends here ends behind the notification (spec 9.0)
+          telling.heard(() => {
+            return filter({
+              connectionHandle,
+              // read as the filter asks it: one that never does copies nothing
+              get session() {
+                return identifier === undefined
+                  ? options?.[CONNECTION_SESSION_OF]?.(connectionHandle)
+                  : credentialSessions.readBy(subscription);
+              },
+            });
           })
         );
       });

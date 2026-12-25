@@ -55,10 +55,13 @@ export interface IResultReceiving<Handle extends string> {
   transfer: IReceiving<Handle>;
 }
 
-/** A call id reserved: when it is free again, on its clock's monotonic reading, and what frees it. */
+/**
+ * A call id reserved: when it is free again, on its clock's monotonic reading, and what frees it,
+ * none for one whose timer the clock refused, reserved until its connection closes.
+ */
 interface IReservation {
   ends: number;
-  timer: TimeoutId;
+  timer: TimeoutId | undefined;
 }
 
 /** The calls one side opened and waits on, and the call ids it reserved, by connection. */
@@ -118,13 +121,15 @@ export const reservationOf = (timeout: number | undefined): number => {
  * even, as the side's `failures` say, from the first once past the last.
  *
  * `onRemove` hears each call as it leaves, once, whichever way it leaves, for what it holds to go
- * with it. A reservation runs on `clock`, and its end is compared on its monotonic reading.
+ * with it. A reservation runs on `clock`, and its end is compared on its monotonic reading; one whose
+ * timer the clock refuses, which `onUnarmed` hears, lasts until its connection closes.
  */
 export const createPendingCalls = <Handle extends string>(
   port: Pick<IRouterCorePort<Handle>, 'failures' | 'isCallIdInUse'>,
   options: Pick<IRouterCoreOptions, 'lastCallId'> & {
     clock: IClock;
     onRemove?: ((pendingRequest: IPendingRequest<Handle>) => void) | undefined;
+    onUnarmed?: ((reason: unknown, connectionHandle: Handle) => void) | undefined;
   }
 ): IPendingCalls<Handle> => {
   const { clock } = options;
@@ -211,17 +216,21 @@ export const createPendingCalls = <Handle extends string>(
 
       clock.clearTimeout(previous?.timer);
 
-      const reservation: IReservation = {
-        ends,
-        timer: clock.setTimeout(() => {
-          forgetIn(reservations, { callId, connectionHandle, only: reservation });
-        }, lasts),
-      };
+      const reservation: IReservation = { ends, timer: undefined };
 
-      // a browser's timer has no `unref`
-      (reservation.timer as { unref?: () => unknown }).unref?.();
       reserved.set(callId, reservation);
       reservations.set(connectionHandle, reserved);
+
+      try {
+        reservation.timer = clock.setTimeout(() => {
+          forgetIn(reservations, { callId, connectionHandle, only: reservation });
+        }, lasts);
+        // a browser's timer has no `unref`
+        (reservation.timer as { unref?: () => unknown }).unref?.();
+      } catch (reason) {
+        // ! reserved all the same, never free before its later end (spec 10.3; decision 0011)
+        options.onUnarmed?.(reason, connectionHandle);
+      }
     },
     takeAll: (connectionHandle) => {
       const valuesOf = <Entry>(calls: Map<Handle, Map<CallId, Entry>>): Entry[] => {

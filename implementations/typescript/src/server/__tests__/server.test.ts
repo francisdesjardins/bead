@@ -1994,6 +1994,61 @@ test.describe("a session listener's throw, and a timer its clock refuses", () =>
     expect(sessions.has(first)).toBe(false);
   });
 
+  // spec 9.0; docs/support.md, the row on a session a listener deletes
+  test("a filter asked after one that deletes its connection's session reads that session or none, as this side has it", async () => {
+    const second: Handle = 'type=WS;ip=127.0.0.1;port=50002;ordinal=2';
+    const news: IProcedure = {
+      ...echo,
+      procedureId: 5,
+      procedureKind: 'notifies',
+      procedureName: 'news',
+    };
+    const { ask, open, sent, server: built } = createSessionServer(forever);
+
+    await using server = built;
+    const { notify } = server.services.getNotificationResolver(news, {
+      serializer: { ...text, encodeNotification: text.encode },
+    })((_request, response) => {
+      return response('');
+    });
+
+    for (const handle of [first, second]) {
+      open(handle);
+      server.sessions.set(server.sessions.create(handle));
+      ask(handle, { opensSubscription: true, procedure: news });
+      await sleep(0);
+    }
+
+    const read: boolean[] = [];
+
+    sent.length = 0;
+    await notify('x', {
+      filter: ({ connectionHandle, session }) => {
+        read.push(session !== undefined);
+
+        if (connectionHandle === first) {
+          server.sessions.delete(second);
+        }
+
+        return session !== undefined;
+      },
+    });
+    await sleep(0);
+
+    expect(read).toEqual([true, false]);
+    expect(
+      sent.map(({ connectionHandle, envelope }) => {
+        return [
+          connectionHandle,
+          envelope?.kind === EnvelopeKind.FAILURE ? envelope.failure.code : envelope?.kind,
+        ];
+      })
+    ).toEqual([
+      [first, EnvelopeKind.NOTIFICATION],
+      [second, ProtocolCode.SESSION_REQUIRED],
+    ]);
+  });
+
   test('reports what a session listener throws through a manager its builder wrapped by a spread, and nothing through one it wrapped method by method', async () => {
     const byMethod = (manager: ISessionManager<unknown>): ISessionManager<unknown> => {
       const wrapper: ISessionManager<unknown> = {

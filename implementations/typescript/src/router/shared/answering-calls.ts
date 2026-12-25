@@ -31,10 +31,13 @@ interface IAnswering<Receiving> {
   startedAt: number;
 }
 
-/** A call whose transfer ended: the end its credit reached, and what forgets it. */
+/**
+ * A call whose transfer ended: the end its credit reached, and what forgets it, none for one whose
+ * timer the clock refused, which its connection's close forgets, or a later one's place.
+ */
 interface IAbandoned {
   creditEnd: number;
-  timer: TimeoutId;
+  timer: TimeoutId | undefined;
 }
 
 /** What a call receives of its payload: a transfer, and the end of the credit it granted so far. */
@@ -168,6 +171,8 @@ export const createAnsweringCalls = <
   onOutlive?: ((receiving: Receiving) => void) | undefined;
   onRemove?: ((receiving: Receiving) => void) | undefined;
   onSettle?: ((receiving: Receiving) => void) | undefined;
+  /** Hears what the clock refused the timer of a call abandoned with. */
+  onUnarmed?: ((reason: unknown, connectionHandle: Handle) => void) | undefined;
 }): IAnsweringCalls<Handle, Receiving> => {
   const { clock } = options;
   const {
@@ -233,12 +238,19 @@ export const createAnsweringCalls = <
       forgetAbandoned({ callId: oldest, connectionHandle });
     }
 
-    const timer = clock.setTimeout(() => {
-      forgetAbandoned({ callId, connectionHandle });
-    }, transferInactivityTimeout);
+    let timer: TimeoutId | undefined;
 
-    // a browser's timer has no `unref`
-    (timer as { unref?: () => unknown }).unref?.();
+    try {
+      timer = clock.setTimeout(() => {
+        forgetAbandoned({ callId, connectionHandle });
+      }, transferInactivityTimeout);
+      // a browser's timer has no `unref`
+      (timer as { unref?: () => unknown }).unref?.();
+    } catch (reason) {
+      // ! abandoned all the same, so what comes late on it is known for late (decision 0011)
+      options.onUnarmed?.(reason, connectionHandle);
+    }
+
     calls.set(callId, { creditEnd, timer });
     abandoned.set(connectionHandle, calls);
   };
