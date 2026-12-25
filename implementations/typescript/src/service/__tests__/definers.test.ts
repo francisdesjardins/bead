@@ -1,15 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { resolversOf } from '../definers';
-import {
-  createServiceClient,
-  type IServiceClient,
-  type ServiceCommandResolvers,
-} from '../service-client';
-import {
-  createServiceServer,
-  type IServiceOutbound,
-  type ServiceResolvers,
-} from '../service-server';
+import { createServiceClient, type IServiceClient, type ServiceCommandResolvers } from '../client';
+import { createServiceServer, type IServiceOutbound, type ServiceResolvers } from '../server';
 import { connectWorker, GreeterFailures, GreeterProcedures } from './fixtures';
 
 // constants

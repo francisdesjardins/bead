@@ -6,7 +6,7 @@
 //! W3C's Secure Contexts judges an origin potentially trustworthy; a server by the address it
 //! listens on, an IP address written bare (spec 15.12), in 127.0.0.0/8 or `::1`, which that parser
 //! reads alike. Any other leaves the machine in the clear, which a bearer credential never crosses
-//! (RFC 6750 §5.3). As the other sides' `secure.ts` and `TransportSecurity.cs` judge it.
+//! (RFC 6750 §5.3). As the other sides' `net/security.ts` and `TransportSecurity.cs` judge it.
 
 use crate::judgement::url_host::url_host_of;
 

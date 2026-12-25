@@ -9,9 +9,9 @@
 
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { fromHexadecimal } from '../../router/shared/__tests__/vectors';
-import type { IJudged, IViolation } from '../../router/shared/violations';
-import { violationsDetailOf } from '../../router/shared/violations';
+import { fromHexadecimal } from '../../envelope/__tests__/vectors';
+import type { IJudged, IViolation } from '../../failures/violations';
+import { violationsDetailOf } from '../../failures/violations';
 import {
   bytesContain,
   bytesEndWith,

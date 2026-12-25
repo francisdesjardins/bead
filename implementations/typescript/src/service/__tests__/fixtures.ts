@@ -11,23 +11,23 @@ import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { createClient } from '../../client/client';
-import { createWorkerClient } from '../../client/worker-client';
+import { createClient } from '../../client';
+import { createWorkerClient } from '../../worker/worker-client';
 import { judgeRules } from '../../proto/validate';
-import { notificationsOf } from '../../router/server/__tests__/fixtures';
-import type { IMetricsRegistry } from '../../router/shared/metrics-registry';
-import { PAYLOAD_CODECS } from '../../router/shared/payloads';
-import type { IJudged, IValidateOptions } from '../../router/shared/violations';
-import { expectAtRest } from '../../server/__tests__/fixtures';
-import { createServer } from '../../server/server';
-import { createWorkerServer } from '../../server/worker-server';
-import { createMemoryTransportClient } from '../../transport/client/memory-transport-client';
-import { createMemoryTransportServer } from '../../transport/server/memory-transport-server';
-import type { TransportServerConnectionHandle } from '../../transport/server/types';
+import { notificationsOf } from '../../router/__tests__/server-fixtures';
+import type { IMetricsRegistry } from '../../debug/metrics-registry';
+import { PAYLOAD_CODECS } from '../../envelope/payloads';
+import type { IJudged, IValidateOptions } from '../../failures/violations';
+import { expectAtRest } from '../../__tests__/fixtures';
+import { createServer } from '../../server';
+import { createWorkerServer } from '../../worker/worker-server';
+import { createMemoryTransportClient } from '../../memory/memory-transport-client';
+import { createMemoryTransportServer } from '../../memory/memory-transport-server';
+import type { TransportServerConnectionHandle } from '../../transport/server-types';
 import { commandOf, requestOf } from '../descriptors';
 import { failuresOf } from '../failures';
-import { createServiceClient } from '../service-client';
-import { createServiceServer } from '../service-server';
+import { createServiceClient } from '../client';
+import { createServiceServer } from '../server';
 
 // constants
 

@@ -17,10 +17,10 @@ import {
   createWiring,
   type IWiringOptions,
 } from '../../../builder/test/golden/typescript/keyword-wiring/bead_wiring.ts';
-import { CredentialScheme } from '../src/router/shared/constants';
-import { createMetricsRegistry } from '../src/router/shared/metrics-registry';
-import type { RouterLimitsOptions } from '../src/router/shared/types';
-import type { IServer, IServerTransportLike } from '../src/server/types';
+import { CredentialScheme } from '../src/envelope/constants';
+import { createMetricsRegistry } from '../src/debug/metrics-registry';
+import type { RouterLimitsOptions } from '../src/router/types';
+import type { IServer, IServerTransportLike } from '../src/server-types';
 
 // types
 

@@ -14,12 +14,12 @@
 
 // dependencies
 
-import { credentialOf } from '../../src/transport/server/hosts-and-origins';
+import { credentialOf } from '../../src/screening/hosts-and-origins';
 import {
   type IHandshakeRequestLike,
   refusalOfHandshake,
   toldOfHandshake,
-} from '../../src/transport/server/websocket-handshake';
+} from '../../src/screening/websocket-handshake';
 
 // constants
 

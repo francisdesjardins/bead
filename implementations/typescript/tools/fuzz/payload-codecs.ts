@@ -7,7 +7,7 @@
 
 // dependencies
 
-import { type JsonValue, PAYLOAD_CODECS } from '../../src/router/shared/payloads';
+import { type JsonValue, PAYLOAD_CODECS } from '../../src/envelope/payloads';
 import { hexadecimalOf, isRefused } from './refusal';
 
 // helpers

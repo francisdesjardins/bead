@@ -9,7 +9,7 @@ namespace Bead.Tests;
 /// <summary>
 /// <see cref="ServiceServer{TService}"/>: the greeter's server side, offered on a server
 /// linked in memory to a client whose <see cref="ServiceClient{TService}"/> calls it; the twins of
-/// the TypeScript side's <c>service-server.test.ts</c>, but the unlisted code, which no C# failure
+/// the TypeScript side's <c>service/__tests__/server.test.ts</c>, but the unlisted code, which no C# failure
 /// class holds.
 /// </summary>
 public sealed class ServiceServerTests

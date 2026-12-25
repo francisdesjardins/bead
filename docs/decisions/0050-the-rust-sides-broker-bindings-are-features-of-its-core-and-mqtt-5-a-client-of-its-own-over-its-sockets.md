@@ -27,9 +27,9 @@
 **What each side does.** The TypeScript side ships each binding as a subpath of its one package,
 `./mqtt-broker-adapter` and `./amqp-broker-adapter`, over MQTT.js 5.17.0 and rhea 3.0.5, optional
 peer dependencies, with Bead's own code beside them where the libraries fall short:
-`mqtt-packets.ts` counts a packet `S = 1 + v(R) + R` (15.30), `mqtt-packet-guard.ts` reads each
-received packet's size at its Remaining Length on MQTT.js's stream (15.29), `amqp-messages.ts`
-writes the message profile (15.35), and `amqp-management.ts` holds RabbitMQ's management pair. Each
+`mqtt/packets.ts` counts a packet `S = 1 + v(R) + R` (15.30), `mqtt/packet-guard.ts` reads each
+received packet's size at its Remaining Length on MQTT.js's stream (15.29), `amqp/messages.ts`
+writes the message profile (15.35), and `amqp/management.ts` holds RabbitMQ's management pair. Each
 module exports its defaults, `CONNECT_TIMEOUT` among them, and a password provider of type `({
 signal }) => string | Promise<string>`. The C# side ships a project each, `Bead.Transport.Mqtt` over
 MQTTnet 5.2.0.1603 and `Bead.Transport.Amqp` over AMQPNetLite.Core 2.5.5, each reaching
@@ -216,7 +216,7 @@ PUBLISH, PUBACK, SUBACK, UNSUBACK, PINGRESP and DISCONNECT, each property in any
 allows, and refuses AUTH; it refuses a PUBACK, a SUBACK or an UNSUBACK of a Reason Code under 0x80
 its table does not name as it reads it, and its adapter a SUBACK or an UNSUBACK of more than one
 code, before it looks for what awaits it (15.29). Eleven packets, which the other sides' libraries
-write and read; `mqtt-packets.ts` and `MqttPackets.cs` count a PUBLISH as `packets.rs` does (15.30).
+write and read; `mqtt/packets.ts` and `MqttPackets.cs` count a PUBLISH as `packets.rs` does (15.30).
 
 What it holds by construction: its quota per incarnation, **no other packet delayed for it**
 ([MQTT-3.3.4-8]). Each packet is counted as `S = 1 + v(R) + R` before it goes and refused past its

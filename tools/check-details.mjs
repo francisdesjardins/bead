@@ -56,10 +56,10 @@ import { execFileSync } from 'node:child_process';
 // key set's bound, whose words conversations.json fixes; or the gateway's mapping's own refusal,
 // whose words transcoding.json fixes. Every implementation's sources are read, but what another generator writes.
 export const ALLOWED = Object.freeze({
-  'implementations/typescript/src/router/shared/notification.ts': 1,
-  'implementations/typescript/src/router/shared/router-core.ts': 2,
-  'implementations/typescript/src/router/shared/service-requester.ts': 1,
-  'implementations/typescript/src/router/shared/service-resolver.ts': 1,
+  'implementations/typescript/src/notifications/notification.ts': 1,
+  'implementations/typescript/src/router/core.ts': 2,
+  'implementations/typescript/src/service/requester.ts': 1,
+  'implementations/typescript/src/service/resolver.ts': 1,
   'implementations/typescript/src/transcoding/http-gateway.ts': 2,
   'implementations/dotnet/src/Bead.Core/Notifications/Notification.cs': 1,
   'implementations/dotnet/src/Bead.Core/Router/RouterCore.cs': 2,

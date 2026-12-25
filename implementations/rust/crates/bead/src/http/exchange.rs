@@ -1,5 +1,5 @@
 //! An exchange of one envelope on an HTTP transport server (spec 15.6), as the other sides'
-//! `http-request-exchange.ts` and `HttpTransportServer.RequestExchange` hold one: its body read into
+//! `http/request-exchange.ts` and `HttpTransportServer.RequestExchange` hold one: its body read into
 //! one buffer under its bound and its rate, its prefix judged from its first 8 bytes, and its
 //! answer written by whatever ends it — a refusal, a 204, the head that says its router has it,
 //! the answer its router sends, or its socket cut.

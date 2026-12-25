@@ -7,17 +7,9 @@
 
 // dependencies
 
-import {
-  CredentialScheme,
-  FailureScope,
-  ProtocolCode,
-} from '../../src/router/client/router-client';
-import { EnvelopeKind } from '../../src/router/shared/constants';
-import {
-  type IReadViolations,
-  type IViolation,
-  violationsOf,
-} from '../../src/router/shared/violations';
+import { CredentialScheme, FailureScope, ProtocolCode } from '../../src/router/router-client';
+import { EnvelopeKind } from '../../src/envelope/constants';
+import { type IReadViolations, type IViolation, violationsOf } from '../../src/failures/violations';
 import type { IErrorRecord } from '../messages';
 
 // interfaces

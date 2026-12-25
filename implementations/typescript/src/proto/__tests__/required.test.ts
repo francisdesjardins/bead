@@ -18,7 +18,7 @@ import {
   FileDescriptorProtoSchema,
 } from '@bufbuild/protobuf/wkt';
 import { expect, test } from '@playwright/test';
-import { ProbeSchema } from '../../router/shared/__tests__/codecs_pb';
+import { ProbeSchema } from '../../envelope/__tests__/codecs_pb';
 import { RequiringSchema } from '../../transcoding/__tests__/generated/transcoding_pb';
 import { type RequiredPath, unsetNameOf, unsetPathOf } from '../required';
 

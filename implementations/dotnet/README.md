@@ -580,17 +580,17 @@ Most types carry the name of their TypeScript module in PascalCase, so
 nested in its owner, in a file named after both, and nothing outside the owner reaches it. The exception is
 `RouterLimits`, which is public.
 
-| TypeScript module                           | C# file                                  | What it holds                                                                                                                         |
-| ------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `router/shared/router-requester.ts`         | `RouterCore.Requester.cs`                | The calls this side starts: their request, their call ids and timers, their cancel, and the answer paired with its call               |
-| `router/shared/router-writer.ts`            | `RouterCore.Writer.cs`                   | What goes to the transport: an envelope held to its limits, traced, with its credential, and the session announced to each connection |
-| `router/shared/payload-placement.ts`        | `RouterCore.PayloadPlacement.cs`         | How a payload goes: whole, as a transfer, or refused `PAYLOAD_TOO_LARGE`                                                              |
-| `router/shared/router-limits.ts`            | `RouterLimits.cs`                        | The router's limits over their defaults, checked together                                                                             |
-| `router/shared/service-trace.ts`            | `ServiceManager.Trace.cs`                | The steps a call tells `debug`                                                                                                        |
-| `router/shared/service-requester.ts`        | `ServiceManager.Requester.cs`            | The calls the manager makes: their options, their value written, their answer decoded, the close on timeout                           |
-| `router/shared/service-resolver.ts`         | `ServiceManager.Resolver.cs`             | A procedure's resolver: the request admitted and decoded, its callback run, its one answer                                            |
-| `transport/server/http-request-exchange.ts` | `HttpTransportServer.RequestExchange.cs` | One envelope's exchange: its body read under its limits, the request handed on, its answer awaited. C# also writes the answer here    |
-| `transport/server/http-server-fields.ts`    | `HttpTransportServer.ServerFields.cs`    | The fields a request carries, read and checked, and those of every answer                                                             |
+| TypeScript module             | C# file                                  | What it holds                                                                                                                         |
+| ----------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `router/requester.ts`         | `RouterCore.Requester.cs`                | The calls this side starts: their request, their call ids and timers, their cancel, and the answer paired with its call               |
+| `router/writer.ts`            | `RouterCore.Writer.cs`                   | What goes to the transport: an envelope held to its limits, traced, with its credential, and the session announced to each connection |
+| `router/payload-placement.ts` | `RouterCore.PayloadPlacement.cs`         | How a payload goes: whole, as a transfer, or refused `PAYLOAD_TOO_LARGE`                                                              |
+| `router/limits.ts`            | `RouterLimits.cs`                        | The router's limits over their defaults, checked together                                                                             |
+| `service/trace.ts`            | `ServiceManager.Trace.cs`                | The steps a call tells `debug`                                                                                                        |
+| `service/requester.ts`        | `ServiceManager.Requester.cs`            | The calls the manager makes: their options, their value written, their answer decoded, the close on timeout                           |
+| `service/resolver.ts`         | `ServiceManager.Resolver.cs`             | A procedure's resolver: the request admitted and decoded, its callback run, its one answer                                            |
+| `http/request-exchange.ts`    | `HttpTransportServer.RequestExchange.cs` | One envelope's exchange: its body read under its limits, the request handed on, its answer awaited. C# also writes the answer here    |
+| `http/server-fields.ts`       | `HttpTransportServer.ServerFields.cs`    | The fields a request carries, read and checked, and those of every answer                                                             |
 
 The owner keeps the rest. The core receives, checks and dispatches envelopes. The manager holds its events, its
 notifications and the registrations. The HTTP server holds the connections, their tokens, the listens and the

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { ProgrammerError } from '../../transport/shared/errors';
+import { ProgrammerError } from '../../transport/errors';
 import { type HttpPayload, type IHttpRouteInit, routeOf } from '../routes';
 import { TranscodingProcedures } from './generated/transcoding_bead';
 import { BookSchema, GetBookRequestSchema, TickSchema } from './generated/transcoding_pb';

@@ -258,8 +258,8 @@ def ahead(side, part):
 # file, for the harness and for the twins of its assertion: the harness names every place it plays, so
 # that one gone, or one that plays fewer, fails here (0014)
 DURATIONS_HARNESSES = {
-    'TypeScript': ('implementations/typescript/src/server/__tests__/durations.test.ts',
-                   'implementations/typescript/src/transport/shared/__tests__/durations.ts'),
+    'TypeScript': ('implementations/typescript/src/__tests__/durations.test.ts',
+                   'implementations/typescript/src/runtime/__tests__/durations.ts'),
     'C#': ('implementations/dotnet/tests/Bead.Transport.Http.Tests/DurationsTests.cs',
            'implementations/dotnet/tests/Shared/Durations.cs'),
     'Rust': ('implementations/rust/crates/bead/tests/durations.rs',
@@ -269,8 +269,8 @@ DURATIONS_HARNESSES = {
 # the harnesses each side plays spec/limits.json in: its router's cases, then its facades' and its
 # gateway's, in one file where the side keeps one
 LIMITS_HARNESSES = {
-    'TypeScript': ('implementations/typescript/src/router/shared/__tests__/router-limits.test.ts',
-                   'implementations/typescript/src/server/__tests__/limits.test.ts'),
+    'TypeScript': ('implementations/typescript/src/router/__tests__/limits.test.ts',
+                   'implementations/typescript/src/__tests__/limits.test.ts'),
     'C#': ('implementations/dotnet/tests/Bead.Core.Tests/Router/RouterLimitsTests.cs',
            'implementations/dotnet/tests/Bead.Transport.Http.Tests/LimitsTests.cs'),
     'Rust': ('implementations/rust/crates/bead/tests/limits.rs',),

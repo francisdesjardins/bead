@@ -509,7 +509,7 @@
       TypeScript side's clock is the part of the globals it calls, so a test gives it a clock it
       advances by hand, and a timeout fires when the test says so:
     </p>
-    {{excerpt path="implementations/typescript/src/transport/shared/clock.ts" lines="export interface IClock -> =}"}}
+    {{excerpt path="implementations/typescript/src/runtime/clock.ts" lines="export interface IClock -> =}"}}
     <p class="space">
       On the Rust side, spawning and time go through one module, <code>crate::platform</code>, and
       the clock alone. So the core also compiles for a browser's WebAssembly,
@@ -2032,9 +2032,9 @@
     Ten files of the TypeScript side write and read Bead, with no dependency. The prefix reads at
     fixed offsets, before anything else of the envelope:
   </p>
-  {{excerpt path="implementations/typescript/src/router/shared/header.ts" lines="export const readPrefix = ( -> =};"}}
+  {{excerpt path="implementations/typescript/src/envelope/header.ts" lines="export const readPrefix = ( -> =};"}}
   <p class="space">And a header is written field by field, each at its offset:</p>
-  {{excerpt path="implementations/typescript/src/router/shared/header.ts" lines="export const writeHeader -> export const writeHeader ;; const view = viewOf(bytes); -> view.setUint32(4, header.callId); ;; return headerBytes; -> =};"}}
+  {{excerpt path="implementations/typescript/src/envelope/header.ts" lines="export const writeHeader -> export const writeHeader ;; const view = viewOf(bytes); -> view.setUint32(4, header.callId); ;; return headerBytes; -> =};"}}
   <p class="space">Each of the ten, on GitHub:</p>
   {{wire}}
 </section>

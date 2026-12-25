@@ -132,14 +132,14 @@ through the platform's byte-order API, a `DataView` on the TypeScript side.
 packages): the reader's own module where one reads the format, a module of its own where several
 do.
 
-| Format        | TypeScript                                | C#                                                                                                                            | Rust                                                                        |
-| ------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| WebSocket     | `src/transport/shared/websocket-frame.ts` | `Bead.Transport.WebSockets/WebSocketFrame.cs`; the parcel's codes in `Bead.Core/Broker/BrokerParcel.cs`'s `BrokerParcelCodes` | `bead/src/websocket_frame.rs`, each item gated by the features that read it |
-| MQTT 5        | `src/transport/shared/mqtt-packets.ts`    | `Bead.Transport.Mqtt/MqttPackets.cs`                                                                                          | `bead/src/mqtt/packets.rs`                                                  |
-| AMQP 1.0      | `src/transport/shared/amqp-messages.ts`   | `Bead.Transport.Amqp/AmqpMessages.cs`, where it bounds                                                                        | -                                                                           |
-| Protobuf      | `src/proto/records.ts`                    | `Bead.Protobuf/ProtoRecords.cs`                                                                                               | `bead-protobuf/src/records.rs`                                              |
-| UTF-8, UTF-16 | `src/router/shared/unicode.ts`            | `Bead.Core/Envelope/EnvelopeCodec.cs`; `Bead.Protobuf/Validators.cs`                                                          | `bead/src/envelope.rs`; `bead-protobuf/src/json_form/text.rs`               |
-| JSON          | `src/router/shared/payloads.ts`           | -                                                                                                                             | `bead/src/json.rs`; `bead-protobuf/src/json_form/text.rs`                   |
+| Format        | TypeScript                 | C#                                                                                                                            | Rust                                                                        |
+| ------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| WebSocket     | `src/websocket/frame.ts`   | `Bead.Transport.WebSockets/WebSocketFrame.cs`; the parcel's codes in `Bead.Core/Broker/BrokerParcel.cs`'s `BrokerParcelCodes` | `bead/src/websocket_frame.rs`, each item gated by the features that read it |
+| MQTT 5        | `src/mqtt/packets.ts`      | `Bead.Transport.Mqtt/MqttPackets.cs`                                                                                          | `bead/src/mqtt/packets.rs`                                                  |
+| AMQP 1.0      | `src/amqp/messages.ts`     | `Bead.Transport.Amqp/AmqpMessages.cs`, where it bounds                                                                        | -                                                                           |
+| Protobuf      | `src/proto/records.ts`     | `Bead.Protobuf/ProtoRecords.cs`                                                                                               | `bead-protobuf/src/records.rs`                                              |
+| UTF-8, UTF-16 | `src/runtime/unicode.ts`   | `Bead.Core/Envelope/EnvelopeCodec.cs`; `Bead.Protobuf/Validators.cs`                                                          | `bead/src/envelope.rs`; `bead-protobuf/src/json_form/text.rs`               |
+| JSON          | `src/envelope/payloads.ts` | -                                                                                                                             | `bead/src/json.rs`; `bead-protobuf/src/json_form/text.rs`                   |
 
 The table's `@reads` rows list each format's readers beside these modules, and the notation rule
 reads them too. The Rust side has no AMQP 1.0 binding, and the C# side reads JSON through

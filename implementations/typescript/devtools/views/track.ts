@@ -11,7 +11,7 @@
 
 // dependencies
 
-import { EnvelopeKind } from '../../src/router/shared/constants';
+import { EnvelopeKind } from '../../src/envelope/constants';
 import type { ICall } from '../model/calls';
 import { endOf, startOf, statusOf } from '../model/facts';
 import type { ISpan } from '../model/scale';

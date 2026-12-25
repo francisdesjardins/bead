@@ -1,4 +1,4 @@
-//! The fields an HTTP transport server reads and writes, the twin of `http-server-fields.test.ts`
+//! The fields an HTTP transport server reads and writes, the twin of `http/__tests__/server-fields.test.ts`
 //! and `HttpTransportServerTests.ServerFields`.
 
 use core::fmt::Write as _;

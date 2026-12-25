@@ -9,7 +9,7 @@
 // dependencies
 
 import { InteropClient } from '../interop/generated/interop_bead';
-import { createHTTPClient, CredentialScheme } from '../src/client/http-client';
+import { createHTTPClient, CredentialScheme } from '../src/http/http-client';
 import { TranscodingHttpClient } from '../src/transcoding/__tests__/generated/bead_http';
 
 // interfaces

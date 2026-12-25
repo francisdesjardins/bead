@@ -19,7 +19,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 import { build } from 'esbuild';
-import { createFrameRelay, unwholeOf } from '../../src/transport/shared/__tests__/frame-relay';
+import { createFrameRelay, unwholeOf } from '../../src/mqtt/__tests__/frame-relay';
 import type { IMqttPageReport, IMqttPageTarget } from '../mqtt-page';
 import { createNamedFront, PAGE_SERVER_NAMES } from './named-front';
 

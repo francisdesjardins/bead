@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Page, type Worker } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { EnvelopeKind } from '../../src/router/shared/constants';
+import { EnvelopeKind } from '../../src/envelope/constants';
 import type { ICallRecord, IEnvelopeRecord } from '../messages';
 import type { ILog } from '../model/log';
 import {

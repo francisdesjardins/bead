@@ -7,9 +7,9 @@
 // dependencies
 
 import type { DescField, DescMessage } from '@bufbuild/protobuf';
-import { FailureScope, ProtocolCode } from '../router/shared/constants';
-import { PAYLOAD_CODECS } from '../router/shared/payloads';
-import { type IViolation, violationsOf } from '../router/shared/violations';
+import { FailureScope, ProtocolCode } from '../envelope/constants';
+import { PAYLOAD_CODECS } from '../envelope/payloads';
+import { type IViolation, violationsOf } from '../failures/violations';
 import { fieldNamed, fragmentOf, pointerTokenOf, type RequestPlace } from './json-form';
 
 // types

@@ -24,16 +24,14 @@ import { readFileSync } from 'node:fs';
 // the counts that stay before `bytes`, by file: each a constant above 1, or the helper's own body
 export const ALLOWED = Object.freeze({
   // a session token's 16 bytes, a failure's record, a header's bound, an envelope's prefix
-  'implementations/typescript/src/router/server/session-manager.ts': [
-    'String(SESSION_TOKEN_BYTES)',
-  ],
-  'implementations/typescript/src/router/shared/envelope.ts': ['String(RECORD_BYTES)'],
-  'implementations/typescript/src/router/shared/header.ts': [
+  'implementations/typescript/src/credentials/session-manager.ts': ['String(SESSION_TOKEN_BYTES)'],
+  'implementations/typescript/src/envelope/envelope.ts': ['String(RECORD_BYTES)'],
+  'implementations/typescript/src/envelope/header.ts': [
     'String(MAXIMUM_HEADER_BYTES)',
     'String(PREFIX_BYTES)',
     'String(SESSION_TOKEN_BYTES)',
   ],
-  'implementations/typescript/src/router/shared/identifiers.ts': ['String(SESSION_TOKEN_BYTES)'],
+  'implementations/typescript/src/envelope/identifiers.ts': ['String(SESSION_TOKEN_BYTES)'],
   // a JWT's bound in a header
   'implementations/typescript/src/transcoding/http-gateway.ts': ['String(JWT_BYTES)'],
   'implementations/dotnet/src/Bead.Core/Envelope/EnvelopeCodec.cs': ['RecordBytes'],

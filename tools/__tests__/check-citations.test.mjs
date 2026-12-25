@@ -333,7 +333,7 @@ describe('problemsOf', () => {
   });
 
   test('fills a title built at run time only with a literal of its file, an entry or …', () => {
-    const file = 'implementations/typescript/src/client/__tests__/interop.test.ts';
+    const file = 'implementations/typescript/src/__tests__/interop.test.ts';
     const pools = poolsWith({
       templates: [
         { parts: ['over ', ''], file },

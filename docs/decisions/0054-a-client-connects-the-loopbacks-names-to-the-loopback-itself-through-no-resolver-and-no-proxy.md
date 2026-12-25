@@ -236,7 +236,7 @@ key set. The Rust side's AMQP 1.0 binding is ahead, and carries the rule through
 ### The names
 
 The predicate of a localhost name is `isLocalhostName` on the TypeScript side
-(`src/transport/shared/loopback.ts`), `TransportSecurity.IsLocalhostName` on the C# side, internal,
+(`src/net/loopbacks.ts`), `TransportSecurity.IsLocalhostName` on the C# side, internal,
 and `is_localhost_name` on the Rust side (`judgement/security.rs`), `pub(crate)`. The C# side's
 proxy bypass is `LoopbackBypassProxy`, internal to `Bead.Core`, which keeps the platform's proxy for
 a host off the machine and bypasses it for every host judged on the loopback. The TypeScript side's

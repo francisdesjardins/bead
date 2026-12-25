@@ -10,16 +10,16 @@ import {
   FailureScope,
   ProtocolCode,
   TimeoutError,
-} from '../src/client/websocket-client';
-import { createHTTPClient } from '../src/client/http-client';
-import { createWorkerClient } from '../src/client/worker-client';
-import type { IClient } from '../src/client/types';
-import type { IWorkerLike } from '../src/transport/client/worker-transport-client';
-import type { IRouterDebugInfo } from '../src/router/client/types';
-import { EnvelopeKind } from '../src/router/shared/constants';
-import { createMetricsRegistry } from '../src/router/shared/metrics-registry';
-import type { INotificationRegistration, IReceivedFailure } from '../src/router/shared/types';
-import type { IHealth, ServerGauges } from '../src/server/health';
+} from '../src/websocket/websocket-client';
+import { createHTTPClient } from '../src/http/http-client';
+import { createWorkerClient } from '../src/worker/worker-client';
+import type { IClient } from '../src/client-types';
+import type { IWorkerLike } from '../src/worker/worker-transport-client';
+import type { IRouterDebugInfo } from '../src/router/client-types';
+import { EnvelopeKind } from '../src/envelope/constants';
+import { createMetricsRegistry } from '../src/debug/metrics-registry';
+import type { INotificationRegistration, IReceivedFailure } from '../src/router/types';
+import type { IHealth, ServerGauges } from '../src/health';
 import { createServiceClient } from '../src/service/service';
 import {
   BURST_CHANGES,

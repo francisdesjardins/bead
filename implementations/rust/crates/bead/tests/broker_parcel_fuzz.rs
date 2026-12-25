@@ -5,7 +5,7 @@
 //! never with its read-back refusal; what it writes reads as the same parcel and writes again to
 //! the same bytes. The generator is `bead::testing::mutations`, the other sides' own, so a seed
 //! draws the same inputs on every side, which the seeds' count and digests prove; the TypeScript
-//! side's `broker-parcel-fuzz.test.ts` and the C# side's `BrokerParcelFuzzTests` are its twins.
+//! side's `broker/__tests__/parcel-fuzz.test.ts` and the C# side's `BrokerParcelFuzzTests` are its twins.
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::LazyLock;

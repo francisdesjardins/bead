@@ -1,5 +1,5 @@
 //! What an HTTP transport server reads of a request's fields and writes of its own (spec 15.6,
-//! 15.9, 15.12), as the other sides' `http-server-fields.ts` and `HttpTransportServer.ServerFields`
+//! 15.9, 15.12), as the other sides' `http/server-fields.ts` and `HttpTransportServer.ServerFields`
 //! read and write them: a field by its first line, all of them or them joined, a count and a listen
 //! as RFC 9651's Items, a body's length, type and coding, a request's authority and target, a
 //! preflight's answer, and the end of an exchange the transport writes itself.

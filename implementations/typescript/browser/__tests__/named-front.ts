@@ -11,7 +11,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:https';
 import type { AddressInfo, Socket } from 'node:net';
 import { WebSocketServer } from 'ws';
-import { PKI } from '../../src/transport/shared/__tests__/tls-front';
+import { PKI } from '../../src/net/__tests__/tls-front';
 
 // constants
 

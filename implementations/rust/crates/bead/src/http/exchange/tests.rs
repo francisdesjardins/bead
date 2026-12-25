@@ -1,5 +1,5 @@
 //! An exchange of one envelope, its body read under its bounds and its rate, the twin of
-//! `http-request-exchange.test.ts` and `HttpTransportServerTests.RequestExchange`.
+//! `http/__tests__/request-exchange.test.ts` and `HttpTransportServerTests.RequestExchange`.
 
 use core::time::Duration;
 use std::sync::Arc;

@@ -10,12 +10,12 @@
 
 // dependencies
 
-import { createMetricsRegistry } from '../src/router/shared/metrics-registry';
-import { createWorkerServer } from '../src/server/worker-server';
+import { createMetricsRegistry } from '../src/debug/metrics-registry';
+import { createWorkerServer } from '../src/worker/worker-server';
 import type {
   IWorkerMessageEventLike,
   IWorkerScopeLike,
-} from '../src/transport/server/worker-transport-server';
+} from '../src/worker/worker-transport-server';
 import { offer, offerIdentity, SILENCE_MILLISECONDS } from './offer';
 import { credentialsOf, drawSecret, keyOf } from './token';
 

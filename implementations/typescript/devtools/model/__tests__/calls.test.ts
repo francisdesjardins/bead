@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { EnvelopeKind } from '../../../src/router/shared/constants';
+import { EnvelopeKind } from '../../../src/envelope/constants';
 import { IDS, T0, TRAFFIC } from '../../__tests__/traffic';
 import type { ActivityRecord, ICallRecord, IEnvelopeRecord } from '../../messages';
 import { createCallBook, type ICallBook, NOTIFICATIONS_KEPT } from '../calls';

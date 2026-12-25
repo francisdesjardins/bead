@@ -158,8 +158,8 @@ A document that cites a test copies its title to the byte.
   is required (no `?`, at most two, never the operand), a conditional type where that depends on a
   type parameter, no tuple on the public surface, frozen objects over `enum`;
 - one test file per module, named after it, in a `__tests__/` folder beside it
-  (`src/transport/shared/create-promise.ts` →
-  `src/transport/shared/__tests__/create-promise.test.ts`).
+  (`src/runtime/create-promise.ts` →
+  `src/runtime/__tests__/create-promise.test.ts`).
 
 **Rust** (`implementations/rust`, decision 0044):
 

@@ -22,17 +22,17 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { UninterpretedOption_NamePartSchema } from '@bufbuild/protobuf/wkt';
 import { expect, test } from '@playwright/test';
 import { protoCodecOf } from '../../proto/codec';
-import { EnvelopeKind, LIMIT_DEFAULTS, SERVER_FAILURES } from '../../router/shared/constants';
-import { bytesOf, readEnvelope, writeEnvelope } from '../../router/shared/envelope';
-import { HTTP_REFUSALS } from '../../transport/server/http-server-fields';
-import { httpPolicyOf } from '../../transport/server/http-policy';
-import { createMemoryTransportServer } from '../../transport/server/memory-transport-server';
-import { LINGER_MILLISECONDS } from '../../transport/server/server-bounds';
-import type { IHTTPRequestLike, IHTTPResponseLike } from '../../transport/server/types';
-import { createTestClock } from '../../transport/shared/__tests__/fixtures';
-import type { IClock } from '../../transport/shared/clock';
-import { CancelError, GenericError, ProgrammerError } from '../../transport/shared/errors';
-import { nextTask } from '../../transport/shared/later-task';
+import { EnvelopeKind, LIMIT_DEFAULTS, SERVER_FAILURES } from '../../envelope/constants';
+import { bytesOf, readEnvelope, writeEnvelope } from '../../envelope/envelope';
+import { HTTP_REFUSALS } from '../../http/server-fields';
+import { httpPolicyOf } from '../../screening/http-policy';
+import { createMemoryTransportServer } from '../../memory/memory-transport-server';
+import { LINGER_MILLISECONDS } from '../../transport/server-bounds';
+import type { IHTTPRequestLike, IHTTPResponseLike } from '../../transport/server-types';
+import { createTestClock } from '../../transport/__tests__/fixtures';
+import type { IClock } from '../../runtime/clock';
+import { CancelError, GenericError, ProgrammerError } from '../../transport/errors';
+import { nextTask } from '../../runtime/later-task';
 import { createHTTPGateway, type IHTTPGateway } from '../http-gateway';
 import type { IHttpRouteInit } from '../routes';
 import { HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';
@@ -53,22 +53,18 @@ import {
   statusesOf,
   takenUntilStalled,
   expectingListenerOf,
-} from '../../transport/server/__tests__/http-transport-server-fixtures';
-import {
-  drawnNonEphemeral,
-  holdIPv6Listen,
-  isFreeOn,
-} from '../../transport/server/__tests__/addresses';
-import { createFakeHTTPServer } from '../../transport/server/__tests__/fake-http-server';
-import { NO_HOST_FORMS } from '../../transport/server/__tests__/no-host-forms';
+} from '../../http/__tests__/http-transport-server-fixtures';
+import { drawnNonEphemeral, holdIPv6Listen, isFreeOn } from '../../net/__tests__/addresses';
+import { createFakeHTTPServer } from '../../http/__tests__/fake-http-server';
+import { NO_HOST_FORMS } from '../../screening/__tests__/no-host-forms';
 import {
   idleEndsOverHTTP2,
   PREFACE_AND_SETTINGS,
   rawResetOverHTTP2,
   rawSessionOverHTTP2,
   streamEndOf,
-} from '../../transport/server/__tests__/raw-http2';
-import { TLS_FIXTURE } from '../../transport/server/__tests__/tls-fixture';
+} from '../../http/__tests__/raw-http2';
+import { TLS_FIXTURE } from '../../net/__tests__/tls-fixture';
 import {
   GOOD_CREDENTIAL,
   type ITranscodingFixture,

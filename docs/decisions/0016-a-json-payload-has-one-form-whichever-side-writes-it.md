@@ -128,7 +128,7 @@ reader refuses besides what is not JSON. Each item, with what each platform does
   considered to be text, a UTF-8 Byte-Order-Mark (BOM) must not be present" — and what spec 13.8,
   step 1, does with a token's parts. **Chosen: refused**, as 13.8 refuses it: a writer never adds
   one, and a reader that skips one reads two forms of one value. `TextDecoder` keeps it with
-  `ignoreBOM: true` (`implementations/typescript/src/router/shared/payloads.ts`).
+  `ignoreBOM: true` (`implementations/typescript/src/envelope/payloads.ts`).
 - **A name given twice** (RFC 7493 §2.3): `JSON.parse` keeps its last value, with no check to turn
   on; `JsonDocument` keeps both unless `JsonDocumentOptions.AllowDuplicateProperties` is `false`, an
   option .NET 10 brings, documented: "If set to `false`, JsonException is thrown when a duplicate
@@ -257,14 +257,14 @@ refuses bytes that are not UTF-8, and a `text` writer a string holding a surroga
 **What does not read, or does not write, fails where it is**, the same on every side:
 
 - a request's payload that does not read is answered `PAYLOAD_UNDECODABLE`, before its resolver sees
-  it (`service-resolver.ts`; `ServiceManager.Resolver.cs`; `managers/service.rs`);
-- a result's fails its call `PAYLOAD_UNDECODABLE` at the requester (`service-requester.ts`;
+  it (`service/resolver.ts`; `ServiceManager.Resolver.cs`; `managers/service.rs`);
+- a result's fails its call `PAYLOAD_UNDECODABLE` at the requester (`service/requester.ts`;
   `ServiceManager.Requester.cs`; `managers/service.rs`);
 - a notification's is reported `PAYLOAD_UNDECODABLE`, and no callback hears it (`notification.ts`,
   `Notification.cs`, `managers/service/notification.rs`);
 - a request's value that does not write fails its call before anything goes, written before its
   trace and its deprecation: no call is made, and nothing is traced;
-- an answer's, as a resolver that fails: `PROCEDURE_FAILED`, reported (`service-resolver.ts`;
+- an answer's, as a resolver that fails: `PROCEDURE_FAILED`, reported (`service/resolver.ts`;
   `ServiceManager.Resolver.cs`; `managers/service.rs`);
 - a notification's goes to none of its subscriptions: reported, and counted `failed` for each.
 
@@ -333,7 +333,7 @@ another connection held.
 
 **Each runtime holds the codecs**, public under the names
 [0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)
-gives them: the TypeScript side's in `src/router/shared/payloads.ts`, the C# side's in
+gives them: the TypeScript side's in `src/envelope/payloads.ts`, the C# side's in
 `Bead.Core/Envelope/Payloads.cs`, the Rust side's in `bead/src/payloads.rs`. The interop's serializers
 delegate to them.
 

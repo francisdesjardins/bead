@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { createTestClock, delaysOn } from '../../transport/shared/__tests__/fixtures';
-import { ProgrammerError } from '../../transport/shared/errors';
+import { createTestClock, delaysOn } from '../../transport/__tests__/fixtures';
+import { ProgrammerError } from '../../transport/errors';
 import {
   createEventStream,
   eventOf,

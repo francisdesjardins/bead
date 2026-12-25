@@ -89,7 +89,7 @@ describe('sourcesOf', () => {
         TS,
         CS,
         RS,
-        'implementations/typescript/src/transport/shared/__tests__/errors.test.ts',
+        'implementations/typescript/src/transport/__tests__/errors.test.ts',
         'implementations/dotnet/tests/Bead.Core.Tests/Failures/FailureExceptionTests.cs',
         'implementations/rust/crates/bead/src/broker/tests.rs',
         'implementations/rust/crates/bead/src/broker/tests/memory.rs',

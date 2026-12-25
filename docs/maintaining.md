@@ -643,11 +643,11 @@ Bead's Kestrel limits live in
 and
 [`WebSocketTransportServer.cs`](../implementations/dotnet/src/Bead.Transport.WebSockets/WebSocketTransportServer.cs),
 in their `ConfigureKestrel` blocks. The TypeScript counterparts are
-[`http-transport-server.ts`](../implementations/typescript/src/transport/server/http-transport-server.ts)
+[`http-transport-server.ts`](../implementations/typescript/src/http/http-transport-server.ts)
 and
-[`websocket-transport-server.ts`](../implementations/typescript/src/transport/server/websocket-transport-server.ts),
+[`websocket-transport-server.ts`](../implementations/typescript/src/websocket/websocket-transport-server.ts),
 with Node's head and socket bounds in
-[`server-bounds.ts`](../implementations/typescript/src/transport/server/server-bounds.ts). Rust's
+[`server-bounds.ts`](../implementations/typescript/src/transport/server-bounds.ts). Rust's
 server settings live in
 [`http/server.rs`](../implementations/rust/crates/bead/src/http/server.rs) and
 [`websocket/server.rs`](../implementations/rust/crates/bead/src/websocket/server.rs), with hyper's

@@ -8,7 +8,7 @@
 
 import { type DescMessage, ScalarType } from '@bufbuild/protobuf';
 import { expect, test } from '@playwright/test';
-import { ProbeSchema } from '../../router/shared/__tests__/codecs_pb';
+import { ProbeSchema } from '../../envelope/__tests__/codecs_pb';
 import { checkProtoRecords } from '../records';
 
 // helpers

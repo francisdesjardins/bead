@@ -1,9 +1,9 @@
 import { createServer as createNodeServer } from 'node:http';
 import { expect, test } from '@playwright/test';
-import { createMetricsRegistry } from '../../src/router/shared/metrics-registry';
-import { createServer } from '../../src/server/server';
+import { createMetricsRegistry } from '../../src/debug/metrics-registry';
+import { createServer } from '../../src/server';
 import { createHTTPGateway } from '../../src/transcoding/http-gateway';
-import { createMemoryTransportServer } from '../../src/transport/server/memory-transport-server';
+import { createMemoryTransportServer } from '../../src/memory/memory-transport-server';
 import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from '../generated/bead_http';
 import { offer } from '../offer';
 

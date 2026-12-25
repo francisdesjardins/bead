@@ -8,7 +8,7 @@ namespace Bead.Tests;
 /// decision 0006), held to the <c>broker-parcel</c> target's properties, <see cref="ParcelProperties"/>,
 /// within a second an input. The generator is <see cref="Mutations"/>, the other sides' own, so a
 /// seed draws the same inputs on every side, which the seeds' count and digests prove; the
-/// TypeScript side's <c>broker-parcel-fuzz.test.ts</c> and the Rust side's
+/// TypeScript side's <c>broker/__tests__/parcel-fuzz.test.ts</c> and the Rust side's
 /// <c>broker_parcel_fuzz.rs</c> are its twins.
 /// </summary>
 public sealed class BrokerParcelFuzzTests

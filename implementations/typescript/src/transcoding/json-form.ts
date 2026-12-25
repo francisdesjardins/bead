@@ -65,9 +65,9 @@ import {
   SPACE,
   STRICT_UTF8,
   VALUE_SEPARATOR,
-} from '../router/shared/payloads';
-import { BYTE_ORDER_MARK } from '../router/shared/unicode';
-import { ProgrammerError } from '../transport/shared/errors';
+} from '../envelope/payloads';
+import { BYTE_ORDER_MARK } from '../runtime/unicode';
+import { ProgrammerError } from '../transport/errors';
 import { base64Of, bytesOfBase64 } from './base64';
 import type { HttpPayload } from './routes';
 

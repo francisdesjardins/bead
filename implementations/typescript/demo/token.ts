@@ -6,8 +6,8 @@
 
 // dependencies
 
-import { JwtAlgorithm } from '../src/router/shared/jwt-verifier';
-import type { ICredentials } from '../src/router/shared/types';
+import { JwtAlgorithm } from '../src/credentials/jwt-verifier';
+import type { ICredentials } from '../src/router/types';
 import type { IClaims, Permission, Role } from './procedures';
 
 // constants

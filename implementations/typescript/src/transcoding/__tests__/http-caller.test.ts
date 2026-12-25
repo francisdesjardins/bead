@@ -1,16 +1,16 @@
 import { createServer } from 'node:http';
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from 'undici';
-import { createTlsFront, PKI } from '../../transport/shared/__tests__/tls-front';
-import { createServer as createBeadServer } from '../../server/server';
-import { createMemoryTransportServer } from '../../transport/server/memory-transport-server';
-import { PAYLOAD_CODECS } from '../../router/shared/payloads';
+import { createTlsFront, PKI } from '../../net/__tests__/tls-front';
+import { createServer as createBeadServer } from '../../server';
+import { createMemoryTransportServer } from '../../memory/memory-transport-server';
+import { PAYLOAD_CODECS } from '../../envelope/payloads';
 import { requestOf } from '../../service/descriptors';
-import { createServiceServer } from '../../service/service-server';
+import { createServiceServer } from '../../service/server';
 import { createHTTPGateway } from '../http-gateway';
 import { expect, test } from '@playwright/test';
-import { FailureScope, LIMIT_DEFAULTS, ProtocolCode } from '../../router/shared/constants';
-import { FailureError } from '../../router/shared/errors';
-import { ProgrammerError } from '../../transport/shared/errors';
+import { FailureScope, LIMIT_DEFAULTS, ProtocolCode } from '../../envelope/constants';
+import { FailureError } from '../../failures/errors';
+import { ProgrammerError } from '../../transport/errors';
 import { createHTTPCaller, type HTTPEvent } from '../http-caller';
 import type { IHttpRouteInit } from '../routes';
 import { HTTP_ROUTES, TranscodingHttpClient } from './generated/bead_http';
@@ -23,7 +23,7 @@ import {
   startPlatformProxy,
   watchResolver,
   withoutUndici,
-} from '../../transport/shared/__tests__/loopback-fixtures';
+} from '../../net/__tests__/loopbacks-fixtures';
 import { GOOD_CREDENTIAL, SESSION, startTranscoding } from './transcoding-service';
 
 const urlOf = (port: number): string => {

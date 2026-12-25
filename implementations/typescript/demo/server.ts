@@ -4,13 +4,13 @@
 
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { createMetricsRegistry } from '../src/router/shared/metrics-registry';
-import type { HealthStatus } from '../src/server/health';
-import { createHTTPServer } from '../src/server/http-server';
-import { createServer as createBeadServer } from '../src/server/server';
-import { createWebSocketServer } from '../src/server/websocket-server';
+import { createMetricsRegistry } from '../src/debug/metrics-registry';
+import type { HealthStatus } from '../src/health';
+import { createHTTPServer } from '../src/http/http-server';
+import { createServer as createBeadServer } from '../src/server';
+import { createWebSocketServer } from '../src/websocket/websocket-server';
 import { createHTTPGateway } from '../src/transcoding/http-gateway';
-import { createMemoryTransportServer } from '../src/transport/server/memory-transport-server';
+import { createMemoryTransportServer } from '../src/memory/memory-transport-server';
 import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from './generated/bead_http';
 import { offer, SILENCE_MILLISECONDS } from './offer';
 import { serverOverMqtt } from './over-mqtt';

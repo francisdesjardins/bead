@@ -48,17 +48,17 @@ for (let at = 0; at < args.length; at++) {
 
 const entry = `
   export { WebSocket, WebSocketServer } from 'ws';
-  export { createWebSocketClient } from './src/client/websocket-client.ts';
-  export { createWebSocketServer } from './src/server/websocket-server.ts';
-  export { createHTTPClient } from './src/client/http-client.ts';
-  export { createHTTPServer } from './src/server/http-server.ts';
-  export { createClient } from './src/client/client.ts';
-  export { createServer } from './src/server/server.ts';
-  export { createMemoryTransportClient } from './src/transport/client/memory-transport-client.ts';
-  export { createMemoryTransportServer } from './src/transport/server/memory-transport-server.ts';
-  export { EnvelopeKind, SERVER_FAILURES } from './src/router/shared/constants.ts';
-  export { readEnvelope, writeEnvelope } from './src/router/shared/envelope.ts';
-  export { PAYLOAD_CODECS } from './src/router/shared/payloads.ts';
+  export { createWebSocketClient } from './src/websocket/websocket-client.ts';
+  export { createWebSocketServer } from './src/websocket/websocket-server.ts';
+  export { createHTTPClient } from './src/http/http-client.ts';
+  export { createHTTPServer } from './src/http/http-server.ts';
+  export { createClient } from './src/client.ts';
+  export { createServer } from './src/server.ts';
+  export { createMemoryTransportClient } from './src/memory/memory-transport-client.ts';
+  export { createMemoryTransportServer } from './src/memory/memory-transport-server.ts';
+  export { EnvelopeKind, SERVER_FAILURES } from './src/envelope/constants.ts';
+  export { readEnvelope, writeEnvelope } from './src/envelope/envelope.ts';
+  export { PAYLOAD_CODECS } from './src/envelope/payloads.ts';
   export { InteropClient } from './interop/generated/interop_bead.ts';
   export { offerInterop } from './interop/handlers.ts';
   export { fromBinary, fromJsonString, toBinary, toJsonString } from '@bufbuild/protobuf';

@@ -704,7 +704,7 @@ public sealed class ServerTests : IAsyncLifetime
     }
 
     // no twin in server.test.ts: the TypeScript side shows this on its router's core and on its
-    // announcements module (router-core.test.ts:1756, announcements.test.ts:91), a module this side
+    // announcements module (router/__tests__/core.test.ts:1756, announcements.test.ts:91), a module this side
     // does not have; through a server is where it shows here
     [Theory]
     [InlineData(true)]
@@ -723,7 +723,7 @@ public sealed class ServerTests : IAsyncLifetime
     }
 
     // no twin in server.test.ts: the TypeScript side shows this on its router's core and on its
-    // announcements module (router-core.test.ts:1831, announcements.test.ts:122), a module this side
+    // announcements module (router/__tests__/core.test.ts:1831, announcements.test.ts:122), a module this side
     // does not have; through a server is where it shows here
     [Fact]
     public async Task Forgets_what_a_connection_was_told_once_it_closed()

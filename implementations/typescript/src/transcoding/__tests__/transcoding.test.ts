@@ -14,8 +14,8 @@ import { type DescMessage, fromBinary, type Message } from '@bufbuild/protobuf';
 import { reflect, type ReflectMessage } from '@bufbuild/protobuf/reflect';
 import { expect, test } from '@playwright/test';
 import { protoCodecOf } from '../../proto/codec';
-import { fromHexadecimal } from '../../router/shared/__tests__/vectors';
-import { createTestClock } from '../../transport/shared/__tests__/fixtures';
+import { fromHexadecimal } from '../../envelope/__tests__/vectors';
+import { createTestClock } from '../../transport/__tests__/fixtures';
 import { createEventStream, EVENT_STREAM_MEDIA_TYPE, HEARTBEAT } from '../events';
 import { type Arose, type OwnFailure, problemOfFailure, problemOfOwn } from '../problems';
 import {

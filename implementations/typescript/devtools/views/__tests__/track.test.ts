@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { EnvelopeKind } from '../../../src/router/shared/constants';
+import { EnvelopeKind } from '../../../src/envelope/constants';
 import type { IEnvelopeRecord } from '../../messages';
 import type { ICall } from '../../model/calls';
 import type { callRowsOf } from '../calls';

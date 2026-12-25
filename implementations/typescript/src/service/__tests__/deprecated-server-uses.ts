@@ -7,7 +7,7 @@
 // dependencies
 
 import { resolversOf } from '../definers';
-import { createServiceServer, type ServiceResolvers } from '../service-server';
+import { createServiceServer, type ServiceResolvers } from '../server';
 import { ArchiveProcedures, CONNECTION } from './fixtures';
 
 // constants

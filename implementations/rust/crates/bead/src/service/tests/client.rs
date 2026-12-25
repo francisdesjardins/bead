@@ -1,5 +1,5 @@
 //! The greeter's client side, over a client paired in memory with a server whose
-//! [`ServiceServer`] serves it: the twins of the TypeScript side's `service-client.test.ts` and of
+//! [`ServiceServer`] serves it: the twins of the TypeScript side's `service/__tests__/client.test.ts` and of
 //! the C# side's `ServiceClientTests`.
 
 use core::num::NonZeroU16;
