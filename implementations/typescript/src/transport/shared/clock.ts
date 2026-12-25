@@ -24,6 +24,7 @@ export interface IClock {
   clearInterval(timer: TimeoutId | undefined): void;
   clearTimeout(timer: TimeoutId | undefined): void;
   setInterval(callback: () => void, delay: number): TimeoutId;
+  /** Calls `callback` once, `delay` milliseconds later, never within this call. */
   setTimeout(callback: () => void, delay: number): TimeoutId;
 }
 

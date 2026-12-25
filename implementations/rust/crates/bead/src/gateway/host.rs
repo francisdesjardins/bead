@@ -1385,7 +1385,8 @@ impl Inner {
         let (id, ended) = self.entered(&outlet);
 
         // ! its own listener's life read again once the exchange is among those a stop ends: a stop
-        // that missed it there is seen here
+        // that missed it there is seen here. No test holds it: only a stop of another thread falls
+        // between the two readings.
         if flow.is_some() && self.is_ending() {
             outlet.cut(None);
             locked(&self.state).live.remove(&id);

@@ -1565,8 +1565,9 @@ pub(crate) fn dispose(state: &mut ServerState) {
     }
 }
 
-// * a transport outlives its router: each connection it paused resumed before it hears no more, and
-// none paused after (decision 0046)
+// * a transport outlives its router: each connection it paused is resumed, and none paused after
+// (decision 0046). A router alone resumes them before its transport is let go of. A server lets go
+// of its transport first, so that a clock that panics loses nothing of that transport's panic
 fn resume(state: &ServerState) {
     let transport = state.transport();
     let mut unresumed = Vec::new();

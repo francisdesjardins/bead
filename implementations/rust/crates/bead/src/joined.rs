@@ -212,6 +212,10 @@ impl ServerListener for Forwarding {
 
 /// One server transport over several (spec 15.14), so that one server takes its connections from
 /// each of them.
+///
+/// Its dispose disposes each transport it joined, once, and whoever awaits it drives it: a transport
+/// whose dispose is an `async` block is not disposed when every future of the join's dispose is
+/// dropped. A transport whose own dispose awaits its join's waits on itself.
 #[derive(Clone)]
 pub struct JoinedServerTransport {
     inner: Arc<JoinedInner>,
