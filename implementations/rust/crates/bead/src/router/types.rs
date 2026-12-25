@@ -592,12 +592,49 @@ impl RouterRequest {
     }
 }
 
-/// What a server's router notifies: the procedure whose subscriptions hear it, what keeps each, and
-/// the key its notifications are told apart by.
+/// Which connections a notification goes to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Recipients {
+    /// Every one.
+    #[default]
+    Every,
+    /// One.
+    To(ConnectionHandle),
+    /// Those of a list, each once: [`Recipients::to_each`] makes it.
+    ToEach(Arc<[ConnectionHandle]>),
+    /// Every one but one.
+    ToOthers(ConnectionHandle),
+}
+
+impl Recipients {
+    /// The connections of a list, copied here, each once and in the list's order; an empty one names
+    /// none.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(connection_handles: Handles) -> Self
+    where
+        Handles: IntoIterator<Item = &'handle ConnectionHandle>,
+    {
+        let mut named = BTreeSet::new();
+
+        Self::ToEach(
+            connection_handles
+                .into_iter()
+                .filter(|handle| named.insert(*handle))
+                .cloned()
+                .collect(),
+        )
+    }
+}
+
+/// What a server's router notifies: the procedure whose subscriptions hear it, the connections it
+/// goes to, what keeps each subscription, and the key its notifications are told apart by.
 #[non_exhaustive]
 pub struct NotifyRequest {
     /// The procedure whose subscriptions hear it.
     pub procedure: ProcedureAddress,
+    /// The connections it goes to: every one by default.
+    pub recipients: Recipients,
     /// What keeps each subscription that hears it: every one when none.
     pub filter: Option<NotifyFilter>,
     /// The key a notification of its procedure is told apart by, which its subscription's window
@@ -610,6 +647,7 @@ impl fmt::Debug for NotifyRequest {
         formatter
             .debug_struct("NotifyRequest")
             .field("procedure", &self.procedure)
+            .field("recipients", &self.recipients)
             .field("key", &self.key)
             .finish_non_exhaustive()
     }
@@ -621,6 +659,7 @@ impl NotifyRequest {
     pub const fn new(procedure: ProcedureAddress) -> Self {
         Self {
             procedure,
+            recipients: Recipients::Every,
             filter: None,
             key: None,
         }

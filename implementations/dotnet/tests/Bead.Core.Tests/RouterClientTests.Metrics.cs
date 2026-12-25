@@ -97,10 +97,10 @@ public sealed partial class RouterClientTests
         using var link = new Link(registry);
 
         InteropHandlers.OfferClient(new InteropClient(link.AsClient));
-        await RequesterOf(link.ClientServices, "echo")(JsonOf("1"))().WaitAsync(Patience, Cancelled);
+        await RequesterOf(link.ClientServices, "echo")(JsonOf("1")).WaitAsync(Patience, Cancelled);
 
         // the server asks its client back, by a command, before it answers
-        await RequesterOf(link.ClientServices, "ask")(JsonOf("null"))().WaitAsync(Patience, Cancelled);
+        await RequesterOf(link.ClientServices, "ask")(JsonOf("null")).WaitAsync(Patience, Cancelled);
 
         // ! the server ends a call as its answer is handed to its transport, after the client may
         // have it: wait for the server's loop, behind that hand-off, before reading what it counted
@@ -266,7 +266,7 @@ public sealed partial class RouterClientTests
                 {
                     for (var call = 0; call < Calls; call += 1)
                     {
-                        await echo(JsonOf($"{thread}"))().WaitAsync(Patience, Cancelled);
+                        await echo(JsonOf($"{thread}")).WaitAsync(Patience, Cancelled);
                     }
                 },
                 Cancelled);

@@ -35,8 +35,9 @@ export interface INotificationContext<RequestPayload, ResponsePayload, Notificat
   requesterOf: (
     subscribes: () => INotificationLike
   ) => (
-    requestPayload: RequestPayload
-  ) => (options: IRegistrationOptions) => Promise<{ callId: CallId; payload: ResponsePayload }>;
+    requestPayload: RequestPayload,
+    options: IRegistrationOptions
+  ) => Promise<{ callId: CallId; payload: ResponsePayload }>;
   router: Pick<
     IRouterLike,
     'failures' | 'hasNotification' | 'registerNotification' | 'report' | 'unregisterNotification'
@@ -105,7 +106,7 @@ export const createNotification = <RequestPayload, ResponsePayload, Notification
       await router.registerNotification(notification);
       // a notification's own request names no connection and presents no credential: its
       // subscription is the connection's
-      const { callId, payload } = await requester(requestPayload)({
+      const { callId, payload } = await requester(requestPayload, {
         destinationId: options?.destinationId,
         signal: options?.signal,
         timeout: options?.timeout,
@@ -143,71 +144,65 @@ export const createNotification = <RequestPayload, ResponsePayload, Notification
 
   const notification: INotification<RequestPayload, NotificationPayload> = Object.assign(
     named(
-      (
+      async (
         requestPayload: RequestPayload,
-        callback: (notification: NotificationPayload) => unknown
-      ) => {
-        return async (options?: IRegistrationOptions): Promise<INotificationRegistration> => {
-          const own = generation;
-          // this registration's own, so taking it away takes no other of the same callback
-          const listener = (
-            notificationPayload: NotificationPayload,
-            returned: unknown[]
-          ): void => {
-            returned.push(callback(notificationPayload));
-          };
+        callback: (notification: NotificationPayload) => unknown,
+        options?: IRegistrationOptions
+      ): Promise<INotificationRegistration> => {
+        const own = generation;
+        // this registration's own, so taking it away takes no other of the same callback
+        const listener = (notificationPayload: NotificationPayload, returned: unknown[]): void => {
+          returned.push(callback(notificationPayload));
+        };
 
-          // listening first, so a notification the registration lets through is not lost
-          callbacks.on(TRIGGER_EVENT, listener);
+        // listening first, so a notification the registration lets through is not lost
+        callbacks.on(TRIGGER_EVENT, listener);
 
-          try {
-            await unregistering;
+        try {
+          await unregistering;
 
-            // a registration in flight is waited on even when the router already holds it
-            if (registering === undefined && !router.hasNotification(notification)) {
-              registering = register(requestPayload, options).finally(() => {
-                registering = undefined;
-              });
-            }
-
-            await registering;
-
-            // dropped with its connection meanwhile: nothing is left to listen to
-            if (own !== generation) {
-              throw new DisconnectError(
-                `${procedure.procedureName} was dropped with its connection`
-              );
-            }
-          } catch (reason) {
-            callbacks.off(TRIGGER_EVENT, listener);
-
-            throw reason;
+          // a registration in flight is waited on even when the router already holds it
+          if (registering === undefined && !router.hasNotification(notification)) {
+            registering = register(requestPayload, options).finally(() => {
+              registering = undefined;
+            });
           }
 
-          let isRegistered = true;
+          await registering;
 
-          const unregister = async (): Promise<void> => {
-            // taken away already, or dropped with its connection
-            if (!isRegistered || own !== generation) {
-              return;
-            }
+          // dropped with its connection meanwhile: nothing is left to listen to
+          if (own !== generation) {
+            throw new DisconnectError(`${procedure.procedureName} was dropped with its connection`);
+          }
+        } catch (reason) {
+          callbacks.off(TRIGGER_EVENT, listener);
 
-            isRegistered = false;
-            callbacks.off(TRIGGER_EVENT, listener);
+          throw reason;
+        }
 
-            if (callbacks.listenerCount(TRIGGER_EVENT) === 0) {
-              const leaving = leave();
+        let isRegistered = true;
 
-              unregistering = leaving.catch(noop).finally(() => {
-                unregistering = undefined;
-              });
+        const unregister = async (): Promise<void> => {
+          // taken away already, or dropped with its connection
+          if (!isRegistered || own !== generation) {
+            return;
+          }
 
-              await leaving;
-            }
-          };
+          isRegistered = false;
+          callbacks.off(TRIGGER_EVENT, listener);
 
-          return { unregister, [Symbol.asyncDispose]: unregister };
+          if (callbacks.listenerCount(TRIGGER_EVENT) === 0) {
+            const leaving = leave();
+
+            unregistering = leaving.catch(noop).finally(() => {
+              unregistering = undefined;
+            });
+
+            await leaving;
+          }
         };
+
+        return { unregister, [Symbol.asyncDispose]: unregister };
       }
     ),
     {

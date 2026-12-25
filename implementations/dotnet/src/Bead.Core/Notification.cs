@@ -76,12 +76,6 @@ public interface INotificationRegistration : IAsyncDisposable
 }
 
 /// <summary>
-/// A registration, its payload and callback given: its options, when any, then the registration.
-/// The request that subscribes presents no credential: its subscription is the connection's.
-/// </summary>
-public delegate Task<INotificationRegistration> Registrar(RegistrationOptions? options = null);
-
-/// <summary>
 /// One procedure's notification, as a service manager makes it: callbacks register on it, one request
 /// going out however many register at once.
 /// </summary>
@@ -92,9 +86,10 @@ public interface INotification<TRequest, TNotification> : INotificationLike
     /// <summary>
     /// Registers <paramref name="callback"/>, given the payload of the request that subscribes; the
     /// first registration subscribes, those meanwhile wait on it. A connection that closes before it
-    /// subscribed, or drops it meanwhile, is a <see cref="DisconnectException"/>.
+    /// subscribed, or drops it meanwhile, is a <see cref="DisconnectException"/>. The request that
+    /// subscribes presents no credential: its subscription is the connection's.
     /// </summary>
-    Registrar Register(TRequest payload, Func<TNotification, Task> callback);
+    Task<INotificationRegistration> Register(TRequest payload, Func<TNotification, Task> callback, RegistrationOptions? options = null);
 }
 
 /// <summary>
@@ -142,20 +137,17 @@ internal sealed class Notification<TRequest, TResponse, TNotification> : INotifi
         }
     }
 
-    public Registrar Register(TRequest payload, Func<TNotification, Task> callback)
+    public Task<INotificationRegistration> Register(TRequest payload, Func<TNotification, Task> callback, RegistrationOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(callback);
 
-        return (options) =>
-        {
-            // ! its outcome made before it runs, the very task its caller holds: a registration waiting
-            // on this one resumes once this one has settled, not as its subscription does
-            var settled = new TaskCompletionSource<INotificationRegistration>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // ! its outcome made before it runs, the very task its caller holds: a registration waiting
+        // on this one resumes once this one has settled, not as its subscription does
+        var settled = new TaskCompletionSource<INotificationRegistration>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            _ = Settle(Registering(payload, (callback, options, settled.Task)), settled);
+        _ = Settle(Registering(payload, (callback, options, settled.Task)), settled);
 
-            return settled.Task;
-        };
+        return settled.Task;
     }
 
     public async Task<IReadOnlyList<Exception>> Trigger(ReadOnlyMemory<byte> payload)

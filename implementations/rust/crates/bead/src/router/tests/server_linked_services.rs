@@ -116,7 +116,7 @@ async fn a_client_and_a_server_ask_answer_subscribe_notify_unsubscribe_and_comma
         .expect("echo defined")
         .on(Arc::new(move |request, response| {
             *locked(&asking) = Some(request.connection_handle);
-            response.result(request.payload.to_ascii_uppercase())
+            response.answer(request.payload.to_ascii_uppercase())
         }))
         .expect("echo registered");
     let notifier = Arc::new(Mutex::new(None::<Notifier<TextCodec>>));
@@ -141,7 +141,7 @@ async fn a_client_and_a_server_ask_answer_subscribe_notify_unsubscribe_and_comma
                         .register_notification()
                         .await
                         .map_err(ResolverError::other)?;
-                    response.result(id.to_string()).await?;
+                    response.answer(id.to_string()).await?;
                     notifier
                         .notify("first".to_owned(), &NotifyOptions::default())
                         .await;
@@ -168,7 +168,7 @@ async fn a_client_and_a_server_ask_answer_subscribe_notify_unsubscribe_and_comma
                     })
                     .await;
                 response
-                    .result(if held { "True" } else { "False" }.to_owned())
+                    .answer(if held { "True" } else { "False" }.to_owned())
                     .await
             })
         }))
@@ -179,7 +179,7 @@ async fn a_client_and_a_server_ask_answer_subscribe_notify_unsubscribe_and_comma
             RequestResolverDependencies::new(TextCodec, TextCodec),
         )
         .expect("ping defined")
-        .on(Arc::new(|_, response| response.result("pong".to_owned())))
+        .on(Arc::new(|_, response| response.answer("pong".to_owned())))
         .expect("ping registered");
     let told = Arc::new(Mutex::new(Vec::new()));
     let telling = Arc::clone(&told);
@@ -270,7 +270,8 @@ async fn a_client_and_a_server_ask_answer_subscribe_notify_unsubscribe_and_comma
         )
         .expect("ping requester");
     assert_eq!(
-        ping.call("ping".to_owned(), &CommandOptions::new(Arc::clone(&handle)))
+        ping.to(&handle)
+            .call("ping".to_owned(), &CommandOptions::default())
             .expect("ping called")
             .await
             .expect("ping answered"),

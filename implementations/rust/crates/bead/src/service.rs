@@ -15,9 +15,10 @@ use crate::errors::{CallError, ProgrammerError};
 use crate::failure::{Failure, ProcedureAddress};
 use crate::identity::Procedure;
 use crate::managers::service::{
-    Command, Lookup, Notification, NotificationDependencies, NotificationResolverDependencies,
-    NotificationResolverOf, Notifier, Request, RequestDependencies, RequestResolverDependencies,
-    ResolverCallback, ServiceManagerClient, Validate,
+    CommandRequester, Lookup, Notification, NotificationDependencies,
+    NotificationResolverDependencies, NotificationResolverOf, Notifier, Request,
+    RequestDependencies, RequestResolverDependencies, ResolverCallback, ServiceManagerClient,
+    Validate,
 };
 use crate::payloads::PayloadCodec;
 use crate::router::admissions::{BeforeRequest, CALL_IN_NO_SESSION, require_session};
@@ -948,15 +949,18 @@ impl ServiceServer {
     pub fn command_of<Req, Res>(
         &self,
         descriptor: &Descriptor<Req, Res>,
-    ) -> Result<Command<Req, Res>, ProgrammerError>
+    ) -> Result<CommandRequester<Req, Res>, ProgrammerError>
     where
         Req: PayloadCodec,
         Res: PayloadCodec,
     {
         let looking = self.looking(descriptor, ProcedureKind::Command)?;
 
-        Ok(Lookup::<Command<Req, Res>>::current(&looking)
-            .unwrap_or_else(|| Command::looked(descriptor.procedure().clone(), Arc::new(looking))))
+        Ok(
+            Lookup::<CommandRequester<Req, Res>>::current(&looking).unwrap_or_else(|| {
+                CommandRequester::looked(descriptor.procedure().clone(), Arc::new(looking))
+            }),
+        )
     }
 
     /// The notifier of the procedure `descriptor` describes, given before the service is offered:
@@ -1000,6 +1004,56 @@ impl ServiceServer {
             })
             .map(|described| described.procedure.clone())
             .collect()
+    }
+}
+
+// ── What a service sends ─────────────────────────────────────────────────────────────────────
+
+/// What a service sends one connection: its commands and its notifications.
+#[derive(Debug, Clone)]
+pub struct ServiceConnection<Commands, Notifiers> {
+    command: Commands,
+    notify: Notifiers,
+}
+
+impl<Commands, Notifiers> ServiceConnection<Commands, Notifiers> {
+    /// The service's commands and its notifiers, each to that connection already.
+    #[must_use]
+    pub const fn new(command: Commands, notify: Notifiers) -> Self {
+        Self { command, notify }
+    }
+
+    /// The service's commands, each to that connection.
+    #[must_use]
+    pub const fn command(&self) -> &Commands {
+        &self.command
+    }
+
+    /// Notifies each procedure's subscriptions on that connection.
+    #[must_use]
+    pub const fn notify(&self) -> &Notifiers {
+        &self.notify
+    }
+}
+
+/// What a service sends several connections: its notifications, since a command waits for the
+/// answer of one.
+#[derive(Debug, Clone)]
+pub struct ServiceConnections<Notifiers> {
+    notify: Notifiers,
+}
+
+impl<Notifiers> ServiceConnections<Notifiers> {
+    /// The service's notifiers, each to those connections already.
+    #[must_use]
+    pub const fn new(notify: Notifiers) -> Self {
+        Self { notify }
+    }
+
+    /// Notifies each procedure's subscriptions on those connections.
+    #[must_use]
+    pub const fn notify(&self) -> &Notifiers {
+        &self.notify
     }
 }
 

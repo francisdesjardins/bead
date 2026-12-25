@@ -692,11 +692,11 @@ pub struct TranscodingServerOptions {
     pub validates: Option<bool>,
 }
 
-/// The requester of each command of `bead.transcoding.v1.TranscodingService`, its server's, by its name.
+/// The commands of `bead.transcoding.v1.TranscodingService` to one connection, each by its name.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct TranscodingCommands {
-    /// The requester of `answer`.
+    /// The command `answer`.
     ///
     /// <p>A command its caller answers.</p>
     pub answer: ::bead::Command<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>,
@@ -906,13 +906,61 @@ impl ::core::fmt::Debug for TranscodingCommandResolvers {
     }
 }
 
+/// What the server side of `bead.transcoding.v1.TranscodingService` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct TranscodingOutbound {
+    ask_answer: ::bead::CommandRequester<::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>, ::bead_protobuf::ProtoCodec<::buffa_types::google::protobuf::Empty>>,
+    notify: TranscodingNotifiers,
+}
+
+impl TranscodingOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &TranscodingNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<TranscodingCommands, TranscodingNotifiers> {
+        ::bead::ServiceConnection::new(
+            TranscodingCommands {
+                answer: self.ask_answer.to(connection_handle),
+            },
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<TranscodingNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<TranscodingNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, recipients: &::bead::Recipients) -> TranscodingNotifiers {
+        TranscodingNotifiers {
+            ticks: self.notify.ticks.addressed(recipients),
+            watch: self.notify.watch.addressed(recipients),
+        }
+    }
+}
+
 /// The server side of `bead.transcoding.v1.TranscodingService`, offered on one Bead server: only its resolvers are written.
 #[derive(Debug, Clone)]
 pub struct TranscodingServer {
     procedures: &'static TranscodingProcedures,
     service: ::bead::ServiceServer,
-    command: TranscodingCommands,
-    notify: TranscodingNotifiers,
+    outbound: TranscodingOutbound,
 }
 
 impl TranscodingServer {
@@ -929,32 +977,52 @@ impl TranscodingServer {
         layer.validates = options.validates;
 
         let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
-        let command = TranscodingCommands {
-            answer: service.command_of(&procedures.answer)?,
-        };
-        let notify = TranscodingNotifiers {
-            ticks: service.notifier_of(&procedures.ticks)?,
-            watch: service.notifier_of(&procedures.watch)?,
+        let outbound = TranscodingOutbound {
+            ask_answer: service.command_of(&procedures.answer)?,
+            notify: TranscodingNotifiers {
+                ticks: service.notifier_of(&procedures.ticks)?,
+                watch: service.notifier_of(&procedures.watch)?,
+            },
         };
 
         Ok(Self {
             procedures,
             service,
-            command,
-            notify,
+            outbound,
         })
     }
 
-    /// The requester of each command, made as the service is offered.
+    /// What it sends: to every subscriber, or to the connections a helper names.
     #[must_use]
-    pub const fn command(&self) -> &TranscodingCommands {
-        &self.command
+    pub fn outbound(&self) -> TranscodingOutbound {
+        self.outbound.clone()
     }
 
     /// Notifies each procedure's subscribers.
     #[must_use]
     pub const fn notify(&self) -> &TranscodingNotifiers {
-        &self.notify
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<TranscodingCommands, TranscodingNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<TranscodingNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<TranscodingNotifiers> {
+        self.outbound.to_others(connection_handle)
     }
 
     /// Registers the resolver of `echo`, before or after the offer.
@@ -1622,4 +1690,4 @@ fn rules_of_ruled_title(message: &super::super::super::super::messages::bead::tr
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;

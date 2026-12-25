@@ -85,7 +85,7 @@ test.describe('createHTTPClient', () => {
     const { client } = active;
 
     expect([client.transport.clock, client.router.clock]).toEqual([clock, clock]);
-    const calling = client.services.getRequest(echo, { serializer: text })('wait')({
+    const calling = client.services.getRequest(echo, { serializer: text })('wait', {
       timeout: 1_000,
     });
     const refused = expect(calling).rejects.toBeInstanceOf(TimeoutError);
@@ -116,7 +116,7 @@ test.describe('createHTTPClient', () => {
     await client.reconnect({ maximumAttempts: 1 });
     expect(client.transport.isOpen()).toBe(true);
     expect(client.router.transport).toBe(client.transport);
-    await expect(client.services.getRequest(echo, { serializer: text })('a')()).resolves.toBe('a');
+    await expect(client.services.getRequest(echo, { serializer: text })('a')).resolves.toBe('a');
   });
 
   test('a dispose cancels a reconnection under way, and a token given still cancels it too', async () => {
@@ -168,7 +168,7 @@ test.describe('createHTTPClient', () => {
   test('rejects what waits as replaced once its transport reconnects', async () => {
     await using active = await served();
     const { client } = active;
-    const calling = client.services.getRequest(echo, { serializer: text })('wait')();
+    const calling = client.services.getRequest(echo, { serializer: text })('wait');
     const refused = expect(calling).rejects.toThrow(
       'the connection was replaced before the answer'
     );
@@ -177,7 +177,7 @@ test.describe('createHTTPClient', () => {
     await client.reconnect();
     await refused;
     expect(client.transport.isOpen()).toBe(true);
-    await expect(client.services.getRequest(echo, { serializer: text })('a')()).resolves.toBe('a');
+    await expect(client.services.getRequest(echo, { serializer: text })('a')).resolves.toBe('a');
   });
   test('builds on an HTTP transport with the fetch it is given, one envelope per exchange, and no transfer', async () => {
     // a server that draws the connection, then answers each request with its payload in upper case
@@ -215,9 +215,7 @@ test.describe('createHTTPClient', () => {
 
     await client.connect({ host: 'localhost', port: 8_080 });
 
-    await expect(client.services.getRequest(echo, { serializer: text })('hi')()).resolves.toBe(
-      'HI'
-    );
+    await expect(client.services.getRequest(echo, { serializer: text })('hi')).resolves.toBe('HI');
     expect(client.router.limits).toMatchObject({
       chunkBytes: 4_096,
       maximumEnvelopeBytes: 4_096,
@@ -256,7 +254,7 @@ test.describe('createHTTPClient', () => {
     fake.calls[0]?.answer({ headers: { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) }, status: 201 });
     await connecting;
 
-    const calling = client.services.getRequest(echo, { serializer: text })('hi')();
+    const calling = client.services.getRequest(echo, { serializer: text })('hi');
 
     await expect
       .poll(() => {
@@ -277,7 +275,7 @@ test.describe('createHTTPClient', () => {
   test('fails a call before it connects by its ready state, sending nothing', async () => {
     const fake = createFakeFetch();
     await using client = createHTTPClient({ transport: { fetch: fake.fetch, isListening: false } });
-    const failing = client.services.getRequest(echo, { serializer: text })('hi')();
+    const failing = client.services.getRequest(echo, { serializer: text })('hi');
 
     await expect(failing).rejects.toBeInstanceOf(ReadyStateError);
     await expect(failing).rejects.toMatchObject({
@@ -300,7 +298,7 @@ test.describe('createHTTPClient', () => {
     await client.connect({ host: 'localhost', port: 8_080 });
     await client.transport.disconnect();
 
-    const failing = client.services.getRequest(echo, { serializer: text })('hi')();
+    const failing = client.services.getRequest(echo, { serializer: text })('hi');
 
     await expect(failing).rejects.toBeInstanceOf(DisconnectError);
     await expect(failing).rejects.toThrow('the transport client is closed, not open');

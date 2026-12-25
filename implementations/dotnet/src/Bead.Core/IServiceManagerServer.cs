@@ -6,7 +6,7 @@ namespace Bead;
 /// A server's services, on a server's router (spec 16.11): the commands it makes of a client, and
 /// the resolvers of the requests and notifications it answers. A client's makers are none of its
 /// own, nor is <see cref="ServiceManager.Dropped"/>: a server makes no notification to drop. What
-/// <see cref="IBeadServer{TData}.Services"/> gives.
+/// <see cref="IBeadServer.Services"/> gives.
 /// </summary>
 public interface IServiceManagerServer
 {
@@ -20,7 +20,7 @@ public interface IServiceManagerServer
     bool IsDebugging { get; }
 
     /// <summary>A requester of a command, as <see cref="ServiceManager.GetCommand{TRequest, TResponse}"/> makes one.</summary>
-    Func<TRequest, BoundCommand<TResponse>> GetCommand<TRequest, TResponse>(
+    CommandRequester<TRequest, TResponse> GetCommand<TRequest, TResponse>(
         Procedure procedure,
         RequestDependencies<TRequest, TResponse> dependencies);
 

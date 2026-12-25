@@ -1013,7 +1013,7 @@ public sealed class RouterServer : IRouterLike, IDisposable
     // the subscriptions a notification goes to, as its filter keeps them, settled before any is sent
     private List<(string ConnectionHandle, uint CallId)> TargetsOf(NotifyRequest request)
     {
-        return [.. _notifications.Candidates(request.Procedure).Where((candidate) =>
+        return [.. _notifications.Candidates(request.Procedure, request.Recipients).Where((candidate) =>
         {
             return request.Filter is null || request.Filter(new Subscriber
             {

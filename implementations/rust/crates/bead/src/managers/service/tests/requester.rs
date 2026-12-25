@@ -12,8 +12,9 @@ use crate::debug::{DebugDirection, DebugType};
 use crate::envelope::{Envelope, ResultHeader};
 use crate::identity::{Deprecation, Procedure};
 use crate::managers::service::{
-    CommandOptions, NotificationDependencies, REQUEST_DEFAULTS, RequestDefaults,
-    RequestDependencies, RequestOptions, ServiceManager, ServiceManagerOptions, ServiceRouter,
+    CommandOptions, NotificationDependencies, REQUEST_DEFAULTS, RegistrationOptions,
+    RequestDefaults, RequestDependencies, RequestOptions, ServiceManager, ServiceManagerOptions,
+    ServiceRouter,
 };
 use crate::payloads::{JsonCodec, TextCodec};
 use crate::router::types::RequestCredential;
@@ -176,7 +177,8 @@ async fn declares_its_requester_to_its_router_as_it_is_made_and_hands_each_of_it
     fixture.clock.settle().await;
     for (id, payload) in [(2, "x"), (4, "y")] {
         let answer = request
-            .call(payload.to_owned(), &CommandOptions::new(handle_of(1)))
+            .to(&handle_of(1))
+            .call(payload.to_owned(), &CommandOptions::default())
             .expect("a command");
         fixture.clock.settle().await;
         fixture.transport.deliver(
@@ -230,13 +232,14 @@ async fn command_timeout_policy() {
         let call = manager
             .get_command(&command(), RequestDependencies::new(TextCodec, TextCodec))
             .expect("declared")
+            .to(&handle_of(1))
             .call(
                 "run".to_owned(),
                 &CommandOptions {
                     timeout: Some(Duration::from_millis(10)),
                     close_on_timeout: own,
                     signal: Some(signal.clone()),
-                    ..CommandOptions::new(handle_of(1))
+                    ..CommandOptions::default()
                 },
             )
             .expect("called");
@@ -326,11 +329,12 @@ async fn fills_what_the_options_leave_out_and_passes_a_destination_as_it_is() {
             destination_id: destination,
             timeout,
             close_on_timeout: own_close,
-            ..CommandOptions::new(handle_of(1))
+            ..CommandOptions::default()
         };
         let call = manager
             .get_command(&command(), RequestDependencies::new(TextCodec, TextCodec))
             .expect("declared")
+            .to(&handle_of(1))
             .call("hi".to_owned(), &options.clone())
             .expect("called");
         fixture.clock.settle().await;
@@ -368,19 +372,18 @@ async fn fills_what_the_options_leave_out_and_passes_a_destination_as_it_is() {
         );
         assert_eq!(
             (
-                options.connection_handle,
                 options.destination_id,
                 options.timeout,
                 options.close_on_timeout
             ),
-            (handle_of(1), destination, timeout, own_close)
+            (destination, timeout, own_close)
         );
     }
     fixture.router.dispose().await.expect("disposed");
 }
 
-// decision 0047: a command's connection is required by its type, `CommandOptions::new`'s; the
-// router refuses one that names none, for whoever calls it directly
+// decision 0018: a requester's one way to call is `to`, which takes a connection's handle; the
+// router refuses a command that names none, for whoever calls it directly
 #[tokio::test]
 async fn a_command_names_the_connection_it_goes_to() {
     let fixture = Fixture::new();
@@ -389,8 +392,10 @@ async fn a_command_names_the_connection_it_goes_to() {
         .manager
         .get_command(&command(), RequestDependencies::new(TextCodec, TextCodec))
         .expect("declared");
-    let options = CommandOptions::new(handle_of(1));
-    let call = requester.call("a".to_owned(), &options).expect("called");
+    let call = requester
+        .to(&handle_of(1))
+        .call("a".to_owned(), &CommandOptions::default())
+        .expect("called");
     fixture.clock.settle().await;
     let sent = fixture.transport.take();
     assert_eq!(sent.len(), 1);
@@ -410,6 +415,68 @@ async fn a_command_names_the_connection_it_goes_to() {
         "a"
     );
     fixture.router.dispose().await.expect("disposed");
+}
+
+#[tokio::test]
+async fn calls_with_its_payload_then_its_options_in_one_call() {
+    let fixture = ClientFixture::new();
+    let request = fixture
+        .manager
+        .get_request(&echo(), RequestDependencies::new(TextCodec, TextCodec))
+        .expect("declared");
+    let news = fixture
+        .manager
+        .get_notification(
+            &Procedure {
+                procedure_id: 5,
+                procedure_kind: Some(ProcedureKind::Notifies),
+                ..echo()
+            },
+            NotificationDependencies::new(
+                RequestDependencies::new(TextCodec, TextCodec),
+                TextCodec,
+            ),
+        )
+        .expect("a notification");
+    let mut due = Vec::new();
+
+    for (call_id, payload, options) in [
+        (1, "a", RequestOptions::default()),
+        (
+            3,
+            "b",
+            RequestOptions::default().timeout(Duration::from_millis(100)),
+        ),
+    ] {
+        let call = request.call(payload.to_owned(), &options).expect("called");
+
+        fixture.clock.settle().await;
+        due.extend(fixture.clock.dues());
+        fixture
+            .transport
+            .deliver(&result(call_id, Bytes::from(payload)));
+        assert_eq!(call.await.expect("answered"), payload);
+    }
+
+    // a registration alike, its callback between the two
+    let registering = news.register(
+        "c".to_owned(),
+        Arc::new(|_| Box::pin(async { Ok(()) })),
+        &RegistrationOptions::default().timeout(Duration::from_millis(200)),
+    );
+
+    fixture.clock.settle().await;
+    due.extend(fixture.clock.dues());
+    assert_eq!(
+        due,
+        [
+            REQUEST_DEFAULTS.timeout.expect("a default timeout"),
+            Duration::from_millis(100),
+            Duration::from_millis(200)
+        ]
+    );
+    fixture.router.dispose().await.expect("disposed");
+    registering.await.expect_err("its router disposed");
 }
 
 #[tokio::test]
@@ -596,7 +663,8 @@ async fn command_request_trace() {
         .expect("declared");
     assert_eq!(requester.procedure().procedure_name, "echo");
     let call = requester
-        .call("run".to_owned(), &CommandOptions::new(handle_of(1)))
+        .to(&handle_of(1))
+        .call("run".to_owned(), &CommandOptions::default())
         .expect("called");
     fixture.clock.settle().await;
     assert_eq!(fixture.transport.take()[0].0, handle_of(1));
@@ -650,11 +718,12 @@ async fn command_timeout_trace() {
         .expect("declared");
     for (call_id, close) in [(2, None), (4, Some(false))] {
         let call = requester
+            .to(&handle_of(1))
             .call(
                 "run".to_owned(),
                 &CommandOptions {
                     close_on_timeout: close,
-                    ..CommandOptions::new(handle_of(1))
+                    ..CommandOptions::default()
                 },
             )
             .expect("called");
@@ -699,16 +768,15 @@ fn command_options(opaque: bool) {
         destination_id,
         credential,
         signal: cancelling,
-        ..CommandOptions::new(handle_of(1))
+        ..CommandOptions::default()
     };
     assert_eq!(
         (
-            command.connection_handle,
             command.close_on_timeout,
             command.timeout,
             command.destination_id
         ),
-        (handle_of(1), None, Some(Duration::from_millis(7)), Some(4))
+        (None, Some(Duration::from_millis(7)), Some(4))
     );
     assert_eq!(
         command.credential,
@@ -1003,18 +1071,23 @@ fn a_clients_calls_and_a_notifications_take_no_close_on_timeout_they_name_no_con
     }
 }
 
-// a command's options are made of the connection it goes to, and have no default without one
+// a requester has no other call than `to`'s, and no option of a command names a connection
 #[test]
 fn a_command_names_the_connection_it_goes_to_as_the_types_require() {
     let consumer = crate::testing::surface::Consumer::new();
-    consumer.accepts("pub fn check(handle: bead::ConnectionHandle) -> bead::CommandOptions { let mut options = bead::CommandOptions::new(handle); options.timeout = Some(core::time::Duration::from_millis(10)); options }");
+    let given = "command: &bead::CommandRequester<bead::TextCodec, bead::TextCodec>, handle: &bead::ConnectionHandle";
+    consumer.accepts(&format!("pub fn check({given}) {{ drop(command.to(handle).call(String::new(), &bead::CommandOptions::default().timeout(core::time::Duration::from_millis(10)))); }}"));
     consumer.refuses(
-        "pub fn check() -> bead::CommandOptions { bead::CommandOptions::default() }",
-        ("E0599", "named `default`"),
+        &format!("pub fn check({given}) {{ drop(command.call(String::new(), &bead::CommandOptions::default())); }}"),
+        ("E0599", "the method `call`"),
     );
     consumer.refuses(
-        "pub fn check() -> bead::CommandOptions { bead::CommandOptions::new() }",
+        &format!("pub fn check({given}) {{ let _ = command.to(); }}"),
         ("E0061", "takes 1 argument"),
+    );
+    consumer.refuses(
+        "pub fn check(handle: bead::ConnectionHandle) { let mut options = bead::CommandOptions::default(); options.connection_handle = handle; }",
+        ("E0609", "no field"),
     );
 }
 
@@ -1177,13 +1250,12 @@ async fn a_command_unanswered_in_time_closes_its_connection_then_tells_debug_why
     let call = manager
         .get_command(&command(), RequestDependencies::new(TextCodec, TextCodec))
         .expect("declared")
+        .to(&handle_of(1))
         .call(
             "run".to_owned(),
-            &CommandOptions {
-                close_on_timeout: Some(true),
-                timeout: Some(Duration::from_millis(10)),
-                ..CommandOptions::new(handle_of(1))
-            },
+            &CommandOptions::default()
+                .close_on_timeout(true)
+                .timeout(Duration::from_millis(10)),
         )
         .expect("called");
 

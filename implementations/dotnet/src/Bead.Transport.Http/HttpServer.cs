@@ -136,7 +136,7 @@ public sealed class HttpServer<TData> : IBeadServer<TData>
     }
 
     // its transport as every server's, beside its own type, which the application starts
-    IServerTransport IBeadServer<TData>.Transport
+    IServerTransport IBeadServer.Transport
     {
         get
         {

@@ -23,7 +23,7 @@ import type { RouterLimitsOptions } from '../src/router/shared/types';
 /** What a wiring of the test is made with, beside its port. */
 interface IWired {
   /** The server's options, none by default. */
-  readonly server?: IWiringOptions<unknown>['server'];
+  readonly server?: IWiringOptions['server'];
   /** The limits of the client and its server, the defaults by default. */
   readonly limits?: RouterLimitsOptions;
   /** The server's WebSocket transport's largest message, its default by default. */
@@ -67,9 +67,13 @@ const service = {
     return { report };
   },
 };
+// what no test calls: the services whose procedures bear the names of the runtime's members
+const uncalled = async (_request: unknown, response: (value: string) => Promise<void>) => {
+  await response('');
+};
 
 // the golden's options: a WebSocket server and its client, on one port
-const optionsOf = async (wired: IWired): Promise<IWiringOptions<unknown>> => {
+const optionsOf = async (wired: IWired): Promise<IWiringOptions> => {
   const port = await portOf();
 
   return {
@@ -81,6 +85,24 @@ const optionsOf = async (wired: IWired): Promise<IWiringOptions<unknown>> => {
       async_: service,
       object_: service,
       server: service,
+      to: {
+        server: {},
+        resolvers: () => {
+          return { to: uncalled };
+        },
+        commands: () => {
+          return { notify: uncalled };
+        },
+      },
+      mqtt: {
+        server: {},
+        resolvers: () => {
+          return { command: uncalled, notify: uncalled, offer: uncalled, to: uncalled };
+        },
+        commands: () => {
+          return { outbound: uncalled, toEach: uncalled, toOthers: uncalled };
+        },
+      },
     },
     transports: {
       server: {
@@ -113,14 +135,15 @@ const optionsOf = async (wired: IWired): Promise<IWiringOptions<unknown>> => {
 
 // the wiring started by its own start, one report made over its client, then stopped; the call
 // presents ELSEWHERE where the client's upgrade carries a credential
-const reportOf = async (payload: unknown, options: IWiringOptions<unknown>): Promise<unknown> => {
+const reportOf = async (payload: unknown, options: IWiringOptions): Promise<unknown> => {
   const wiring = createWiring(options);
   const carried = options.transports.client.webSocket.connect.credential;
 
   try {
     await wiring.start();
 
-    return await wiring.clients.webSocket.async_.report(payload)(
+    return await wiring.clients.webSocket.async_.report(
+      payload,
       carried === undefined
         ? undefined
         : { credential: { carried, scheme: CredentialScheme.ELSEWHERE } }

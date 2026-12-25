@@ -1,1 +1,3 @@
 #nullable enable
+*REMOVED*Bead.Transport.Http.HttpTransportServer.Error -> System.Action<System.Exception!, string!>?
+Bead.Transport.Http.HttpTransportServer.Error -> System.Action<System.Exception!, string?>?

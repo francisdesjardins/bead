@@ -23,7 +23,7 @@ public sealed partial class ServiceManagerTests
         {
             var before = clock.Readings;
 
-            await ask(new Text("x"))().WaitAsync(Patience, Cancelled);
+            await ask(new Text("x")).WaitAsync(Patience, Cancelled);
 
             return (clock.Readings.Wall - before.Wall, clock.Readings.Monotonic - before.Monotonic);
         }
@@ -75,7 +75,7 @@ public sealed partial class ServiceManagerTests
 
             return EchoOf(payload);
         };
-        await manager.GetRequest(Echo, Asked)(new Text("hello"))().WaitAsync(Patience, Cancelled);
+        await manager.GetRequest(Echo, Asked)(new Text("hello")).WaitAsync(Patience, Cancelled);
 
         // * a client's request, its connection the one a client's router names its peer by
         var sent = new DebugEvent
@@ -123,7 +123,7 @@ public sealed partial class ServiceManagerTests
             return response.Answer(answer);
         });
 
-        await manager.GetRequest(Echo, Asked)(asked)().WaitAsync(Patience, Cancelled);
+        await manager.GetRequest(Echo, Asked)(asked).WaitAsync(Patience, Cancelled);
         await resolver.Handle(PropsOf(Encode(new Text("hi")))).WaitAsync(Patience, Cancelled);
 
         // the call made's value, the request its resolver received and the answer it gave: the
@@ -156,8 +156,8 @@ public sealed partial class ServiceManagerTests
             taken.Add(client.Requests.Count);
         };
 
-        await asking.GetRequest(Echo, Asked)(new Text("a"))().WaitAsync(Patience, Cancelled);
-        await commanding.GetCommand(Echo, Asked)(new Text("b"))(new CommandOptions { ConnectionHandle = Handle }).WaitAsync(Patience, Cancelled);
+        await asking.GetRequest(Echo, Asked)(new Text("a")).WaitAsync(Patience, Cancelled);
+        await commanding.GetCommand(Echo, Asked).To(Handle)(new Text("b")).WaitAsync(Patience, Cancelled);
 
         Assert.Equal<(DebugDirection, uint?, string?)>(
             [
@@ -193,7 +193,7 @@ public sealed partial class ServiceManagerTests
 
         Assert.Same(refusal, await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return manager.GetRequest(Echo, Asked)(new Text("x"))().WaitAsync(Patience, Cancelled);
+            return manager.GetRequest(Echo, Asked)(new Text("x")).WaitAsync(Patience, Cancelled);
         }));
         Assert.Equal<(DebugDirection, uint?, string?, Exception?)>(
             [(DebugDirection.Tx, null, null, null), (DebugDirection.Rx, null, null, refusal)],
@@ -210,7 +210,7 @@ public sealed partial class ServiceManagerTests
         var manager = new ServiceManager(new RecordingRouter(RouterSide.Client) { CallId = null });
         var seen = RecordDebug(manager);
 
-        Assert.Equal(new Text("x"), await manager.GetRequest(Echo, Asked)(new Text("x"))().WaitAsync(Patience, Cancelled));
+        Assert.Equal(new Text("x"), await manager.GetRequest(Echo, Asked)(new Text("x")).WaitAsync(Patience, Cancelled));
         Assert.Equal<(DebugDirection, uint?, object?)>(
             [(DebugDirection.Tx, null, null), (DebugDirection.Rx, null, new Text("x"))],
             seen.Select((told) =>
@@ -234,7 +234,7 @@ public sealed partial class ServiceManagerTests
             heard.Add(told.Direction.ToString());
         };
 
-        await manager.GetRequest(Echo with { Deprecation = new ProcedureDeprecation { Message = "use echo2" } }, Asked)(new Text("a"))()
+        await manager.GetRequest(Echo with { Deprecation = new ProcedureDeprecation { Message = "use echo2" } }, Asked)(new Text("a"))
             .WaitAsync(Patience, Cancelled);
 
         Assert.Equal(["deprecated", nameof(DebugDirection.Tx), nameof(DebugDirection.Rx)], heard);
@@ -257,7 +257,7 @@ public sealed partial class ServiceManagerTests
 
             return await EchoOf(payload);
         };
-        await manager.GetRequest(Echo, Asked)(new Text("hello"))().WaitAsync(Patience, Cancelled);
+        await manager.GetRequest(Echo, Asked)(new Text("hello")).WaitAsync(Patience, Cancelled);
 
         Assert.Equal<(DateTimeOffset, TimeSpan?)>(
             [(Started, null), (Started, TimeSpan.FromMilliseconds(250))],
@@ -283,7 +283,7 @@ public sealed partial class ServiceManagerTests
 
             return await EchoOf(payload);
         };
-        await manager.GetRequest(Echo, Asked)(new Text("hello"))().WaitAsync(Patience, Cancelled);
+        await manager.GetRequest(Echo, Asked)(new Text("hello")).WaitAsync(Patience, Cancelled);
 
         // the call took 30.6 ms of the monotonic reading, and is told as 30
         Assert.Equal(TimeSpan.FromMicroseconds(30_600), clock.GetElapsedTime(before));
@@ -313,7 +313,7 @@ public sealed partial class ServiceManagerTests
 
             return await EchoOf(payload);
         };
-        await manager.GetRequest(Echo, Asked)(new Text("hello"))().WaitAsync(Patience, Cancelled);
+        await manager.GetRequest(Echo, Asked)(new Text("hello")).WaitAsync(Patience, Cancelled);
 
         // the call started at 0.3 ms of the monotonic reading and settled at 2.3
         Assert.Equal(
@@ -341,7 +341,7 @@ public sealed partial class ServiceManagerTests
         var failure = new IOException("gone");
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
 
         var heard = RecordDebug(hearing);
         var sent = RecordDebug(notifying);
@@ -406,7 +406,7 @@ public sealed partial class ServiceManagerTests
             [
                 await ReadingsOf(() =>
                 {
-                    return asking(new Text("x"))();
+                    return asking(new Text("x"));
                 }),
                 await ReadingsOf(() =>
                 {
@@ -423,7 +423,7 @@ public sealed partial class ServiceManagerTests
             ];
         }
 
-        await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
         var unheard = await ReadEach();
 
         Assert.Equal([(0, 0), (0, 0), (0, 0), (0, 0)], unheard);
@@ -468,7 +468,7 @@ public sealed partial class ServiceManagerTests
             heard.Add(told.Direction);
         };
 
-        Assert.Equal(new Text("x"), await manager.GetRequest(Echo, Asked)(new Text("x"))().WaitAsync(Patience, Cancelled));
+        Assert.Equal(new Text("x"), await manager.GetRequest(Echo, Asked)(new Text("x")).WaitAsync(Patience, Cancelled));
         Assert.Equal([DebugDirection.Tx, DebugDirection.Rx], seen);
         Assert.Equal([DebugDirection.Tx, DebugDirection.Rx], heard);
         Assert.Equal([(failure, (string?)null)], router.Reports.Select((report) =>
@@ -546,7 +546,7 @@ public sealed partial class ServiceManagerTests
             }
         };
 
-        Assert.Equal(new Text("x"), await manager.GetRequest(Echo, Asked)(new Text("x"))().WaitAsync(Patience, Cancelled));
+        Assert.Equal(new Text("x"), await manager.GetRequest(Echo, Asked)(new Text("x")).WaitAsync(Patience, Cancelled));
         Assert.Equal<(uint?, bool)>([(7, true)], told);
     }
 
@@ -563,7 +563,8 @@ public sealed partial class ServiceManagerTests
         {
             return response.Answer(request.Payload);
         });
-        var asking = hearing.GetRequest(Echo, Asked)(new Text("x"));
+        var asking = hearing.GetRequest(Echo, Asked);
+        var asked = new Text("x");
         var props = PropsOf(Encode(new Text("hi")));
         Action<Exception?, DebugEvent> listener = (_, _) =>
         {
@@ -578,7 +579,7 @@ public sealed partial class ServiceManagerTests
             [
                 () =>
                 {
-                    return asking();
+                    return asking(asked);
                 },
                 () =>
                 {
@@ -616,7 +617,7 @@ public sealed partial class ServiceManagerTests
             })];
         }
 
-        await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
 
         var unheard = AllocatedOf();
 

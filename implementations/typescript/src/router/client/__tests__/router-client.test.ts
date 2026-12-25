@@ -1053,7 +1053,7 @@ test.describe('createRouterClient', () => {
                 serviceRevision: 2,
               },
               { serializer: PAYLOAD_CODECS.json }
-            )({ milliseconds: 3_600_000 })(options)
+            )({ milliseconds: 3_600_000 }, options)
           : router.request(new Uint8Array(0), { options, procedure: service });
 
         await Promise.resolve();
@@ -1102,8 +1102,9 @@ test.describe('createRouterClient', () => {
       // * through its service manager, as an application calls: refused here, nothing sent
       await expect(
         createServiceManager(router).getRequest(service, { serializer: text })(
-          'x'.repeat(2 * 1_048_576)
-        )(options)
+          'x'.repeat(2 * 1_048_576),
+          options
+        )
       ).rejects.toMatchObject({
         code: ProtocolCode.PAYLOAD_TOO_LARGE,
         detail: expect.stringContaining('which this side sends none of'),
@@ -2701,7 +2702,7 @@ test.describe('createRouterClient', () => {
 
       serverServices.getRequestResolver(ask, { serializer: text })(
         async ({ connectionHandle }, response) => {
-          return response(await asked('now')({ connectionHandle, timeout: 1_000 }));
+          return response(await asked.to(connectionHandle)('now', { timeout: 1_000 }));
         }
       );
       createServiceManager(client).getCommandResolver(clockOf, { serializer: text })(
@@ -2717,7 +2718,7 @@ test.describe('createRouterClient', () => {
       pipe.open();
 
       await expect(
-        createServiceManager(client).getRequest(ask, { serializer: text })('')(options)
+        createServiceManager(client).getRequest(ask, { serializer: text })('', options)
       ).resolves.toBe('noon');
       expect(received).toEqual([2]);
     });
@@ -2735,10 +2736,7 @@ test.describe('createRouterClient', () => {
 
       // * through its server's service manager: a connection it does not hold
       await expect(
-        command('now')({
-          connectionHandle: 'type=WS;ip=127.0.0.1;port=1;ordinal=1',
-          timeout: 1_000,
-        })
+        command.to('type=WS;ip=127.0.0.1;port=1;ordinal=1')('now', { timeout: 1_000 })
       ).rejects.toBeInstanceOf(DisconnectError);
     });
 
@@ -3425,13 +3423,13 @@ test.describe('createRouterClient', () => {
         steps.push([direction, callId]);
       });
 
-      const whole = asking('a')(options);
+      const whole = asking('a', options);
 
       deliver(resultOf(1, { payload: text.encode('b') }));
       await expect(whole).resolves.toBe('b');
 
       // its opening carries its call id as a whole request does; the server refuses it there
-      const opening = asking('x'.repeat(3_000))(options);
+      const opening = asking('x'.repeat(3_000), options);
 
       deliver(sessionRequiredOf(3));
       await expect(opening).rejects.toMatchObject({ code: ProtocolCode.SESSION_REQUIRED });
@@ -3470,8 +3468,8 @@ test.describe('createRouterClient', () => {
         steps.push([direction, callId, startedAt, direction === 'tx' ? tx : rx]);
       });
 
-      const first = asking('a')(options);
-      const second = asking('b')(options);
+      const first = asking('a', options);
+      const second = asking('b', options);
 
       // one batch, in one turn, the second call's answer first
       deliver(resultOf(3, { payload: text.encode('answers b') }));
@@ -3516,9 +3514,13 @@ test.describe('createRouterClient', () => {
         }
       });
 
-      const registering = notification('subscribe', (news) => {
-        heard.push(news);
-      })(options);
+      const registering = notification(
+        'subscribe',
+        (news) => {
+          heard.push(news);
+        },
+        options
+      );
 
       await sleep(0);
       deliver(resultOf(1));
@@ -3551,10 +3553,14 @@ test.describe('createRouterClient', () => {
         }
       });
 
-      const registering = notification('subscribe', () => {
-        // * made within the router's telling: its router takes it, and draws its id, a turn later
-        reading = asking('read')(options);
-      })(options);
+      const registering = notification(
+        'subscribe',
+        () => {
+          // * made within the router's telling: its router takes it, and draws its id, a turn later
+          reading = asking('read', options);
+        },
+        options
+      );
 
       await sleep(0);
       deliver(resultOf(1));
@@ -4572,7 +4578,7 @@ test('calls a procedure with a payload then options, and gives its result decode
   const request = createServiceManager(router).getRequest(service, {
     serializer: PAYLOAD_CODECS.json,
   });
-  const calling = request({ a: [1, 'two'] })(options);
+  const calling = request({ a: [1, 'two'] }, options);
 
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({
@@ -4598,7 +4604,7 @@ test('fails a result that does not decode here as undecodable', async () => {
         throw new SyntaxError('this result does not decode here');
       },
     },
-  })(1)(options);
+  })(1, options);
 
   deliver(resultOf(1, { payload: encoder.encode('1') }));
   await expect(calling).rejects.toMatchObject({
@@ -4670,7 +4676,7 @@ test('answers the command its server asks it on an even call id', async () => {
   serverServices.getRequestResolver(ask, { serializer: json })(
     async ({ connectionHandle }, response) => {
       return response(
-        await command('What time is it where you are?')({ connectionHandle, timeout: 1_000 })
+        await command.to(connectionHandle)('What time is it where you are?', { timeout: 1_000 })
       );
     }
   );
@@ -4684,7 +4690,7 @@ test('answers the command its server asks it on an even call id', async () => {
     }
   });
   pipe.open();
-  await expect(clientServices.getRequest(ask, { serializer: json })(null)(options)).resolves.toBe(
+  await expect(clientServices.getRequest(ask, { serializer: json })(null, options)).resolves.toBe(
     'noon'
   );
   expect(received).toEqual([2]);

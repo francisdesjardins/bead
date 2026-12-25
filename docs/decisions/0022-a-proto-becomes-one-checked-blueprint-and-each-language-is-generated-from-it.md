@@ -252,10 +252,11 @@ the C# namespace it is written in, in any file of the set that shares the namesp
 never escaped (`NAME_TARGET`): the rule runs on the blueprint, and on a `.proto` for the messages
 and enums of each C# namespace, which a blueprint does not hold, over every official target, so one
 blueprint has one verdict whatever targets a project names. Those names include, on the C# side, a
-service's `<Name>Resolvers` and `<Name>CommandResolvers` in its namespace and any type whose name
+service's `<Name>Resolvers`, `<Name>CommandResolvers` and `<Name>Outbound` in its namespace and any
+type whose name
 starts with `BeadWiring` in the namespace the wiring is written in, whether an output names
-`wiring` or not; the TypeScript and Rust targets hold `<Name>CommandResolvers` to the rule that
-holds `<Name>Resolvers`
+`wiring` or not; the TypeScript and Rust targets hold `<Name>CommandResolvers` and `<Name>Outbound`
+to the rule that holds `<Name>Resolvers`
 ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)). A rendering that keeps the key is no
 escape: snake case, a raw identifier, or Buffa's `_` where Rust holds no raw one, as the Rust
 target writes a procedure's members (`on_say_hello`, `r#type`, `self_`), the descriptor's
@@ -264,8 +265,10 @@ target writes a procedure's members (`on_say_hello`, `r#type`, `self_`), the des
 **A target writes data and types; behaviour is the runtime's.** A generated file holds the service's
 descriptors, made by `requestOf` and `commandOf`, `RequestProcedure` and `CommandProcedure`; its
 catalogue; and a server class and a client class, each a thin shell over `createServiceServer` and
-`createServiceClient`, `ServiceServer<TService, TData>` and `ServiceClient<TService>`. A server
-class is offered on one Bead server; it takes the layer's options, required when a procedure names a
+`createServiceClient`, `ServiceServer<TService>` and `ServiceClient<TService>`. A server
+class is offered on one Bead server, whatever its sessions hold; it notifies by `notify`, names the
+connections of a notification or a command by `to`, `toEach` and `toOthers`, and gives the four as
+one type, `<Name>Outbound`; it takes the layer's options, required when a procedure names a
 hook, and when none does, optional in TypeScript and in C# a constructor of their own beside one
 that takes none. A client class takes its Bead client, then the layer's options, optional; it holds
 a requester of each procedure its server answers, under the procedure's name, its notifications
@@ -273,11 +276,9 @@ under `notifications`, at the windows its caller gives, unpaced by default
 ([0002](0002-a-subscription-goes-at-its-clients-pace.md)), and `on` for the commands it answers.
 Each class holds what its output's `server` or `client` selects, and an output that names neither
 writes both whole ([0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)). A
-file names its runtime's contract, `GENERATED_CODE_SUPPORTS_VERSION_7`,
-`GeneratedCode.SupportsVersion7` or `bead::GENERATED_CODE_SUPPORTS_VERSION_7`, one number a
-contract, every side's, moved together, the file of the procedures a server's transports take 8,
-the wiring 9, and on the TypeScript side a service's file that prints a client's record of command
-resolvers 9 ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)),
+file names its runtime's contract, one number a contract, every side's, moved together: a service's
+file and the wiring `GENERATED_CODE_SUPPORTS_VERSION_11`, `GeneratedCode.SupportsVersion11` or
+`bead::GENERATED_CODE_SUPPORTS_VERSION_11`, the file of the procedures a server's transports take 8,
 and a route table 5, `./transcoding`'s `GENERATED_CODE_SUPPORTS_VERSION_5` or
 `GeneratedCode.SupportsVersion5`
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)); a
@@ -557,7 +558,7 @@ Each objection, with the answer that holds:
 | The interop's API leaves the spec's axis and [0005](0005-a-toolchain-per-language.md)'s standard-library rule, and spec work needs Docker                      | Accepted: `spec/interop-blueprint.json` is written by hand under `specVersion` and held by `spec/check.py`; `interop.proto` is a fixture whose blueprint beadc's tests hold equal to it; beadc runs from `builder/` on Node, and the spec's work never needs Docker                                                                                                                                                                                                                                                                                              |
 | `GreeterServer` is no server, and offering one on many servers is speculative                                                                                  | Accepted: a generated server is the server side of a service, offered on one Bead server, a second offer refused; the notify filter takes one subscriber ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)), so a server can join it without a break                                                                                                                                                                                                                                                              |
 | The failure catalogue's check changes what a caller hears                                                                                                      | Accepted: both languages narrow a resolver's failure at compile time; an unlisted code, which only a TypeScript cast reaches, is sent as written and reported ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)); changing the answer is a decision of its own, with its conversation                                                                                                                                                                                                                             |
-| The generated surface need not inherit the runtime's currying                                                                                                  | Accepted in part: a bound call awaited with its options forgotten is TS1320 under TypeScript 7.0.2, and awaiting a delegate never compiles in C#; a requester awaited with no payload is left to oxlint's `await-thenable`. Refused: another shape for the generated surface; its calls are the runtime's, curried                                                                                                                                                                                                                                               |
+| The generated surface need not inherit the runtime's currying                                                                                                  | Accepted: the runtime's calls take their payload and their options together, and the generated surface has the runtime's calls ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md), On the public API made simpler)                                                                                                                                                                                                                                                                                                 |
 | The direction's sample is a server per API; the design makes one per service                                                                                   | Refused: a server class per service, as the registry and a debug filter scope names by service ([0013](0013-every-language-debugs-alike-at-no-cost-when-off.md)) and a blueprint is one id space ([0017](0017-ids-are-for-life-and-a-procedures-name-takes-one-ascii-form.md)); a package's aggregate of its service classes is an addition, under a name of its own                                                                                                                                                                                             |
 | The JSON form comes after the codec becomes public, and `codecs.json` pins only agreement                                                                      | Accepted: the JSON form is [0016](0016-a-json-payload-has-one-form-whichever-side-writes-it.md)'s, `spec/codecs.json` written from section 17's rules, before any generated client sends a byte                                                                                                                                                                                                                                                                                                                                                                  |
 | What Bead answers to a malformed `proto` payload is pinned nowhere                                                                                             | Accepted: section 17.9 and `spec/codecs.json`'s `proto` rows on `spec/codecs.proto`'s `Probe` ([0031](0031-a-proto-payload-is-protobufs-format-and-bead-states-only-its-own.md)). Refused: typed JSON in this record; it comes as an addition under `requires`                                                                                                                                                                                                                                                                                                   |

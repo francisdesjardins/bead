@@ -286,10 +286,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       `What the wiring of ${names} is given: each service's options and resolvers, and each transport's options (decision 0058).`
     )
   );
-  // the data a session keeps, a server's alone
-  const data = serving ? '<Data>' : '';
-
-  f.print(f.export('interface', 'IWiringOptions'), `${data} {`);
+  f.print(f.export('interface', 'IWiringOptions'), ' {');
   if (serving) {
     // * what the server's options reach, and what stays each transport's own; over HTTP, the
     // whole envelope's settings
@@ -340,7 +337,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
         f.print(
           `      readonly resolvers: (${key}: `,
           fromService(`${name}Server`, service),
-          '<Data>) => ',
+          ') => ',
           fromService(`${name}Resolvers`, service, { typeOnly: true }),
           ';'
         );
@@ -531,7 +528,8 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       'The wiring: its server and each service offered on it, its gateway, and each client with its services; `start` starts each server transport, the gateway, then connects each client, `stop` the reverse.'
     )
   );
-  f.print(f.export('interface', 'IWiring'), `${data} extends AsyncDisposable {`);
+  // the data a session keeps, a server's alone
+  f.print(f.export('interface', 'IWiring'), `${serving ? '<Data>' : ''} extends AsyncDisposable {`);
 
   if (serving) {
     f.print(f.jsDoc('The server, over its transports joined.', '  '));
@@ -547,11 +545,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
 
     for (const { service, key, server } of wired) {
       if (server !== undefined) {
-        f.print(
-          `    readonly ${key}: `,
-          fromService(`${service.serviceName}Server`, service),
-          '<Data>;'
-        );
+        f.print(`    readonly ${key}: `, fromService(`${service.serviceName}Server`, service), ';');
       }
     }
 
@@ -663,7 +657,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
   f.print(
     f.export('const', 'createWiring'),
     serving
-      ? ' = <Data = unknown>(options: IWiringOptions<Data>): IWiring<Data> => {'
+      ? ' = <Data = unknown>(options: IWiringOptions): IWiring<Data> => {'
       : ' = (options: IWiringOptions): IWiring => {'
   );
   f.print('  const { services, transports } = options;');
@@ -710,7 +704,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
 
   for (const { kind, keys } of model.brokerServers) {
     participantOf(kind, 'server');
-    f.print(`  const ${kind}BrokerTransport = ${kind}ServerParticipant.transportServer({`);
+    f.print(`  const ${kind}BrokerTransport = ${kind}ServerParticipant.server({`);
     f.print(`    ...transports.brokers.${kind}.server.transport,`);
     f.print(
       `    names: [${keys
@@ -775,7 +769,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       f.print(
         `  const ${key}Service = new `,
         fromService(`${service.serviceName}Server`, service),
-        `<Data>(services.${key}.server);`
+        `(services.${key}.server);`
       );
 
       if (server.answered.length > 0) {
@@ -818,7 +812,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       f.print(
         `  const ${transport.key}Client = `,
         fromPackage('createClient', 'client'),
-        `({ transport: ${transport.kind}ClientParticipant.transportClient(transports.client.${transport.key}.transport) }, transports.client.${transport.key}.client);`
+        `({ transport: ${transport.kind}ClientParticipant.client(transports.client.${transport.key}.transport) }, transports.client.${transport.key}.client);`
       );
     } else {
       const socket = SOCKETS[transport.kind];
@@ -1009,5 +1003,5 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here'
   );
   f.print(CONTRACT_DIRECTIVE);
-  f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_9', runtime), ';');
+  f.print('void ', f.import('GENERATED_CODE_SUPPORTS_VERSION_11', runtime), ';');
 };

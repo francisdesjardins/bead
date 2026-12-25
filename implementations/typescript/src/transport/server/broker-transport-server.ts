@@ -179,7 +179,7 @@ export const createBrokerTransportServer = (
 ): BrokerTransportServer => {
   const port = portOf(participant);
   const {
-    group = false,
+    isInGroup = false,
     maximumConnections = MAXIMUM_CONNECTIONS,
     maximumConnectionsPerAddress = MAXIMUM_CONNECTIONS_PER_ADDRESS,
     maximumUnsentBytes = MAXIMUM_UNSENT_BYTES,
@@ -213,7 +213,7 @@ export const createBrokerTransportServer = (
     throw new ProgrammerError(`the name ${twice} is given twice`);
   }
 
-  if (group && port.adapter.capabilities.groups !== true) {
+  if (isInGroup && port.adapter.capabilities.groups !== true) {
     throw new ProgrammerError(
       `a name served in a group needs an adapter that offers groups, and the adapter of ${port.id} does not`
     );
@@ -244,7 +244,7 @@ export const createBrokerTransportServer = (
 
       // * what its participant reports of its own names no connection: a message that is no parcel
       participant.on('error', (error) => {
-        report(error, '');
+        report(error, undefined);
       });
 
       // every connection it holds, half-open ones among them, by its opener's id and half
@@ -280,8 +280,8 @@ export const createBrokerTransportServer = (
       // once its broker holds each, or let each go
       const wantOf = (name: string): Promise<void> => {
         return port.want(name, {
-          group: group ? name : undefined,
-          isWanted: isServing && (!group || openCount() < maximumConnections),
+          group: isInGroup ? name : undefined,
+          isWanted: isServing && (!isInGroup || openCount() < maximumConnections),
         });
       };
 
@@ -295,7 +295,7 @@ export const createBrokerTransportServer = (
       const replace = (): void => {
         const wasFull = isFull;
 
-        isFull = group && openCount() >= maximumConnections;
+        isFull = isInGroup && openCount() >= maximumConnections;
 
         if (!isServing || wasFull === isFull) {
           return;
@@ -303,7 +303,7 @@ export const createBrokerTransportServer = (
 
         for (const name of served) {
           wantOf(name).catch((reason: unknown) => {
-            report(notServedOf(name, reason), '');
+            report(notServedOf(name, reason), undefined);
           });
         }
       };
@@ -388,7 +388,7 @@ export const createBrokerTransportServer = (
               },
               // told always, with its handle once drawn
               report: (error) => {
-                report(error, entry.handle ?? '');
+                report(error, entry.handle);
 
                 return true;
               },
@@ -662,7 +662,7 @@ export const createBrokerTransportServer = (
           }
 
           isServing = true;
-          isFull = group && openCount() >= maximumConnections;
+          isFull = isInGroup && openCount() >= maximumConnections;
 
           try {
             await createPromise(

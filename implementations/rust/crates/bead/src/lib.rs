@@ -130,10 +130,7 @@ pub use gateway::host::{
 };
 #[cfg(feature = "gateway")]
 pub use generated_code::GENERATED_CODE_SUPPORTS_VERSION_5;
-pub use generated_code::{
-    GENERATED_CODE_SUPPORTS_VERSION_7, GENERATED_CODE_SUPPORTS_VERSION_8,
-    GENERATED_CODE_SUPPORTS_VERSION_9, GENERATED_CODE_SUPPORTS_VERSION_10,
-};
+pub use generated_code::{GENERATED_CODE_SUPPORTS_VERSION_8, GENERATED_CODE_SUPPORTS_VERSION_11};
 #[cfg(feature = "http")]
 pub use http::client::{
     HttpTransportClient, HttpTransportClientConnectOptions, HttpTransportClientOptions,
@@ -152,7 +149,7 @@ pub use http::server::{
 };
 pub use http_policy::{HttpPolicy, HttpPolicyOptions};
 pub use identity::{DeclarationWay, Deprecation, IdentityRefusal, Procedure};
-pub use joined::JoinedServerTransport;
+pub use joined::JoinedTransportServer;
 pub use judgement::handshake::{WEBSOCKET_REFUSALS, WebSocketRefusals};
 pub use jwt_verifier::{
     JwtAgainst, JwtAlgorithm, JwtKey, JwtRefusal, JwtSessionIdentifier, JwtVerdict,
@@ -161,14 +158,15 @@ pub use managers::notification::{
     NotificationKey, PACING_DEFAULTS, PacingLimits, PacingLimitsOptions,
 };
 pub use managers::service::{
-    CloseConnection, Command, CommandOptions, DebugEvent, DebugListener, DeprecatedListener,
-    DroppedListener, Notification, NotificationCallback, NotificationDependencies,
-    NotificationRegistration, NotificationResolverDependencies, NotificationResolverOf, Notifier,
-    NotifyOptions, REQUEST_DEFAULTS, RegistrationOptions, Request, RequestDefaults,
-    RequestDependencies, RequestOptions, RequestProps, RequestResolverDependencies,
-    ResolverCallback, ResolverOf, Response, ServiceCall, ServiceManager, ServiceManagerClient,
-    ServiceManagerOptions, ServiceManagerServer, ServiceRouter, Subscriber, SubscriberFilter,
-    Traced, TracedError, TracedValue, Unsubscribe, Validate, ValidateOptions,
+    CloseConnection, Command, CommandOptions, CommandRequester, DebugEvent, DebugListener,
+    DeprecatedListener, DroppedListener, Notification, NotificationCallback,
+    NotificationDependencies, NotificationRegistration, NotificationResolverDependencies,
+    NotificationResolverOf, Notifier, NotifyOptions, REQUEST_DEFAULTS, RegistrationOptions,
+    Request, RequestDefaults, RequestDependencies, RequestOptions, RequestProps,
+    RequestResolverDependencies, ResolverCallback, ResolverOf, Response, ServiceCall,
+    ServiceManager, ServiceManagerClient, ServiceManagerOptions, ServiceManagerServer,
+    ServiceRouter, Subscriber, SubscriberFilter, Traced, TracedError, TracedValue, Unsubscribe,
+    Validate, ValidateOptions,
 };
 pub use managers::sessions::{Session, SessionEvent, SessionManagerOptions};
 pub use memory::{
@@ -215,9 +213,9 @@ pub use router::server::{
 pub use router::types::{
     AccessRefusal, AccessRefusalStage, BoxFuture, CallAddress, CallSession, ConnectionHandle,
     Gauges, INTAKE_DEFAULTS, IntakeLimits, IntakeLimitsOptions, LIMIT_DEFAULTS, NotifyRequest,
-    RequestCredential, ResolvedRequestOptions, RouterActivity, RouterAnswer, RouterError,
-    RouterLimits, RouterLimitsOptions, RouterRequest, RouterResult, SessionIdentifier, Signal,
-    SignalReason, TransportMessage,
+    Recipients, RequestCredential, ResolvedRequestOptions, RouterActivity, RouterAnswer,
+    RouterError, RouterLimits, RouterLimitsOptions, RouterRequest, RouterResult, SessionIdentifier,
+    Signal, SignalReason, TransportMessage,
 };
 pub use server::{
     Health, HealthCheck, HealthStatus, LayerGauges, Server, ServerGauges, ServerOptions,
@@ -225,8 +223,9 @@ pub use server::{
 };
 pub use service::{
     AdmissionHook, AdmissionRule, Descriptor, DescriptorInit, FailureCatalogue, ListedFailure,
-    NotifyingDescriptor, ServiceClient, ServiceClientOptions, ServiceProcedure, ServiceServer,
-    ServiceServerOptions, command_of, failures_of, notifying_of, request_of,
+    NotifyingDescriptor, ServiceClient, ServiceClientOptions, ServiceConnection,
+    ServiceConnections, ServiceProcedure, ServiceServer, ServiceServerOptions, command_of,
+    failures_of, notifying_of, request_of,
 };
 pub use session_token::{SessionToken, SessionTokenDrawError};
 #[cfg(feature = "transcoding")]

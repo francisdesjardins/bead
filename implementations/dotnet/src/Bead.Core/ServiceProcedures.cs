@@ -17,7 +17,7 @@ public sealed record AdmissionRule
 
     /// <summary>
     /// A call in a session is admitted: the side's own admission of a session — on a server its
-    /// <see cref="IBeadServer{TData}.RequireSession"/> — refusing one in none with SESSION_REQUIRED.
+    /// <see cref="IBeadServer.RequireSession"/> — refusing one in none with SESSION_REQUIRED.
     /// </summary>
     public static AdmissionRule Session { get; } = new(AdmissionKind.Session, null);
 
@@ -306,9 +306,10 @@ public sealed class CommandProcedure<TService, TRequest, TResult, TFailure> : IS
 internal interface IDescribedProcedure
 {
     /// <summary>
-    /// A requester of it on <paramref name="services"/>, as a <c>Func</c> of its request to a
-    /// <see cref="BoundCommand{TResponse}"/> for a command, or to a <see cref="BoundCall{TResponse}"/>
-    /// for a request; its request judged before it is written as <paramref name="judging"/> says.
+    /// A requester of it on <paramref name="services"/>, a
+    /// <see cref="CommandRequester{TRequest, TResponse}"/> for a command, a
+    /// <see cref="Request{TRequest, TResponse}"/> for a request; its request judged before it is
+    /// written as <paramref name="judging"/> says.
     /// </summary>
     object RequesterOn(ServiceManager services, RequesterJudging judging);
 

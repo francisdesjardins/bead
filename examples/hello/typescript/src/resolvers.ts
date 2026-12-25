@@ -5,7 +5,7 @@
 
 // dependencies
 
-import type { IServer, IServerTransportLike } from '@francisdesjardins/bead/server';
+import type { IServer } from '@francisdesjardins/bead/server';
 import { HelloFailures, HelloServer } from '../generated/hello/v1/hello_bead.ts';
 
 // constants
@@ -21,12 +21,10 @@ const QUESTION = 'What is your name?';
  * caller's connection alone, and admits a connection that `sayHello` greeted. A count past 10 never
  * reaches it: its request's rule refuses it first.
  */
-export const offerHello = <Data>(
-  server: IServer<IServerTransportLike, Data>
-): HelloServer<Data> => {
+export const offerHello = (server: IServer): HelloServer => {
   // the connections sayHello greeted, each until it closes
   const greeted = new Set<string>();
-  const hello = new HelloServer<Data>({
+  const hello = new HelloServer({
     admissions: {
       greeted: {
         admits: ({ connectionHandle }) => {
@@ -45,7 +43,7 @@ export const offerHello = <Data>(
     const { connectionHandle, payload } = request;
     const name =
       payload.name === ''
-        ? (await hello.command.askName({ question: QUESTION })({ connectionHandle })).name
+        ? (await hello.to(connectionHandle).command.askName({ question: QUESTION })).name
         : payload.name;
 
     if (name === '') {
@@ -59,18 +57,12 @@ export const offerHello = <Data>(
 
   hello.on('countDown', async (request, response) => {
     const { connectionHandle, payload } = request;
+    const caller = hello.to(connectionHandle);
 
     await response({ ticks: payload.from + 1 });
 
     for (let remaining = payload.from; remaining >= 0; remaining -= 1) {
-      await hello.notify.countDown(
-        { remaining },
-        {
-          filter: (subscriber) => {
-            return subscriber.connectionHandle === connectionHandle;
-          },
-        }
-      );
+      await caller.notify.countDown({ remaining });
     }
   });
 

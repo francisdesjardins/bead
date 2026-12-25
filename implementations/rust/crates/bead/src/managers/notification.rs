@@ -11,7 +11,9 @@ use crate::errors::ProgrammerError;
 use crate::failure::ProcedureAddress;
 use crate::metrics::NotificationSeries;
 use crate::ordered::Ordered;
-use crate::router::types::{ConnectionHandle, Gauges, SessionIdentifier, session_key_of};
+use crate::router::types::{
+    ConnectionHandle, Gauges, Recipients, SessionIdentifier, session_key_of,
+};
 
 #[cfg(test)]
 mod tests;
@@ -291,27 +293,57 @@ impl NotificationManager {
             .copied()
     }
 
-    /// Every subscription of `procedure`, in order.
-    pub(crate) fn candidates(&self, procedure: ProcedureAddress) -> Vec<Subscription> {
-        self.candidates
-            .get(&procedure)
-            .map_or_else(Vec::new, |connections| {
-                connections
-                    .iter()
-                    .flat_map(|(handle, sessions)| {
-                        sessions.values().map(|&call_id| Subscription {
-                            call_id,
-                            connection_handle: Arc::clone(handle),
-                            procedure,
-                            identifier: self
-                                .targets
-                                .get(handle)
-                                .and_then(|calls| calls.get(&call_id))
-                                .and_then(|target| target.identifier.clone()),
-                        })
-                    })
-                    .collect()
-            })
+    /// Every subscription of `procedure` on the connections `recipients` names, in order: the
+    /// list's for a list of them.
+    pub(crate) fn candidates(
+        &self,
+        procedure: ProcedureAddress,
+        recipients: &Recipients,
+    ) -> Vec<Subscription> {
+        let Some(connections) = self.candidates.get(&procedure) else {
+            return Vec::new();
+        };
+
+        // * a connection named is looked up: every subscriber is walked only where all may be named
+        match recipients {
+            Recipients::Every => connections
+                .iter()
+                .flat_map(|held| self.held(procedure, held))
+                .collect(),
+            Recipients::To(handle) => connections
+                .get(handle)
+                .into_iter()
+                .flat_map(|sessions| self.held(procedure, (handle, sessions)))
+                .collect(),
+            Recipients::ToEach(handles) => handles
+                .iter()
+                .filter_map(|handle| connections.get(handle).map(|sessions| (handle, sessions)))
+                .flat_map(|held| self.held(procedure, held))
+                .collect(),
+            Recipients::ToOthers(left_out) => connections
+                .iter()
+                .filter(|(handle, _)| *handle != left_out)
+                .flat_map(|held| self.held(procedure, held))
+                .collect(),
+        }
+    }
+
+    // the subscriptions to `procedure` one connection holds, in order
+    fn held<'held>(
+        &'held self,
+        procedure: ProcedureAddress,
+        (handle, sessions): (&'held ConnectionHandle, &'held Ordered<String, u32>),
+    ) -> impl Iterator<Item = Subscription> + 'held {
+        sessions.values().map(move |&call_id| Subscription {
+            call_id,
+            connection_handle: Arc::clone(handle),
+            procedure,
+            identifier: self
+                .targets
+                .get(handle)
+                .and_then(|calls| calls.get(&call_id))
+                .and_then(|target| target.identifier.clone()),
+        })
     }
 
     /// Registers a subscription; the first of a session wins.

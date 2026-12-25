@@ -299,12 +299,7 @@ public sealed class ServerTests : IAsyncLifetime
 
         return Record.ExceptionAsync(() =>
         {
-            return clock(JsonSerializer.SerializeToElement(0))(new CommandOptions
-            {
-                CloseOnTimeout = closeOnTimeout,
-                ConnectionHandle = Handle,
-                Timeout = CommandTimeout,
-            });
+            return clock.To(Handle)(JsonSerializer.SerializeToElement(0), new CommandOptions { CloseOnTimeout = closeOnTimeout, Timeout = CommandTimeout });
         }).AsTask();
     }
 
@@ -1215,7 +1210,7 @@ public sealed class ServerTests : IAsyncLifetime
         {
             told.Add("refusal");
         };
-        Action<Exception, string> error = (_, _) =>
+        Action<Exception, string?> error = (_, _) =>
         {
             told.Add("error");
         };
@@ -1250,7 +1245,7 @@ public sealed class ServerTests : IAsyncLifetime
 
         _transport.Report(thrown, Handle);
         _transport.Refuse(refusal);
-        // a refusal's listener's throw, reported with the empty handle
+        // a refusal's listener's throw, reported with no handle
         _transport.Report(thrown, string.Empty);
 
         Assert.Equal(
@@ -1527,7 +1522,7 @@ public sealed class ServerTests : IAsyncLifetime
         var clock = Server.Services.GetCommand(
             InteropProcedures.Clock.Procedure,
             new RequestDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() });
-        var waiting = clock(JsonSerializer.SerializeToElement("ping"))(new CommandOptions { ConnectionHandle = Handle });
+        var waiting = clock.To(Handle)(JsonSerializer.SerializeToElement("ping"));
 
         await _scheduler.WhenIdle();
 
@@ -2567,7 +2562,7 @@ public sealed class ServerTests : IAsyncLifetime
             InteropProcedures.Echo.Procedure,
             new RequestDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() });
 
-        await echo(JsonSerializer.SerializeToElement("hi"))().WaitAsync(Patience, Cancelled);
+        await echo(JsonSerializer.SerializeToElement("hi")).WaitAsync(Patience, Cancelled);
 
         // settled once the close was told, and the gauges behind every turn that telling posted
         Assert.True(await link.Transport.CloseConnection(ServiceLink.Handle).WaitAsync(Patience, Cancelled));
@@ -2799,7 +2794,7 @@ public sealed class ServerTests : IAsyncLifetime
 
         public event Action<TransportServerRefusal>? Refusal;
 
-        public event Action<Exception, string>? Error;
+        public event Action<Exception, string?>? Error;
 
         public List<ReadOnlyMemory<byte>> Sent { get; } = [];
 

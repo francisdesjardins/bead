@@ -18,6 +18,7 @@ import {
   type IServiceManager,
   type ISubscriber,
   type NotificationKey,
+  type Recipients,
   type RouterAnswer,
   type RouterSide,
 } from '../service-manager';
@@ -106,6 +107,7 @@ export const createFakeRouter = (side: RouterSide = 'server', clock: IClock = PL
       /** What it notifies, decoded; or why its value does not write, as the manager hands it. */
       payload: Error | IText;
       procedure: IProcedureAddress;
+      recipients: Recipients | undefined;
     }[],
     registerNotification: [] as string[],
     registerResolver: [] as IRequestResolver[],
@@ -164,12 +166,13 @@ export const createFakeRouter = (side: RouterSide = 'server', clock: IClock = PL
     hasNotification: (notification) => {
       return notifications.get(keyOf(notification)) === notification;
     },
-    notify: async (payload, { filter, key, procedure }) => {
+    notify: async (payload, { filter, key, procedure, recipients }) => {
       calls.notify.push({
         filter,
         key,
         payload: payload instanceof Error ? payload : (decode(payload) as IText),
         procedure,
+        recipients,
       });
       await control.notifyGate;
 

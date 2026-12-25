@@ -25,11 +25,8 @@ export type {
 export { failuresOf } from './failures';
 export type { IFailureCatalogue, IListedFailure, IListedFailureError } from './failures';
 export {
-  GENERATED_CODE_SUPPORTS_VERSION_6,
-  GENERATED_CODE_SUPPORTS_VERSION_7,
   GENERATED_CODE_SUPPORTS_VERSION_8,
-  GENERATED_CODE_SUPPORTS_VERSION_9,
-  GENERATED_CODE_SUPPORTS_VERSION_10,
+  GENERATED_CODE_SUPPORTS_VERSION_11,
 } from './generated-code';
 export { createServiceClient } from './service-client';
 export type {
@@ -40,9 +37,13 @@ export type {
 export { createServiceServer } from './service-server';
 export type {
   IJudgingOptions,
-  INotifier,
+  IServiceConnection,
+  IServiceConnections,
+  IServiceOutbound,
   IServiceResponse,
   IServiceServer,
+  ServiceCommands,
+  ServiceNotifiers,
   ServiceResolverCallback,
   ServiceResolvers,
   ServiceServerOptions,
@@ -68,16 +69,14 @@ export type {
   AdmissionFailure,
   IAdmissionRequest,
   IApplicationFailure,
-  IBoundCall,
-  IBoundCommand,
   ICallSession,
   ICommand,
   ICommandOptions,
   INotification,
   INotificationRegistration,
+  INotifier,
   INotifyOptions,
   IProcedure,
-  IRegistrar,
   IRegistrationOptions,
   IRequest,
   IRequestProps,

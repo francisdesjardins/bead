@@ -215,10 +215,10 @@ export const joinTransports = <const Transports extends readonly IJoinableTransp
 
     for (const event of TOLD_EVENTS) {
       transport.on(event, (...params: TransportServerEventMap[typeof event]) => {
-        // ! a refusal names no connection: what its listener throws goes with the empty handle
+        // ! a refusal names no connection: what its listener throws goes with none
         const last: unknown = params.at(-1);
         const connectionHandle =
-          typeof last === 'string' ? (last as TransportServerConnectionHandle) : '';
+          typeof last === 'string' ? (last as TransportServerConnectionHandle) : undefined;
 
         emitter.emitEach(event, {
           onError: (error) => {

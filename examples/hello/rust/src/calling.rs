@@ -234,7 +234,7 @@ async fn calls_on(client: &WebSocketClient, port: u16) -> Result<(), String> {
 
             async move {
                 response
-                    .result(AskNameResponse {
+                    .answer(AskNameResponse {
                         name: if is_first { NAME } else { "" }.to_owned(),
                         ..AskNameResponse::default()
                     })

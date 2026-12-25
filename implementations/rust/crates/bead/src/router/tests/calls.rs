@@ -110,7 +110,7 @@ fn answering(served: &Served, procedure: &Procedure) -> Arc<Mutex<Vec<RequestHea
         .on(Arc::new(move |request, response: Response<RawCodec>| {
             locked(&keeping).push(request.header.clone());
 
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
 
@@ -854,10 +854,9 @@ async fn detaches_calls_before_settling_an_incoming_resolver_awaiting_an_outgoin
             let connection_handle = Arc::clone(&connection_handle);
 
             Box::pin(async move {
-                let called = holding.call(
-                    request.payload.clone(),
-                    &CommandOptions::new(connection_handle),
-                );
+                let called = holding
+                    .to(&connection_handle)
+                    .call(request.payload.clone(), &CommandOptions::default());
                 let rejected = match called {
                     Ok(call) => call.await,
                     Err(refused) => Err(CallError::Other(Arc::new(refused))),
@@ -871,7 +870,7 @@ async fn detaches_calls_before_settling_an_incoming_resolver_awaiting_an_outgoin
                 ));
 
                 // its answer goes nowhere: its connection is gone
-                response.result(request.payload).await.ok();
+                response.answer(request.payload).await.ok();
 
                 Ok(())
             })

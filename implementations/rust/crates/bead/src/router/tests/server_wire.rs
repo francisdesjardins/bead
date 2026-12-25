@@ -123,7 +123,7 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
         .expect("echo's resolver")
         .on(Arc::new(move |request, response| {
             *locked(&asked_on) = Some(request.connection_handle);
-            response.result(request.payload.to_uppercase())
+            response.answer(request.payload.to_uppercase())
         }))
         .expect("registered");
 
@@ -143,7 +143,7 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
                     .register_notification()
                     .await
                     .map_err(ResolverError::other)?;
-                response.result(call_id.to_string()).await?;
+                response.answer(call_id.to_string()).await?;
                 let notifier = locked(&notifying_from).clone().expect("the notifier");
                 notifier
                     .notify("first".to_owned(), &NotifyOptions::default())
@@ -172,7 +172,7 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
                 connection_handle: request.connection_handle,
             });
 
-            Box::pin(async move { response.result(unsubscribing.await.to_string()).await })
+            Box::pin(async move { response.answer(unsubscribing.await.to_string()).await })
         }))
         .expect("registered");
 
@@ -187,7 +187,7 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
         .services()
         .get_command_resolver(&ping, answering())
         .expect("ping's resolver")
-        .on(Arc::new(|_, response| response.result("pong".to_owned())))
+        .on(Arc::new(|_, response| response.answer("pong".to_owned())))
         .expect("registered");
     patience(
         PATIENCE,
@@ -268,10 +268,8 @@ async fn ask_answer_subscribe_notify_unsubscribe_and_command_each_other_over_the
     let commanded = services
         .get_command(&ping, asked())
         .expect("ping's requester")
-        .call(
-            "ping".to_owned(),
-            &CommandOptions::new(locked(&handle).clone().expect("the connection")),
-        )
+        .to(&locked(&handle).clone().expect("the connection"))
+        .call("ping".to_owned(), &CommandOptions::default())
         .expect("a command");
     assert_eq!(
         patience(PATIENCE, commanded)

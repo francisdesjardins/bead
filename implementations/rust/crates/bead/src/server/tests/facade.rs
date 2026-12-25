@@ -105,6 +105,11 @@ async fn takes_the_sessions_defaults_through_its_server_options() {
     fixture.server.dispose().await.expect("disposed");
 }
 
+// a command's, whose timeout the tests pass
+fn command_options() -> CommandOptions {
+    CommandOptions::default().timeout(Duration::from_millis(10))
+}
+
 impl Fixture {
     fn new(options: &ServerOptions) -> Self {
         let clock = SteppingClock::new(crate::testing::instants::new_year());
@@ -168,7 +173,7 @@ impl Fixture {
                         Box::pin(async move {
                             let stored = stored.await.map_err(ResolverError::other)?;
                             response
-                                .result(stored.session_token.expect("drawn").to_string())
+                                .answer(stored.session_token.expect("drawn").to_string())
                                 .await
                         })
                     }),
@@ -192,7 +197,7 @@ impl Fixture {
             .expect("echo")
             .register(
                 (
-                    Arc::new(|request, response| response.result(request.payload)),
+                    Arc::new(|request, response| response.answer(request.payload)),
                     None,
                 ),
                 false,
@@ -245,14 +250,9 @@ impl Fixture {
                 RequestDependencies::new(crate::payloads::TextCodec, crate::payloads::TextCodec),
             )
             .expect("a command")
+            .to(&self.first)
     }
 
-    fn options(&self) -> CommandOptions {
-        CommandOptions {
-            timeout: Some(Duration::from_millis(10)),
-            ..CommandOptions::new(Arc::clone(&self.first))
-        }
-    }
     fn news(&self) -> crate::managers::service::Notifier<crate::payloads::TextCodec> {
         self.server
             .services()
@@ -273,7 +273,7 @@ impl Fixture {
                 ),
             )
             .expect("news")
-            .on(Arc::new(|_, response| response.result(String::new())))
+            .on(Arc::new(|_, response| response.answer(String::new())))
             .expect("registered")
     }
 
@@ -348,7 +348,7 @@ async fn the_end_of_a_session_is_announced_on_the_next_answer_and_a_session_repl
                     let deleted = sessions.delete(request.connection_handle);
                     Box::pin(async move {
                         assert!(deleted.await);
-                        response.result("bye".to_owned()).await
+                        response.answer("bye".to_owned()).await
                     })
                 }),
                 None,
@@ -721,10 +721,10 @@ async fn a_connection_is_asked_to_close_once_however_many_times_it_earns_it() {
     fixture.open().await;
     let command = fixture.command();
     let first = command
-        .call("ping".to_owned(), &fixture.options())
+        .call("ping".to_owned(), &command_options())
         .expect("a call");
     let second = command
-        .call("ping".to_owned(), &fixture.options())
+        .call("ping".to_owned(), &command_options())
         .expect("a call");
     fixture.advance(10).await;
     assert!(matches!(first.await, Err(CallError::TimedOut(_))));
@@ -755,7 +755,7 @@ async fn a_command_unanswered_in_time_closes_its_connection_as_the_server_s_defa
                 "ping".to_owned(),
                 &CommandOptions {
                     close_on_timeout: override_value,
-                    ..fixture.options()
+                    ..command_options()
                 },
             )
             .expect("a call");
@@ -857,7 +857,7 @@ async fn dispose_lets_go_of_the_transport_rejects_what_waits_forgets_the_session
     );
     let waiting = fixture
         .command()
-        .call("ping".to_owned(), &fixture.options())
+        .call("ping".to_owned(), &command_options())
         .expect("a call");
     fixture.clock.settle().await;
     fixture.server.dispose().await.expect("disposed");
@@ -1024,7 +1024,7 @@ async fn a_request_runs_in_its_connection_s_session_presenting_none_or_its_token
                             released.cancelled().await;
                         }
                         response
-                            .result(
+                            .answer(
                                 request
                                     .session
                                     .and_then(|session| session.data.clone())
@@ -1277,7 +1277,7 @@ async fn a_command_whose_timeout_passes_is_cancelled_before_its_connection_is_cl
     fixture.open().await;
     let waiting = fixture
         .command()
-        .call("ping".to_owned(), &fixture.options())
+        .call("ping".to_owned(), &command_options())
         .expect("a call");
     fixture.advance(10).await;
     assert!(matches!(waiting.await, Err(CallError::TimedOut(_))));
@@ -1576,7 +1576,7 @@ impl Acting {
             .expect("echo")
             .on(Arc::new(move |request, response| {
                 running.fetch_add(1, Ordering::SeqCst);
-                response.result(request.payload)
+                response.answer(request.payload)
             }))
             .expect("registered");
 
@@ -1988,7 +1988,7 @@ async fn a_server_whose_clock_throws_as_a_timer_is_cleared_has_each_call_settle_
                 .on(Arc::new(|request, response| {
                     Box::pin(async move {
                         request.signal.token().cancelled().await;
-                        response.result(String::new()).await
+                        response.answer(String::new()).await
                     })
                 }))
                 .expect("registered");

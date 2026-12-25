@@ -88,12 +88,12 @@ const pairOf = async ({
   serverParticipant.on('debug', (event) => {
     serverEvents.push(event);
   });
-  const server = serverParticipant.transportServer(
+  const server = serverParticipant.server(
     maximumConnections === undefined
       ? { names: ['interop'] }
-      : { group: true, maximumConnections, names: ['interop'] }
+      : { isInGroup: true, maximumConnections, names: ['interop'] }
   );
-  const client = clientParticipant.transportClient();
+  const client = clientParticipant.client();
   await server.start();
   await client.connect({ server: 'interop' });
   await settled();
@@ -487,8 +487,8 @@ const publishedOf = async (isTraced: boolean) => {
     }
   }
 
-  const server = serverParticipant.transportServer({ names: ['interop'] });
-  const client = clientParticipant.transportClient();
+  const server = serverParticipant.server({ names: ['interop'] });
+  const client = clientParticipant.client();
 
   try {
     await server.start();
@@ -1011,7 +1011,7 @@ const clientOf = async (pair: Awaited<ReturnType<typeof pairOf>>, id: string) =>
     adapter: pair.broker.adapter({ id }),
     heartbeat: Infinity,
   });
-  const client = participant.transportClient();
+  const client = participant.client();
 
   await client.connect({ server: 'interop' });
 
@@ -1202,7 +1202,7 @@ test('tells nothing of a name its stop lets go before its broker held it', async
         adapter: control.wrap(broker.adapter({ id: 'server' })),
         heartbeat: Infinity,
       });
-      const server = participant.transportServer({ names: ['interop'] });
+      const server = participant.server({ names: ['interop'] });
       const events: IParticipantDebugEvent[] = [];
       const reported: string[] = [];
 
@@ -1724,8 +1724,8 @@ test('tells every name held as its link connects to a listener that came before 
       reconnect: { delay: 0 },
     });
     const servers = {
-      a: participant.transportServer({ names: ['a'] }),
-      b: participant.transportServer({ names: ['b'] }),
+      a: participant.server({ names: ['a'] }),
+      b: participant.server({ names: ['b'] }),
     };
 
     await servers.a.start();
@@ -2132,9 +2132,7 @@ test('traces a REFUSE its connect awaited as taken, and an ACCEPT no connect awa
     await peer.start();
     await peer.subscribe(['bead', 's', 'refusing']);
     events.length = 0;
-    await expect(
-      pair.clientParticipant.transportClient().connect({ server: 'refusing' })
-    ).rejects.toThrow();
+    await expect(pair.clientParticipant.client().connect({ server: 'refusing' })).rejects.toThrow();
     await pair.send(writeParcel({ ...accept, opener: Uint8Array.of(0xa1, 0, 0, 0, 0, 0, 0, 9) }));
     expect(
       events

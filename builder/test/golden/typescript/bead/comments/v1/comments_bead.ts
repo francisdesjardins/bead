@@ -2,8 +2,8 @@
 // Do not edit: regenerate with beadc.
 /* eslint-disable */
 
-import type { IFailureCatalogue, IListedFailure, IListedFailureError, IServiceClient, IServiceClientOptions, IServiceServer, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_7, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
+import type { IFailureCatalogue, IListedFailure, IListedFailureError, IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
+import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
 
 
 /**
@@ -124,21 +124,34 @@ export type CommentsClientOptions = IServiceClientOptions<typeof CommentsProcedu
 export type CommentsWindows = NonNullable<CommentsClientOptions['windows']>;
 
 /**
+ * What the server side of `bead.comments.v1.CommentsService` sends: to every subscriber, or to the connections a helper names.
+ */
+export type CommentsOutbound = IServiceOutbound<typeof CommentsProcedures>;
+
+/**
  * The server side of `bead.comments.v1.CommentsService`, offered on one Bead server: only its resolvers are written.
  */
-export class CommentsServer<Data = unknown> {
-  /**
-   * The requester of each command, made as the service is offered.
-   */
-  public readonly command: IServiceServer<typeof CommentsProcedures, Data>['command'];
+export class CommentsServer {
   /**
    * Notifies each procedure's subscribers.
    */
-  public readonly notify: IServiceServer<typeof CommentsProcedures, Data>['notify'];
+  public readonly notify: IServiceServer<typeof CommentsProcedures>['notify'];
+  /**
+   * Its commands and its notifications to the one connection a handle names.
+   */
+  public readonly to: IServiceServer<typeof CommentsProcedures>['to'];
+  /**
+   * Its notifications to each connection of a list of handles, once each.
+   */
+  public readonly toEach: IServiceServer<typeof CommentsProcedures>['toEach'];
+  /**
+   * Its notifications to every connection but the one a handle names.
+   */
+  public readonly toOthers: IServiceServer<typeof CommentsProcedures>['toOthers'];
   /**
    * Offers every resolver, now and later, on one Bead server, once.
    */
-  public readonly offer: IServiceServer<typeof CommentsProcedures, Data>['offer'];
+  public readonly offer: IServiceServer<typeof CommentsProcedures>['offer'];
   /**
    * Registers a procedure's resolver by its name, before or after the offer.
    */
@@ -155,20 +168,22 @@ export class CommentsServer<Data = unknown> {
      * @deprecated No replacement is named.
      */
     <Name extends 'detached'>(name: Name, callback: CommentsResolvers[Name]): void;
-  } & IServiceServer<typeof CommentsProcedures, Data>['on'];
+  } & IServiceServer<typeof CommentsProcedures>['on'];
   /**
    * The procedures a client calls that no resolver answers yet.
    */
-  public readonly proceduresWithoutResolver: IServiceServer<typeof CommentsProcedures, Data>['proceduresWithoutResolver'];
+  public readonly proceduresWithoutResolver: IServiceServer<typeof CommentsProcedures>['proceduresWithoutResolver'];
 
   /**
    * Its options, which name no hook.
    */
   public constructor(options?: CommentsServerOptions) {
-    const service = createServiceServer<typeof CommentsProcedures, Data>(CommentsProcedures, options);
+    const service = createServiceServer<typeof CommentsProcedures>(CommentsProcedures, options);
 
-    this.command = service.command;
     this.notify = service.notify;
+    this.to = service.to;
+    this.toEach = service.toEach;
+    this.toOthers = service.toOthers;
     this.offer = service.offer;
     this.on = service.on;
     this.proceduresWithoutResolver = service.proceduresWithoutResolver;
@@ -298,23 +313,38 @@ export type OldCommentsClientOptions = IServiceClientOptions<typeof OldCommentsP
 export type OldCommentsWindows = NonNullable<OldCommentsClientOptions['windows']>;
 
 /**
+ * What the server side of `bead.comments.v1.OldCommentsService` sends: to every subscriber, or to the connections a helper names.
+ *
+ * @deprecated Use CommentsService.
+ */
+export type OldCommentsOutbound = IServiceOutbound<typeof OldCommentsProcedures>;
+
+/**
  * The server side of `bead.comments.v1.OldCommentsService`, offered on one Bead server: only its resolvers are written.
  *
  * @deprecated Use CommentsService.
  */
-export class OldCommentsServer<Data = unknown> {
-  /**
-   * The requester of each command, made as the service is offered.
-   */
-  public readonly command: IServiceServer<typeof OldCommentsProcedures, Data>['command'];
+export class OldCommentsServer {
   /**
    * Notifies each procedure's subscribers.
    */
-  public readonly notify: IServiceServer<typeof OldCommentsProcedures, Data>['notify'];
+  public readonly notify: IServiceServer<typeof OldCommentsProcedures>['notify'];
+  /**
+   * Its commands and its notifications to the one connection a handle names.
+   */
+  public readonly to: IServiceServer<typeof OldCommentsProcedures>['to'];
+  /**
+   * Its notifications to each connection of a list of handles, once each.
+   */
+  public readonly toEach: IServiceServer<typeof OldCommentsProcedures>['toEach'];
+  /**
+   * Its notifications to every connection but the one a handle names.
+   */
+  public readonly toOthers: IServiceServer<typeof OldCommentsProcedures>['toOthers'];
   /**
    * Offers every resolver, now and later, on one Bead server, once.
    */
-  public readonly offer: IServiceServer<typeof OldCommentsProcedures, Data>['offer'];
+  public readonly offer: IServiceServer<typeof OldCommentsProcedures>['offer'];
   /**
    * Registers a procedure's resolver by its name, before or after the offer.
    */
@@ -325,20 +355,22 @@ export class OldCommentsServer<Data = unknown> {
      * @deprecated Use CommentsService.
      */
     <Name extends 'escapes'>(name: Name, callback: OldCommentsResolvers[Name]): void;
-  } & IServiceServer<typeof OldCommentsProcedures, Data>['on'];
+  } & IServiceServer<typeof OldCommentsProcedures>['on'];
   /**
    * The procedures a client calls that no resolver answers yet.
    */
-  public readonly proceduresWithoutResolver: IServiceServer<typeof OldCommentsProcedures, Data>['proceduresWithoutResolver'];
+  public readonly proceduresWithoutResolver: IServiceServer<typeof OldCommentsProcedures>['proceduresWithoutResolver'];
 
   /**
    * Its options, which name no hook.
    */
   public constructor(options?: OldCommentsServerOptions) {
-    const service = createServiceServer<typeof OldCommentsProcedures, Data>(OldCommentsProcedures, options);
+    const service = createServiceServer<typeof OldCommentsProcedures>(OldCommentsProcedures, options);
 
-    this.command = service.command;
     this.notify = service.notify;
+    this.to = service.to;
+    this.toEach = service.toEach;
+    this.toOthers = service.toOthers;
     this.offer = service.offer;
     this.on = service.on;
     this.proceduresWithoutResolver = service.proceduresWithoutResolver;
@@ -380,4 +412,4 @@ export class OldCommentsClient {
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator
-void GENERATED_CODE_SUPPORTS_VERSION_7;
+void GENERATED_CODE_SUPPORTS_VERSION_11;

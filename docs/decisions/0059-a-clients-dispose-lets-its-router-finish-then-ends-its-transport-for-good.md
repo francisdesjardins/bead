@@ -214,16 +214,17 @@ are. Its `dispose` is the clean close, then the drop, and no `close` stands besi
 | A client's dispose                | `IClient[Symbol.asyncDispose]()`       | `Client<TTransport>.DisposeAsync()`                | `Client::dispose(&self) -> BoxFuture<Result<(), RouterError>>`                                                                                 |
 | A client's disconnect, reconnect  | `disconnect`, `reconnect`              | `Disconnect`, `Reconnect`                          | `Client::disconnect`, `Client::reconnect`                                                                                                      |
 | The refusal after a dispose       | `ProgrammerError`                      | `ObjectDisposedException`                          | `TransportError::Refused(ProgrammerError)`                                                                                                     |
-| The contract                      | `GENERATED_CODE_SUPPORTS_VERSION_10`   | `GeneratedCode.SupportsVersion10`                  | `GENERATED_CODE_SUPPORTS_VERSION_10`                                                                                                           |
+| The contract                      | `GENERATED_CODE_SUPPORTS_VERSION_11`   | `GeneratedCode.SupportsVersion11`                  | `GENERATED_CODE_SUPPORTS_VERSION_11`                                                                                                           |
 
 ### The contract with generated code 10
 
 **The contract 10 means that a client's dispose disposes its transport, after its router, and on
-the Rust side gives the transport's failure.** Every runtime holds the constant, since the counter
-is one number. The Rust wiring, `bead_wiring.rs`, names it: its `stop` disposes each client, which
-closes its transport, and gathers each one's error, then the gateway's, then the server's. The
-TypeScript and C# wirings dispose each client through the runtime's own dispose and need nothing
-new, so their targets keep naming 9.
+the Rust side gives the transport's failure.** It is one number on every side. The Rust wiring,
+`bead_wiring.rs`, needs it: its `stop` disposes each client, which closes its transport, and gathers
+each one's error, then the gateway's, then the server's. The TypeScript and C# wirings dispose each
+client through the runtime's own dispose and need nothing new. Each wiring names a later contract,
+11, which includes this one
+([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
 
 ### The spec
 
@@ -253,10 +254,9 @@ client's dispose is its side's, its transport included.
   just before it that goes, a second dispose that settles with the first, a failure given with its
   router disposed all the same, and a client transport's dispose that refuses a connect, cancels a
   reconnection and tells one close.
-- **The wiring's stop gives a Rust client's failure**, under the contract 10 its Rust target names;
-  the TypeScript and C# wirings name contract 9.
+- **The wiring's stop gives a Rust client's failure**, under the contract its Rust target names.
 - **Its gates**: `tools/check-twins.mjs` holds the twins by their titles; `tools/check-names.mjs`
-  holds `ClientTransport` and `GENERATED_CODE_SUPPORTS_VERSION_10` to `tools/names.tsv`; each
+  holds `ClientTransport` and `GENERATED_CODE_SUPPORTS_VERSION_11` to `tools/names.tsv`; each
   side's surface list pins its members; `spec/check.py` holds unit 15.15's text to
   `spec/units.txt` ([0006](0006-a-rule-has-its-gate.md)).
 

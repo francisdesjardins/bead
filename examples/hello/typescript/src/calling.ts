@@ -101,16 +101,16 @@ export const call = async (port: number): Promise<number> => {
   await client.connect({ host: '127.0.0.1', port });
 
   try {
-    await hello.countDown({ from: 3 })();
+    await hello.countDown({ from: 3 });
   } catch (error) {
     say(`countDown before sayHello: ${failureOf(error)}`);
   }
 
-  say(`sayHello Bead: ${escapedOf((await hello.sayHello({ name: 'Bead' })()).greeting)}`);
-  say(`sayHello, nameless: ${escapedOf((await hello.sayHello({ name: '' })()).greeting)}`);
+  say(`sayHello Bead: ${escapedOf((await hello.sayHello({ name: 'Bead' })).greeting)}`);
+  say(`sayHello, nameless: ${escapedOf((await hello.sayHello({ name: '' })).greeting)}`);
 
   try {
-    await hello.countDown({ from: 11 })();
+    await hello.countDown({ from: 11 });
   } catch (error) {
     say(`countDown from 11: ${failureOf(error)}`);
   }
@@ -131,14 +131,14 @@ export const call = async (port: number): Promise<number> => {
     if (remaining === 0) {
       counted.resolve();
     }
-  })();
+  });
 
   await counted.promise;
   await registration.unregister();
   say(`countDown from 3: ${ticks.join(' ')}, ${most === 1 ? 'one' : String(most)} at a time`);
 
   try {
-    await hello.sayHello({ name: '' })();
+    await hello.sayHello({ name: '' });
   } catch (error) {
     say(`sayHello, nameless again: ${failureOf(error)}`);
   }

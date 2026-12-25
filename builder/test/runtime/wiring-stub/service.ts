@@ -10,14 +10,20 @@ export * from '../service-stub.ts';
 
 export const GENERATED_CODE_SUPPORTS_VERSION_8 = true;
 
-export const GENERATED_CODE_SUPPORTS_VERSION_9 = true;
-
 const nothing = (): void => {
   // the TypeScript side's to register
 };
 
 export const createServiceServer = (): object => {
-  return { command: {}, notify: {}, offer: nothing, on: nothing, proceduresWithoutResolver: [] };
+  return {
+    notify: {},
+    offer: nothing,
+    on: nothing,
+    proceduresWithoutResolver: [],
+    to: nothing,
+    toEach: nothing,
+    toOthers: nothing,
+  };
 };
 
 export const createServiceClient = (): object => {

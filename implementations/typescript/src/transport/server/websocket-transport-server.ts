@@ -874,7 +874,7 @@ export const createWebSocketTransportServer = (
             new ProgrammerError(
               `an upgraded socket is read by ws's own listener alone, not by ${String(readers.length)}`
             ),
-            ''
+            undefined
           );
 
           return (terminate(socket), undefined);
@@ -1138,7 +1138,7 @@ export const createWebSocketTransportServer = (
 
               instance.on(ERROR_EVENT, (error) => {
                 if (isListening) {
-                  return (report(error, ''), undefined);
+                  return (report(error, undefined), undefined);
                 }
 
                 release();

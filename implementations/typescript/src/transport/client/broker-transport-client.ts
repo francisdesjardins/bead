@@ -143,7 +143,7 @@ const isUnderWay = ({ isEnded, isEndedEarly, isOpen }: IAttempt): boolean => {
  * state and its target kept (spec 15.21).
  *
  * @example
- * const client = participant.transportClient();
+ * const client = participant.client();
  * client.on('message', ({ data }) => {});
  * await client.connect({ server: 'interop' });
  * await client.send({ credential: 'Bearer token', data: envelope });

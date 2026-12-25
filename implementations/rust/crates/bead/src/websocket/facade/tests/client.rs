@@ -427,7 +427,7 @@ async fn answers_the_server_s_commands_on_even_call_ids_with_the_resolver_regist
         .get_command_resolver(&ping(), text())
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload.to_uppercase())
+            response.answer(request.payload.to_uppercase())
         }))
         .expect("registered");
     raw.send(&Envelope::Request {
@@ -558,7 +558,7 @@ async fn served() -> Served {
         .get_request_resolver(&echo(), text())
         .expect("a resolver")
         .on(Arc::new(|request, response| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("registered");
     server
@@ -1145,7 +1145,7 @@ async fn calls_the_server_and_reads_its_failures_as_the_peer_s() {
         )
         .unwrap()
         .on(Arc::new(|request, response| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .unwrap();
     server
@@ -1157,7 +1157,7 @@ async fn calls_the_server_and_reads_its_failures_as_the_peer_s() {
         .unwrap()
         .on(Arc::new(|request, response| {
             assert_eq!(request.payload, serde_json::Value::Null);
-            response.failure(&crate::Failure::application(
+            response.fail(&crate::Failure::application(
                 core::num::NonZeroU16::new(7).unwrap(),
                 "this procedure fails, on purpose",
             ))
@@ -1234,17 +1234,16 @@ async fn answers_the_server_s_command_over_the_socket() {
             let command = command.clone();
             Box::pin(async move {
                 assert_eq!(request.payload, serde_json::Value::Null);
-                let mut options = CommandOptions::new(Arc::clone(&request.connection_handle));
-                options.timeout = Some(Duration::from_secs(10));
                 let answer = command
+                    .to(&request.connection_handle)
                     .call(
                         serde_json::json!("What time is it where you are?"),
-                        &options,
+                        &CommandOptions::default().timeout(Duration::from_secs(10)),
                     )
                     .map_err(ResolverError::other)?
                     .await
                     .map_err(ResolverError::other)?;
-                response.result(answer).await
+                response.answer(answer).await
             })
         }))
         .unwrap();
@@ -1262,7 +1261,7 @@ async fn answers_the_server_s_command_over_the_socket() {
                 request.payload,
                 serde_json::json!("What time is it where you are?")
             );
-            response.result(serde_json::json!("noon"))
+            response.answer(serde_json::json!("noon"))
         }))
         .unwrap();
     connect(&client, port).await;

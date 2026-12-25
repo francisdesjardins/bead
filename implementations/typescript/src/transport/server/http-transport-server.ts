@@ -1216,7 +1216,7 @@ export const createHTTPTransportServer = (
             const entry = {
               instance,
               onError: (error: Error): void => {
-                report(error, '');
+                report(error, undefined);
               },
             };
 
@@ -1257,7 +1257,7 @@ export const createHTTPTransportServer = (
                 const addressInfo = instance.address();
 
                 entry.onError = (error) => {
-                  report(error, '');
+                  report(error, undefined);
                 };
 
                 resolve({

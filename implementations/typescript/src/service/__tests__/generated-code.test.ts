@@ -1,11 +1,8 @@
 import { expect, test } from '@playwright/test';
 import * as transcoding from '../../transcoding/transcoding';
 import {
-  GENERATED_CODE_SUPPORTS_VERSION_6,
-  GENERATED_CODE_SUPPORTS_VERSION_7,
   GENERATED_CODE_SUPPORTS_VERSION_8,
-  GENERATED_CODE_SUPPORTS_VERSION_9,
-  GENERATED_CODE_SUPPORTS_VERSION_10,
+  GENERATED_CODE_SUPPORTS_VERSION_11,
 } from '../generated-code';
 import * as service from '../service';
 
@@ -23,22 +20,16 @@ const contractsOf = (entry: Record<string, unknown>): string[] => {
 // definition
 
 test.describe('the contract with generated code', () => {
-  test('holds the constants of the contracts this runtime supports, 5, 6, 7, 8, 9 and 10, and no other', () => {
-    expect([
-      GENERATED_CODE_SUPPORTS_VERSION_6,
-      GENERATED_CODE_SUPPORTS_VERSION_7,
-      GENERATED_CODE_SUPPORTS_VERSION_8,
-      GENERATED_CODE_SUPPORTS_VERSION_9,
-      GENERATED_CODE_SUPPORTS_VERSION_10,
-    ]).toEqual([true, true, true, true, true]);
+  test('holds the constants of the contracts this runtime supports, 5, 8 and 11, and no other', () => {
+    expect([GENERATED_CODE_SUPPORTS_VERSION_8, GENERATED_CODE_SUPPORTS_VERSION_11]).toEqual([
+      true,
+      true,
+    ]);
     expect(transcoding.GENERATED_CODE_SUPPORTS_VERSION_5).toBe(true);
-    // * 4 goes: code that names it reads a required field unset, which no longer conforms
+    // * 4, 6, 7, 9 and 10 go: code that names one needs a form this runtime no longer has
     expect(contractsOf(service)).toEqual([
-      'GENERATED_CODE_SUPPORTS_VERSION_10',
-      'GENERATED_CODE_SUPPORTS_VERSION_6',
-      'GENERATED_CODE_SUPPORTS_VERSION_7',
+      'GENERATED_CODE_SUPPORTS_VERSION_11',
       'GENERATED_CODE_SUPPORTS_VERSION_8',
-      'GENERATED_CODE_SUPPORTS_VERSION_9',
     ]);
     expect(contractsOf(transcoding)).toEqual(['GENERATED_CODE_SUPPORTS_VERSION_5']);
   });

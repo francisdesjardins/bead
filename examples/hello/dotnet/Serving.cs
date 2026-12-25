@@ -23,7 +23,7 @@ public static class Serving
         // its bounds by default, a WebSocket server's under the router's default limits
         await using var webSocket = new WebSocketTransportServer();
         await using var memory = new MemoryTransportServer();
-        await using var server = new Server<string>(new JoinedServerTransport([webSocket, memory]));
+        await using var server = new Server<string>(new JoinedTransportServer([webSocket, memory]));
 
         server.Router.Error += (reason, connectionHandle) =>
         {
@@ -34,7 +34,7 @@ public static class Serving
         // of its own, which no router forwards
         server.Transport.Error += (reason, connectionHandle) =>
         {
-            Console.Error.Write($"{(connectionHandle.Length == 0 ? "no connection" : connectionHandle)}: {Lines.Of(reason)}\n");
+            Console.Error.Write($"{connectionHandle ?? "no connection"}: {Lines.Of(reason)}\n");
         };
         server.Transport.Refusal += (refusal) =>
         {

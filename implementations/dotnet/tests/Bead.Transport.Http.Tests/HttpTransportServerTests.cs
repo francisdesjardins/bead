@@ -164,9 +164,9 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     // helpers
 
     // a call of the interop service's generated client, its payload a JSON string
-    private static Task<JsonElement> Called(Func<JsonElement, BoundCall<JsonElement>> requester)
+    private static Task<JsonElement> Called(Request<JsonElement, JsonElement> requester)
     {
-        return requester(JsonSerializer.SerializeToElement("x"))().WaitAsync(Patience, Cancelled);
+        return requester(JsonSerializer.SerializeToElement("x")).WaitAsync(Patience, Cancelled);
     }
 
     private static CancellationToken Cancelled
@@ -1482,7 +1482,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
         var thrown = new InvalidOperationException("a connection listener that throws");
         var told = new ConcurrentQueue<string>();
-        var errors = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var errors = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Connection += (_) =>
         {
@@ -1514,7 +1514,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         var (connectionToken, connectionHandle) = await Connect();
         var thrown = new InvalidOperationException("a message listener that throws");
         var answer = EnvelopeOf(EnvelopeKind.Result, (1, 3));
-        var errors = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var errors = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
         var heard = new ConcurrentQueue<string>();
 
         _server.Message += (_, _) =>
@@ -1595,7 +1595,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         var (_, second) = await Connect();
         var thrown = new InvalidOperationException("a close listener that throws");
         var told = new ConcurrentQueue<string>();
-        var errors = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var errors = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Close += (_, _) =>
         {
@@ -1626,7 +1626,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
         var (_, connectionHandle) = await Connect();
         var thrown = new InvalidOperationException("a close listener that throws");
-        var errors = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var errors = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Close += (_, _) =>
         {
@@ -4236,7 +4236,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         await Start();
 
         var thrown = new InvalidOperationException("a refusal listener that throws");
-        var errors = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var errors = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Refusal += (_) =>
         {
@@ -4258,13 +4258,13 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
             return !errors.IsEmpty;
         });
 
-        // the listener before it told, the throw reported with the empty handle, and the next
+        // the listener before it told, the throw reported with no handle, and the next
         // request served as ever
         Assert.Equal([HttpRefusals.Origin], _refusals.Select((refusal) =>
         {
             return refusal.Reason;
         }));
-        Assert.Equal([(thrown, "")], errors);
+        Assert.Equal([(thrown, null)], errors);
         Assert.Equal((404, HttpRefusals.Path), await RefusalOf(new HttpRequestMessage(HttpMethod.Post, new Uri(Url + "/other"))));
         Assert.Equal((404, HttpRefusals.ConnectionUnknown), await RefusalOf(PostOf(new string('A', 22), null)));
         await Until(() =>
@@ -4276,7 +4276,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
             return refusal.Reason;
         }));
         Assert.Equal(_refusals.ToArray(), after.ToArray());
-        Assert.Equal([(thrown, ""), (thrown, ""), (thrown, "")], errors);
+        Assert.Equal([(thrown, null), (thrown, null), (thrown, null)], errors);
         Assert.NotEmpty((await Connect()).ConnectionToken);
     }
 
@@ -6142,7 +6142,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         };
         _port = (await _server.Start(Loopback with { CancellationToken = Cancelled })).Port;
 
-        var reported = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Error += (reason, connectionHandle) =>
         {
@@ -6213,7 +6213,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         };
         _port = (await _server.Start(Loopback with { CancellationToken = Cancelled })).Port;
 
-        var reported = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
 
         _server.Error += (reason, connectionHandle) =>
         {
@@ -6319,7 +6319,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     {
         await Start(new HttpTransportServerOptions { MaximumOutboxBytes = 20 });
 
-        var reported = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
         var (_, connectionHandle) = await Connect(true);
         var envelope = EnvelopeOf(EnvelopeKind.Notification, (1, 2));
 
@@ -6353,7 +6353,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     {
         await Start(new HttpTransportServerOptions { MaximumOutboxBytes = 1 });
 
-        var reported = new ConcurrentQueue<(string Reason, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(string Reason, string? ConnectionHandle)>();
         var (_, connectionHandle) = await Connect(true);
 
         _server.Error += (reason, handle) =>
@@ -6370,7 +6370,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
     {
         await Start(new HttpTransportServerOptions { MaximumOutboxBytes = 20 });
 
-        var reported = new ConcurrentQueue<(Exception Reason, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(Exception Reason, string? ConnectionHandle)>();
         var (connectionToken, connectionHandle) = await Connect(true);
         var envelope = EnvelopeOf(EnvelopeKind.Notification, (1, 2));
 

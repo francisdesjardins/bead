@@ -44,9 +44,9 @@ fn resolve(served: &Served, (procedure, release): (&Procedure, Option<Cancellati
                         .await
                         .map_err(ResolverError::other)?;
                     release.cancelled().await;
-                    response.result("late".to_owned()).await
+                    response.answer("late".to_owned()).await
                 } else {
-                    response.result("ok".to_owned()).await
+                    response.answer("ok".to_owned()).await
                 }
             })
         }))

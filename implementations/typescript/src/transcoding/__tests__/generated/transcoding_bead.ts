@@ -6,8 +6,8 @@ import type { IViolationRule, IViolationSink } from "../../../proto/proto";
 import { codePointLength, protoCodecOf, validatorOf } from "../../../proto/proto";
 import type { Ruled } from "./transcoding_pb";
 import { AskResponseSchema, BookSchema, CancelsRequestSchema, CancelsResponseSchema, EdgesSchema, EverythingSchema, FailRequestSchema, GetBookRequestSchema, GetOperationRequestSchema, ListBooksRequestSchema, ListBooksResponseSchema, ListOperationsRequestSchema, ListOperationsResponseSchema, OperationSchema, RequiringSchema, RuledSchema, TickSchema, TicksRequestSchema, TicksResponseSchema, UpdateBookRequestSchema, WhoAmIResponseSchema } from "./transcoding_pb";
-import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceCommandResolvers, ServiceResolvers, ServiceServerOptions } from "../../../service/service";
-import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_7, GENERATED_CODE_SUPPORTS_VERSION_9, PAYLOAD_CODECS, requestOf } from "../../../service/service";
+import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceResolvers, ServiceServerOptions } from "../../../service/service";
+import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf } from "../../../service/service";
 import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { NeedsSchema, NeedsUpdateSchema } from "./transcoding-required_pb";
 
@@ -317,38 +317,53 @@ export type TranscodingWindows = NonNullable<TranscodingClientOptions['windows']
 export type TranscodingCommandResolvers = ServiceCommandResolvers<typeof TranscodingProcedures>;
 
 /**
+ * What the server side of `bead.transcoding.v1.TranscodingService` sends: to every subscriber, or to the connections a helper names.
+ */
+export type TranscodingOutbound = IServiceOutbound<typeof TranscodingProcedures>;
+
+/**
  * The server side of `bead.transcoding.v1.TranscodingService`, offered on one Bead server: only its resolvers are written.
  */
-export class TranscodingServer<Data = unknown> {
-  /**
-   * The requester of each command, made as the service is offered.
-   */
-  public readonly command: IServiceServer<typeof TranscodingProcedures, Data>['command'];
+export class TranscodingServer {
   /**
    * Notifies each procedure's subscribers.
    */
-  public readonly notify: IServiceServer<typeof TranscodingProcedures, Data>['notify'];
+  public readonly notify: IServiceServer<typeof TranscodingProcedures>['notify'];
+  /**
+   * Its commands and its notifications to the one connection a handle names.
+   */
+  public readonly to: IServiceServer<typeof TranscodingProcedures>['to'];
+  /**
+   * Its notifications to each connection of a list of handles, once each.
+   */
+  public readonly toEach: IServiceServer<typeof TranscodingProcedures>['toEach'];
+  /**
+   * Its notifications to every connection but the one a handle names.
+   */
+  public readonly toOthers: IServiceServer<typeof TranscodingProcedures>['toOthers'];
   /**
    * Offers every resolver, now and later, on one Bead server, once.
    */
-  public readonly offer: IServiceServer<typeof TranscodingProcedures, Data>['offer'];
+  public readonly offer: IServiceServer<typeof TranscodingProcedures>['offer'];
   /**
    * Registers a procedure's resolver by its name, before or after the offer.
    */
-  public readonly on: IServiceServer<typeof TranscodingProcedures, Data>['on'];
+  public readonly on: IServiceServer<typeof TranscodingProcedures>['on'];
   /**
    * The procedures a client calls that no resolver answers yet.
    */
-  public readonly proceduresWithoutResolver: IServiceServer<typeof TranscodingProcedures, Data>['proceduresWithoutResolver'];
+  public readonly proceduresWithoutResolver: IServiceServer<typeof TranscodingProcedures>['proceduresWithoutResolver'];
 
   /**
    * Its options, which name no hook.
    */
   public constructor(options?: TranscodingServerOptions) {
-    const service = createServiceServer<typeof TranscodingProcedures, Data>(TranscodingProcedures, options);
+    const service = createServiceServer<typeof TranscodingProcedures>(TranscodingProcedures, options);
 
-    this.command = service.command;
     this.notify = service.notify;
+    this.to = service.to;
+    this.toEach = service.toEach;
+    this.toOthers = service.toOthers;
     this.offer = service.offer;
     this.on = service.on;
     this.proceduresWithoutResolver = service.proceduresWithoutResolver;
@@ -491,6 +506,4 @@ export class TranscodingClient {
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator
-void GENERATED_CODE_SUPPORTS_VERSION_7;
-// oxlint-disable-next-line typescript/no-meaningless-void-operator
-void GENERATED_CODE_SUPPORTS_VERSION_9;
+void GENERATED_CODE_SUPPORTS_VERSION_11;

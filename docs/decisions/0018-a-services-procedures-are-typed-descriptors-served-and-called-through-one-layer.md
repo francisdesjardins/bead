@@ -5,7 +5,8 @@
   checked by each router as it is declared; a side's services, typed by its side; the payload codecs
   made public; the admission vocabulary; the failure catalogue; the typed descriptors, and their
   validator; the service layer that serves and calls them; the notify filter's argument; a
-  notification asked for again at another window; the bound call and its guard; the C# side's server
+  notification asked for again at another window; a call's one form; the helpers that name the
+  connections a notification or a command goes to; the C# side's server
   and client interfaces, and its routers' `Notify`; the TypeScript side's `./service` entry; the
   constant of the contract with generated code. Spec section 16, whose 16.10 holds the reason
   `against its kind` and whose 16.11 says what each way of declaring takes, with
@@ -64,9 +65,7 @@ descriptor. That layer needs eight things of each runtime, the same on every sid
   same union, as [0007](0007-csharp-interfaces-blocks-two-parameters-no-warning.md) maps a union
   onto overloads, a record of more than two members a record of `init` properties.
 
-Probed on 2026-10-05: an optional `then` that no promise's `then` matches, on the bound call's
-type, makes `await procedure(request)` a compile error under TypeScript 7.0.2 (TS1320), where it
-otherwise compiles and sends nothing. A C# failure class given as a descriptor's type argument is
+Probed on 2026-10-05: a C# failure class given as a descriptor's type argument is
 inferred in `On`'s lambda, and a failure of another procedure, another service's descriptor, a
 result of another type and a subscription from a plain request's callback each fail to compile.
 
@@ -313,39 +312,42 @@ platform owns, `HTTP`, `id`, `ws`: no standard owns _API_, and no name under `im
 holds one. And the layer serves one service: it takes one service's procedures, and the builder
 keeps one class per service, leaving the word for a per-package aggregate. **Chosen, the user's
 choice: the word is _service_**: `createServiceServer`, `createServiceClient`,
-`ServiceServer<TService, TData>`, `ServiceClient<TService>`, and their peers. A `GreeterServer` is
+`ServiceServer<TService>`, `ServiceClient<TService>`, and their peers. A `GreeterServer` is
 then the server side of a service, a `ServiceServer<GreeterProcedures>` with the service's name;
 the word _server_ is the role, as gRPC-Go's `GreeterServer` is registered on a `grpc.Server`. The
 other way: _API_ the service, 0003 gaining it as a word Bead owns, and the aggregate taking another
 name.
 
 What the server side does: `on` registers a resolver, before or after `offer`; `offer` binds every
-resolver, now and later, to one Bead server, once; `command` gives a requester of each command, made
-as the service is offered; `notify` notifies each procedure's subscribers;
-`proceduresWithoutResolver` lists what no `on` answered, which the router answers
-`PROCEDURE_UNKNOWN` (spec 9.2, step 5). The server side gives one handle per procedure on every
-side, before its offer, as a generated server holds a field per procedure: the TypeScript side's
-`command[name]` and `notify[name]`, the C# side's `CommandOf(procedure)` and
-`NotifierOf(procedure)`, the Rust side's `command_of(&descriptor)` and `notifier_of(&descriptor)`.
-Each refuses a procedure its service does not hold, on the C# and Rust sides a descriptor that is
-not the same one, as `on` does; a command's handle refuses its call before the offer, and a
-notifier sends nothing and resolves until then. A notifier's type is the TypeScript side's
-`INotifier`, the C# side's delegate `Notifier<TNotification>`, whose options are optional, which a
-`Func` cannot say, and the Rust side's `Notifier`; the C# command handle stays a
-`Func<TRequest, BoundCommand<TResult>>`, its options given to the bound call, as the C# client's
-requesters are `Func<TRequest, BoundCall<TResult>>`. What the client side does: a requester of
-each procedure its server answers and a notification of each that notifies, made as the client
-side is built, at the windows its caller gives, unpaced by default
+resolver, now and later, to one Bead server, once; `notify` notifies each procedure's subscribers;
+`to`, `toEach` and `toOthers` name the connections it goes to, and `to` gives each command as well
+(item 12); `proceduresWithoutResolver` lists what no `on` answered, which the router answers
+`PROCEDURE_UNKNOWN` (spec 9.2, step 5). The server side gives a handle of each procedure on every
+side, before its offer: the TypeScript side's `notify[name]` and `to(connectionHandle).command[name]`,
+the C# side's `NotifierOf(procedure, recipients)` and `CommandOf(procedure, connectionHandle)`, the
+Rust side's `notifier_of(&descriptor)` and `command_of(&descriptor)`. Each refuses a procedure its
+service does not hold, on the C# and Rust sides a descriptor that is not the same one, as `on` does;
+a command refuses its call before the offer, and a notifier sends nothing and resolves until then. A
+notifier's type is the TypeScript side's `INotifier`, the C# side's delegate
+`Notifier<TNotification>` and the Rust side's `Notifier`; a command's is `ICommand`, the delegate
+`Command<TRequest, TResponse>` and `Command`. A C# client's requesters are the delegate
+`Request<TRequest, TResponse>`: a `Func` cannot say that its options are optional. What the client
+side does: a requester of each procedure its server answers and a notification of each that
+notifies, made as the client side is built, at the windows its caller gives, unpaced by default
 ([0002](0002-a-subscription-goes-at-its-clients-pace.md)); and `on`, for the commands it answers.
 Each requester and resolver is declared once
 ([0013](0013-every-language-debugs-alike-at-no-cost-when-off.md)).
 
-The calls stay curried, as the runtime makes them, with a guard on the bound call:
-`await procedure(request)`, its options' call forgotten, is TS1320 on the TypeScript side, and on
-the C# side awaiting a delegate never compiles (CS1061). The guard sits on the bound call alone, not
-on the procedure, the user's choice: on the procedure it refuses an async function that hands a
-procedure on (TS1058), which is no mistake. What it costs still, and what it leaves, are stated
-under the decision.
+A service's server has no session type. It is offered on a server of any sessions, since all it
+reads of one is its router, its services and `requireSession`. A type parameter for the sessions
+would go through every resolver, for a member the layer never reads.
+
+How a call is made:
+
+- Two calls, the first taking the payload and giving a function of the options: the first one's
+  result has no use but its second call, and a caller who forgets the second sends nothing.
+- **One call, the payload and then its options, optional. Chosen**: `sayHello(payload, options?)`,
+  `countDown(payload, callback, options?)`. It is the form the Rust side has.
 
 _Conformance:_ none; every peer-visible behaviour of the layer is a conversation already: a hook's
 refusal (`denied`), a procedure without a resolver (`PROCEDURE_UNKNOWN`), a payload that does not
@@ -391,7 +393,8 @@ _Conformance:_ none; a window asked for goes on the wire as PACED. _Matrix:_ non
 - **A server's interface and `IClient`, implemented by composition (0007). Chosen.** The server's
   holds what the TypeScript side's `IServer` holds: its transport, router, services and sessions,
   `RequireSession`, `RequireCredential` and `ShareLegBSession`, its gauges and its health, and its
-  disposal. The two transport servers hold `RequireCredential` and `ShareLegBSession`, and give
+  disposal. The sessions alone have a type, so they are a member of `IBeadServer<TData>`, which
+  extends `IBeadServer`, and a service is offered on the second. The two transport servers hold `RequireCredential` and `ShareLegBSession`, and give
   their transport to the interface as an `IServerTransport` by an explicit implementation.
   `IClient` holds what every client shares: its router, its services, `Disconnect`, `Reconnect` and
   its disposal; `Connect` stays each client's own, since each takes its transport's options
@@ -404,7 +407,7 @@ _Conformance:_ none; a window asked for goes on the wire as PACED. _Matrix:_ non
   available to Bead", with `BeadHttpClient` its case;
   [0008](0008-three-version-axes-and-names-qualified-by-their-owner.md) kept `HealthStatus` beside
   ASP.NET's, and qualified every type the builder generates as `global::Bead.` instead. That was a
-  name already in the tree; this one is new. **Chosen, the user's choice: `IBeadServer<TData>`**,
+  name already in the tree; this one is new. **Chosen, the user's choice: `IBeadServer`**,
   after `BeadHttpClient`, as 0003 has it for a new name. `IClient` collides with no platform name and
   stays.
 
@@ -425,9 +428,9 @@ _Conformance:_ none. _Matrix:_ none; `Connect` outside `IClient` is a type's sha
   `SupportPackageIsVersion9`: "The SupportPackageIsVersion variables are referenced from generated
   protocol buffer files to ensure compatibility with the gRPC version used. The latest support
   package version is 9. Older versions are kept for compatibility" (pkg.go.dev,
-  `google.golang.org/grpc`). `GENERATED_CODE_SUPPORTS_VERSION_7` on the TypeScript side, and
-  `GeneratedCode.SupportsVersion7` on the C# side, with no underscore, so CA1707 stands, and
-  `bead::GENERATED_CODE_SUPPORTS_VERSION_7` on the Rust side: one number a contract, every side's,
+  `google.golang.org/grpc`). `GENERATED_CODE_SUPPORTS_VERSION_11` on the TypeScript side, and
+  `GeneratedCode.SupportsVersion11` on the C# side, with no underscore, so CA1707 stands, and
+  `bead::GENERATED_CODE_SUPPORTS_VERSION_11` on the Rust side: one number a contract, every side's,
   moved together, each number given its meaning on every side; 2 since the
   layer's options are typed by the service, which generated code names, 3 since it calls the
   check of a `proto` payload's records
@@ -436,14 +439,18 @@ _Conformance:_ none. _Matrix:_ none; `Connect` outside `IClient` is a type's sha
   ([0035](0035-a-payload-that-reads-is-held-to-its-messages-rules-before-its-resolver-sees-it.md)),
   6 since its codec is the runtime's codec of a schema, which judges a message's required fields
   ([0042](0042-a-proto-message-that-leaves-a-required-field-unset-neither-reads-nor-writes-and-a-gateway-refuses-it-where-its-server-would.md)),
-  and 7 since a server class's commands are typed `BoundCommand` over `CommandOptions` and its
-  notifiers `Notifier<TNotification>` on the C# side, and a catalogue takes its service's id and its
-  codes as two parameters on the TypeScript side, and 8 since a file of the procedures a server's
+  7 since a server class's notifiers are typed `Notifier<TNotification>` on the C# side, and a
+  catalogue takes its service's id and its codes as two parameters on the TypeScript side, 8 since a file of the procedures a server's
   transports take hands each transport its `procedures`
   ([0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)),
-  and 9 since the wiring calls the transports' factories and their option types, and a client's
+  9 since the wiring calls the transports' factories and their option types, and a client's
   record of its commands' resolvers is `ServiceCommandResolvers` on the TypeScript side
-  ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md));
+  ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)),
+  10 since a client's dispose disposes its transport after its router
+  ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)),
+  and 11 since a call takes its payload and its options together, a service's server has no session
+  type and names its connections by helpers, and a wiring calls a participant's `client` and `server`
+  and, on the C# and Rust sides, `JoinedTransportServer`;
   and 5 beside it,
   `GENERATED_CODE_SUPPORTS_VERSION_5` of `./transcoding` and
   `GeneratedCode.SupportsVersion5`, for an output that writes a route table, which names the
@@ -471,6 +478,29 @@ _Conformance:_ none. _Matrix:_ none.
 
 _Conformance:_ `spec/validations.json`, `spec/conversations.json`'s `checked`. _Matrix:_ the feature
 rows "Payload rules" and "The service layer".
+
+**12. The connections a notification or a command goes to.**
+
+- By an option, a command's `connectionHandle` and a notification's `exclude`: to notify one
+  connection then takes a filter, which the router asks of every subscriber, and an option left out
+  by mistake notifies everyone.
+- By a second record of notifiers, each taking a handle: one private function makes the one record
+  for every helper, so it is written once.
+- By a list read again as each notification goes: what it reaches would change between two
+  notifications of one stream, with nothing in the code to say so.
+- With a refusal of an empty list, or of a handle no connection has: a room empties and a client
+  leaves in ordinary life.
+- **By three helpers, `to`, `toEach` and `toOthers`, each taking whom it names as its parameter.
+  Chosen**, the user's choice: `to(connectionHandle).command.askName(payload)`,
+  `toOthers(connectionHandle).notify.countDown(payload)`. A notification with no helper goes to every
+  subscriber. No standard names such a helper. .NET's CA1716 asks that a public interface give no
+  member the name of a keyword of another .NET language, `To` among them. One name on every side
+  weighs more, and the interface's member says so in its suppression, as `Stop` does
+  ([0003](0003-one-word-one-meaning.md)).
+
+_Conformance:_ none of its own. The conversations of the interop's `tick` and `ask` play `to` on
+every side; `toEach` and `toOthers` put on each connection the frames `notify` puts. _Matrix:_ the
+rows "A missing handle given to a helper" and "A fake of what a service sends".
 
 ## Decision
 
@@ -806,25 +836,36 @@ answers and of the side that requests, stops a judging at its first violation.
 **One layer serves and calls a service, in each runtime.**
 
 ```ts
-/** The server side of a service, offered on one Bead server. */
-export interface IServiceServer<S extends ServiceProcedures, Data = unknown> {
-  /** A requester of each command, made as the service is offered; one called before is a ProgrammerError. */
-  readonly command: {
-    readonly [Name in CommandName<S>]: ICommand<
-      GivenOf<S[Name]['request']>,
-      ValueOf<S[Name]['result']>,
-      TransportServerConnectionHandle
-    >;
-  };
+/** What a service's server sends to one connection: its commands and its notifications. */
+export interface IServiceConnection<S extends ServiceProcedures> {
+  /** Each command, by its name; one called before the service is offered is a ProgrammerError. */
+  readonly command: ServiceCommands<S>;
+  readonly notify: ServiceNotifiers<S>;
+}
+
+/** What it sends to several connections: its notifications. */
+export type IServiceConnections<S extends ServiceProcedures> = Pick<IServiceConnection<S>, 'notify'>;
+
+/** What a service sends: to every subscriber, or to the connections a helper names. */
+export interface IServiceOutbound<S extends ServiceProcedures> {
   /** Notifies each procedure's subscribers; before the service is offered, it sends nothing and resolves. */
-  readonly notify: {
-    readonly [Name in NotifyingName<S>]: INotifier<
-      GivenOf<S[Name]['notification']>,
-      TransportServerConnectionHandle
-    >;
-  };
+  readonly notify: ServiceNotifiers<S>;
+  /** To one connection. */
+  readonly to: (connectionHandle: TransportServerConnectionHandle) => IServiceConnection<S>;
+  /** To each connection of a list, once each. */
+  readonly toEach: (
+    connectionHandles: Iterable<TransportServerConnectionHandle>
+  ) => IServiceConnections<S>;
+  /** To every connection but one. */
+  readonly toOthers: (connectionHandle: TransportServerConnectionHandle) => IServiceConnections<S>;
+}
+
+/** The server side of a service, offered on one Bead server. */
+export interface IServiceServer<S extends ServiceProcedures> extends IServiceOutbound<S> {
   /** Offers every resolver, now and later, on `server`; a second offer is a ProgrammerError. */
-  offer: (server: IServer<IServerTransportLike, Data>) => void;
+  offer: (
+    server: Pick<IServer<IServerTransportLike>, 'requireSession' | 'router' | 'services'>
+  ) => void;
   /** Registers a procedure's resolver, before or after `offer`; twice for one procedure is a ProgrammerError. */
   on: <Name extends AnsweredName<S>>(
     name: Name,
@@ -834,10 +875,10 @@ export interface IServiceServer<S extends ServiceProcedures, Data = unknown> {
   proceduresWithoutResolver: () => readonly IProcedure[];
 }
 
-export const createServiceServer: <const S extends ServiceProcedures, Data = unknown>(
+export const createServiceServer: <const S extends ServiceProcedures>(
   procedures: S,
   ...options: ServiceServerOptions<S>
-) => IServiceServer<S, Data>;
+) => IServiceServer<S>;
 
 /** The client side of a service, over one Bead client. */
 export interface IServiceClient<S extends ServiceProcedures> {
@@ -882,7 +923,7 @@ and its options after it, every one optional, as Connect-ES's
 
 ```csharp
 /// <summary>The server side of the service whose type tag is TService, offered on one Bead server.</summary>
-public sealed class ServiceServer<TService, TData>
+public sealed class ServiceServer<TService>
 {
     // the options required in the one that takes them, and none for procedures that name no hook (0007)
     public ServiceServer(IReadOnlyList<IServiceProcedure<TService>> procedures, ServiceServerOptions<TService> options);
@@ -898,17 +939,33 @@ public sealed class ServiceServer<TService, TData>
         ServiceNotificationResolverCallback<TRequest, TResult, TFailure> callback)
         where TFailure : IApplicationFailure;
 
-    public void Offer(IBeadServer<TData> server);
+    public void Offer(IBeadServer server);
 
-    public Func<TRequest, BoundCommand<TResult>> CommandOf<TRequest, TResult, TFailure>(
-        CommandProcedure<TService, TRequest, TResult, TFailure> procedure)
+    // the command to the connection its handle names
+    public Command<TRequest, TResult> CommandOf<TRequest, TResult, TFailure>(
+        CommandProcedure<TService, TRequest, TResult, TFailure> procedure,
+        string connectionHandle)
         where TFailure : IApplicationFailure;
 
     public Notifier<TNotification> NotifierOf<TRequest, TResult, TNotification, TFailure>(
-        RequestProcedure<TService, TRequest, TResult, TNotification, TFailure> procedure)
+        RequestProcedure<TService, TRequest, TResult, TNotification, TFailure> procedure,
+        Recipients? recipients = null)
         where TFailure : IApplicationFailure;
 
     public IReadOnlyList<Procedure> ProceduresWithoutResolver();
+}
+
+/// <summary>What a service's server sends to one connection: its commands and its notifications.</summary>
+public sealed class ServiceConnection<TCommands, TNotifiers>
+{
+    public required TCommands Command { get; init; }
+    public required TNotifiers Notify { get; init; }
+}
+
+/// <summary>What it sends to several connections: its notifications.</summary>
+public sealed class ServiceConnections<TNotifiers>
+{
+    public required TNotifiers Notify { get; init; }
 }
 
 /// <summary>The hooks a server side of TService is given, as the layer reads them: each by the name its procedures give it.</summary>
@@ -930,7 +987,7 @@ public sealed class ServiceClient<TService>
 {
     public ServiceClient(IReadOnlyList<IServiceProcedure<TService>> procedures, IClient client, ServiceClientOptions<TService>? options = null);
 
-    public Func<TRequest, BoundCall<TResult>> RequesterOf<TRequest, TResult, TFailure>(
+    public Request<TRequest, TResult> RequesterOf<TRequest, TResult, TFailure>(
         RequestProcedure<TService, TRequest, TResult, TFailure> procedure)
         where TFailure : IApplicationFailure;
 
@@ -994,30 +1051,30 @@ interface's `ToDictionary()` explicitly, a conversion named as .NET's Framework 
 name one, so a hook named `toDictionary` still builds beside it; the layer calls it once, as it is
 built.
 
-`Data` is the server's own: a server side offered on a server of `string` sessions is made with
-`string`, as the interop's is, since the server's `sessions` is read and written through it. The
-TypeScript side's response is the runtime's, narrowed: `response(result)`, or `response(null,
+The sessions stay the Bead server's own, read and written through its `sessions`, whose type its
+service's server never states. The TypeScript side's response is the runtime's, narrowed: `response(result)`, or `response(null,
 failure)` with `failure` an `IListedFailure` of a name its procedure lists or an `AdmissionFailure`;
-a procedure that notifies adds `registerNotification()`. `IServiceResponse` and `IRegistrar` are
-type aliases despite their `I`, since a conditional type is no interface and the lint refuses an
-empty one. The C# side's `ProceduresWithoutResolver` is a method, as `Gauges` is.
+a procedure that notifies adds `registerNotification()`. `IServiceResponse` is a type alias despite
+its `I`, since a conditional type is no interface. The C# side's `ProceduresWithoutResolver` is a method, as `Gauges` is.
 
 What the layer refuses, as it is built or used:
 
-| Mistake                                                                                                                  | TypeScript                                      | C#                                                                 | Rust                                                                                          |
-| ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `on` twice for one procedure, offered or not                                                                             | `ProgrammerError`                               | `ArgumentException`, as the router's second resolver               | `ProgrammerError`                                                                             |
-| `on` of a name the service lacks, or of a command on the server side, a request on the client side                       | compile error; `ProgrammerError` past the types | compile error                                                      | compile error through the generated classes; `ProgrammerError` past them                      |
-| `on` of a command admitted by a hook, on the client side                                                                 | `ProgrammerError`                               | `ArgumentException`                                                | `ProgrammerError`                                                                             |
-| `offer` twice                                                                                                            | `ProgrammerError`                               | `InvalidOperationException`                                        | `ProgrammerError`                                                                             |
-| a command's requester called before `offer`                                                                              | `ProgrammerError`                               | `InvalidOperationException`                                        | `ProgrammerError`                                                                             |
-| a hook a procedure names, missing from the options; one the options give that no procedure names                         | compile error for a literal; `ProgrammerError`  | compile error for a record; `ArgumentException` past it            | compile error for the generated options; `ProgrammerError` past them, as the service is built |
-| a hook that is no hook                                                                                                   | `ProgrammerError`                               | `ArgumentException`                                                | compile error                                                                                 |
-| two procedures at one address in one list, on either side, whatever their names and kinds, or one descriptor given twice | `ProgrammerError`, before a hook or a window    | `ArgumentException`, before a hook or a window                     | `ProgrammerError`, before a hook or a window                                                  |
-| a window for a procedure that does not notify                                                                            | compile error for a literal; `ProgrammerError`  | compile error for a record; `ArgumentException` past it            | compile error for the generated windows; `ProgrammerError` past them                          |
-| a window that is not a whole number above 0                                                                              | `ProgrammerError`, the notification's           | `ArgumentException`, the notification's                            | `ProgrammerError` for 0, a `u64` holding no fraction                                          |
-| a second client side over one Bead client, at another window                                                             | `ProgrammerError`, item 8's                     | `InvalidOperationException`, item 8's                              | `ProgrammerError`                                                                             |
-| an unlisted failure code answered                                                                                        | sent as written; `ProgrammerError` reported     | no counterpart: the failure class holds its procedure's list alone | sent as written; reported                                                                     |
+| Mistake                                                                                                                  | TypeScript                                      | C#                                                                                | Rust                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `on` twice for one procedure, offered or not                                                                             | `ProgrammerError`                               | `ArgumentException`, as the router's second resolver                              | `ProgrammerError`                                                                             |
+| `on` of a name the service lacks, or of a command on the server side, a request on the client side                       | compile error; `ProgrammerError` past the types | compile error                                                                     | compile error through the generated classes; `ProgrammerError` past them                      |
+| `on` of a command admitted by a hook, on the client side                                                                 | `ProgrammerError`                               | `ArgumentException`                                                               | `ProgrammerError`                                                                             |
+| `offer` twice                                                                                                            | `ProgrammerError`                               | `InvalidOperationException`                                                       | `ProgrammerError`                                                                             |
+| a command called before `offer`                                                                                          | `ProgrammerError`                               | `InvalidOperationException`                                                       | `ProgrammerError`                                                                             |
+| a hook a procedure names, missing from the options; one the options give that no procedure names                         | compile error for a literal; `ProgrammerError`  | compile error for a record; `ArgumentException` past it                           | compile error for the generated options; `ProgrammerError` past them, as the service is built |
+| a hook that is no hook                                                                                                   | `ProgrammerError`                               | `ArgumentException`                                                               | compile error                                                                                 |
+| a handle that may be missing, given to `to` or `toOthers`, or in `toEach`'s list                                         | compile error under `strict`; `ProgrammerError` | compile warning; `ArgumentNullException`, `ArgumentException` for one in the list | compile error                                                                                 |
+| one handle, or what does not iterate, given to `toEach`                                                                  | compile error; `ProgrammerError`                | compile error                                                                     | compile error                                                                                 |
+| two procedures at one address in one list, on either side, whatever their names and kinds, or one descriptor given twice | `ProgrammerError`, before a hook or a window    | `ArgumentException`, before a hook or a window                                    | `ProgrammerError`, before a hook or a window                                                  |
+| a window for a procedure that does not notify                                                                            | compile error for a literal; `ProgrammerError`  | compile error for a record; `ArgumentException` past it                           | compile error for the generated windows; `ProgrammerError` past them                          |
+| a window that is not a whole number above 0                                                                              | `ProgrammerError`, the notification's           | `ArgumentException`, the notification's                                           | `ProgrammerError` for 0, a `u64` holding no fraction                                          |
+| a second client side over one Bead client, at another window                                                             | `ProgrammerError`, item 8's                     | `InvalidOperationException`, item 8's                                             | `ProgrammerError`                                                                             |
+| an unlisted failure code answered                                                                                        | sent as written; `ProgrammerError` reported     | no counterpart: the failure class holds its procedure's list alone                | sent as written; reported                                                                     |
 
 **One list holds one procedure an address.** Were such a list built, a call of the second, a client's
 request or a server's command, would be answered by the first's resolver, and a service server given
@@ -1050,73 +1107,136 @@ A resolver of a procedure its server class does not serve is a type error on the
 no method on the Rust side (E0599), and an `ArgumentException` as `On` is called on the C# side,
 where the descriptors of one service share one type tag: a platform row of `docs/support.md`.
 
-**A call bound to its payload is a bound call, and it carries the guard.** The runtime's procedure
-takes its payload and gives a function of the call's options; that function is named, on the
-TypeScript and C# sides, and the guard sits on it alone:
+**A call takes its payload, then its options, in one call.**
 
 ```ts
-/** A call bound to its payload: called with its options, it goes. */
-export interface IBoundCall<Result, Options extends unknown[] = [options?: IRequestOptions]> {
-  (...options: Options): Promise<Result>;
-  /** Never set: awaiting the bound call, its options' call forgotten, is TS1320. */
-  readonly then?: (guard: never) => never;
-}
-
-/** A command bound to its payload: its options, which name its connection, are required. */
-export type IBoundCommand<Result, Handle extends string = ConnectionHandle> = IBoundCall<
-  Result,
-  [options: ICommandOptions<Handle>]
->;
-
-/** A subscribing call bound to its payload and its callback: its options name no credential. */
-export type IRegistrar = IBoundCall<INotificationRegistration, [options?: IRegistrationOptions]>;
-
 export interface IRequest<RequestPayload, ResponsePayload> extends IProcedure {
-  (requestPayload: RequestPayload): IBoundCall<ResponsePayload>;
+  (requestPayload: RequestPayload, options?: IRequestOptions): Promise<ResponsePayload>;
 }
 
-export interface ICommand<
+export interface INotification<RequestPayload, NotificationPayload> extends INotificationLike {
+  (
+    requestPayload: RequestPayload,
+    callback: (notification: NotificationPayload) => unknown,
+    options?: IRegistrationOptions
+  ): Promise<INotificationRegistration>;
+}
+
+/** A command to one connection. */
+export type ICommand<RequestPayload, ResponsePayload> = (
+  requestPayload: RequestPayload,
+  options?: ICommandOptions
+) => Promise<ResponsePayload>;
+```
+
+```csharp
+public delegate Task<TResponse> Request<in TRequest, TResponse>(TRequest payload, RequestOptions? options = null);
+
+public delegate Task<TResponse> Command<in TRequest, TResponse>(TRequest payload, CommandOptions? options = null);
+
+// INotification<TRequest, TNotification>
+Task<INotificationRegistration> Register(TRequest payload, Func<TNotification, Task> callback, RegistrationOptions? options = null);
+```
+
+A request takes `IRequestOptions`. A command, a request a server makes (spec 16.11), takes
+`ICommandOptions`, which extends it with its close on timeout; its connection is named by the helper
+that gives the command, so each of its options is optional. A subscribing call takes
+`IRegistrationOptions`, which names no credential. The Rust side's `Request::call` takes the payload
+and `&RequestOptions`, and its `Command::call` the payload and `&CommandOptions`; each sends the call
+as it is made, its `ServiceCall` only waiting for the outcome
+([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)).
+
+**A connection is named by a helper.**
+
+| Helper                              | Takes                   | Gives                  |
+| ----------------------------------- | ----------------------- | ---------------------- |
+| `to`, `To`, `to`                    | one handle              | `command` and `notify` |
+| `toEach`, `ToEach`, `to_each`       | a list of handles       | `notify`               |
+| `toOthers`, `ToOthers`, `to_others` | the one handle left out | `notify`               |
+
+```ts
+await notify.messagePosted(message); // every subscriber
+await to(connectionHandle).notify.messagePosted(message); // one connection
+await toOthers(connectionHandle).notify.messagePosted(message); // every connection but one
+await toEach(room.handles).notify.messagePosted(message); // the connections of a list
+await notify.messagePosted(message, { filter: isAdmin }); // those a rule keeps
+const { name } = await to(connectionHandle).command.askName({ question });
+```
+
+```csharp
+await hello.To(handle).Notify.CountDown(tick);
+var answer = await hello.To(handle).Command.AskName(question);
+```
+
+```rust
+hello.to(&handle).notify().count_down.notify(tick, &NotifyOptions::default()).await;
+let answer = hello.to(&handle).command().ask_name.call(question, &CommandOptions::default())?.await?;
+```
+
+- A command goes through `to` alone, since it waits for one connection's answer.
+- `toEach` copies its list as it is called, so a list that grows after is not read again. The list is
+  anything that iterates: `Iterable`, `IEnumerable<string>`, `IntoIterator<Item = &ConnectionHandle>`.
+  A handle given twice is notified once, and an empty list reaches nobody.
+- A handle no connection has reaches nobody by `notify`, and `toEach` passes over it; `toOthers` of it
+  reaches everyone. A command to it fails by a `DisconnectError`, "is not an open connection".
+- `to` reaches every subscription of its connection: its own session's, and one for each credential
+  presented on it (spec 11.3). `toOthers` leaves out a connection and not a person, who may have two.
+- `filter` combines with each: a subscription is notified when the helper names its connection and
+  the filter keeps it.
+- The notification is encoded once, whatever it reaches. The router looks each named connection up,
+  and walks every subscriber for `notify` and `toOthers` alone.
+- What a helper gives may be kept, for a stream in a task of its own, since it holds a handle and no
+  connection. Once that connection closes, a notification reaches nobody and a command fails.
+- A command called before its service is offered is refused at the call on every side: a
+  `ProgrammerError`, an `InvalidOperationException`, `Err`. The W3C TAG's _Writing Promise-Using
+  Specifications_ (§4.1.1) has a function that gives a promise never throw. It guides the web
+  platform's own functions, and one behaviour on every side weighs more here.
+
+What a service sends is one type, whole: `IServiceOutbound` on the TypeScript side, and the
+`<Name>Outbound` beadc writes for each service on every side, with `notify`, `to`, `toEach` and
+`toOthers`. A service's server has the same four; on the C# and Rust sides it gives the whole as
+`Outbound` and `outbound()` too. The calls are plain functions on the TypeScript side and delegates
+on the C# side, so an object of them is a fake in a test; a Rust `Command` and `Notifier` have
+private fields, and a test offers the service over the in-memory transport
+([0036](0036-an-in-memory-transport-connects-two-routers-of-one-process.md)).
+
+A procedure of the service manager's has the same words:
+
+```ts
+/** A command as a server's manager makes it: its call to one connection, by `to`. */
+export interface ICommandRequester<
   RequestPayload,
   ResponsePayload,
   Handle extends string = ConnectionHandle,
 > extends IProcedure {
-  (requestPayload: RequestPayload): IBoundCommand<ResponsePayload, Handle>;
+  to: (connectionHandle: Handle) => ICommand<RequestPayload, ResponsePayload>;
 }
+
+/** Which connections a notification goes to: those named, or every one but one. */
+export type Recipients<Handle extends string = ConnectionHandle> =
+  | { readonly except: Handle; readonly only?: undefined }
+  | { readonly except?: undefined; readonly only: ReadonlySet<Handle> };
+
+await server.services.getCommand(askName, dependencies).to(connectionHandle)({ question });
+await news.toOthers(connectionHandle)('others', { key: 1 }); // news, a notification's resolver
 ```
 
-A request takes `IRequestOptions`; a command, a request a server makes (spec 16.11), takes
-`ICommandOptions`, which extends it with the connection it goes to, required, and its close on
-timeout. On the C# side, the delegates are `BoundCall<TResponse>`, over `RequestOptions?`, and
-`BoundCommand<TResponse>`, over `CommandOptions`, required, whose `ConnectionHandle` is `required`;
-`Registrar` takes `RegistrationOptions?` and keeps its name, since it names neither a registration
-nor a request; `IRegistrar` is its TypeScript twin. The spec's
-_requester_ is the party that makes a request ("as a requester is made, through the router's
-`declareRequester`", `spec/debugging.md`), which a delegate named `Requester<TResponse>` would give
-a second meaning; the bound call is named after the call it makes, the user's choice, though the
-object makes a call rather than being one. The Rust side binds no call: its `Request::call` takes
-the payload and `&RequestOptions` at once, and `Command::call` the payload and `&CommandOptions`,
-built by `CommandOptions::new(connection_handle)`; each sends the call as it is made, its
-`ServiceCall` only waiting for the outcome
-([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)).
-
-What the guard catches, under TypeScript 7.0.2: `await procedure(request)` and `await
-Promise.resolve(procedure(request))` (TS1320); a bound call awaited inside `Promise.all` whose result
-is returned (TS1058). What it leaves: `Promise.all` awaited for its effect alone, and `await
-procedure` with no payload given, both caught by oxlint's type-aware `await-thenable` where a project
-runs it. What it costs: an async function that returns a bound call, as a factory that waits for its
-client's connection would, is TS1058; it returns the procedure, or its caller binds the payload.
+`getCommand`, `GetCommand` and `get_command` give a requester whose one way to call is `to`. A
+notification's resolver has `notify`, `to`, `toEach` and `toOthers`, each of the three giving a
+notifier; on the Rust side the four are the `Notifier`'s, and a helper called on what another gave
+replaces it. Below the managers, a router's `notify` takes its `recipients` in its request, every
+connection when none is given: the type is `Recipients` on every side.
 
 **A notify filter takes one argument.**
 
 ```ts
-/** Who holds a subscription: a connection, in a session of its own — a credential's, named by its identifier; its connection's, none. */
+/** Who holds a subscription: a connection, in a session of its own (a credential's, named by its identifier; its connection's, none). */
 export interface ISubscriber<Handle extends string = ConnectionHandle> {
   readonly connectionHandle: Handle;
   readonly identifier?: SessionIdentifier | undefined;
 }
 
 export interface INotifyOptions<Handle extends string = ConnectionHandle> {
-  exclude?: Handle | undefined;
   filter?: ((subscriber: ISubscriber<Handle>) => boolean) | undefined;
   key?: NotificationKey | undefined;
 }
@@ -1139,6 +1259,7 @@ public readonly record struct Subscriber
 public sealed record NotifyRequest
 {
     public required ProcedureAddress Procedure { get; init; }
+    public Recipients Recipients { get; init; } = Recipients.Every;
     public Func<Subscriber, bool>? Filter { get; init; }
     public object? Key { get; init; }
 }
@@ -1150,7 +1271,8 @@ Task Notify(Exception unwritten, NotifyRequest request);
 
 The router's `notify` takes the same filter, so one shape exists; the C# side's notification manager
 holds `Subscriber`. The TypeScript side's `notify(payload: Uint8Array | Error, { filter?, key?,
-procedure })` and the C# side's two overloads are one shape, the overloads the union's two arms.
+procedure, recipients? })` and the C# side's two overloads are one shape, the overloads the union's
+two arms.
 
 **A notification asked for again at another window is refused**, after the procedure's identity,
 as another name, revision, deprecation or limit is: a `ProgrammerError` naming both windows (`… is
@@ -1160,18 +1282,23 @@ as "asked for otherwise" is. The same window, or none twice, gives the same noti
 **The C# side has a server's interface and `IClient`.**
 
 ```csharp
-/// <summary>A server of Bead: its layers, its sessions, its admissions, and what it holds.</summary>
-public interface IBeadServer<TData> : IAsyncDisposable
+/// <summary>A server of Bead, whatever its sessions hold: its layers, its admissions, and what it holds.</summary>
+public interface IBeadServer : IAsyncDisposable
 {
     IServerTransport Transport { get; }
     RouterServer Router { get; }
     IServiceManagerServer Services { get; }
-    SessionManager<TData> Sessions { get; }
     BeforeRequest RequireSession { get; }
     BeforeRequest RequireCredential { get; }
     BeforeRequest ShareLegBSession { get; }
     Task<ServerGauges> Gauges();
     Task<Health> Health();
+}
+
+/// <summary>A server of Bead, with its sessions.</summary>
+public interface IBeadServer<TData> : IBeadServer
+{
+    SessionManager<TData> Sessions { get; }
 }
 
 /// <summary>A client of Bead: its layers, and what every client's transport does but connect.</summary>
@@ -1184,9 +1311,10 @@ public interface IClient : IAsyncDisposable
 }
 ```
 
-`Server<TData>`, `WebSocketServer<TData>` and `HttpServer<TData>` implement the first, the last two
-holding `RequireCredential` and `ShareLegBSession` and giving their transport by an explicit
-implementation; `WebSocketClient` and `BeadHttpClient` the second. Both live in `Bead.Core`. Each
+`Server<TData>`, `WebSocketServer<TData>` and `HttpServer<TData>` implement `IBeadServer<TData>`, the
+last two holding `RequireCredential` and `ShareLegBSession` and giving their transport by an explicit
+implementation; `WebSocketClient` and `BeadHttpClient` implement `IClient`. The three live in
+`Bead.Core`. Each
 gives its services by its side's interface, its own `Services` property too: `Server<TData>`,
 `WebSocketServer<TData>` and `HttpServer<TData>` an `IServiceManagerServer`, `WebSocketClient` and
 `BeadHttpClient` an `IServiceManagerClient`.
@@ -1197,7 +1325,7 @@ events, `debug`, `deprecated` and `dropped`, and a client's three makers, `getRe
 `deprecated`, and a server's three makers, `getCommand`, `getRequestResolver` and
 `getNotificationResolver`. The other side's maker does not compile. The facades hand them out:
 `IClient.services`, `IClient.Services` and `Client::services()` a client's; `IServer.services`,
-`IBeadServer<TData>.Services`, `Server<TData>.Services` and `Server::services()` a server's. The
+`IBeadServer.Services`, `Server<TData>.Services` and `Server::services()` a server's. The
 untyped manager keeps all six makers and refuses the other side's as it is made:
 `createServiceManager(router)`, `new ServiceManager(IRouterLike)`,
 `ServiceManager::new(ServiceRouter)`, which the fakes, the fixtures and the conformance players
@@ -1338,7 +1466,7 @@ doc holds one example that compiles, `client.services().get_request(…)` and
 **The TypeScript side's service layer is one entry**, `"./service": "./src/service/service.ts"` in
 `package.json`'s `exports`: `createServiceServer`, `createServiceClient`, `requestOf`, `commandOf`,
 `failuresOf`, `payloadCodecOf`, `PAYLOAD_CODECS`, `ProcedureKind`,
-`GENERATED_CODE_SUPPORTS_VERSION_6`, `_7`, `_8`, `_9` and `_10`, the violations' `violationsOf`,
+`GENERATED_CODE_SUPPORTS_VERSION_8` and `_11`, the violations' `violationsOf`,
 `violationsDetailOf`, `wordsOf` and `detailBoundOf`, `FailureError`, `ProgrammerError`, and their
 types. A generated
 service's file imports nothing else of Bead's but `./proto`'s codec and validators, where it binds
@@ -1347,9 +1475,9 @@ service's file imports nothing else of Bead's but `./proto`'s codec and validato
 a route table, `bead_http.ts`, imports `./transcoding`
 ([0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)).
 
-**Generated code names the contract it needs.** `GENERATED_CODE_SUPPORTS_VERSION_7` in `./service`,
-`true`; `GeneratedCode.SupportsVersion7`, a `const bool` on a static class in `Bead.Core`;
-`bead::GENERATED_CODE_SUPPORTS_VERSION_7`, a `bool` constant `true` in the Rust core, which answers
+**Generated code names the contract it needs.** `GENERATED_CODE_SUPPORTS_VERSION_11` in `./service`,
+`true`; `GeneratedCode.SupportsVersion11`, a `const bool` on a static class in `Bead.Core`;
+`bead::GENERATED_CODE_SUPPORTS_VERSION_11`, a `bool` constant `true` in the Rust core, which answers
 for `bead-protobuf`'s calls too
 ([0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)):
 one number a contract, every side's, moved together, as gRPC-Go's is its package's; and, for a
@@ -1357,9 +1485,9 @@ route table, `GENERATED_CODE_SUPPORTS_VERSION_5` in `./transcoding` (`src/transc
 and `GeneratedCode.SupportsVersion5` beside it, and `bead::GENERATED_CODE_SUPPORTS_VERSION_5` under
 the Rust core's feature `gateway`
 ([0052](0052-the-rust-sides-gateway-is-a-feature-of-its-core-its-json-mapping-a-feature-of-its-proto-codec-and-a-head-never-holds-a-stream.md)).
-A generated file names the highest it needs, `void GENERATED_CODE_SUPPORTS_VERSION_7;`, in C# a
+A generated file names the highest it needs, `void GENERATED_CODE_SUPPORTS_VERSION_11;`, in C# a
 private constant of its runtime's, and in Rust
-`const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;`, which fails with E0425 where the
+`const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;`, which fails with E0425 where the
 runtime lacks it. The
 counter moves only when generated code needs something the runtime did not have: 2 for the layer's
 options typed by the service, `IServiceClientOptions` and the client side's Bead client apart on the
@@ -1375,40 +1503,38 @@ side, `HttpRoute`, `HttpRouteTemplate` and `HttpPayload` on the C# side
 ([0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md));
 6 for the runtime codec of a schema, `protoCodecOf` and `ProtoCodecs.Of`
 ([0042](0042-a-proto-message-that-leaves-a-required-field-unset-neither-reads-nor-writes-and-a-gateway-refuses-it-where-its-server-would.md));
-7 for what a server's handles and a catalogue are typed by: on the C# side a server class's commands,
-`BoundCommand` and `CommandOptions`, and its notifiers, `Notifier<TNotification>`; on the
-TypeScript side a catalogue of two parameters, `failuresOf(serviceId, codes)`; 8 for the procedures
-a server's transports take, `SERVED_PROCEDURES` in `bead_served.ts` and `ServedProcedures` in
-`BeadServed.cs`, which hand each transport its `procedures`
-([0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md)): only that file
-names 8, every other keeping 7, as a file names the highest it needs; 9 for the wiring,
-`bead_wiring.ts`, `BeadWiring.cs` and `bead_wiring.rs`, which calls the transports' factories and
-their option types
-([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)); 10 for a client's dispose that disposes its transport after its router and, on the Rust
-side, gives the transport's failure, which the Rust wiring's stop gathers
-([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)): only `bead_wiring.rs` names 10, the TypeScript and C# wirings needing nothing new and
-naming 9. On the TypeScript side, 9 also holds `ServiceCommandResolvers`, a client's record of its commands'
-resolvers, so a service's file that prints `<Name>CommandResolvers` names 9. The C# and Rust
-records stand on callback types of contract 7, so a service's file there keeps 7. An older constant
-stays while the runtime still serves the code that names it: before 1.0.0, it goes once the code
-that names it no longer conforms through the runtime, and from 1.0.0 it stays for the whole major.
-The TypeScript and C# runtimes hold 5, 6, 7, 8, 9 and 10: 5 for a route table, which calls no codec; 6 for a file that still
-conforms, on the C# side one whose `…Commands` class holds no command and whose `…Notifiers` class
-holds no notifier, and on the TypeScript side one that makes no catalogue, while one that does fails
-at its type, `BoundCall` against `BoundCommand`, a `Func` against `Notifier<TNotification>`, an
-object against two parameters; and none older: code that names 4 judges no required
-field, code that names 3 judges no request by its rules, and code that names 2 reads a `proto`
-payload unchecked, none of which conforms through any runtime. The Rust runtime holds 7, 8, 9 and
-10, and 5 under its core's feature `gateway`: a package's file of services names 7, `bead_served.rs`
-8 and its route table, `bead_http.rs`, 5, as on the other sides, and `bead_wiring.rs` 10. A file
-of a later beadc, built against a runtime that lacks its constant, fails on the counter (TS2724,
-CS0117, E0425), not on a signature.
+7 for what a server's notifiers and a catalogue are typed by: on the C# side `Notifier<TNotification>`,
+and on the TypeScript side a catalogue of two parameters, `failuresOf(serviceId, codes)`; 8 for the
+procedures a server's transports take, `SERVED_PROCEDURES` in `bead_served.ts` and `ServedProcedures`
+in `BeadServed.cs`, which hand each transport its `procedures`
+([0048](0048-one-contract-gives-several-packages-and-a-servers-transport-takes-the-procedures-it-is-given.md));
+9 for the wiring, `bead_wiring.ts`, `BeadWiring.cs` and `bead_wiring.rs`, which calls the transports'
+factories and their option types, and, on the TypeScript side, for `ServiceCommandResolvers`, a
+client's record of its commands' resolvers
+([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md));
+10 for a client's dispose that disposes its transport after its router and, on the Rust side, gives
+the transport's failure, which the Rust wiring's stop gathers
+([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)); 11 for a
+call that takes its options beside its payload, a service's server with no session type, the helpers
+that name a connection with the types of what they give, and the names a wiring calls, a
+participant's `client` and `server` and, on the C# and Rust sides, `JoinedTransportServer`.
+
+On every side a file of services and a wiring name 11, the file of the procedures a server's
+transports take 8, and a route table 5. An older constant stays while the runtime still serves the
+code that names it: before 1.0.0, it goes once the code that names it no longer conforms through the
+runtime, and from 1.0.0 it stays for the whole major. So the TypeScript and C# runtimes hold 5, 8 and
+11, and the Rust runtime 8 and 11, and 5 under its core's feature `gateway`: a route table calls no
+codec, and a list of procedures is data. They hold none of the others: code that names 6, 7, 9 or 10
+makes a call in two, or names a type, a function or an option that is gone; code that names 4 judges
+no required field, code that names 3 judges no request by its rules, and code that names 2 reads a
+`proto` payload unchecked. A file of a later beadc, built against a runtime that lacks its constant,
+fails on the counter (TS2724, CS0117, E0425), not on a signature.
 
 **Where it lives.** The TypeScript side: `src/service/` — `service.ts` the entry,
 `service-server.ts`, `service-client.ts`, `descriptors.ts`, `failures.ts`, `generated-code.ts`, a
 test file each in `src/service/__tests__/`; the codecs stay in `router/shared/payloads.ts`, with
 `payloadCodecOf` beside them; `ProcedureKind` in `router/shared/constants.ts`; `ISubscriber`,
-`IBoundCall`, `IBoundCommand`, `IRegistrar`, `ICommand`, `ICommandOptions` and
+`Recipients`, `ICommandRequester`, `ICommand`, `INotifier`, `ICommandOptions` and
 `IRegistrationOptions` in `router/shared/types.ts`, with `IServiceManagerClient` and
 `IServiceManagerServer`, which `./service-manager` exports; `checkProcedureKind` in
 `router/shared/identity.ts`, run by each router. The C# side, in `Bead.Core`: `ServiceServer.cs`,
@@ -1416,9 +1542,11 @@ test file each in `src/service/__tests__/`; the codecs stay in `router/shared/pa
 `AdmissionHook`), `FailureCatalogue.cs` (with `IApplicationFailure`, `NoFailure`,
 `AdmissionFailure`), `PayloadCodecs.cs` (public, over the internal `Payloads`), `GeneratedCode.cs`,
 `IBeadServer.cs`, `IClient.cs`, `IServiceManagerClient.cs`, `IServiceManagerServer.cs`;
-`ProcedureKind` in `RouterTypes.cs`, `Subscriber` and `NotifyRequest` beside `NotifyOptions`, the
+`ProcedureKind` in `RouterTypes.cs`, `Subscriber`, `NotifyRequest`, `Recipients` and
+`CommandRequester` beside `NotifyOptions`, the
 kind's check in `Identity.cs`, run by the core and each router. The Rust side: the two newtypes in
-`managers/service.rs`. beadc gives a service named `ServiceManager` these Rust names; they join
+`managers/service.rs`, with `CommandRequester`, `Command` and `Notifier`, and `Recipients` in
+`router/types.rs`. beadc gives a service named `ServiceManager` these Rust names; they join
 nothing, since Rust's generated classes name every runtime type by its path, `::bead::…`
 ([0051](0051-beadc-writes-rust-each-packages-typed-shells-beside-the-messages-buffa-writes.md)).
 
@@ -1450,7 +1578,7 @@ procedure into a delegate, a platform row of the matrix.
 
 **On the TypeScript side, the layer's mapped types iterate `keyof S` and filter it**, so that a
 descriptor's `@deprecated` reaches each member mapped from it: a requester, a notification, a
-window's key, a command's requester, a notifier and a resolver's key, each reported where it is used
+window's key, a command, a notifier and a resolver's key, each reported where it is used
 by `no-deprecated`, typescript-eslint's and oxlint's; a test of `service-client.test.ts` and one of
 `service-server.test.ts`, named alike, hold it.
 
@@ -1480,28 +1608,28 @@ The contract 9 and a client's record of its commands' resolvers met it in
 [0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)'s
 round, which that record keeps. The draft's other objections, each with its answer:
 
-| Objection                                                                                                                                                                                                                                           | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The service manager checks the type by the accessor's name, yet Bead types a call by the router's side, so `getRequest` on a server passes; the check belongs where 0017 put identity, at the router; "no peer sees it" is no reason against a file | Accepted: verified in `spec/debugging.md` 8.2, the metrics registry and both routers' `declareRequester`. Each router checks the procedure's kind at its declaration, by the ways of `spec/identities.json`, before registering anything; the manager adds the side, before them, as 0017's paragraph orders it. The reason joins 16.10 and the file, the user's choice                                                                                                                                                                                             |
-| "The procedure's type is the trace's type" is false: the trace's `type` takes `notification` and types a step; two optional members bring back a state the builder's `oneof` made impossible, then refuse it at run time                            | Accepted: verified in `spec/debugging.md` 4.1, `DebugType` on both sides, the service manager's trace of a notification, and `IDebugEvent` laid out flat. One optional member, `procedureKind`, `request`, `notifies` or `command`: the `oneof`'s two members and the plain request it means unset, since an absent member on a hand-written procedure checks nothing. No state is refused. The blueprint follows                                                                                                                                                   |
-| `createAPIServer`, `ApiServer<TApi, TData>` and their peers bring an abbreviation into Bead's names, for a layer that serves one service, and take the word the builder leaves to a per-package aggregate                                           | Accepted: verified, no name under `implementations/*/src` holds _API_, and 0003 lists the words it owns. The layer is named after a service — `createServiceServer`, `ServiceServer<TService, TData>`, `IServiceProcedure<TService>`, `./service` — the user's choice against _API_ with 0003 amended                                                                                                                                                                                                                                                               |
-| The C# `Subscriber`, a positional record struct, breaks every filter that deconstructs it, matches it by position or constructs it the day a member joins, which is item 7's only reason; and `SubscriptionPlace` stays beside it                   | Accepted: the probe gives CS8129, CS8130 and CS7036; a `readonly record struct` of `init` properties builds clean under the repository's gates with a third member against the same filters. `Subscriber` replaces the internal `SubscriptionPlace`                                                                                                                                                                                                                                                                                                                 |
-| `JsonValue` both ways is neither sound nor complete against 17.7, refuses an interface-typed value the house style writes, and its break is of nothing public                                                                                       | Accepted: re-run, the type takes `NaN`, an infinity and a lone surrogate and refuses an interface-typed value (TS2322). `JsonValue` read, `unknown` written; 17.7's refusals stay at run time. The Consequences drop the break, and the interop's casts are not moved                                                                                                                                                                                                                                                                                               |
-| A constant per release binds a public name to a number git-flow gives at the release branch, needs CA1707 overruled, and gives the product's version a name the runtime holds; 0008 refused "nothing is published"                                  | Accepted: a counter of the contract with generated code, as gRPC-Go's `SupportPackageIsVersion9` (its doc read on pkg.go.dev), `GENERATED_CODE_SUPPORTS_VERSION_<n>` and `GeneratedCode.SupportsVersion<n>` at the number the Decision gives, CA1707 standing                                                                                                                                                                                                                                                                                                       |
-| The guard on `IRequest` refuses an async function that hands a requester on, a legitimate pattern the draft does not count                                                                                                                          | Accepted: reproduced (TS1058). The guard sits on the bound call alone, which still makes the forgotten call TS1320. What it leaves and costs is stated: `await procedure` goes to oxlint's `await-thenable`, and an async function returning a bound call is still TS1058                                                                                                                                                                                                                                                                                           |
-| `IBoundRequest` and `IBoundRegistration` each give a word a second meaning; "requester" already names the outer object; the C# renames are breaks the Consequences omit                                                                             | Accepted in part: verified in the shared types, the C# `Registrar`, 0003 and `spec/debugging.md`. The bound call is named after the call it makes, `IBoundCall` and `BoundCall<TResponse>`, the C# rename a break, the user's choice; `Registrar` already names neither a registration nor a request, so it stays, and the TypeScript side gains `IRegistrar`. Refused in part: _bound call_ is no exact fit either, since the object makes a call rather than being one; the record says so, and no name found fits better                                         |
-| The run-time report of an unlisted code guards a TypeScript cast, which the C# types make unreachable; `Failures` restates the class's members; the difference is a matrix row, not a twin test                                                     | Accepted: `ProcedureBindings` holds no `Failures`, and `IServiceProcedure` no `FailureCodes`, which nothing would read; the C# side checks nothing; a platform row names the TypeScript test `sends an unlisted code as written, and reports it`, as "A value a side's type cannot hold" does for a value                                                                                                                                                                                                                                                           |
-| `IServer<TData>` takes ASP.NET Core's name in the very projects that call it, against 0003, with 0008's `HealthStatus` for precedent                                                                                                                | Accepted in part: the collision verified, arity keeping the compiler right and the reader not; `IBeadServer<TData>`, the user's choice, as 0003 has it for a new name. Refused, the precedent as stated: 0008 kept `HealthStatus` and qualified the builder's output with `global::Bead.`, "Nothing else is renamed"; it is a precedent for keeping a name already in the tree, which weighs for `IServer<TData>`, not against it                                                                                                                                   |
-| The test that refuses `callKind` refuses `procedureKind` too: a procedure of kind `command` answers envelopes of kind `REQUEST`, and the two kinds meet where a request is routed to its procedure                                                  | Accepted in part: verified in spec 9.1 and 16.11, `IRequestHeader` and `IProcedure` over one `IProcedureAddress`, and the router that finds a request's resolver by its header. 16.11, 0003, the constant's doc and the enum's summary say a procedure's kind is never its envelopes'. Refused, the symmetry: `callKind`'s disagreement is on one noun, the call, whose kind and type would differ on the same call; `procedureKind`'s is across two owners, each always written; and `callKind` gives _kind_ the same second owner. The user chose `procedureKind` |
-| 0003's "bare, it is an envelope's" is false in the tree, and a general definition of _kind_ fits every enum, `DebugType` among them                                                                                                                 | Accepted: verified, and wider than raised: `spec/durations.json`'s place `kind`, the devtools record's `kind` and the C# `AdmissionKind` are bare too. 0003 gives no general definition: it names the procedure as _kind_'s second owner, and asks a kind be named with its owner where it sits in one structure beside an envelope's. The other bare kinds stay as they are, none beside an envelope's in one structure; the devtools record, [0015](0015-a-pages-client-announces-itself-to-a-devtools-hook.md)'s format, is the one a later round may take up    |
-| protobuf-es does not name this concept: its `kind` is generic, its `methodKind` the streaming axis; `oneof kind` puts three kinds on one rpc                                                                                                        | Accepted in part: verified in `@bufbuild/protobuf`'s descriptors. No standard names the axis. `oneof procedure_kind`, whose local name in protobuf-es is `procedureKind`. The streaming shape is another axis, a member of its own named the day Bead has streams, never a value of `procedureKind`; refused, naming that member now, for an axis Bead does not have                                                                                                                                                                                                |
-| The prefix's stated reason is wrong, 0008 qualifying packages, namespaces and headers; the record's own pattern, `ProcedureKind? Kind`, has no C# trap                                                                                              | Accepted in part: the reason is objection 1's meeting. The request header and the procedure are siblings over one address, the header carrying `kind`, so `procedureKind` reads alone, as `procedureId` and `procedureName` do; `deprecation` and `maximumPayloadBytes`, which nothing sits beside, stay bare. Both options went to the user, who chose `procedureKind`; the C# property named as its type carries a `!` comment, since inside `Procedure` its name binds to the property                                                                           |
-| The defect is understated: a procedure that states its kind under a function's member name overwrites the callable's method, and a test of a plain object does not cover the callable                                                               | Accepted: verified, a function given a member `call` by `Object.assign` throws `r.call is not a function`, and `r.apply` still answers. A test of `service-manager.test.ts` holds that a requester, a resolver and a notification carry their procedure's members as their own and keep a function's `call`, `apply` and `bind`, and that no member of a full `IProcedure` is a bare function's; a platform row of the matrix names it; the Consequences keep the constraint on a member to come                                                                    |
-| Sites are missed: `getNotification`'s doc, and `spec/interop-service.json`                                                                                                                                                                          | Accepted: `getNotification`'s doc says kind, and the interop's procedures take theirs in `spec/interop-blueprint.json`, where `interop-service.json`'s `offeredBy` and `notifies` gave none ([0022](0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)'s second round)                                                                                                                                                                                                                                                           |
-| Item 1's reason, the mirror of the builder's `oneof`, does not hold with `oneof kind`                                                                                                                                                               | Accepted: `oneof procedure_kind`, the mirror held letter for letter in the front end, the blueprint and the runtime; item 1 keeps its reason, with 0003 and a function's members added                                                                                                                                                                                                                                                                                                                                                                              |
-| `callKind`'s first refusal is untrue: a kind of call is 0003's one sense of _call_                                                                                                                                                                  | Accepted: `callKind` is refused on the trace's _type of call_ alone (`spec/debugging.md` 4.1): a call to a procedure that notifies is traced `request`, while its `callKind` would say `notifies`, two classifiers of one noun that disagree on the same call                                                                                                                                                                                                                                                                                                       |
-| The values freeze with the name: `request` has three extents, two of them called kinds                                                                                                                                                              | Accepted in part: verified in spec 3.1, 9.1 and 16.11 and `spec/debugging.md` 4.1, the values unreleased. The user kept them, the `oneof`'s members and its unset meaning, and 16.11 and 0003 write the extents. Refused, renaming the plain value: no word says "a request answered, nothing more" better than `request`                                                                                                                                                                                                                                           |
-| `against its kind` reads as an envelope's in the spec's files                                                                                                                                                                                       | Accepted in part: verified where the spec and its files say an envelope's kind. In 16.10 and `spec/identities.json` the subject is the declared procedure and no envelope is near, and 0003 does not read a bare kind as an envelope's. `against its procedure kind` went to the user, who chose `against its kind`                                                                                                                                                                                                                                                 |
+| Objection                                                                                                                                                                                                                                           | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The service manager checks the type by the accessor's name, yet Bead types a call by the router's side, so `getRequest` on a server passes; the check belongs where 0017 put identity, at the router; "no peer sees it" is no reason against a file | Accepted: verified in `spec/debugging.md` 8.2, the metrics registry and both routers' `declareRequester`. Each router checks the procedure's kind at its declaration, by the ways of `spec/identities.json`, before registering anything; the manager adds the side, before them, as 0017's paragraph orders it. The reason joins 16.10 and the file, the user's choice                                                                                                                                                                                                                                                                                      |
+| "The procedure's type is the trace's type" is false: the trace's `type` takes `notification` and types a step; two optional members bring back a state the builder's `oneof` made impossible, then refuse it at run time                            | Accepted: verified in `spec/debugging.md` 4.1, `DebugType` on both sides, the service manager's trace of a notification, and `IDebugEvent` laid out flat. One optional member, `procedureKind`, `request`, `notifies` or `command`: the `oneof`'s two members and the plain request it means unset, since an absent member on a hand-written procedure checks nothing. No state is refused. The blueprint follows                                                                                                                                                                                                                                            |
+| `createAPIServer`, `ApiServer<TApi, TData>` and their peers bring an abbreviation into Bead's names, for a layer that serves one service, and take the word the builder leaves to a per-package aggregate                                           | Accepted: verified, no name under `implementations/*/src` holds _API_, and 0003 lists the words it owns. The layer is named after a service — `createServiceServer`, `ServiceServer<TService, TData>`, `IServiceProcedure<TService>`, `./service` — the user's choice against _API_ with 0003 amended                                                                                                                                                                                                                                                                                                                                                        |
+| The C# `Subscriber`, a positional record struct, breaks every filter that deconstructs it, matches it by position or constructs it the day a member joins, which is item 7's only reason; and `SubscriptionPlace` stays beside it                   | Accepted: the probe gives CS8129, CS8130 and CS7036; a `readonly record struct` of `init` properties builds clean under the repository's gates with a third member against the same filters. `Subscriber` replaces the internal `SubscriptionPlace`                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `JsonValue` both ways is neither sound nor complete against 17.7, refuses an interface-typed value the house style writes, and its break is of nothing public                                                                                       | Accepted: re-run, the type takes `NaN`, an infinity and a lone surrogate and refuses an interface-typed value (TS2322). `JsonValue` read, `unknown` written; 17.7's refusals stay at run time. The Consequences drop the break, and the interop's casts are not moved                                                                                                                                                                                                                                                                                                                                                                                        |
+| A constant per release binds a public name to a number git-flow gives at the release branch, needs CA1707 overruled, and gives the product's version a name the runtime holds; 0008 refused "nothing is published"                                  | Accepted: a counter of the contract with generated code, as gRPC-Go's `SupportPackageIsVersion9` (its doc read on pkg.go.dev), `GENERATED_CODE_SUPPORTS_VERSION_<n>` and `GeneratedCode.SupportsVersion<n>` at the number the Decision gives, CA1707 standing                                                                                                                                                                                                                                                                                                                                                                                                |
+| The guard on `IRequest` refuses an async function that hands a requester on, a legitimate pattern the draft does not count                                                                                                                          | Accepted: reproduced (TS1058). The guard sits on the bound call alone, which still makes the forgotten call TS1320. What it leaves and costs is stated: `await procedure` goes to oxlint's `await-thenable`, and an async function returning a bound call is still TS1058. A later round gives a call one form, its options beside its payload, and no bound call is left (On the public API made simpler)                                                                                                                                                                                                                                                   |
+| `IBoundRequest` and `IBoundRegistration` each give a word a second meaning; "requester" already names the outer object; the C# renames are breaks the Consequences omit                                                                             | Accepted in part: verified in the shared types, the C# `Registrar`, 0003 and `spec/debugging.md`. The bound call is named after the call it makes, `IBoundCall` and `BoundCall<TResponse>`, the C# rename a break, the user's choice; `Registrar` already names neither a registration nor a request, so it stays, and the TypeScript side gains `IRegistrar`. Refused in part: _bound call_ is no exact fit either, since the object makes a call rather than being one; the record says so, and no name found fits better. A later round gives a call one form, its options beside its payload, and no bound call is left (On the public API made simpler) |
+| The run-time report of an unlisted code guards a TypeScript cast, which the C# types make unreachable; `Failures` restates the class's members; the difference is a matrix row, not a twin test                                                     | Accepted: `ProcedureBindings` holds no `Failures`, and `IServiceProcedure` no `FailureCodes`, which nothing would read; the C# side checks nothing; a platform row names the TypeScript test `sends an unlisted code as written, and reports it`, as "A value a side's type cannot hold" does for a value                                                                                                                                                                                                                                                                                                                                                    |
+| `IServer<TData>` takes ASP.NET Core's name in the very projects that call it, against 0003, with 0008's `HealthStatus` for precedent                                                                                                                | Accepted in part: the collision verified, arity keeping the compiler right and the reader not; `IBeadServer<TData>`, the user's choice, as 0003 has it for a new name. Refused, the precedent as stated: 0008 kept `HealthStatus` and qualified the builder's output with `global::Bead.`, "Nothing else is renamed"; it is a precedent for keeping a name already in the tree, which weighs for `IServer<TData>`, not against it                                                                                                                                                                                                                            |
+| The test that refuses `callKind` refuses `procedureKind` too: a procedure of kind `command` answers envelopes of kind `REQUEST`, and the two kinds meet where a request is routed to its procedure                                                  | Accepted in part: verified in spec 9.1 and 16.11, `IRequestHeader` and `IProcedure` over one `IProcedureAddress`, and the router that finds a request's resolver by its header. 16.11, 0003, the constant's doc and the enum's summary say a procedure's kind is never its envelopes'. Refused, the symmetry: `callKind`'s disagreement is on one noun, the call, whose kind and type would differ on the same call; `procedureKind`'s is across two owners, each always written; and `callKind` gives _kind_ the same second owner. The user chose `procedureKind`                                                                                          |
+| 0003's "bare, it is an envelope's" is false in the tree, and a general definition of _kind_ fits every enum, `DebugType` among them                                                                                                                 | Accepted: verified, and wider than raised: `spec/durations.json`'s place `kind`, the devtools record's `kind` and the C# `AdmissionKind` are bare too. 0003 gives no general definition: it names the procedure as _kind_'s second owner, and asks a kind be named with its owner where it sits in one structure beside an envelope's. The other bare kinds stay as they are, none beside an envelope's in one structure; the devtools record, [0015](0015-a-pages-client-announces-itself-to-a-devtools-hook.md)'s format, is the one a later round may take up                                                                                             |
+| protobuf-es does not name this concept: its `kind` is generic, its `methodKind` the streaming axis; `oneof kind` puts three kinds on one rpc                                                                                                        | Accepted in part: verified in `@bufbuild/protobuf`'s descriptors. No standard names the axis. `oneof procedure_kind`, whose local name in protobuf-es is `procedureKind`. The streaming shape is another axis, a member of its own named the day Bead has streams, never a value of `procedureKind`; refused, naming that member now, for an axis Bead does not have                                                                                                                                                                                                                                                                                         |
+| The prefix's stated reason is wrong, 0008 qualifying packages, namespaces and headers; the record's own pattern, `ProcedureKind? Kind`, has no C# trap                                                                                              | Accepted in part: the reason is objection 1's meeting. The request header and the procedure are siblings over one address, the header carrying `kind`, so `procedureKind` reads alone, as `procedureId` and `procedureName` do; `deprecation` and `maximumPayloadBytes`, which nothing sits beside, stay bare. Both options went to the user, who chose `procedureKind`; the C# property named as its type carries a `!` comment, since inside `Procedure` its name binds to the property                                                                                                                                                                    |
+| The defect is understated: a procedure that states its kind under a function's member name overwrites the callable's method, and a test of a plain object does not cover the callable                                                               | Accepted: verified, a function given a member `call` by `Object.assign` throws `r.call is not a function`, and `r.apply` still answers. A test of `service-manager.test.ts` holds that a requester, a resolver and a notification carry their procedure's members as their own and keep a function's `call`, `apply` and `bind`, and that no member of a full `IProcedure` is a bare function's; a platform row of the matrix names it; the Consequences keep the constraint on a member to come                                                                                                                                                             |
+| Sites are missed: `getNotification`'s doc, and `spec/interop-service.json`                                                                                                                                                                          | Accepted: `getNotification`'s doc says kind, and the interop's procedures take theirs in `spec/interop-blueprint.json`, where `interop-service.json`'s `offeredBy` and `notifies` gave none ([0022](0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)'s second round)                                                                                                                                                                                                                                                                                                                                                    |
+| Item 1's reason, the mirror of the builder's `oneof`, does not hold with `oneof kind`                                                                                                                                                               | Accepted: `oneof procedure_kind`, the mirror held letter for letter in the front end, the blueprint and the runtime; item 1 keeps its reason, with 0003 and a function's members added                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `callKind`'s first refusal is untrue: a kind of call is 0003's one sense of _call_                                                                                                                                                                  | Accepted: `callKind` is refused on the trace's _type of call_ alone (`spec/debugging.md` 4.1): a call to a procedure that notifies is traced `request`, while its `callKind` would say `notifies`, two classifiers of one noun that disagree on the same call                                                                                                                                                                                                                                                                                                                                                                                                |
+| The values freeze with the name: `request` has three extents, two of them called kinds                                                                                                                                                              | Accepted in part: verified in spec 3.1, 9.1 and 16.11 and `spec/debugging.md` 4.1, the values unreleased. The user kept them, the `oneof`'s members and its unset meaning, and 16.11 and 0003 write the extents. Refused, renaming the plain value: no word says "a request answered, nothing more" better than `request`                                                                                                                                                                                                                                                                                                                                    |
+| `against its kind` reads as an envelope's in the spec's files                                                                                                                                                                                       | Accepted in part: verified where the spec and its files say an envelope's kind. In 16.10 and `spec/identities.json` the subject is the declared procedure and no envelope is near, and 0003 does not read a bare kind as an envelope's. `against its procedure kind` went to the user, who chose `against its kind`                                                                                                                                                                                                                                                                                                                                          |
 
 ### On the options typed by the service
 
@@ -1562,3 +1690,81 @@ its answer:
 | "No Differences row" is wrong: on the Rust side the type proves its router's side, on the TypeScript and C# sides it narrows one object that a cast, or a facade an application writes, reaches across                                                                                                                                       | Accepted: verified, `IServiceManagerClient s = new ServiceManager(serverRouter)` compiles, and its TypeScript form alike; the fixtures and the bench write their own `IClient`, and the C# twin asserts the cross-cast. The seal does not close it, since one class still implements both interfaces. A Differences row of kind `open` states it, naming the sealed classes and the wrapper object that would close it. The Consequences say the same, and a `// !` beside the C# interfaces warns that a type test between them proves no side                                                                                                                |
 | Two reasons do not hold: the marker form has a name, its alias, and a defaulted phantom parameter is no transition typestate; and the amendment of [0047](0047-every-side-shows-one-public-surface.md)'s rule on options members widens it to every type that names its case                                                                 | Accepted in part: verified, the marker probe compiles clean with `ServiceManager::new()` inferring the default. Both reasons are withdrawn, and the amendment of 0047 is its makers sentence alone, the type-of-its-own reasoning this record's. The newtype stays, on its real trade: two names that map name for name onto the other sides' interfaces, against six public names with no counterpart, each an `own:` or `alone` row of `tools/names.tsv`, and a wrong maker that reads "exists … but its trait bounds were not satisfied" where every other side says the member does not exist. Item 1 records it                                           |
 | Two doc comments still state a single manager, and the new Rust runtime names are exactly those beadc gives a service named `ServiceManager`                                                                                                                                                                                                 | Accepted: verified, `IRouterLike`'s doc and `ServiceManager`'s summary, and `classNamesOf` with `CLASS_SUFFIXES`. Both doc comments say the untyped manager serves either side. "Where it lives" says the Rust names join `RUNTIME_TYPES` with beadc's Rust target                                                                                                                                                                                                                                                                                                                                                                                             |
+
+### On the public API made simpler
+
+The change that makes the public API simpler on every side met five rounds, each with one dissenter
+([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) at xhigh effort. The first judged
+the draft and the second what its revision moved. The third judged the helpers, the options that
+exclude each other, Rust's rule on options structs and what the second had changed. The fourth judged
+what the third had changed: a relayed `JWT`, the one option for a credential, the setters and the
+resolvers let go. The fifth judged the `aud` of a relayed `JWT`, on which it had no objection, and the
+resolvers let go.
+
+What this record and those it links decide of it: a call in one form, a service's server with no
+session type, connections named by `to`, `toEach` and `toOthers`, one word on every side for five
+names ([0003](0003-one-word-one-meaning.md)), a transport's `error` with no connection that gives
+none ([0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)), and
+a setter beside each option of a Rust call
+([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)). The rest is
+ahead, and the answers say how it is to behave: a filter that reads its subscriber's session, one
+option for a connect's credential, resolvers over the application's dependencies, a TypeScript server
+that finds `node:http` and `ws` itself, and the names each side stops exporting. What a disposed Rust
+router lets go of is judged again by a round of its own, and the objections on it alone are left to
+that round. The first round's objections, each with its answer:
+
+| Objection                                                                                                                                                                                                         | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T1. Ending a session does not take a role away: the same token subscribes again and hears the administrators' notification                                                                                        | Accepted. Acting before a token ends takes the token refused, then `endSession`. The application lists the `jti` it withdrew, read by the subscribing procedure's hook and by the filter, so that a call in flight is covered too. Spec 13.10 says it, and the guide shows it                                                                                                                                                                                                                                                                                                                                                |
+| T2. A handle that is missing notifies everyone. A call of its own, its handle required, would refuse it on every side                                                                                             | Accepted in the end: see U5                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| T3. The Rust resolver is heavier than it needs to be, and `Dependencies {}` fails hello's lints                                                                                                                   | Accepted. A resolver is an `async fn answer(given, call)`. The core gains `resolver_of` and `ResolverCall`, and `init` writes `Given` and `pub struct Dependencies;`                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| T4. The data that moves with the later end can keep a right withdrawn. An `ELSEWHERE` first given with no end is never replaced. The instant of issue is not weighed                                              | Accepted in part. An `ELSEWHERE`'s data is what its verifier made of the credential presented last, until that credential's end (U2). Among `JWT`s of one end, the one presented last gives the data, by the order of the requests. Ordering by `iat` is refused: the older token still gives its right to each call that presents it, "Ending a session refuses no credential, so a credential that still holds opens it anew" (spec 13.10), and RFC 7519 §4.1.4 bounds its claims by `exp`. The filter would hide a right the calls still have. A right to withdraw sooner is T1's                                         |
+| T5. TypeScript's rejection of a command before its offer is a difference no platform imposes                                                                                                                      | Accepted. The synchronous throw stays, the three sides refuse at the call, and a twin holds it. No row, no line of the CHANGELOG                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| T6. The end of the empty handle is not silent in TypeScript                                                                                                                                                       | Accepted. A test for `''` gives TS2367. The CHANGELOG says so, and that JavaScript alone is not warned                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| T7. The demo is not designed, and its resolvers made by hand do not fit the form, "a function generated code alone can use"                                                                                       | Accepted in part. The demo's 15 procedures made by hand become two services written over the layer, their files listed. `resolversOf<Dependencies>()(procedures)` takes one type argument by hand. Refused, that generated code alone could use the draft's function: `resolversOf<typeof GreeterProcedures, IDependencies, object>(GreeterProcedures)` compiles over a service written by hand, as a probe of the round showed                                                                                                                                                                                              |
+| T8. A resolver that opens or ends a session cannot reach the server its wiring builds. Only a separate constant, read by a thunk, compiles                                                                        | Accepted in part: see U4 for the form. Refused, that only a separate constant compiles: "const wiring: IWiring<string> = createWiring(…)", with the thunk inline, does, as a probe of the round showed                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| T9. The rule on names exists, and `HelloOutbound` makes it refuse more                                                                                                                                            | Accepted. `Outbound` joins the reserved suffixes on every target, with its tests and its row in the builder's README. The CHANGELOG tells the new refusal                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| T10. "Easy to test" was asked for and not judged: a resolver's fake needs the procedure's fields                                                                                                                  | Accepted in part. `IServiceOutbound` holds the calls' signatures alone, so plain functions are fakes, and the guide tests a resolver over the in-memory transport on each side. C# needs nothing for it: its generated records hold delegates ("public delegate Task Notifier", `implementations/dotnet/src/Bead.Core/ServiceServer.cs`), and a lambda is one. Refused, that it was asked for: the round's subject, its additions and the review do not say it (the subject gives the resolvers "Two parameters: the application's dependencies, then what a resolver needs of its service"). The change stands on its merit |
+| T11. The connection's session is copied once per subscriber: one copy, frozen, would serve                                                                                                                        | Accepted in part. One copy per stored session, made when a filter first reads it, dropped at the next `set` or `updateData`. Refused, the freeze: ECMA-262's `Object.freeze` throws on a typed array that has elements, "Cannot freeze array buffer views with elements" in V8, and leaves a `Map` or a `Date` open to change. A filter must not change what it reads, as a resolver must not change a credential's data                                                                                                                                                                                                     |
+| T12. The list of the names each side stops exporting misses a record, two Rust fuzz targets and a member                                                                                                          | Accepted. Record 0063, `debug_filter.rs`, `jwt.rs` and `MetricsRegistry::attach` are in the work, with the matrix's row "A session manager's timers", which rests on what goes                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| T13. Smaller things: an rpc named `Index` or `Resolver` takes a file of the layout, two functions where one serves, a sentence of the cookbook, the comment on `session`, a string in `init`, and `IServerLayers` | Accepted. The index and the definer sit beside the procedures' folder, and a constant that would collide takes a trailing `_`. `resolversOf` alone covers every kind. The sentence, the comment and the string are in the work. `IServerLayers` keeps `transport` and `sessions`                                                                                                                                                                                                                                                                                                                                             |
+| T14. For a server that finds `node:http` and `ws` itself, the draft weighs a cost already paid: the module loads no more in a browser today                                                                       | Accepted. The cost and its assumption are dropped, and the import is static                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+
+The second round:
+
+| Objection                                                                                                                                                                                           | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| U1. As the stages write it, a `JWT` that ends sooner gives its data to the session when it subscribes, and it is read past its `exp`, since a call that joins a kept session runs with the kept end | Accepted in part. The call carries its credential's own end, and the rules compare that one; a twin has the shorter token subscribe. Refused, "Only U2's rule closes that one", of the session ended while the shorter token resolves: a session opened anew takes the end of the credential that opens it, so it ends with that token and its subscription with it, on the three sides, where a run finds no subscription 45 minutes on. Spec 13.10 now says it, and the CHANGELOG tells the change                                                                                                                                                                                                                                                                                                                                                                                      |
+| U2. The rule for an `ELSEWHERE` reads a session its verifier says no longer holds, and one rule would serve both schemes: the credential presented last, and nothing past its end                   | Accepted in part, and revises round 1 (T4): "The verifier alone knew that end" was wrong, since spec 13.11 gives the side that end. The data is read until its credential's own end, on both schemes, then none until a later call. Refused, one rule for both: a `JWT`'s claims stand until "the expiration time on or after which the JWT MUST NOT be accepted for processing" (RFC 7519 §4.1.4), and spec 13.10 has the session keep "its end, the later of those its calls resolved to". A token of two hours that holds the subscription would be hidden, from a client that only listens, once a shorter one presented after it ended. The cost is accepted: a first token of 24 hours that says `admin` is read until its end, though each later one is shorter and lacks the role. That token still gives the right to each call that presents it, and T1's two steps withdraw it |
+| U3. "Neither depends on the order resolutions settle in" is false until a subscription keeps the session                                                                                            | Accepted. The text promises it for the credential that opened the session and those that resolve while it is kept. The twins' titles say so, and one holds the limit: a credential that settled before leaves nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| U4. The form shown for a sign-in does not compile: the options are made of the dependencies before the server exists                                                                                | Accepted, and revises round 1 (T8). A service of the wiring is one function of the server, which gives its options and its resolvers, so the dependencies are made once and whole. The factory of the resolvers keeps one parameter. Compiled over the three generated wirings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| U5. In Rust, `.map(NotifyOptions::for_connection).unwrap_or_default()` still reaches everyone, and a required member of an enum would need no exception to the rules                                | Accepted in part, and revises round 1 (T2). The option goes, and the exception to `CLAUDE.md`, record 0044 and `bead-house` with it: a connection is named by `to`, `toEach` or `toOthers`, whose handle is a parameter. T2's reason, "a second record of notifiers on every service", falls: one private function makes the one record for each helper. Refused, the enum in the options, by the user's decision: "One connection is reached by a helper of the resolver's second parameter, never by an option"                                                                                                                                                                                                                                                                                                                                                                         |
+| U7. The first run cannot be green as its files are owned: generated files nobody owns, `init`'s strings, a row of the matrix                                                                        | Accepted. `builder` owns every generated file, runs right after `spec`, and proves the text it writes. The goldens compile over the runtimes, so each side compiles its own and the integration the whole; a run is green once its three sides are in. `init`'s eight lines and the row are in the lists. Rust's generated files join them, since its service files change under the helpers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| U8. The layout could show one file less a service, the definer in `dependencies.ts`; C#'s index is in its folder where the others have it beside                                                    | Accepted in part. C#'s index moves beside its folder, and `init` refuses no rpc by its name. Refused, the definer in `dependencies.ts`: it takes the constant's name `resolver`, which is the user's own form ("export const countDown = resolver.countDown("), and the round's subject put "the form of the TypeScript resolvers" among what is not judged again                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| U9. A pattern on `ResolverCall` needs `..`, `Subscriber` keeps `Eq`, and a clone of the sessions holds the router                                                                                   | Accepted, all three                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+The third round:
+
+| Objection                                                                                                                                                                                                                  | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| V2. A `JWT` a relay verified for a destination gives its data and its end to this server's session: a filter then reads the roles of a token this server refuses                                                           | Accepted in part, and revises round 2 (U2), whose rule took every token of the session. Spec 13.10 now has such a `JWT` move nothing of a session kept. Its end moves in 0.19.0, so the CHANGELOG tells the change apart. Refused, that every credential verified for a destination be set aside: an `ELSEWHERE` names no audience, and its verifier is asked "with what that transport carried, whole (section 15.1), and the call's signal" (spec 13.11), the same question for a relayed call and for one made here |
+| V3. With the arguments the design gives, the stage `builder` is never launched, and no side may write the generated files                                                                                                  | Accepted, and revises round 2 (U7). Each run has its `parts` and its `first`, `builder` in both, and its `notes` say which files a side owns                                                                                                                                                                                                                                                                                                                                                                           |
+| V4. Of the three forms for options that exclude each other, one option on every side, a value or what gives it, is the one to take: a union in TypeScript alone refuses right programs and takes a wrong one               | Accepted. A WebSocket connect has `credential` alone, of the type `CredentialSource`, made as `TransportClientReconnectDelay` is. Record 0032 kept two members because a C# record could not mirror a union; 0007 gives the record that does, and a reconnection's delay is one. Spec 15.15 loses its refusal of both. In C#, a string alone converts, and a function goes by `new(…)`. A broker's password keeps its pair until its options are designed anew                                                         |
+| V6. Rust's rule on options structs: the `Option` earns its place, the ban on setters does not                                                                                                                              | Accepted in part. The rule stands but for that ban. The four structs a call takes have a setter beside each field, by hand, and `bead-house` holds them. Refused, the wording that takes tungstenite for its model: its setters are "max_message_size(mut self, max_message_size: Option<usize>)" (tungstenite 0.30.0), so a caller writes `Some` there. The form is hyper's, `max_headers(&mut self, val: usize)`                                                                                                     |
+| V7. A session opened anew is wider than the text says: a subscription cancelled while a call resolves leaves the session kept by nothing as well                                                                           | Accepted. The text and the CHANGELOG say "no longer kept", and a twin has the last subscription go                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| V8. The steps to withdraw a role rest on `jti`, which an `ELSEWHERE` does not have: one with no end is read for as long as its connection stays, though its verifier now refuses it                                        | Accepted. No new rule: the guide gives an `ELSEWHERE`'s steps, its data carrying what the application withdraws by                                                                                                                                                                                                                                                                                                                                                                                                     |
+| V9. In a wiring, `…Offer` is the right name, and C#'s needs no type parameter                                                                                                                                              | Accepted. `…Server` would meet a generated name for a service `Mqtt`; neither member of the C# class reads `TData`                                                                                                                                                                                                                                                                                                                                                                                                     |
+| V10. `const { notify } = to(connectionHandle)` hides the `notify` that reaches everyone, and no tool says so                                                                                                               | Accepted. The documents and hello keep what `to` gives under a name, `caller`                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| V11. Texts left wrong: 0044's example, a tag of the CHANGELOG, a dispose's failure beside a drop's panic, a round named that is no longer the one, and a call that reaches a router disposed alone, to be answered as such | Accepted in part. The first four are corrected, with three more records that say a command's options require their connection. Refused, that such a call be answered: the bridge drops the message, "if self.disposal.is_set() { return; }" (`implementations/rust/crates/bead/src/router/server.rs`), and "a disposed router is done with its transport: nothing more goes out on it" (`router/core.rs`)                                                                                                              |
+| V12. By reading: a relayed token already prolongs a subscription here; a shared generated file has one final text, so the commits of run 1 cannot each build; the disposed mark must be read under the table's lock        | Accepted, all three. The first was then run on the released TypeScript side                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+
+The fourth round:
+
+| Objection                                                                                                                                                                                                                 | Answer                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| W1. A `JWT` a relay verified whose `aud` names this side as well must still move its session: one token serves the server and the device behind it, and the session ends while the client holds a token this server takes | Accepted, and revises round 3 (V2), whose rule set every relayed `JWT` aside. Such a `JWT` moves its session's end and its data when its `aud` names this side's audience, and nothing otherwise. Each side's credentials hold that audience and read it. Spec 13.10 says it, a conversation and a twin hold it, and the CHANGELOG's line is about the other tokens alone |
+| W3. In C#, a credential bound from configuration is lost under `CredentialSource`, and nothing says so                                                                                                                    | Accepted. The type carries a `[TypeConverter]` that takes a string, and a native test binds a connect                                                                                                                                                                                                                                                                     |
+| W5. The CHANGELOG says that a JavaScript application alone hears nothing of the old option's name, and some TypeScript programs compile too                                                                               | Accepted, in wider words: options that reach the call by a variable of no declared type, or by a spread. The silence stays, as for every name an option does not know                                                                                                                                                                                                     |
+| W6. The check of the setters, as worded, passes a struct a call takes that has none                                                                                                                                       | Accepted. The check names the four structs, and holds to the same any other that has a setter                                                                                                                                                                                                                                                                             |
+
+Judged: the first round's design and rationale, whole, and the user's decision on `to`, `toEach` and `toOthers`, over the three implementations, `builder/` and its goldens, `examples/hello`, the TypeScript demo, `spec/spec.md` 11.3, 13.6, 13.10 and 13.11, `spec/generators/make_conversations.py`, `docs/support.md`, `docs/guides/` and the records 0003, 0010, 0018, 0023, 0044, 0047, 0049, 0058, 0062 and 0063, at `4f6c9b517`; then the second round's design and rationale over the same tree at `750f42a58`, with spec 13.8, 14.3 and 15.15, the records 0007, 0032 and 0050, `bead-house`, `.claude/workflows/bead-implement-every-side.js`, and the sources of tungstenite, rustls, hyper and tokio; then the third round's design on four points, over the same tree, with spec 13.4, the three sides' credential resolvers and interop services, the C# core's options bound by .NET's configuration, the Rust core's `router/core.rs`, `managers/service.rs` and `service.rs`, and `bead-house/src/options.rs`; then the fourth round's design on two points, over the same tree, with spec 13.10 and 14.3, the Rust core's `server.rs`, `owner.rs`, `payloads.rs` and `credentials.rs` and the RFCs 7519, 8707, 8725 and 9068 at their source; one dissent a round by Opus 5.6 (`claude-opus-5-6`), at xhigh effort, each objection verified before its answer.

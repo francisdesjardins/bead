@@ -289,9 +289,7 @@ test.describe('createMemoryTransportClient', () => {
     await caller.connect({ server: transport });
 
     await expect(
-      createServiceManager(routerClient).getRequest(whoami, { serializer: PAYLOAD_CODECS.text })(
-        ''
-      )()
+      createServiceManager(routerClient).getRequest(whoami, { serializer: PAYLOAD_CODECS.text })('')
     ).resolves.toBe('ada');
   });
 

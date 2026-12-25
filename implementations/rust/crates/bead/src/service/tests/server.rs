@@ -34,7 +34,7 @@ async fn a_notifying_resolver_answers_an_admission_failure_with_its_code_and_det
         .on_notifying(
             &greeter.news,
             Arc::new(|_, response| {
-                response.failure(
+                response.fail(
                     &Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Server)
                         .saying("news refused"),
                 )
@@ -185,7 +185,7 @@ pub(super) fn loud() -> AdmissionHook {
 }
 
 pub(super) fn answer() -> ResolverCallback<TextCodec, TextCodec> {
-    Arc::new(|request, response| response.result(request.payload))
+    Arc::new(|request, response| response.answer(request.payload))
 }
 
 pub(super) async fn pair() -> Pair {
@@ -342,7 +342,7 @@ async fn makes_each_command_s_requester_once_as_it_is_offered_and_refuses_one_ca
         .expect("clock resolver")
         .register(
             (
-                Arc::new(|request, response| response.result(format!("noon, {}", request.payload))),
+                Arc::new(|request, response| response.answer(format!("noon, {}", request.payload))),
                 None,
             ),
             true,
@@ -350,10 +350,10 @@ async fn makes_each_command_s_requester_once_as_it_is_offered_and_refuses_one_ca
         .expect("clock registered");
 
     let given = service.command_of(&greeter.clock).expect("given early");
-    let options = CommandOptions::new(Arc::clone(&pair.connection_handle));
     assert_eq!(
         given
-            .call("early".to_owned(), &options)
+            .to(&pair.connection_handle)
+            .call("early".to_owned(), &CommandOptions::default())
             .expect_err("called before the offer")
             .message(),
         "clock is a command made as its service is offered, not before"
@@ -374,7 +374,8 @@ async fn makes_each_command_s_requester_once_as_it_is_offered_and_refuses_one_ca
     assert!(locked(&called).is_empty(), "offering makes no call");
     for (asked, requester) in [("now", &given), ("again", &requester)] {
         let call = requester
-            .call(asked.to_owned(), &options)
+            .to(&pair.connection_handle)
+            .call(asked.to_owned(), &CommandOptions::default())
             .expect("clock called");
         assert_eq!(
             crate::testing::patience(core::time::Duration::from_secs(10), call)
@@ -412,28 +413,28 @@ async fn declares_each_resolver_and_requester_once_to_a_registry() {
     service
         .on(
             &greeter.hello,
-            Arc::new(|_, response| response.result("hi".to_owned())),
+            Arc::new(|_, response| response.answer("hi".to_owned())),
         )
         .expect("hello registered");
     service
         .on_notifying(
             &greeter.news,
-            Arc::new(|_, response| response.result("subscribed".to_owned())),
+            Arc::new(|_, response| response.answer("subscribed".to_owned())),
         )
         .expect("news registered");
     service.offer(&pair.server).expect("offered");
     service
         .on(
             &greeter.login,
-            Arc::new(|_, response| response.result("in".to_owned())),
+            Arc::new(|_, response| response.answer("in".to_owned())),
         )
         .expect("login registered after the offer");
 
-    let mut options = CommandOptions::new(Arc::clone(&pair.connection_handle));
-    options.timeout = Some(core::time::Duration::from_millis(50));
+    let options = CommandOptions::default().timeout(core::time::Duration::from_millis(50));
     let call = service
         .command_of(&greeter.clock)
         .expect("clock requester")
+        .to(&pair.connection_handle)
         .call("now".to_owned(), &options)
         .expect("clock called");
     drop(
@@ -485,7 +486,7 @@ async fn admits_every_call_with_none() {
     service
         .on(
             &greeter.hello,
-            Arc::new(|request, response| response.result(format!("Hello, {}!", request.payload))),
+            Arc::new(|request, response| response.answer(format!("Hello, {}!", request.payload))),
         )
         .expect("hello registered");
     service.offer(&pair.server).expect("offered");
@@ -541,7 +542,7 @@ async fn refuses_with_a_hooks_detail_access_denied_in_a_session_or_in_none() {
                     .expect("a session");
                 Box::pin(async move {
                     stored.await.map_err(ResolverError::other)?;
-                    response.result("in".to_owned()).await
+                    response.answer("in".to_owned()).await
                 })
             }),
         )
@@ -666,9 +667,9 @@ async fn answers_a_failure_its_procedure_lists() {
             &greeter.hello,
             Arc::new(move |request, response| {
                 if request.payload.is_empty() {
-                    response.failure(&listed.of("a name is needed"))
+                    response.fail(&listed.of("a name is needed"))
                 } else {
-                    response.result(format!("Hello, {}!", request.payload))
+                    response.answer(format!("Hello, {}!", request.payload))
                 }
             }),
         )
@@ -693,14 +694,14 @@ async fn registers_before_and_after_offer() {
     service
         .on(
             &greeter.hello,
-            Arc::new(|request, response| response.result(format!("Hello, {}!", request.payload))),
+            Arc::new(|request, response| response.answer(format!("Hello, {}!", request.payload))),
         )
         .expect("before offering");
     service.offer(&pair.server).expect("offered");
     service
         .on(
             &greeter.login,
-            Arc::new(|_, response| response.result("in".to_owned())),
+            Arc::new(|_, response| response.answer("in".to_owned())),
         )
         .expect("after offering");
     assert_eq!(
@@ -748,7 +749,7 @@ async fn notifies_nothing_before_it_is_offered_and_resolves() {
                         .register_notification()
                         .await
                         .map_err(ResolverError::other)?;
-                    response.result("subscribed".to_owned()).await
+                    response.answer("subscribed".to_owned()).await
                 })
             }),
         )
@@ -841,7 +842,7 @@ async fn lists_the_procedures_without_a_resolver_which_the_router_answers_proced
     service
         .on(
             &greeter.hello,
-            Arc::new(|_, response| response.result("hi".to_owned())),
+            Arc::new(|_, response| response.answer("hi".to_owned())),
         )
         .expect("hello registered");
     service.offer(&pair.server).expect("offered");
@@ -923,7 +924,7 @@ async fn answers_payload_invalid_with_its_violations_to_a_request_its_rules_refu
             &descriptor,
             Arc::new(move |request, response| {
                 locked(&seeing).push(request.payload.clone());
-                response.result(request.payload)
+                response.answer(request.payload)
             }),
         )
         .expect("registered");
@@ -985,7 +986,7 @@ async fn answers_procedure_failed_to_a_validate_that_throws_and_reports_it() {
             &descriptor,
             Arc::new(move |request, response| {
                 locked(&seeing).push(request.payload.clone());
-                response.result(request.payload)
+                response.answer(request.payload)
             }),
         )
         .expect("registered");
@@ -1043,7 +1044,7 @@ async fn validates_a_command_before_it_goes_when_its_options_say_so() {
             (
                 Arc::new(move |request, response| {
                     locked(&hearing).push(request.payload.clone());
-                    response.result(request.payload.to_uppercase())
+                    response.answer(request.payload.to_uppercase())
                 }),
                 None,
             ),
@@ -1051,10 +1052,12 @@ async fn validates_a_command_before_it_goes_when_its_options_say_so() {
         )
         .expect("registered");
     service.offer(&pair.server).expect("offered");
-    let command = service.command_of(&descriptor).expect("made");
-    let options = || CommandOptions::new(Arc::clone(&pair.connection_handle));
+    let command = service
+        .command_of(&descriptor)
+        .expect("made")
+        .to(&pair.connection_handle);
     let CallError::Failure(failure) = command
-        .call(String::new(), &options())
+        .call(String::new(), &CommandOptions::default())
         .expect("a call")
         .await
         .expect_err("invalid")
@@ -1069,7 +1072,7 @@ async fn validates_a_command_before_it_goes_when_its_options_say_so() {
     assert!(locked(&heard).is_empty());
     assert_eq!(
         command
-            .call("hi".to_owned(), &options())
+            .call("hi".to_owned(), &CommandOptions::default())
             .expect("a call")
             .await
             .expect("valid"),
@@ -1103,17 +1106,15 @@ async fn judged_before_it_goes(
         .expect("a command resolver")
         .on(Arc::new(move |request, response| {
             locked(&hearing).push(request.payload.clone());
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("registered");
     service.offer(&pair.server).expect("offered");
     let failed = service
         .command_of(&descriptor)
         .expect("made")
-        .call(
-            "hi".to_owned(),
-            &CommandOptions::new(Arc::clone(&pair.connection_handle)),
-        )
+        .to(&pair.connection_handle)
+        .call("hi".to_owned(), &CommandOptions::default())
         .expect("a call")
         .await
         .expect_err("its rule failed to judge");
@@ -1190,7 +1191,7 @@ fn saying(said: &'static str, notifies: bool) -> ResolverCallback<TextCodec, Tex
                     .map_err(ResolverError::other)?;
             }
 
-            response.result(said.to_owned()).await
+            response.answer(said.to_owned()).await
         })
     })
 }
@@ -1212,10 +1213,8 @@ async fn command_answer_of(
     service
         .command_of(descriptor)
         .expect("its requester")
-        .call(
-            String::new(),
-            &CommandOptions::new(Arc::clone(&pair.connection_handle)),
-        )
+        .to(&pair.connection_handle)
+        .call(String::new(), &CommandOptions::default())
         .expect("a call")
         .await
         .expect("answered")
@@ -1281,10 +1280,8 @@ async fn serves_and_calls_each_of_two_procedures_of_one_name_at_its_own_address(
 
     assert_eq!(
         early
-            .call(
-                String::new(),
-                &CommandOptions::new(Arc::clone(&pair.connection_handle)),
-            )
+            .to(&pair.connection_handle)
+            .call(String::new(), &CommandOptions::default())
             .expect("a call")
             .await
             .expect("answered"),

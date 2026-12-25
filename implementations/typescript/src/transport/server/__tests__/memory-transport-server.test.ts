@@ -107,7 +107,7 @@ test.describe('createMemoryTransportServer', () => {
 
     // a router with no verifier refuses the ELSEWHERE it was handed, and tells who asked
     await expect(
-      createServiceManager(client).getRequest(echo, { serializer: PAYLOAD_CODECS.text })('hi')()
+      createServiceManager(client).getRequest(echo, { serializer: PAYLOAD_CODECS.text })('hi')
     ).rejects.toMatchObject({ code: ProtocolCode.CREDENTIAL_UNSUPPORTED });
     await turn();
 
@@ -302,7 +302,7 @@ test.describe('createMemoryTransportServer', () => {
 
     const echoed = await createServiceManager(client).getRequest(echo, {
       serializer: PAYLOAD_CODECS.text,
-    })(payload)();
+    })(payload);
 
     expect(echoed).toBe(payload);
     // its request's chunks, more than 64 of them, and the credit its result's chunks were granted

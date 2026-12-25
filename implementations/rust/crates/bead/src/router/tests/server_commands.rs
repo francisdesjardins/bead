@@ -70,12 +70,10 @@ async fn tells_a_command_made_with_the_call_id_its_router_drew_on_its_connection
         .get_command(&command(), RequestDependencies::new(TextCodec, TextCodec))
         .expect("the command declared");
     let running = command
+        .to(&second())
         .call(
             "run".to_owned(),
-            &CommandOptions {
-                timeout: Some(Duration::from_secs(1)),
-                ..CommandOptions::new(second())
-            },
+            &CommandOptions::default().timeout(Duration::from_secs(1)),
         )
         .expect("the command made");
     served.settle().await;

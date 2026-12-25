@@ -205,7 +205,7 @@ const TRANSPORTS = [
       return (client as IClient<BrokerTransportClient>).connect({ server: server.name });
     },
     create: (): InteropTransportClient => {
-      return createClient({ transport: brokerLinkOf('MQTT 5').participant.transportClient() });
+      return createClient({ transport: brokerLinkOf('MQTT 5').participant.client() });
     },
     label: 'MQTT 5',
     skipped: MQTT_URL === undefined && !IS_MQTT_REQUIRED ? NO_BROKER : undefined,
@@ -216,7 +216,7 @@ const TRANSPORTS = [
       return (client as IClient<BrokerTransportClient>).connect({ server: server.name });
     },
     create: (): InteropTransportClient => {
-      return createClient({ transport: brokerLinkOf('AMQP 1.0').participant.transportClient() });
+      return createClient({ transport: brokerLinkOf('AMQP 1.0').participant.client() });
     },
     label: 'AMQP 1.0',
     skipped: AMQP_URL === undefined && !IS_AMQP_REQUIRED ? NO_AMQP_BROKER : undefined,
@@ -515,7 +515,7 @@ const describeOver = (
     /** The calls to slow the connection cancelled, once the server counted `count` of them. */
     const cancellationsReaching = async (count: number): Promise<unknown> => {
       for (let tries = 0; tries < 40; tries += 1) {
-        const counted = await interop().cancellations(null)();
+        const counted = await interop().cancellations(null);
 
         if (counted === count) {
           return counted;
@@ -524,7 +524,7 @@ const describeOver = (
         await sleep(50);
       }
 
-      return interop().cancellations(null)();
+      return interop().cancellations(null);
     };
 
     test.beforeEach(async () => {
@@ -538,14 +538,14 @@ const describeOver = (
     });
 
     test("echo answers with its request's payload", async () => {
-      await expect(interop().echo({ a: [1, 'two', null] })()).resolves.toEqual({
+      await expect(interop().echo({ a: [1, 'two', null] })).resolves.toEqual({
         a: [1, 'two', null],
       });
 
       // and its bytes as the other side wrote them, its canonical form
       const echoed = await client.services.getRequest(InteropProcedures.echo.procedure, {
         serializer: PAYLOAD_CODECS.raw,
-      })(new TextEncoder().encode('{"a":[1,"two",null]}'))();
+      })(new TextEncoder().encode('{"a":[1,"two",null]}'));
 
       expect(new TextDecoder().decode(echoed)).toBe('{"a":[1,"two",null]}');
     });
@@ -554,15 +554,15 @@ const describeOver = (
     test('a value outside ASCII, its members in another order, echoed equal', async () => {
       const value = { z: `José ${String.fromCodePoint(0x1f600)}`, a: [1e21, 0.000001] };
 
-      await expect(interop().echo(value)()).resolves.toStrictEqual(value);
+      await expect(interop().echo(value)).resolves.toStrictEqual(value);
     });
 
     test('bytes answers a string of the length asked', async () => {
-      await expect(interop().bytes({ length: 1_000 })()).resolves.toBe('x'.repeat(1_000));
+      await expect(interop().bytes({ length: 1_000 })).resolves.toBe('x'.repeat(1_000));
     });
 
     test('fail answers with its own failure, raised by the server', async () => {
-      await expect(interop().fail(null)()).rejects.toMatchObject({
+      await expect(interop().fail(null)).rejects.toMatchObject({
         code: 7,
         detail: 'this procedure fails, on purpose',
         origin: 'peer',
@@ -576,13 +576,13 @@ const describeOver = (
       const elsewhere = { ...InteropProcedures.echo.procedure, serviceId: 9 };
 
       await expect(
-        client.services.getRequest(unknown, { serializer: PAYLOAD_CODECS.json })(null)()
+        client.services.getRequest(unknown, { serializer: PAYLOAD_CODECS.json })(null)
       ).rejects.toMatchObject({
         code: ProtocolCode.PROCEDURE_UNKNOWN,
         scope: FailureScope.PROTOCOL,
       });
       await expect(
-        client.services.getRequest(elsewhere, { serializer: PAYLOAD_CODECS.json })(null)()
+        client.services.getRequest(elsewhere, { serializer: PAYLOAD_CODECS.json })(null)
       ).rejects.toMatchObject({
         code: ProtocolCode.SERVICE_UNKNOWN,
         scope: FailureScope.PROTOCOL,
@@ -597,23 +597,21 @@ const describeOver = (
         },
       };
 
-      await expect(interop().denied(null)()).rejects.toMatchObject({
+      await expect(interop().denied(null)).rejects.toMatchObject({
         code: ProtocolCode.ACCESS_DENIED,
         detail: 'this procedure admits nobody',
       });
-      await expect(interop().broken(null)()).rejects.toMatchObject({
+      await expect(interop().broken(null)).rejects.toMatchObject({
         code: ProtocolCode.PROCEDURE_FAILED,
       });
       await expect(
-        client.services.getRequest(InteropProcedures.echo.procedure, { serializer: notJson })(
-          null
-        )()
+        client.services.getRequest(InteropProcedures.echo.procedure, { serializer: notJson })(null)
       ).rejects.toMatchObject({ code: ProtocolCode.PAYLOAD_UNDECODABLE });
     });
 
     test('a request its rules refuse is answered PAYLOAD_INVALID, its violations in its detail', async () => {
       // * the detail as the server writes it, lines of canonical JSON, byte for byte
-      await expect(interop().checked({ names: ['ab', '', 'abcd'] })()).rejects.toMatchObject({
+      await expect(interop().checked({ names: ['ab', '', 'abcd'] })).rejects.toMatchObject({
         code: ProtocolCode.PAYLOAD_INVALID,
         detail: [
           '{"bounds":{"min_len":"1"},"fieldPath":"names[1]","message":"must be at least 1 characters","ruleId":"string.min_len"}',
@@ -625,30 +623,30 @@ const describeOver = (
     });
 
     test('checked answers the count of the names its rules take', async () => {
-      await expect(interop().checked({ names: ['a', 'bc'] })()).resolves.toBe(2);
+      await expect(interop().checked({ names: ['a', 'bc'] })).resolves.toBe(2);
     });
 
     test('a call cancelled by its signal is cancelled at the server too', async () => {
       const controller = new AbortController();
-      const slow = interop().slow(SLOW)({ signal: controller.signal });
+      const slow = interop().slow(SLOW, { signal: controller.signal });
 
       // a call after it answered: the server has it, where its cancel must find it — by the
       // socket's order, or by the fetch's
-      await interop().echo(null)();
+      await interop().echo(null);
       controller.abort();
       await expect(slow).rejects.toBeInstanceOf(CancelError);
       await expect(cancellationsReaching(1)).resolves.toBe(1);
     });
 
     test('a call past its timeout is cancelled at the server too', async () => {
-      await expect(interop().slow(SLOW)({ timeout: 200 })).rejects.toBeInstanceOf(TimeoutError);
+      await expect(interop().slow(SLOW, { timeout: 200 })).rejects.toBeInstanceOf(TimeoutError);
       await expect(cancellationsReaching(1)).resolves.toBe(1);
     });
 
     test('answers the command the server asks', async () => {
       offerInteropClient(interop());
 
-      await expect(interop().ask(null)()).resolves.toBe('noon');
+      await expect(interop().ask(null)).resolves.toBe('noon');
     });
 
     test('an unpaced subscription hears each tick', async () => {
@@ -656,10 +654,10 @@ const describeOver = (
       const ticks = interop().notifications.ticks;
       const registration = await ticks(null, (value) => {
         heard.push(value);
-      })();
+      });
 
-      await interop().tick({ value: 1 })();
-      await interop().tick({ value: 2 })();
+      await interop().tick({ value: 1 });
+      await interop().tick({ value: 2 });
       await expect
         .poll(() => {
           return heard;
@@ -679,10 +677,10 @@ const describeOver = (
         heard.push(value);
 
         return heard.length === 1 ? holding.promise : undefined;
-      })();
+      });
 
-      await interop().tick({ value: 1 })();
-      await interop().tick({ value: 2 })();
+      await interop().tick({ value: 1 });
+      await interop().tick({ value: 2 });
       await expect
         .poll(() => {
           return heard;
@@ -700,29 +698,29 @@ const describeOver = (
     });
 
     test('learns a session opened from its answer, and its end too', async () => {
-      await expect(interop().whoami(null)()).rejects.toMatchObject({
+      await expect(interop().whoami(null)).rejects.toMatchObject({
         code: ProtocolCode.SESSION_REQUIRED,
       });
-      await expect(interop().login({ name: 'ada' })()).resolves.toBe('ada');
+      await expect(interop().login({ name: 'ada' })).resolves.toBe('ada');
       expect(client.router.sessionToken).toMatch(/^[\w-]{22}$/);
-      await expect(interop().whoami(null)()).resolves.toBe('ada');
-      await expect(interop().logout(null)()).resolves.toBeNull();
+      await expect(interop().whoami(null)).resolves.toBe('ada');
+      await expect(interop().logout(null)).resolves.toBeNull();
       expect(client.router.sessionToken).toBeUndefined();
     });
 
     test('a call presenting the session it learned runs in it, the session opened anew presented anew, and none presented once it ended', async () => {
       const presenting = { credential: { scheme: CredentialScheme.OPAQUE } } as const;
 
-      await expect(interop().login({ name: 'ada' })(presenting)).rejects.toMatchObject({
+      await expect(interop().login({ name: 'ada' }, presenting)).rejects.toMatchObject({
         code: ProtocolCode.SESSION_REQUIRED,
         origin: 'local',
       });
-      await expect(interop().login({ name: 'ada' })()).resolves.toBe('ada');
-      await expect(interop().whoami(null)(presenting)).resolves.toBe('ada');
-      await expect(interop().login({ name: 'bob' })(presenting)).resolves.toBe('bob');
-      await expect(interop().whoami(null)(presenting)).resolves.toBe('bob');
-      await expect(interop().logout(null)(presenting)).resolves.toBeNull();
-      await expect(interop().whoami(null)(presenting)).rejects.toMatchObject({
+      await expect(interop().login({ name: 'ada' })).resolves.toBe('ada');
+      await expect(interop().whoami(null, presenting)).resolves.toBe('ada');
+      await expect(interop().login({ name: 'bob' }, presenting)).resolves.toBe('bob');
+      await expect(interop().whoami(null, presenting)).resolves.toBe('bob');
+      await expect(interop().logout(null, presenting)).resolves.toBeNull();
+      await expect(interop().whoami(null, presenting)).rejects.toMatchObject({
         code: ProtocolCode.SESSION_REQUIRED,
         origin: 'local',
       });
@@ -734,9 +732,9 @@ const describeOver = (
       client.router.credential = credential;
 
       // a login opens the connection's session, whatever the call presents
-      await expect(interop().login({ name: 'ada' })()).resolves.toBe('ada');
-      await expect(interop().whoami(null)()).resolves.toBe('grace');
-      await expect(interop().logout(null)()).rejects.toMatchObject({
+      await expect(interop().login({ name: 'ada' })).resolves.toBe('ada');
+      await expect(interop().whoami(null)).resolves.toBe('grace');
+      await expect(interop().logout(null)).rejects.toMatchObject({
         code: ProtocolCode.ACCESS_DENIED,
         detail: "a call in a credential's session ends no connection's session",
         origin: 'peer',
@@ -744,7 +742,7 @@ const describeOver = (
       expect(client.router.credential).toEqual(credential);
       // the connection's session stays, a call presenting none running in it
       await expect(
-        interop().whoami(null)({ credential: { scheme: CredentialScheme.NONE } })
+        interop().whoami(null, { credential: { scheme: CredentialScheme.NONE } })
       ).resolves.toBe('ada');
     });
 
@@ -753,7 +751,7 @@ const describeOver = (
 
       if (label === 'WebSocket') {
         // its upgrade carries none yet: a call presenting one fails before it goes
-        await expect(interop().whoami(null)({ credential: elsewhere })).rejects.toMatchObject({
+        await expect(interop().whoami(null, { credential: elsewhere })).rejects.toMatchObject({
           code: ProtocolCode.DESTINATION_UNREACHABLE,
           origin: 'local',
         });
@@ -771,12 +769,12 @@ const describeOver = (
         });
       }
 
-      await expect(interop().whoami(null)({ credential: elsewhere })).resolves.toBe('ada');
+      await expect(interop().whoami(null, { credential: elsewhere })).resolves.toBe('ada');
 
       if (label === 'WebSocket') {
         // over a WebSocket, those bytes alone: another credential fails before it goes
         await expect(
-          interop().whoami(null)({
+          interop().whoami(null, {
             credential: { carried: 'Interop sub=bob', scheme: CredentialScheme.ELSEWHERE },
           })
         ).rejects.toMatchObject({ code: ProtocolCode.DESTINATION_UNREACHABLE, origin: 'local' });
@@ -791,17 +789,17 @@ const describeOver = (
         { connectionTimeout: 2 ** 31, name: 'ada' },
         { name: 'ada', sessionTimeout: -1 },
       ]) {
-        await expect(interop().login(refused)()).rejects.toMatchObject(failed);
+        await expect(interop().login(refused)).rejects.toMatchObject(failed);
       }
 
-      await expect(interop().whoami(null)()).rejects.toMatchObject({
+      await expect(interop().whoami(null)).rejects.toMatchObject({
         code: ProtocolCode.SESSION_REQUIRED,
       });
-      await expect(interop().register({ destination: 41, timeout: 0 })()).rejects.toMatchObject(
+      await expect(interop().register({ destination: 41, timeout: 0 })).rejects.toMatchObject(
         failed
       );
-      await expect(interop().register({ destination: 41, timeout: 1.5 })()).resolves.toBe(41);
-      await expect(interop().unregister(null)()).resolves.toBe(true);
+      await expect(interop().register({ destination: 41, timeout: 1.5 })).resolves.toBe(41);
+      await expect(interop().unregister(null)).resolves.toBe(true);
 
       // a session timeout given ends its session once past, rounded; silence counts it alone
       await expect(
@@ -809,7 +807,7 @@ const describeOver = (
           connectionTimeout: 2 ** 31 - 1,
           name: 'ada',
           sessionTimeout: 99.6,
-        })()
+        })
       ).resolves.toBe('ada');
 
       // ! the other side's timer may not have fired on a loaded runner, and an ask that finds the
@@ -819,7 +817,7 @@ const describeOver = (
       for (let tries = 0; tries < 10 && code !== ProtocolCode.SESSION_REQUIRED; tries += 1) {
         await sleep(400);
         code = await interop()
-          .whoami(null)()
+          .whoami(null)
           .then(
             () => {
               return undefined;
@@ -837,8 +835,8 @@ const describeOver = (
       const failed = { code: ProtocolCode.PROCEDURE_FAILED };
 
       // rounded once, a half up, and answered as held
-      await expect(interop().slow({ milliseconds: 1.4999999 })()).resolves.toBe(1);
-      await expect(interop().slow({ milliseconds: 1.5 })()).resolves.toBe(2);
+      await expect(interop().slow({ milliseconds: 1.4999999 })).resolves.toBe(1);
+      await expect(interop().slow({ milliseconds: 1.5 })).resolves.toBe(2);
 
       // refused before it answers or arms a timer: 0 and 0.4 would answer at once otherwise
       for (const refused of [
@@ -850,11 +848,11 @@ const describeOver = (
         {},
         { answersFirst: true, heeds: false, milliseconds: 0.4 },
       ]) {
-        await expect(interop().slow(refused)()).rejects.toMatchObject(failed);
+        await expect(interop().slow(refused)).rejects.toMatchObject(failed);
       }
 
-      await expect(interop().bytes({ length: 0 })()).resolves.toBe('');
-      await expect(interop().bytes({ length: 3 })()).resolves.toBe('xxx');
+      await expect(interop().bytes({ length: 0 })).resolves.toBe('');
+      await expect(interop().bytes({ length: 3 })).resolves.toBe('xxx');
 
       for (const refused of [
         { length: -1 },
@@ -862,7 +860,7 @@ const describeOver = (
         { length: 16_777_215 },
         { length: '3' },
       ]) {
-        await expect(interop().bytes(refused)()).rejects.toMatchObject(failed);
+        await expect(interop().bytes(refused)).rejects.toMatchObject(failed);
       }
     });
 
@@ -870,8 +868,8 @@ const describeOver = (
     if (carriesTransfers) {
       test('a payload that goes as a transfer comes back as one, and so does a result too large for one envelope', async () => {
         const long = 'x'.repeat(3 * 1_048_576);
-        const echoed = await interop().echo(long)();
-        const sent = await interop().bytes({ length: 3 * 1_048_576 })();
+        const echoed = await interop().echo(long);
+        const sent = await interop().bytes({ length: 3 * 1_048_576 });
 
         // compared, not diffed: three mebibytes would bury a failure
         expect(echoed === long).toBe(true);
@@ -886,11 +884,11 @@ const describeOver = (
         const before = link.acceptedTwice;
 
         for (let index = 0; index < 16; index += 1) {
-          const each = createClient({ transport: link.participant.transportClient() });
+          const each = createClient({ transport: link.participant.client() });
 
           try {
             await each.connect({ server: 'interop-both' });
-            await expect(new InteropClient(each).echo({ index })()).resolves.toEqual({ index });
+            await expect(new InteropClient(each).echo({ index })).resolves.toEqual({ index });
           } finally {
             await each[Symbol.asyncDispose]();
           }
@@ -906,8 +904,8 @@ const describeOver = (
         link.isCopying = true;
 
         try {
-          await expect(interop().echo({ copied: true })()).resolves.toEqual({ copied: true });
-          await expect(interop().bytes({ length: 10 })()).resolves.toBe('x'.repeat(10));
+          await expect(interop().echo({ copied: true })).resolves.toEqual({ copied: true });
+          await expect(interop().bytes({ length: 10 })).resolves.toBe('x'.repeat(10));
         } finally {
           link.isCopying = false;
         }
@@ -919,7 +917,7 @@ const describeOver = (
         test("a string of 100,000 characters goes in parts both ways, under its broker's Maximum Packet Size", async () => {
           const long = 'y'.repeat(100_000);
 
-          expect((await interop().echo(long)()) === long).toBe(true);
+          expect((await interop().echo(long)) === long).toBe(true);
         });
       }
 
@@ -930,7 +928,7 @@ const describeOver = (
         (client as IClient<BrokerTransportClient>).router.transport.on('close', (wasClean) => {
           closes.push(wasClean);
         });
-        await expect(interop().echo('before')()).resolves.toBe('before');
+        await expect(interop().echo('before')).resolves.toBe('before');
         link.relay.cut();
         await expect
           .poll(() => {
@@ -955,11 +953,11 @@ const describeOver = (
           })
           .toBe(true);
 
-        const next = createClient({ transport: link.participant.transportClient() });
+        const next = createClient({ transport: link.participant.client() });
 
         try {
           await next.connect({ server: server.name });
-          await expect(new InteropClient(next).echo('after')()).resolves.toBe('after');
+          await expect(new InteropClient(next).echo('after')).resolves.toBe('after');
         } finally {
           await next[Symbol.asyncDispose]();
         }
@@ -1093,7 +1091,7 @@ const pathnameTrial = (
 
     try {
       await client.connect({ host: HOST, pathname: CONNECTED_PATHNAME, port: ports.httpPort });
-      await expect(new InteropClient(client).echo({ at: CONNECTED_PATHNAME })()).resolves.toEqual({
+      await expect(new InteropClient(client).echo({ at: CONNECTED_PATHNAME })).resolves.toEqual({
         at: CONNECTED_PATHNAME,
       });
     } finally {

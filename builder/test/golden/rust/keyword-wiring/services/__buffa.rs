@@ -109,7 +109,7 @@ pub struct ClassServerOptions {
     pub validates: Option<bool>,
 }
 
-/// The requester of each command of `Class`, its server's, by its name.
+/// The commands of `Class` to one connection, each by its name.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ClassCommands;
@@ -164,13 +164,55 @@ pub struct ClassRequesters {
 #[non_exhaustive]
 pub struct ClassNotifications;
 
+/// What the server side of `Class` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ClassOutbound {
+    notify: ClassNotifiers,
+}
+
+impl ClassOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &ClassNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ClassCommands, ClassNotifiers> {
+        ::bead::ServiceConnection::new(
+            ClassCommands,
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ClassNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ClassNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, _recipients: &::bead::Recipients) -> ClassNotifiers {
+        self.notify.clone()
+    }
+}
+
 /// The server side of `Class`, offered on one Bead server: only its resolvers are written.
 #[derive(Debug, Clone)]
 pub struct ClassServer {
     procedures: &'static ClassProcedures,
     service: ::bead::ServiceServer,
-    command: ClassCommands,
-    notify: ClassNotifiers,
+    outbound: ClassOutbound,
 }
 
 impl ClassServer {
@@ -187,27 +229,48 @@ impl ClassServer {
         layer.validates = options.validates;
 
         let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
-        let command = ClassCommands;
-        let notify = ClassNotifiers;
+        let outbound = ClassOutbound {
+            notify: ClassNotifiers,
+        };
 
         Ok(Self {
             procedures,
             service,
-            command,
-            notify,
+            outbound,
         })
     }
 
-    /// The requester of each command, made as the service is offered.
+    /// What it sends: to every subscriber, or to the connections a helper names.
     #[must_use]
-    pub const fn command(&self) -> &ClassCommands {
-        &self.command
+    pub fn outbound(&self) -> ClassOutbound {
+        self.outbound.clone()
     }
 
     /// Notifies each procedure's subscribers.
     #[must_use]
     pub const fn notify(&self) -> &ClassNotifiers {
-        &self.notify
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ClassCommands, ClassNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ClassNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ClassNotifiers> {
+        self.outbound.to_others(connection_handle)
     }
 
     /// Registers the resolver of `report`, before or after the offer.
@@ -405,7 +468,7 @@ pub struct ClientServerOptions {
     pub validates: Option<bool>,
 }
 
-/// The requester of each command of `Client`, its server's, by its name.
+/// The commands of `Client` to one connection, each by its name.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ClientCommands;
@@ -460,13 +523,55 @@ pub struct ClientRequesters {
 #[non_exhaustive]
 pub struct ClientNotifications;
 
+/// What the server side of `Client` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ClientOutbound {
+    notify: ClientNotifiers,
+}
+
+impl ClientOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &ClientNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ClientCommands, ClientNotifiers> {
+        ::bead::ServiceConnection::new(
+            ClientCommands,
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ClientNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ClientNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, _recipients: &::bead::Recipients) -> ClientNotifiers {
+        self.notify.clone()
+    }
+}
+
 /// The server side of `Client`, offered on one Bead server: only its resolvers are written.
 #[derive(Debug, Clone)]
 pub struct ClientServer {
     procedures: &'static ClientProcedures,
     service: ::bead::ServiceServer,
-    command: ClientCommands,
-    notify: ClientNotifiers,
+    outbound: ClientOutbound,
 }
 
 impl ClientServer {
@@ -483,27 +588,48 @@ impl ClientServer {
         layer.validates = options.validates;
 
         let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
-        let command = ClientCommands;
-        let notify = ClientNotifiers;
+        let outbound = ClientOutbound {
+            notify: ClientNotifiers,
+        };
 
         Ok(Self {
             procedures,
             service,
-            command,
-            notify,
+            outbound,
         })
     }
 
-    /// The requester of each command, made as the service is offered.
+    /// What it sends: to every subscriber, or to the connections a helper names.
     #[must_use]
-    pub const fn command(&self) -> &ClientCommands {
-        &self.command
+    pub fn outbound(&self) -> ClientOutbound {
+        self.outbound.clone()
     }
 
     /// Notifies each procedure's subscribers.
     #[must_use]
     pub const fn notify(&self) -> &ClientNotifiers {
-        &self.notify
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ClientCommands, ClientNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ClientNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ClientNotifiers> {
+        self.outbound.to_others(connection_handle)
     }
 
     /// Registers the resolver of `report`, before or after the offer.
@@ -701,7 +827,7 @@ pub struct OptionsServerOptions {
     pub validates: Option<bool>,
 }
 
-/// The requester of each command of `Options`, its server's, by its name.
+/// The commands of `Options` to one connection, each by its name.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct OptionsCommands;
@@ -756,13 +882,55 @@ pub struct OptionsRequesters {
 #[non_exhaustive]
 pub struct OptionsNotifications;
 
+/// What the server side of `Options` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct OptionsOutbound {
+    notify: OptionsNotifiers,
+}
+
+impl OptionsOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &OptionsNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<OptionsCommands, OptionsNotifiers> {
+        ::bead::ServiceConnection::new(
+            OptionsCommands,
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<OptionsNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<OptionsNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, _recipients: &::bead::Recipients) -> OptionsNotifiers {
+        self.notify.clone()
+    }
+}
+
 /// The server side of `Options`, offered on one Bead server: only its resolvers are written.
 #[derive(Debug, Clone)]
 pub struct OptionsServer {
     procedures: &'static OptionsProcedures,
     service: ::bead::ServiceServer,
-    command: OptionsCommands,
-    notify: OptionsNotifiers,
+    outbound: OptionsOutbound,
 }
 
 impl OptionsServer {
@@ -779,27 +947,48 @@ impl OptionsServer {
         layer.validates = options.validates;
 
         let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
-        let command = OptionsCommands;
-        let notify = OptionsNotifiers;
+        let outbound = OptionsOutbound {
+            notify: OptionsNotifiers,
+        };
 
         Ok(Self {
             procedures,
             service,
-            command,
-            notify,
+            outbound,
         })
     }
 
-    /// The requester of each command, made as the service is offered.
+    /// What it sends: to every subscriber, or to the connections a helper names.
     #[must_use]
-    pub const fn command(&self) -> &OptionsCommands {
-        &self.command
+    pub fn outbound(&self) -> OptionsOutbound {
+        self.outbound.clone()
     }
 
     /// Notifies each procedure's subscribers.
     #[must_use]
     pub const fn notify(&self) -> &OptionsNotifiers {
-        &self.notify
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<OptionsCommands, OptionsNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<OptionsNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<OptionsNotifiers> {
+        self.outbound.to_others(connection_handle)
     }
 
     /// Registers the resolver of `report`, before or after the offer.
@@ -997,7 +1186,7 @@ pub struct AsyncServerOptions {
     pub validates: Option<bool>,
 }
 
-/// The requester of each command of `Async`, its server's, by its name.
+/// The commands of `Async` to one connection, each by its name.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct AsyncCommands;
@@ -1052,13 +1241,55 @@ pub struct AsyncRequesters {
 #[non_exhaustive]
 pub struct AsyncNotifications;
 
+/// What the server side of `Async` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct AsyncOutbound {
+    notify: AsyncNotifiers,
+}
+
+impl AsyncOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &AsyncNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<AsyncCommands, AsyncNotifiers> {
+        ::bead::ServiceConnection::new(
+            AsyncCommands,
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<AsyncNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<AsyncNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, _recipients: &::bead::Recipients) -> AsyncNotifiers {
+        self.notify.clone()
+    }
+}
+
 /// The server side of `Async`, offered on one Bead server: only its resolvers are written.
 #[derive(Debug, Clone)]
 pub struct AsyncServer {
     procedures: &'static AsyncProcedures,
     service: ::bead::ServiceServer,
-    command: AsyncCommands,
-    notify: AsyncNotifiers,
+    outbound: AsyncOutbound,
 }
 
 impl AsyncServer {
@@ -1075,27 +1306,48 @@ impl AsyncServer {
         layer.validates = options.validates;
 
         let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
-        let command = AsyncCommands;
-        let notify = AsyncNotifiers;
+        let outbound = AsyncOutbound {
+            notify: AsyncNotifiers,
+        };
 
         Ok(Self {
             procedures,
             service,
-            command,
-            notify,
+            outbound,
         })
     }
 
-    /// The requester of each command, made as the service is offered.
+    /// What it sends: to every subscriber, or to the connections a helper names.
     #[must_use]
-    pub const fn command(&self) -> &AsyncCommands {
-        &self.command
+    pub fn outbound(&self) -> AsyncOutbound {
+        self.outbound.clone()
     }
 
     /// Notifies each procedure's subscribers.
     #[must_use]
     pub const fn notify(&self) -> &AsyncNotifiers {
-        &self.notify
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<AsyncCommands, AsyncNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<AsyncNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<AsyncNotifiers> {
+        self.outbound.to_others(connection_handle)
     }
 
     /// Registers the resolver of `report`, before or after the offer.
@@ -1293,7 +1545,7 @@ pub struct ObjectServerOptions {
     pub validates: Option<bool>,
 }
 
-/// The requester of each command of `Object`, its server's, by its name.
+/// The commands of `Object` to one connection, each by its name.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ObjectCommands;
@@ -1348,13 +1600,55 @@ pub struct ObjectRequesters {
 #[non_exhaustive]
 pub struct ObjectNotifications;
 
+/// What the server side of `Object` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ObjectOutbound {
+    notify: ObjectNotifiers,
+}
+
+impl ObjectOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &ObjectNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ObjectCommands, ObjectNotifiers> {
+        ::bead::ServiceConnection::new(
+            ObjectCommands,
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ObjectNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ObjectNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, _recipients: &::bead::Recipients) -> ObjectNotifiers {
+        self.notify.clone()
+    }
+}
+
 /// The server side of `Object`, offered on one Bead server: only its resolvers are written.
 #[derive(Debug, Clone)]
 pub struct ObjectServer {
     procedures: &'static ObjectProcedures,
     service: ::bead::ServiceServer,
-    command: ObjectCommands,
-    notify: ObjectNotifiers,
+    outbound: ObjectOutbound,
 }
 
 impl ObjectServer {
@@ -1371,27 +1665,48 @@ impl ObjectServer {
         layer.validates = options.validates;
 
         let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
-        let command = ObjectCommands;
-        let notify = ObjectNotifiers;
+        let outbound = ObjectOutbound {
+            notify: ObjectNotifiers,
+        };
 
         Ok(Self {
             procedures,
             service,
-            command,
-            notify,
+            outbound,
         })
     }
 
-    /// The requester of each command, made as the service is offered.
+    /// What it sends: to every subscriber, or to the connections a helper names.
     #[must_use]
-    pub const fn command(&self) -> &ObjectCommands {
-        &self.command
+    pub fn outbound(&self) -> ObjectOutbound {
+        self.outbound.clone()
     }
 
     /// Notifies each procedure's subscribers.
     #[must_use]
     pub const fn notify(&self) -> &ObjectNotifiers {
-        &self.notify
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ObjectCommands, ObjectNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ObjectNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ObjectNotifiers> {
+        self.outbound.to_others(connection_handle)
     }
 
     /// Registers the resolver of `report`, before or after the offer.
@@ -1589,7 +1904,7 @@ pub struct ServerServerOptions {
     pub validates: Option<bool>,
 }
 
-/// The requester of each command of `Server`, its server's, by its name.
+/// The commands of `Server` to one connection, each by its name.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ServerCommands;
@@ -1644,13 +1959,55 @@ pub struct ServerRequesters {
 #[non_exhaustive]
 pub struct ServerNotifications;
 
+/// What the server side of `Server` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ServerOutbound {
+    notify: ServerNotifiers,
+}
+
+impl ServerOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &ServerNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ServerCommands, ServerNotifiers> {
+        ::bead::ServiceConnection::new(
+            ServerCommands,
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ServerNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ServerNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, _recipients: &::bead::Recipients) -> ServerNotifiers {
+        self.notify.clone()
+    }
+}
+
 /// The server side of `Server`, offered on one Bead server: only its resolvers are written.
 #[derive(Debug, Clone)]
 pub struct ServerServer {
     procedures: &'static ServerProcedures,
     service: ::bead::ServiceServer,
-    command: ServerCommands,
-    notify: ServerNotifiers,
+    outbound: ServerOutbound,
 }
 
 impl ServerServer {
@@ -1667,27 +2024,48 @@ impl ServerServer {
         layer.validates = options.validates;
 
         let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
-        let command = ServerCommands;
-        let notify = ServerNotifiers;
+        let outbound = ServerOutbound {
+            notify: ServerNotifiers,
+        };
 
         Ok(Self {
             procedures,
             service,
-            command,
-            notify,
+            outbound,
         })
     }
 
-    /// The requester of each command, made as the service is offered.
+    /// What it sends: to every subscriber, or to the connections a helper names.
     #[must_use]
-    pub const fn command(&self) -> &ServerCommands {
-        &self.command
+    pub fn outbound(&self) -> ServerOutbound {
+        self.outbound.clone()
     }
 
     /// Notifies each procedure's subscribers.
     #[must_use]
     pub const fn notify(&self) -> &ServerNotifiers {
-        &self.notify
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ServerCommands, ServerNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ServerNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ServerNotifiers> {
+        self.outbound.to_others(connection_handle)
     }
 
     /// Registers the resolver of `report`, before or after the offer.
@@ -1777,5 +2155,1226 @@ impl ServerClient {
     }
 }
 
+/// The procedures of `To`: service 7, revision 1.
+///
+/// <p>A station, wired whole: its requests and its watch served over WebSocket, and called by a client of its own.</p>
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ToProcedures {
+    /// The procedure `to`, which notifies and admits every call.
+    ///
+    /// <p>Notifies each reading, for an operator.</p>
+    pub to: ::bead::NotifyingDescriptor<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The command `notify`, which admits every call.
+    ///
+    /// <p>Asks a client its name.</p>
+    pub notify: ::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>,
+}
+
+impl ToProcedures {
+    /// Each procedure of `To`, described once a process: the one set its server side and its client side match a descriptor against.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses a descriptor or a codec of the service.
+    pub fn get() -> Result<&'static Self, ::bead::ProgrammerError> {
+        static PROCEDURES: ::std::sync::LazyLock<Result<ToProcedures, ::bead::ProgrammerError>> =
+            ::std::sync::LazyLock::new(ToProcedures::made);
+
+        PROCEDURES.as_ref().map_err(::core::clone::Clone::clone)
+    }
+
+    fn made() -> Result<Self, ::bead::ProgrammerError> {
+        Ok(Self {
+            to: Self::to()?,
+            notify: Self::notify()?,
+        })
+    }
+
+    // the descriptor of `to`
+    fn to() -> Result<::bead::NotifyingDescriptor<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+        ::bead::notifying_of(
+            ::bead::DescriptorInit {
+                procedure: ::bead::Procedure {
+                    service_id: 7,
+                    procedure_id: 1,
+                    service_revision: 1,
+                    procedure_name: "to".to_owned(),
+                    procedure_kind: None,
+                    maximum_payload_bytes: None,
+                    deprecation: None,
+                },
+                admission: ::bead::AdmissionRule::None,
+                failures: ::std::vec::Vec::new(),
+                request: ::bead::JsonCodec,
+                result: ::bead::JsonCodec,
+                validate: None,
+            },
+            ::bead::JsonCodec,
+        )
+    }
+
+    // the descriptor of `notify`
+    fn notify() -> Result<::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>, ::bead::ProgrammerError> {
+        ::bead::command_of(::bead::DescriptorInit {
+            procedure: ::bead::Procedure {
+                service_id: 7,
+                procedure_id: 2,
+                service_revision: 1,
+                procedure_name: "notify".to_owned(),
+                procedure_kind: None,
+                maximum_payload_bytes: None,
+                deprecation: None,
+            },
+            admission: ::bead::AdmissionRule::None,
+            failures: ::std::vec::Vec::new(),
+            request: ::bead::TextCodec,
+            result: ::bead::TextCodec,
+            validate: None,
+        })
+    }
+
+    /// Every procedure, in their ids' order: what its server side and its client side are built over.
+    #[must_use]
+    pub fn all(&self) -> ::std::vec::Vec<::bead::ServiceProcedure> {
+        ::std::vec![
+            ::bead::ServiceProcedure::from(&self.to),
+            ::bead::ServiceProcedure::from(&self.notify),
+        ]
+    }
+}
+
+/// The failures of `To`: service 7's catalogue, and whether a failure received is one of it.
+#[derive(Debug, Clone, Copy)]
+pub struct ToFailures;
+
+impl ToFailures {
+    /// The failure `NOT_FOUND`, code 1.
+    ///
+    /// <p>No such reading.</p>
+    pub const NOT_FOUND: ::bead::ListedFailure = ::bead::ListedFailure::new(
+        "NOT_FOUND",
+        ::core::num::NonZeroU16::new(1).expect("a failure's code, from 1 to 65,535 (spec 9.5)"),
+    );
+
+    /// The catalogue of service 7, every failure of it, made once a process.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the catalogue.
+    pub fn catalogue() -> Result<&'static ::bead::FailureCatalogue, ::bead::ProgrammerError> {
+        static CATALOGUE: ::std::sync::LazyLock<Result<::bead::FailureCatalogue, ::bead::ProgrammerError>> =
+            ::std::sync::LazyLock::new(|| {
+                ::bead::failures_of(7, &[ToFailures::NOT_FOUND])
+            });
+
+        CATALOGUE.as_ref().map_err(::core::clone::Clone::clone)
+    }
+
+    /// Whether `error` is `failure`, answered by a procedure of this service.
+    #[must_use]
+    pub fn is(error: &::bead::CallError, failure: &::bead::ListedFailure) -> bool {
+        Self::catalogue().is_ok_and(|catalogue| catalogue.is(error, failure))
+    }
+}
+
+/// The hooks of `To`: none, since no procedure names one.
+#[derive(Debug, Clone)]
+pub struct ToAdmissions;
+
+/// What the server side of `To` is given: how it judges requests.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct ToServerOptions {
+    /// Whether its rules stop at the first violation: `false` when none.
+    pub fail_fast: Option<bool>,
+    /// Whether its commands judge their requests by their rules: `false` when none.
+    pub validates: Option<bool>,
+}
+
+/// The commands of `To` to one connection, each by its name.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ToCommands {
+    /// The command `notify`.
+    ///
+    /// <p>Asks a client its name.</p>
+    pub notify: ::bead::Command<::bead::TextCodec, ::bead::TextCodec>,
+}
+
+/// What notifies the subscribers of each procedure of `To` that notifies.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ToNotifiers {
+    /// Notifies the subscribers of `to`.
+    pub to: ::bead::Notifier<::bead::JsonCodec>,
+}
+
+/// Each procedure's resolver the server side of `To` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct ToResolvers {
+    /// The resolver of `to`, which notifies.
+    pub to: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+}
+
+impl ::core::fmt::Debug for ToResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("ToResolvers").finish_non_exhaustive()
+    }
+}
+
+/// The window each procedure of `To` that notifies is asked for; none, unpaced.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct ToWindows {
+    /// The window of `to`, a whole number above 0.
+    pub to: Option<u64>,
+}
+
+/// What a client side of `To` is given besides its Bead client: whether it validates, and the windows of its notifications.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct ToClientOptions {
+    /// Whether the judging of a request stops at its first violation: `false` when none.
+    pub fail_fast: Option<bool>,
+    /// Whether each requester judges a request by its rules before it goes: `false` when none.
+    pub validates: Option<bool>,
+    /// The window of each procedure that notifies: unpaced when none.
+    pub windows: Option<ToWindows>,
+}
+
+/// The requester of each procedure of `To` its server answers, its client's, by its name.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ToRequesters {
+    /// The requester of `to`.
+    ///
+    /// <p>Notifies each reading, for an operator.</p>
+    pub to: ::bead::Request<::bead::JsonCodec, ::bead::JsonCodec>,
+}
+
+/// The notification of each procedure of `To` that notifies.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ToNotifications {
+    /// The notification of `to`.
+    pub to: ::bead::Notification<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>,
+}
+
+/// Each command's resolver a client side of `To` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct ToCommandResolvers {
+    /// The resolver of `notify`.
+    pub notify: ::bead::ResolverCallback<::bead::TextCodec, ::bead::TextCodec>,
+}
+
+impl ::core::fmt::Debug for ToCommandResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("ToCommandResolvers").finish_non_exhaustive()
+    }
+}
+
+/// What the server side of `To` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ToOutbound {
+    ask_notify: ::bead::CommandRequester<::bead::TextCodec, ::bead::TextCodec>,
+    notify: ToNotifiers,
+}
+
+impl ToOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &ToNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ToCommands, ToNotifiers> {
+        ::bead::ServiceConnection::new(
+            ToCommands {
+                notify: self.ask_notify.to(connection_handle),
+            },
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ToNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ToNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, recipients: &::bead::Recipients) -> ToNotifiers {
+        ToNotifiers {
+            to: self.notify.to.addressed(recipients),
+        }
+    }
+}
+
+/// The server side of `To`, offered on one Bead server: only its resolvers are written.
+#[derive(Debug, Clone)]
+pub struct ToServer {
+    procedures: &'static ToProcedures,
+    service: ::bead::ServiceServer,
+    outbound: ToOutbound,
+}
+
+impl ToServer {
+    /// The server side of `To`, given its options, whose procedures name no hook.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service, or the service layer its options.
+    pub fn new(options: &ToServerOptions) -> Result<Self, ::bead::ProgrammerError> {
+        let procedures = ToProcedures::get()?;
+        let mut layer = ::bead::ServiceServerOptions::default();
+
+        layer.fail_fast = options.fail_fast;
+        layer.validates = options.validates;
+
+        let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
+        let outbound = ToOutbound {
+            ask_notify: service.command_of(&procedures.notify)?,
+            notify: ToNotifiers {
+                to: service.notifier_of(&procedures.to)?,
+            },
+        };
+
+        Ok(Self {
+            procedures,
+            service,
+            outbound,
+        })
+    }
+
+    /// What it sends: to every subscriber, or to the connections a helper names.
+    #[must_use]
+    pub fn outbound(&self) -> ToOutbound {
+        self.outbound.clone()
+    }
+
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &ToNotifiers {
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ToCommands, ToNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ToNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ToNotifiers> {
+        self.outbound.to_others(connection_handle)
+    }
+
+    /// Registers the resolver of `to`, which notifies, before or after the offer.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one its server refuses.
+    pub fn on_to<F, Fut>(&self, resolver: F) -> Result<(), ::bead::ProgrammerError>
+    where
+        F: Fn(
+                ::bead::RequestProps<<::bead::JsonCodec as ::bead::PayloadCodec>::Value>,
+                ::bead::Response<::bead::JsonCodec>,
+            ) -> Fut
+            + Send
+            + Sync
+            + 'static,
+        Fut: ::core::future::Future<Output = Result<(), ::bead::ResolverError>> + Send + 'static,
+    {
+        self.service.on_notifying(
+            &self.procedures.to,
+            ::std::sync::Arc::new(move |request, response| ::std::boxed::Box::pin(resolver(request, response))),
+        )
+    }
+
+    /// Offers every resolver, now and later, on `server`, once.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a service offered already, or a resolver its server refuses.
+    pub fn offer(&self, server: &::bead::Server) -> Result<(), ::bead::ProgrammerError> {
+        self.service.offer(server)
+    }
+
+    /// The procedures a client calls that no resolver answers yet.
+    #[must_use]
+    pub fn procedures_without_resolver(&self) -> ::std::vec::Vec<::bead::Procedure> {
+        self.service.procedures_without_resolver()
+    }
+}
+
+/// The client side of `To`, over one Bead client: a requester of each procedure its server answers, by its name.
+#[derive(Debug, Clone)]
+pub struct ToClient {
+    procedures: &'static ToProcedures,
+    service: ::bead::ServiceClient,
+    request: ToRequesters,
+    notifications: ToNotifications,
+}
+
+impl ToClient {
+    /// The client side of `To`, over `client`, given its options: whether it validates, and the windows of its notifications.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service; for a window of 0, a second client side over one client at another window, or a procedure its router refuses to declare.
+    pub fn new(client: &::bead::Client, options: &ToClientOptions) -> Result<Self, ::bead::ProgrammerError> {
+        let procedures = ToProcedures::get()?;
+        let mut layer = ::bead::ServiceClientOptions::default();
+
+        let windows = options.windows.clone().unwrap_or_default();
+        let mut given = ::std::collections::BTreeMap::new();
+
+        if let Some(window) = windows.to {
+            given.insert("to".to_owned(), window);
+        }
+
+        layer.windows = Some(given);
+        layer.fail_fast = options.fail_fast;
+        layer.validates = options.validates;
+
+        let service = ::bead::ServiceClient::new(procedures.all(), client, &layer)?;
+        let request = ToRequesters {
+            to: service.requester_of(procedures.to.descriptor())?,
+        };
+        let notifications = ToNotifications {
+            to: service.notification_of(&procedures.to)?,
+        };
+
+        Ok(Self {
+            procedures,
+            service,
+            request,
+            notifications,
+        })
+    }
+
+    /// The requester of each procedure its server answers, by its name.
+    #[must_use]
+    pub const fn request(&self) -> &ToRequesters {
+        &self.request
+    }
+
+    /// The notification of each procedure that notifies, at the window its options gave, or unpaced.
+    #[must_use]
+    pub const fn notifications(&self) -> &ToNotifications {
+        &self.notifications
+    }
+
+    /// Registers the resolver of the command `notify`, which it answers.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one its router refuses.
+    pub fn on_notify<F, Fut>(&self, resolver: F) -> Result<(), ::bead::ProgrammerError>
+    where
+        F: Fn(
+                ::bead::RequestProps<<::bead::TextCodec as ::bead::PayloadCodec>::Value>,
+                ::bead::Response<::bead::TextCodec>,
+            ) -> Fut
+            + Send
+            + Sync
+            + 'static,
+        Fut: ::core::future::Future<Output = Result<(), ::bead::ResolverError>> + Send + 'static,
+    {
+        self.service.on(
+            &self.procedures.notify,
+            ::std::sync::Arc::new(move |request, response| ::std::boxed::Box::pin(resolver(request, response))),
+        )
+    }
+}
+
+/// The procedures of `Mqtt`: service 8, revision 1.
+///
+/// <p>A station, wired whole: its requests and its watch served over WebSocket, and called by a client of its own.</p>
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct MqttProcedures {
+    /// The procedure `offer`, which admits every call.
+    ///
+    /// <p>Reports a reading.</p>
+    pub offer: ::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The procedure `to`, which notifies and admits every call.
+    ///
+    /// <p>Notifies each reading, for an operator.</p>
+    pub to: ::bead::NotifyingDescriptor<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The procedure `notify`, which notifies and admits every call.
+    ///
+    /// <p>Notifies each reading, for an operator.</p>
+    pub notify: ::bead::NotifyingDescriptor<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The procedure `command`, which notifies and admits every call.
+    ///
+    /// <p>Notifies each reading, for an operator.</p>
+    pub command: ::bead::NotifyingDescriptor<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The command `toEach`, which admits every call.
+    ///
+    /// <p>Asks a client its name.</p>
+    pub to_each: ::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>,
+    /// The command `toOthers`, which admits every call.
+    ///
+    /// <p>Asks a client its name.</p>
+    pub to_others: ::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>,
+    /// The command `outbound`, which admits every call.
+    ///
+    /// <p>Asks a client its name.</p>
+    pub outbound: ::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>,
+}
+
+impl MqttProcedures {
+    /// Each procedure of `Mqtt`, described once a process: the one set its server side and its client side match a descriptor against.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses a descriptor or a codec of the service.
+    pub fn get() -> Result<&'static Self, ::bead::ProgrammerError> {
+        static PROCEDURES: ::std::sync::LazyLock<Result<MqttProcedures, ::bead::ProgrammerError>> =
+            ::std::sync::LazyLock::new(MqttProcedures::made);
+
+        PROCEDURES.as_ref().map_err(::core::clone::Clone::clone)
+    }
+
+    fn made() -> Result<Self, ::bead::ProgrammerError> {
+        Ok(Self {
+            offer: Self::offer()?,
+            to: Self::to()?,
+            notify: Self::notify()?,
+            command: Self::command()?,
+            to_each: Self::to_each()?,
+            to_others: Self::to_others()?,
+            outbound: Self::outbound()?,
+        })
+    }
+
+    // the descriptor of `offer`
+    fn offer() -> Result<::bead::Descriptor<::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+        ::bead::request_of(::bead::DescriptorInit {
+            procedure: ::bead::Procedure {
+                service_id: 8,
+                procedure_id: 1,
+                service_revision: 1,
+                procedure_name: "offer".to_owned(),
+                procedure_kind: None,
+                maximum_payload_bytes: None,
+                deprecation: None,
+            },
+            admission: ::bead::AdmissionRule::None,
+            failures: ::std::vec![MqttFailures::NOT_FOUND],
+            request: ::bead::JsonCodec,
+            result: ::bead::JsonCodec,
+            validate: None,
+        })
+    }
+
+    // the descriptor of `to`
+    fn to() -> Result<::bead::NotifyingDescriptor<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+        ::bead::notifying_of(
+            ::bead::DescriptorInit {
+                procedure: ::bead::Procedure {
+                    service_id: 8,
+                    procedure_id: 2,
+                    service_revision: 1,
+                    procedure_name: "to".to_owned(),
+                    procedure_kind: None,
+                    maximum_payload_bytes: None,
+                    deprecation: None,
+                },
+                admission: ::bead::AdmissionRule::None,
+                failures: ::std::vec::Vec::new(),
+                request: ::bead::JsonCodec,
+                result: ::bead::JsonCodec,
+                validate: None,
+            },
+            ::bead::JsonCodec,
+        )
+    }
+
+    // the descriptor of `notify`
+    fn notify() -> Result<::bead::NotifyingDescriptor<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+        ::bead::notifying_of(
+            ::bead::DescriptorInit {
+                procedure: ::bead::Procedure {
+                    service_id: 8,
+                    procedure_id: 3,
+                    service_revision: 1,
+                    procedure_name: "notify".to_owned(),
+                    procedure_kind: None,
+                    maximum_payload_bytes: None,
+                    deprecation: None,
+                },
+                admission: ::bead::AdmissionRule::None,
+                failures: ::std::vec::Vec::new(),
+                request: ::bead::JsonCodec,
+                result: ::bead::JsonCodec,
+                validate: None,
+            },
+            ::bead::JsonCodec,
+        )
+    }
+
+    // the descriptor of `command`
+    fn command() -> Result<::bead::NotifyingDescriptor<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>, ::bead::ProgrammerError> {
+        ::bead::notifying_of(
+            ::bead::DescriptorInit {
+                procedure: ::bead::Procedure {
+                    service_id: 8,
+                    procedure_id: 4,
+                    service_revision: 1,
+                    procedure_name: "command".to_owned(),
+                    procedure_kind: None,
+                    maximum_payload_bytes: None,
+                    deprecation: None,
+                },
+                admission: ::bead::AdmissionRule::None,
+                failures: ::std::vec::Vec::new(),
+                request: ::bead::JsonCodec,
+                result: ::bead::JsonCodec,
+                validate: None,
+            },
+            ::bead::JsonCodec,
+        )
+    }
+
+    // the descriptor of `toEach`
+    fn to_each() -> Result<::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>, ::bead::ProgrammerError> {
+        ::bead::command_of(::bead::DescriptorInit {
+            procedure: ::bead::Procedure {
+                service_id: 8,
+                procedure_id: 5,
+                service_revision: 1,
+                procedure_name: "toEach".to_owned(),
+                procedure_kind: None,
+                maximum_payload_bytes: None,
+                deprecation: None,
+            },
+            admission: ::bead::AdmissionRule::None,
+            failures: ::std::vec::Vec::new(),
+            request: ::bead::TextCodec,
+            result: ::bead::TextCodec,
+            validate: None,
+        })
+    }
+
+    // the descriptor of `toOthers`
+    fn to_others() -> Result<::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>, ::bead::ProgrammerError> {
+        ::bead::command_of(::bead::DescriptorInit {
+            procedure: ::bead::Procedure {
+                service_id: 8,
+                procedure_id: 6,
+                service_revision: 1,
+                procedure_name: "toOthers".to_owned(),
+                procedure_kind: None,
+                maximum_payload_bytes: None,
+                deprecation: None,
+            },
+            admission: ::bead::AdmissionRule::None,
+            failures: ::std::vec::Vec::new(),
+            request: ::bead::TextCodec,
+            result: ::bead::TextCodec,
+            validate: None,
+        })
+    }
+
+    // the descriptor of `outbound`
+    fn outbound() -> Result<::bead::Descriptor<::bead::TextCodec, ::bead::TextCodec>, ::bead::ProgrammerError> {
+        ::bead::command_of(::bead::DescriptorInit {
+            procedure: ::bead::Procedure {
+                service_id: 8,
+                procedure_id: 7,
+                service_revision: 1,
+                procedure_name: "outbound".to_owned(),
+                procedure_kind: None,
+                maximum_payload_bytes: None,
+                deprecation: None,
+            },
+            admission: ::bead::AdmissionRule::None,
+            failures: ::std::vec::Vec::new(),
+            request: ::bead::TextCodec,
+            result: ::bead::TextCodec,
+            validate: None,
+        })
+    }
+
+    /// Every procedure, in their ids' order: what its server side and its client side are built over.
+    #[must_use]
+    pub fn all(&self) -> ::std::vec::Vec<::bead::ServiceProcedure> {
+        ::std::vec![
+            ::bead::ServiceProcedure::from(&self.offer),
+            ::bead::ServiceProcedure::from(&self.to),
+            ::bead::ServiceProcedure::from(&self.notify),
+            ::bead::ServiceProcedure::from(&self.command),
+            ::bead::ServiceProcedure::from(&self.to_each),
+            ::bead::ServiceProcedure::from(&self.to_others),
+            ::bead::ServiceProcedure::from(&self.outbound),
+        ]
+    }
+}
+
+/// The failures of `Mqtt`: service 8's catalogue, and whether a failure received is one of it.
+#[derive(Debug, Clone, Copy)]
+pub struct MqttFailures;
+
+impl MqttFailures {
+    /// The failure `NOT_FOUND`, code 1.
+    ///
+    /// <p>No such reading.</p>
+    pub const NOT_FOUND: ::bead::ListedFailure = ::bead::ListedFailure::new(
+        "NOT_FOUND",
+        ::core::num::NonZeroU16::new(1).expect("a failure's code, from 1 to 65,535 (spec 9.5)"),
+    );
+
+    /// The catalogue of service 8, every failure of it, made once a process.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the catalogue.
+    pub fn catalogue() -> Result<&'static ::bead::FailureCatalogue, ::bead::ProgrammerError> {
+        static CATALOGUE: ::std::sync::LazyLock<Result<::bead::FailureCatalogue, ::bead::ProgrammerError>> =
+            ::std::sync::LazyLock::new(|| {
+                ::bead::failures_of(8, &[MqttFailures::NOT_FOUND])
+            });
+
+        CATALOGUE.as_ref().map_err(::core::clone::Clone::clone)
+    }
+
+    /// Whether `error` is `failure`, answered by a procedure of this service.
+    #[must_use]
+    pub fn is(error: &::bead::CallError, failure: &::bead::ListedFailure) -> bool {
+        Self::catalogue().is_ok_and(|catalogue| catalogue.is(error, failure))
+    }
+}
+
+/// The hooks of `Mqtt`: none, since no procedure names one.
+#[derive(Debug, Clone)]
+pub struct MqttAdmissions;
+
+/// What the server side of `Mqtt` is given: how it judges requests.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct MqttServerOptions {
+    /// Whether its rules stop at the first violation: `false` when none.
+    pub fail_fast: Option<bool>,
+    /// Whether its commands judge their requests by their rules: `false` when none.
+    pub validates: Option<bool>,
+}
+
+/// The commands of `Mqtt` to one connection, each by its name.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct MqttCommands {
+    /// The command `toEach`.
+    ///
+    /// <p>Asks a client its name.</p>
+    pub to_each: ::bead::Command<::bead::TextCodec, ::bead::TextCodec>,
+    /// The command `toOthers`.
+    ///
+    /// <p>Asks a client its name.</p>
+    pub to_others: ::bead::Command<::bead::TextCodec, ::bead::TextCodec>,
+    /// The command `outbound`.
+    ///
+    /// <p>Asks a client its name.</p>
+    pub outbound: ::bead::Command<::bead::TextCodec, ::bead::TextCodec>,
+}
+
+/// What notifies the subscribers of each procedure of `Mqtt` that notifies.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct MqttNotifiers {
+    /// Notifies the subscribers of `to`.
+    pub to: ::bead::Notifier<::bead::JsonCodec>,
+    /// Notifies the subscribers of `notify`.
+    pub notify: ::bead::Notifier<::bead::JsonCodec>,
+    /// Notifies the subscribers of `command`.
+    pub command: ::bead::Notifier<::bead::JsonCodec>,
+}
+
+/// Each procedure's resolver the server side of `Mqtt` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct MqttResolvers {
+    /// The resolver of `offer`.
+    pub offer: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `to`, which notifies.
+    pub to: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `notify`, which notifies.
+    pub notify: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The resolver of `command`, which notifies.
+    pub command: ::bead::ResolverCallback<::bead::JsonCodec, ::bead::JsonCodec>,
+}
+
+impl ::core::fmt::Debug for MqttResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("MqttResolvers").finish_non_exhaustive()
+    }
+}
+
+/// The window each procedure of `Mqtt` that notifies is asked for; none, unpaced.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct MqttWindows {
+    /// The window of `to`, a whole number above 0.
+    pub to: Option<u64>,
+    /// The window of `notify`, a whole number above 0.
+    pub notify: Option<u64>,
+    /// The window of `command`, a whole number above 0.
+    pub command: Option<u64>,
+}
+
+/// What a client side of `Mqtt` is given besides its Bead client: whether it validates, and the windows of its notifications.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct MqttClientOptions {
+    /// Whether the judging of a request stops at its first violation: `false` when none.
+    pub fail_fast: Option<bool>,
+    /// Whether each requester judges a request by its rules before it goes: `false` when none.
+    pub validates: Option<bool>,
+    /// The window of each procedure that notifies: unpaced when none.
+    pub windows: Option<MqttWindows>,
+}
+
+/// The requester of each procedure of `Mqtt` its server answers, its client's, by its name.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct MqttRequesters {
+    /// The requester of `offer`.
+    ///
+    /// <p>Reports a reading.</p>
+    pub offer: ::bead::Request<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The requester of `to`.
+    ///
+    /// <p>Notifies each reading, for an operator.</p>
+    pub to: ::bead::Request<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The requester of `notify`.
+    ///
+    /// <p>Notifies each reading, for an operator.</p>
+    pub notify: ::bead::Request<::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The requester of `command`.
+    ///
+    /// <p>Notifies each reading, for an operator.</p>
+    pub command: ::bead::Request<::bead::JsonCodec, ::bead::JsonCodec>,
+}
+
+/// The notification of each procedure of `Mqtt` that notifies.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct MqttNotifications {
+    /// The notification of `to`.
+    pub to: ::bead::Notification<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The notification of `notify`.
+    pub notify: ::bead::Notification<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>,
+    /// The notification of `command`.
+    pub command: ::bead::Notification<::bead::JsonCodec, ::bead::JsonCodec, ::bead::JsonCodec>,
+}
+
+/// Each command's resolver a client side of `Mqtt` answers, by its name: every one is required.
+#[derive(Clone)]
+pub struct MqttCommandResolvers {
+    /// The resolver of `toEach`.
+    pub to_each: ::bead::ResolverCallback<::bead::TextCodec, ::bead::TextCodec>,
+    /// The resolver of `toOthers`.
+    pub to_others: ::bead::ResolverCallback<::bead::TextCodec, ::bead::TextCodec>,
+    /// The resolver of `outbound`.
+    pub outbound: ::bead::ResolverCallback<::bead::TextCodec, ::bead::TextCodec>,
+}
+
+impl ::core::fmt::Debug for MqttCommandResolvers {
+    fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        formatter.debug_struct("MqttCommandResolvers").finish_non_exhaustive()
+    }
+}
+
+/// What the server side of `Mqtt` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct MqttOutbound {
+    ask_to_each: ::bead::CommandRequester<::bead::TextCodec, ::bead::TextCodec>,
+    ask_to_others: ::bead::CommandRequester<::bead::TextCodec, ::bead::TextCodec>,
+    ask_outbound: ::bead::CommandRequester<::bead::TextCodec, ::bead::TextCodec>,
+    notify: MqttNotifiers,
+}
+
+impl MqttOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &MqttNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<MqttCommands, MqttNotifiers> {
+        ::bead::ServiceConnection::new(
+            MqttCommands {
+                to_each: self.ask_to_each.to(connection_handle),
+                to_others: self.ask_to_others.to(connection_handle),
+                outbound: self.ask_outbound.to(connection_handle),
+            },
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<MqttNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<MqttNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, recipients: &::bead::Recipients) -> MqttNotifiers {
+        MqttNotifiers {
+            to: self.notify.to.addressed(recipients),
+            notify: self.notify.notify.addressed(recipients),
+            command: self.notify.command.addressed(recipients),
+        }
+    }
+}
+
+/// The server side of `Mqtt`, offered on one Bead server: only its resolvers are written.
+#[derive(Debug, Clone)]
+pub struct MqttServer {
+    procedures: &'static MqttProcedures,
+    service: ::bead::ServiceServer,
+    outbound: MqttOutbound,
+}
+
+impl MqttServer {
+    /// The server side of `Mqtt`, given its options, whose procedures name no hook.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service, or the service layer its options.
+    pub fn new(options: &MqttServerOptions) -> Result<Self, ::bead::ProgrammerError> {
+        let procedures = MqttProcedures::get()?;
+        let mut layer = ::bead::ServiceServerOptions::default();
+
+        layer.fail_fast = options.fail_fast;
+        layer.validates = options.validates;
+
+        let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
+        let outbound = MqttOutbound {
+            ask_to_each: service.command_of(&procedures.to_each)?,
+            ask_to_others: service.command_of(&procedures.to_others)?,
+            ask_outbound: service.command_of(&procedures.outbound)?,
+            notify: MqttNotifiers {
+                to: service.notifier_of(&procedures.to)?,
+                notify: service.notifier_of(&procedures.notify)?,
+                command: service.notifier_of(&procedures.command)?,
+            },
+        };
+
+        Ok(Self {
+            procedures,
+            service,
+            outbound,
+        })
+    }
+
+    /// What it sends: to every subscriber, or to the connections a helper names.
+    #[must_use]
+    pub fn outbound(&self) -> MqttOutbound {
+        self.outbound.clone()
+    }
+
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &MqttNotifiers {
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<MqttCommands, MqttNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<MqttNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<MqttNotifiers> {
+        self.outbound.to_others(connection_handle)
+    }
+
+    /// Registers the resolver of `offer`, before or after the offer.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one its server refuses.
+    pub fn on_offer<F, Fut>(&self, resolver: F) -> Result<(), ::bead::ProgrammerError>
+    where
+        F: Fn(
+                ::bead::RequestProps<<::bead::JsonCodec as ::bead::PayloadCodec>::Value>,
+                ::bead::Response<::bead::JsonCodec>,
+            ) -> Fut
+            + Send
+            + Sync
+            + 'static,
+        Fut: ::core::future::Future<Output = Result<(), ::bead::ResolverError>> + Send + 'static,
+    {
+        self.service.on(
+            &self.procedures.offer,
+            ::std::sync::Arc::new(move |request, response| ::std::boxed::Box::pin(resolver(request, response))),
+        )
+    }
+
+    /// Registers the resolver of `to`, which notifies, before or after the offer.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one its server refuses.
+    pub fn on_to<F, Fut>(&self, resolver: F) -> Result<(), ::bead::ProgrammerError>
+    where
+        F: Fn(
+                ::bead::RequestProps<<::bead::JsonCodec as ::bead::PayloadCodec>::Value>,
+                ::bead::Response<::bead::JsonCodec>,
+            ) -> Fut
+            + Send
+            + Sync
+            + 'static,
+        Fut: ::core::future::Future<Output = Result<(), ::bead::ResolverError>> + Send + 'static,
+    {
+        self.service.on_notifying(
+            &self.procedures.to,
+            ::std::sync::Arc::new(move |request, response| ::std::boxed::Box::pin(resolver(request, response))),
+        )
+    }
+
+    /// Registers the resolver of `notify`, which notifies, before or after the offer.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one its server refuses.
+    pub fn on_notify<F, Fut>(&self, resolver: F) -> Result<(), ::bead::ProgrammerError>
+    where
+        F: Fn(
+                ::bead::RequestProps<<::bead::JsonCodec as ::bead::PayloadCodec>::Value>,
+                ::bead::Response<::bead::JsonCodec>,
+            ) -> Fut
+            + Send
+            + Sync
+            + 'static,
+        Fut: ::core::future::Future<Output = Result<(), ::bead::ResolverError>> + Send + 'static,
+    {
+        self.service.on_notifying(
+            &self.procedures.notify,
+            ::std::sync::Arc::new(move |request, response| ::std::boxed::Box::pin(resolver(request, response))),
+        )
+    }
+
+    /// Registers the resolver of `command`, which notifies, before or after the offer.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one its server refuses.
+    pub fn on_command<F, Fut>(&self, resolver: F) -> Result<(), ::bead::ProgrammerError>
+    where
+        F: Fn(
+                ::bead::RequestProps<<::bead::JsonCodec as ::bead::PayloadCodec>::Value>,
+                ::bead::Response<::bead::JsonCodec>,
+            ) -> Fut
+            + Send
+            + Sync
+            + 'static,
+        Fut: ::core::future::Future<Output = Result<(), ::bead::ResolverError>> + Send + 'static,
+    {
+        self.service.on_notifying(
+            &self.procedures.command,
+            ::std::sync::Arc::new(move |request, response| ::std::boxed::Box::pin(resolver(request, response))),
+        )
+    }
+
+    /// Offers every resolver, now and later, on `server`, once.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a service offered already, or a resolver its server refuses.
+    pub fn offer(&self, server: &::bead::Server) -> Result<(), ::bead::ProgrammerError> {
+        self.service.offer(server)
+    }
+
+    /// The procedures a client calls that no resolver answers yet.
+    #[must_use]
+    pub fn procedures_without_resolver(&self) -> ::std::vec::Vec<::bead::Procedure> {
+        self.service.procedures_without_resolver()
+    }
+}
+
+/// The client side of `Mqtt`, over one Bead client: a requester of each procedure its server answers, by its name.
+#[derive(Debug, Clone)]
+pub struct MqttClient {
+    procedures: &'static MqttProcedures,
+    service: ::bead::ServiceClient,
+    request: MqttRequesters,
+    notifications: MqttNotifications,
+}
+
+impl MqttClient {
+    /// The client side of `Mqtt`, over `client`, given its options: whether it validates, and the windows of its notifications.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service; for a window of 0, a second client side over one client at another window, or a procedure its router refuses to declare.
+    pub fn new(client: &::bead::Client, options: &MqttClientOptions) -> Result<Self, ::bead::ProgrammerError> {
+        let procedures = MqttProcedures::get()?;
+        let mut layer = ::bead::ServiceClientOptions::default();
+
+        let windows = options.windows.clone().unwrap_or_default();
+        let mut given = ::std::collections::BTreeMap::new();
+
+        if let Some(window) = windows.to {
+            given.insert("to".to_owned(), window);
+        }
+
+        if let Some(window) = windows.notify {
+            given.insert("notify".to_owned(), window);
+        }
+
+        if let Some(window) = windows.command {
+            given.insert("command".to_owned(), window);
+        }
+
+        layer.windows = Some(given);
+        layer.fail_fast = options.fail_fast;
+        layer.validates = options.validates;
+
+        let service = ::bead::ServiceClient::new(procedures.all(), client, &layer)?;
+        let request = MqttRequesters {
+            offer: service.requester_of(&procedures.offer)?,
+            to: service.requester_of(procedures.to.descriptor())?,
+            notify: service.requester_of(procedures.notify.descriptor())?,
+            command: service.requester_of(procedures.command.descriptor())?,
+        };
+        let notifications = MqttNotifications {
+            to: service.notification_of(&procedures.to)?,
+            notify: service.notification_of(&procedures.notify)?,
+            command: service.notification_of(&procedures.command)?,
+        };
+
+        Ok(Self {
+            procedures,
+            service,
+            request,
+            notifications,
+        })
+    }
+
+    /// The requester of each procedure its server answers, by its name.
+    #[must_use]
+    pub const fn request(&self) -> &MqttRequesters {
+        &self.request
+    }
+
+    /// The notification of each procedure that notifies, at the window its options gave, or unpaced.
+    #[must_use]
+    pub const fn notifications(&self) -> &MqttNotifications {
+        &self.notifications
+    }
+
+    /// Registers the resolver of the command `toEach`, which it answers.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one its router refuses.
+    pub fn on_to_each<F, Fut>(&self, resolver: F) -> Result<(), ::bead::ProgrammerError>
+    where
+        F: Fn(
+                ::bead::RequestProps<<::bead::TextCodec as ::bead::PayloadCodec>::Value>,
+                ::bead::Response<::bead::TextCodec>,
+            ) -> Fut
+            + Send
+            + Sync
+            + 'static,
+        Fut: ::core::future::Future<Output = Result<(), ::bead::ResolverError>> + Send + 'static,
+    {
+        self.service.on(
+            &self.procedures.to_each,
+            ::std::sync::Arc::new(move |request, response| ::std::boxed::Box::pin(resolver(request, response))),
+        )
+    }
+
+    /// Registers the resolver of the command `toOthers`, which it answers.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one its router refuses.
+    pub fn on_to_others<F, Fut>(&self, resolver: F) -> Result<(), ::bead::ProgrammerError>
+    where
+        F: Fn(
+                ::bead::RequestProps<<::bead::TextCodec as ::bead::PayloadCodec>::Value>,
+                ::bead::Response<::bead::TextCodec>,
+            ) -> Fut
+            + Send
+            + Sync
+            + 'static,
+        Fut: ::core::future::Future<Output = Result<(), ::bead::ResolverError>> + Send + 'static,
+    {
+        self.service.on(
+            &self.procedures.to_others,
+            ::std::sync::Arc::new(move |request, response| ::std::boxed::Box::pin(resolver(request, response))),
+        )
+    }
+
+    /// Registers the resolver of the command `outbound`, which it answers.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one its router refuses.
+    pub fn on_outbound<F, Fut>(&self, resolver: F) -> Result<(), ::bead::ProgrammerError>
+    where
+        F: Fn(
+                ::bead::RequestProps<<::bead::TextCodec as ::bead::PayloadCodec>::Value>,
+                ::bead::Response<::bead::TextCodec>,
+            ) -> Fut
+            + Send
+            + Sync
+            + 'static,
+        Fut: ::core::future::Future<Output = Result<(), ::bead::ResolverError>> + Send + 'static,
+    {
+        self.service.on(
+            &self.procedures.outbound,
+            ::std::sync::Arc::new(move |request, response| ::std::boxed::Box::pin(resolver(request, response))),
+        )
+    }
+}
+
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;

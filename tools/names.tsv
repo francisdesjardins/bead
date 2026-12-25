@@ -1,4 +1,4 @@
-# alone: typescript 270, csharp 49, rust 75
+# alone: typescript 269, csharp 48, rust 75
 # concept	typescript	csharp	rust	class
 ACCEPT_TIMEOUT	ACCEPT_TIMEOUT [constant]	-	ACCEPT_TIMEOUT [constant]	same
 AccessRefusal	IAccessRefusal [record]	AccessRefusal [record]	AccessRefusal [record]	same
@@ -11,11 +11,10 @@ AdmissionRule	AdmissionRule [choice]	AdmissionRule [record]	AdmissionRule [choic
 AmqpBrokerAdapter	IAmqpBrokerAdapter [record], createAmqpBrokerAdapter [function]	AmqpBrokerAdapter [record]	-	same
 AmqpBrokerAdapterOptions	IAmqpBrokerAdapterOptions [record]	AmqpBrokerAdapterOptions [record]	-	same
 ApplicationFailure	IApplicationFailure [record]	IApplicationFailure [record]	-	same
+BeadServer	-	IBeadServer [record], IBeadServer<> [record]	-	own: the interface each C# server implements, over WebSocket, over HTTP and over any transport, which a service is offered on, and that interface with its sessions, as the TypeScript side's servers are each an IServer (0018)
 BeforeRequest	IBeforeRequest [record]	BeforeRequest [record]	BeforeRequest [record]	same
 BindingOptions	IBindingOptions [record]	BindingOptions [record]	BindingOptions [record]	same
 BODY_GRACE_PERIOD	BODY_GRACE_PERIOD [constant]	-	BODY_GRACE_PERIOD [constant]	same
-BoundCall	IBoundCall [function type]	BoundCall [function type]	-	same
-BoundCommand	IBoundCommand [function type]	BoundCommand [function type]	-	same
 BoxFuture	-	-	BoxFuture [record]	own: the runtime seam, a future boxed (0044)
 BrokerAdapter	IBrokerAdapter [record]	IBrokerAdapter [record]	BrokerAdapter [record]	same
 BrokerCapabilities	IBrokerCapabilities [record]	BrokerCapabilities [choice]	BrokerCapabilities [choice]	rendered: flags (0007, 0044)
@@ -58,9 +57,10 @@ CLOSE_TIMEOUT	CLOSE_TIMEOUT [constant]	-	CLOSE_TIMEOUT [constant]	same
 CLOSING_BYTES	-	Violations.ClosingBytes [constant]	CLOSING_BYTES [constant]	rendered: constant (0007)
 CodecRefusal	-	-	CodecRefusal [record]	own: a Result's error, where the other sides throw (0044)
 codePointLength	codePointLength [function]	Validators.CodePointLength [function]	code_point_length [function]	rendered: of (0007, 0044)
-Command	ICommand [record]	-	Command [record]	same
+Command	ICommand [function type]	Command [function type]	Command [record]	rendered: callable (0044)
 commandOf	commandOf [function]	-	command_of [function]	same
 CommandOptions	ICommandOptions [record]	CommandOptions [record]	CommandOptions [record]	same
+CommandRequester	ICommandRequester [record]	CommandRequester [record]	CommandRequester [record]	same
 CONNECT_TIMEOUT	CONNECT_TIMEOUT [constant]	-	CONNECT_TIMEOUT [constant]	same
 CONNECTION_INACTIVITY_TIMEOUT	CONNECTION_INACTIVITY_TIMEOUT [constant]	-	CONNECTION_INACTIVITY_TIMEOUT [constant]	same
 ConnectError	ConnectError [record]	ConnectException [record]	ConnectError [record]	rendered: error (0007, 0044)
@@ -110,11 +110,8 @@ GATEWAY_WINDOW	-	-	GATEWAY_WINDOW [constant]	own: a gateway's stream window, 16,
 GatewayErrorListener	-	-	GatewayErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 Gauges	IGauges [record]	Gauges [record]	Gauges [record]	same
 GENERATED_CODE_SUPPORTS_VERSION_5	GENERATED_CODE_SUPPORTS_VERSION_5 [constant]	GeneratedCode.SupportsVersion5 [constant]	GENERATED_CODE_SUPPORTS_VERSION_5 [constant]	rendered: constant (0007)
-GENERATED_CODE_SUPPORTS_VERSION_6	GENERATED_CODE_SUPPORTS_VERSION_6 [constant]	GeneratedCode.SupportsVersion6 [constant]	-	rendered: constant (0007)
-GENERATED_CODE_SUPPORTS_VERSION_7	GENERATED_CODE_SUPPORTS_VERSION_7 [constant]	GeneratedCode.SupportsVersion7 [constant]	GENERATED_CODE_SUPPORTS_VERSION_7 [constant]	rendered: constant (0007)
 GENERATED_CODE_SUPPORTS_VERSION_8	GENERATED_CODE_SUPPORTS_VERSION_8 [constant]	GeneratedCode.SupportsVersion8 [constant]	GENERATED_CODE_SUPPORTS_VERSION_8 [constant]	rendered: constant (0007)
-GENERATED_CODE_SUPPORTS_VERSION_9	GENERATED_CODE_SUPPORTS_VERSION_9 [constant]	GeneratedCode.SupportsVersion9 [constant]	GENERATED_CODE_SUPPORTS_VERSION_9 [constant]	rendered: constant (0007)
-GENERATED_CODE_SUPPORTS_VERSION_10	GENERATED_CODE_SUPPORTS_VERSION_10 [constant]	GeneratedCode.SupportsVersion10 [constant]	GENERATED_CODE_SUPPORTS_VERSION_10 [constant]	rendered: constant (0007)
+GENERATED_CODE_SUPPORTS_VERSION_11	GENERATED_CODE_SUPPORTS_VERSION_11 [constant]	GeneratedCode.SupportsVersion11 [constant]	GENERATED_CODE_SUPPORTS_VERSION_11 [constant]	rendered: constant (0007)
 HEAD_DELAY_MILLISECONDS	HEAD_DELAY_MILLISECONDS [constant]	-	-	own: the delay of a request's head, a constant of spec 15.7 its tests import as they import BURIAL_MILLISECONDS, which the other sides keep private and write as the spec states it (0020)
 HEADERS_TIMEOUT	HEADERS_TIMEOUT [constant]	-	HEADERS_TIMEOUT [constant]	same
 Health	IHealth [record]	Health [record]	Health [record]	same
@@ -151,7 +148,7 @@ IntakeLimits	IIntakeLimits [record]	IntakeLimits [record]	IntakeLimits [record]	
 IntakeLimitsOptions	IntakeLimitsOptions [record]	-	IntakeLimitsOptions [record]	same
 isFieldValue	isFieldValue [function]	-	is_field_value [function]	same
 isUnique	isUnique [function]	Validators.IsUnique [function]	is_unique [function]	rendered: of (0007, 0044)
-JoinedServerTransport	-	JoinedServerTransport [record]	JoinedServerTransport [record]	same
+JoinedTransportServer	IJoinedTransportServer [record]	JoinedTransportServer [record]	JoinedTransportServer [record]	same
 JsonForm	IJsonForm [record], createJsonForm [function]	JsonForm [record]	JsonForm [record]	same
 JsonFormError	JsonFormError [record]	JsonFormException [record]	JsonFormError [record]	rendered: error (0007, 0044)
 JsonToken	IJsonToken [record]	JsonToken [record]	-	same
@@ -234,14 +231,14 @@ RawSocketLike	IRawSocketLike [record]	-	-	own: the raw socket `ws` shows under a
 ReadViolations	IReadViolations [record]	ReadViolations [record]	ReadViolations [record]	same
 ReadyState	ReadyState [choice]	ReadyState [choice]	ReadyState [choice]	same
 ReadyStateError	ReadyStateError [record]	ReadyStateException [record]	ReadyStateError [record]	rendered: error (0007, 0044)
+Recipients	Recipients [choice]	Recipients [record]	Recipients [choice]	same
 RECONNECT_DEFAULTS	RECONNECT_DEFAULTS [constant]	-	RECONNECT_DEFAULTS [constant]	same
 ReconnectError	ReconnectError [record]	ReconnectException [record]	ReconnectError [record]	rendered: error (0007, 0044)
 RefusalListener	-	-	RefusalListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
-Registrar	IRegistrar [function type]	Registrar [function type]	-	same
 RegistrationOptions	IRegistrationOptions [record]	RegistrationOptions [record]	RegistrationOptions [record]	same
 RelayOptions	IRelayOptions [record]	RelayOptions [record]	RelayOptions [record]	same
 RelayTarget	RelayTarget [choice]	-	RelayTarget [choice]	same
-Request	IRequest [record]	-	Request [record]	same
+Request	IRequest [function type]	Request [function type]	Request [record]	rendered: callable (0044)
 REQUEST_DEFAULTS	REQUEST_DEFAULTS [constant]	-	REQUEST_DEFAULTS [constant]	same
 RequestCredential	RequestCredential [choice]	-	RequestCredential [choice]	same
 RequestDefaults	RequestDefaults [record]	RequestDefaults [record]	RequestDefaults [record]	same
@@ -294,10 +291,15 @@ ServerTransportLike	IServerTransportLike [record]	IServerTransport [record]	Serv
 ServiceClient	IServiceClient [record], createServiceClient [function]	ServiceClient [record]	ServiceClient [record]	same
 ServiceClientOptions	IServiceClientOptions [record]	ServiceClientOptions [record]	ServiceClientOptions [record]	same
 ServiceCommandResolvers	ServiceCommandResolvers [record]	-	-	own: a client's record of its commands' resolvers, each the callback its `on` takes, where the other sides generate each service's record over the callback types they hold (0018)
+ServiceCommands	ServiceCommands [record]	-	-	own: a service's commands by name, read from its descriptors, where the other sides generate each service's record (0018)
+ServiceConnection	IServiceConnection [record]	ServiceConnection [record]	ServiceConnection [record]	same
+ServiceConnections	IServiceConnections [record]	ServiceConnections [record]	ServiceConnections [record]	same
 ServiceManager	IServiceManager [record], createServiceManager [function]	ServiceManager [record]	ServiceManager [record]	same
 ServiceManagerClient	IServiceManagerClient [record]	IServiceManagerClient [record]	ServiceManagerClient [record]	same
 ServiceManagerOptions	IServiceManagerOptions [record]	ServiceManagerOptions [record]	ServiceManagerOptions [record]	same
 ServiceManagerServer	IServiceManagerServer [record]	IServiceManagerServer [record]	ServiceManagerServer [record]	same
+ServiceNotifiers	ServiceNotifiers [record]	-	-	own: a service's notifiers by name, read from its descriptors, where the other sides generate each service's record (0018)
+ServiceOutbound	IServiceOutbound [record]	-	-	own: what a service sends, read from its descriptors, where the other sides generate each service's type (0018)
 ServiceProcedure	-	IServiceProcedure [record]	ServiceProcedure [record]	same
 ServiceResolverCallback	ServiceResolverCallback [function type]	ServiceResolverCallback [function type]	-	same
 ServiceResponse	IServiceResponse [record]	IServiceResponse [record]	-	same
@@ -370,7 +372,6 @@ AnswerTarget	-	AnswerTarget [record]	-	alone
 Arose	Arose [choice]	-	-	alone
 BEAD_BATCH_MEDIA_TYPE	BEAD_BATCH_MEDIA_TYPE [constant]	-	-	alone
 BEAD_MEDIA_TYPE	BEAD_MEDIA_TYPE [constant]	-	-	alone
-BeadServer	-	IBeadServer [record]	-	alone
 BODY_BYTES_BUDGET	BODY_BYTES_BUDGET [constant]	-	BODY_BYTES_BUDGET [constant]	same
 BROKER_DELIVERIES	BROKER_DELIVERIES [constant]	-	-	alone
 BROKER_PUBLISHED	BROKER_PUBLISHED [constant]	-	-	alone
@@ -519,7 +520,6 @@ isReadyStateReconnecting	isReadyStateReconnecting [function]	-	-	alone
 isReadyStateUninitialized	isReadyStateUninitialized [function]	-	-	alone
 isTie	isTie [function]	-	-	alone
 JoinableTransportServer	IJoinableTransportServer [record]	-	-	alone
-JoinedTransportServer	IJoinedTransportServer [record]	-	-	alone
 joinTransports	joinTransports [function]	-	-	alone
 json::DEPTH	-	-	json::DEPTH [constant]	alone
 json::from_value	-	-	json::from_value [function]	alone

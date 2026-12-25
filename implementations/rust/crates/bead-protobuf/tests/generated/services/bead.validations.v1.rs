@@ -414,7 +414,7 @@ pub struct ValidationsServerOptions {
     pub validates: Option<bool>,
 }
 
-/// The requester of each command of `bead.validations.v1.ValidationsService`, its server's, by its name.
+/// The commands of `bead.validations.v1.ValidationsService` to one connection, each by its name.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ValidationsCommands;
@@ -541,13 +541,55 @@ pub struct ValidationsRequesters {
 #[non_exhaustive]
 pub struct ValidationsNotifications;
 
+/// What the server side of `bead.validations.v1.ValidationsService` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ValidationsOutbound {
+    notify: ValidationsNotifiers,
+}
+
+impl ValidationsOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &ValidationsNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ValidationsCommands, ValidationsNotifiers> {
+        ::bead::ServiceConnection::new(
+            ValidationsCommands,
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ValidationsNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ValidationsNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, _recipients: &::bead::Recipients) -> ValidationsNotifiers {
+        self.notify.clone()
+    }
+}
+
 /// The server side of `bead.validations.v1.ValidationsService`, offered on one Bead server: only its resolvers are written.
 #[derive(Debug, Clone)]
 pub struct ValidationsServer {
     procedures: &'static ValidationsProcedures,
     service: ::bead::ServiceServer,
-    command: ValidationsCommands,
-    notify: ValidationsNotifiers,
+    outbound: ValidationsOutbound,
 }
 
 impl ValidationsServer {
@@ -564,27 +606,48 @@ impl ValidationsServer {
         layer.validates = options.validates;
 
         let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
-        let command = ValidationsCommands;
-        let notify = ValidationsNotifiers;
+        let outbound = ValidationsOutbound {
+            notify: ValidationsNotifiers,
+        };
 
         Ok(Self {
             procedures,
             service,
-            command,
-            notify,
+            outbound,
         })
     }
 
-    /// The requester of each command, made as the service is offered.
+    /// What it sends: to every subscriber, or to the connections a helper names.
     #[must_use]
-    pub const fn command(&self) -> &ValidationsCommands {
-        &self.command
+    pub fn outbound(&self) -> ValidationsOutbound {
+        self.outbound.clone()
     }
 
     /// Notifies each procedure's subscribers.
     #[must_use]
     pub const fn notify(&self) -> &ValidationsNotifiers {
-        &self.notify
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<ValidationsCommands, ValidationsNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<ValidationsNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ValidationsNotifiers> {
+        self.outbound.to_others(connection_handle)
     }
 
     /// Registers the resolver of `judgeNumbers`, before or after the offer.
@@ -5047,4 +5110,4 @@ fn rules_of_patterns_long(message: &super::super::super::super::messages::bead::
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;

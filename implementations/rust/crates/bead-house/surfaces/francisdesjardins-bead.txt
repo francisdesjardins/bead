@@ -133,10 +133,8 @@ crate
   use gateway::host::MAXIMUM_EXCHANGES #[cfg(feature = "gateway")]
   use gateway::host::MAXIMUM_EXCHANGES_PER_ADDRESS #[cfg(feature = "gateway")]
   use generated_code::GENERATED_CODE_SUPPORTS_VERSION_5 #[cfg(feature = "gateway")]
-  use generated_code::GENERATED_CODE_SUPPORTS_VERSION_7
   use generated_code::GENERATED_CODE_SUPPORTS_VERSION_8
-  use generated_code::GENERATED_CODE_SUPPORTS_VERSION_9
-  use generated_code::GENERATED_CODE_SUPPORTS_VERSION_10
+  use generated_code::GENERATED_CODE_SUPPORTS_VERSION_11
   use http::client::HttpTransportClient #[cfg(feature = "http")]
   use http::client::HttpTransportClientConnectOptions #[cfg(feature = "http")]
   use http::client::HttpTransportClientOptions #[cfg(feature = "http")]
@@ -164,7 +162,7 @@ crate
   use identity::Deprecation
   use identity::IdentityRefusal
   use identity::Procedure
-  use joined::JoinedServerTransport
+  use joined::JoinedTransportServer
   use judgement::handshake::WEBSOCKET_REFUSALS
   use judgement::handshake::WebSocketRefusals
   use jwt_verifier::JwtAgainst
@@ -180,6 +178,7 @@ crate
   use managers::service::CloseConnection
   use managers::service::Command
   use managers::service::CommandOptions
+  use managers::service::CommandRequester
   use managers::service::DebugEvent
   use managers::service::DebugListener
   use managers::service::DeprecatedListener
@@ -304,6 +303,7 @@ crate
   use router::types::IntakeLimitsOptions
   use router::types::LIMIT_DEFAULTS
   use router::types::NotifyRequest
+  use router::types::Recipients
   use router::types::RequestCredential
   use router::types::ResolvedRequestOptions
   use router::types::RouterActivity
@@ -336,6 +336,8 @@ crate
   use service::NotifyingDescriptor
   use service::ServiceClient
   use service::ServiceClientOptions
+  use service::ServiceConnection
+  use service::ServiceConnections
   use service::ServiceProcedure
   use service::ServiceServer
   use service::ServiceServerOptions
@@ -1192,10 +1194,8 @@ crate::gateway::host
     derives Clone #[cfg(feature = "gateway")]
 crate::generated_code
   const GENERATED_CODE_SUPPORTS_VERSION_5: bool
-  const GENERATED_CODE_SUPPORTS_VERSION_7: bool
   const GENERATED_CODE_SUPPORTS_VERSION_8: bool
-  const GENERATED_CODE_SUPPORTS_VERSION_9: bool
-  const GENERATED_CODE_SUPPORTS_VERSION_10: bool
+  const GENERATED_CODE_SUPPORTS_VERSION_11: bool
 crate::http::client
   struct HttpTransportClientOptions #[non_exhaustive] #[cfg(feature = "http")]
     pub clock: Option<SharedClock> #[cfg(feature = "http")]
@@ -1381,7 +1381,7 @@ crate::identity
   fn is_procedure_name(name: &str) -> bool
   fn are_one_name(one: &str, other: &str) -> bool
 crate::joined
-  struct JoinedServerTransport
+  struct JoinedTransportServer
     fn new(transports: Vec<Arc<dyn ServerTransport>>) -> Result<Self, ProgrammerError>
     fn transports(&self) -> &[Arc<dyn ServerTransport>]
     implements Debug, ServerTransport
@@ -1692,20 +1692,30 @@ crate::managers::service
     pub destination_id: Option<u32>
     pub credential: Option<RequestCredential>
     pub signal: Option<CancellationToken>
+    fn timeout(mut self, timeout: Duration) -> Self
+    fn destination_id(mut self, destination_id: u32) -> Self
+    fn credential(mut self, credential: RequestCredential) -> Self
+    fn signal(mut self, signal: CancellationToken) -> Self
     derives Clone, Debug, Default
   struct CommandOptions #[non_exhaustive]
-    pub connection_handle: ConnectionHandle
     pub close_on_timeout: Option<bool>
     pub timeout: Option<Duration>
     pub destination_id: Option<u32>
     pub credential: Option<RequestCredential>
     pub signal: Option<CancellationToken>
-    const fn new(connection_handle: ConnectionHandle) -> Self
-    derives Clone, Debug
+    fn close_on_timeout(mut self, close_on_timeout: bool) -> Self
+    fn timeout(mut self, timeout: Duration) -> Self
+    fn destination_id(mut self, destination_id: u32) -> Self
+    fn credential(mut self, credential: RequestCredential) -> Self
+    fn signal(mut self, signal: CancellationToken) -> Self
+    derives Clone, Debug, Default
   struct RegistrationOptions #[non_exhaustive]
     pub timeout: Option<Duration>
     pub destination_id: Option<u32>
     pub signal: Option<CancellationToken>
+    fn timeout(mut self, timeout: Duration) -> Self
+    fn destination_id(mut self, destination_id: u32) -> Self
+    fn signal(mut self, signal: CancellationToken) -> Self
     derives Clone, Debug, Default
   struct ValidateOptions #[non_exhaustive]
     pub fail_fast: Option<bool>
@@ -1730,7 +1740,7 @@ crate::managers::service
     fn is_debugging(&self) -> bool
     fn router(&self) -> &ServiceRouter
     fn get_request<Req, Res>(&self, procedure: &Procedure, dependencies: RequestDependencies<Req, Res>) -> Result<Request<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
-    fn get_command<Req, Res>(&self, procedure: &Procedure, dependencies: RequestDependencies<Req, Res>) -> Result<Command<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
+    fn get_command<Req, Res>(&self, procedure: &Procedure, dependencies: RequestDependencies<Req, Res>) -> Result<CommandRequester<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
     fn get_request_resolver<Req, Res>(&self, procedure: &Procedure, dependencies: RequestResolverDependencies<Req, Res>) -> Result<ResolverOf<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
     fn get_command_resolver<Req, Res>(&self, procedure: &Procedure, dependencies: RequestResolverDependencies<Req, Res>) -> Result<ResolverOf<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
     fn get_notification_resolver<Req, Res, Not>(&self, procedure: &Procedure, dependencies: NotificationResolverDependencies<Req, Res, Not>) -> Result<NotificationResolverOf<Req, Res, Not>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec,
@@ -1752,7 +1762,7 @@ crate::managers::service
     fn on_deprecated(&self, listener: DeprecatedListener) -> ListenerId
     fn off(&self, listener: ListenerId)
     fn is_debugging(&self) -> bool
-    fn get_command<Req, Res>(&self, procedure: &Procedure, dependencies: RequestDependencies<Req, Res>) -> Result<Command<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
+    fn get_command<Req, Res>(&self, procedure: &Procedure, dependencies: RequestDependencies<Req, Res>) -> Result<CommandRequester<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
     fn get_request_resolver<Req, Res>(&self, procedure: &Procedure, dependencies: RequestResolverDependencies<Req, Res>) -> Result<ResolverOf<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
     fn get_notification_resolver<Req, Res, Not>(&self, procedure: &Procedure, dependencies: NotificationResolverDependencies<Req, Res, Not>) -> Result<NotificationResolverOf<Req, Res, Not>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec,
     derives Clone, Debug
@@ -1760,8 +1770,11 @@ crate::managers::service
     fn procedure(&self) -> &Procedure
     fn call(&self, payload: Req::Value, options: &RequestOptions) -> Result<ServiceCall<Res::Value>, ProgrammerError>
     implements Clone, Debug
-  struct Command<Req: PayloadCodec, Res: PayloadCodec>
+  struct CommandRequester<Req: PayloadCodec, Res: PayloadCodec>
+    fn to(&self, connection_handle: &ConnectionHandle) -> Command<Req, Res>
     fn procedure(&self) -> &Procedure
+    implements Clone, Debug
+  struct Command<Req: PayloadCodec, Res: PayloadCodec>
     fn call(&self, payload: Req::Value, options: &CommandOptions) -> Result<ServiceCall<Res::Value>, ProgrammerError>
     implements Clone, Debug
   struct ServiceCall<T>
@@ -1791,8 +1804,8 @@ crate::managers::service
     pub signal: Signal
     derives Clone, Debug
   struct Response<Res: PayloadCodec>
-    fn result(&self, value: Res::Value) -> BoxFuture<Result<(), ResolverError>>
-    fn failure(&self, failure: &Failure) -> BoxFuture<Result<(), ResolverError>>
+    fn answer(&self, value: Res::Value) -> BoxFuture<Result<(), ResolverError>>
+    fn fail(&self, failure: &Failure) -> BoxFuture<Result<(), ResolverError>>
     fn register_notification(&self) -> BoxFuture<Result<u32, CallError>>
     implements Clone, Debug
   type ResolverCallback<Req, Res> = Arc<dyn Fn(RequestProps<<Req as PayloadCodec>::Value>, Response<Res>) -> BoxFuture<Result<(), ResolverError>> + Send + Sync,>
@@ -1805,15 +1818,20 @@ crate::managers::service
     derives Clone, Debug, Eq, PartialEq
   type SubscriberFilter = Arc<dyn Fn(&Subscriber) -> bool + Send + Sync>
   struct NotifyOptions #[non_exhaustive]
-    pub exclude: Option<ConnectionHandle>
     pub filter: Option<SubscriberFilter>
     pub key: Option<NotificationKey>
+    fn filter(mut self, filter: SubscriberFilter) -> Self
+    fn key(mut self, key: NotificationKey) -> Self
     implements Debug
     derives Clone, Default
   struct NotificationResolverOf<Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec>
     fn on(self, callback: ResolverCallback<Req, Res>) -> Result<Notifier<Not>, ProgrammerError>
     implements Debug
   struct Notifier<Not: PayloadCodec>
+    fn to(&self, connection_handle: &ConnectionHandle) -> Self
+    fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> Self where Handles: IntoIterator<Item = &'handle ConnectionHandle>,
+    fn to_others(&self, connection_handle: &ConnectionHandle) -> Self
+    fn addressed(&self, recipients: &Recipients) -> Self
     fn notify(&self, notification: Not::Value, options: &NotifyOptions) -> BoxFuture<()>
     implements Clone, Debug
 crate::managers::service::notification
@@ -2373,8 +2391,16 @@ crate::router::types
     pub on_sent: Option<Box<dyn FnMut(bool) + Send>>
     fn new(procedure: Procedure, options: &ResolvedRequestOptions) -> Self
     implements Debug
+  enum Recipients #[non_exhaustive]
+    Every
+    To(ConnectionHandle)
+    ToEach(Arc<[ConnectionHandle]>)
+    ToOthers(ConnectionHandle)
+    fn to_each<'handle, Handles>(connection_handles: Handles) -> Self where Handles: IntoIterator<Item = &'handle ConnectionHandle>,
+    derives Clone, Debug, Default, Eq, PartialEq
   struct NotifyRequest #[non_exhaustive]
     pub procedure: ProcedureAddress
+    pub recipients: Recipients
     pub filter: Option<NotifyFilter>
     pub key: Option<NotificationKey>
     const fn new(procedure: ProcedureAddress) -> Self
@@ -2569,11 +2595,20 @@ crate::service
     fn on<Req, Res>(&self, descriptor: &Descriptor<Req, Res>, callback: ResolverCallback<Req, Res>) -> Result<(), ProgrammerError> where Req: PayloadCodec + Clone, Res: PayloadCodec + Clone, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync,
     fn on_notifying<Req, Res, Not>(&self, descriptor: &NotifyingDescriptor<Req, Res, Not>, callback: ResolverCallback<Req, Res>) -> Result<(), ProgrammerError> where Req: PayloadCodec + Clone, Res: PayloadCodec + Clone, Not: PayloadCodec + Clone, Req::Value: Clone + fmt::Debug + Sync, Res::Value: Clone + fmt::Debug + Sync, Not::Value: Clone + fmt::Debug + Sync,
     fn offer(&self, server: &Server) -> Result<(), ProgrammerError>
-    fn command_of<Req, Res>(&self, descriptor: &Descriptor<Req, Res>) -> Result<Command<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
+    fn command_of<Req, Res>(&self, descriptor: &Descriptor<Req, Res>) -> Result<CommandRequester<Req, Res>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec,
     fn notifier_of<Req, Res, Not>(&self, descriptor: &NotifyingDescriptor<Req, Res, Not>) -> Result<Notifier<Not>, ProgrammerError> where Req: PayloadCodec, Res: PayloadCodec, Not: PayloadCodec,
     fn procedures_without_resolver(&self) -> Vec<Procedure>
     implements Debug
     derives Clone
+  struct ServiceConnection<Commands, Notifiers>
+    const fn new(command: Commands, notify: Notifiers) -> Self
+    const fn command(&self) -> &Commands
+    const fn notify(&self) -> &Notifiers
+    derives Clone, Debug
+  struct ServiceConnections<Notifiers>
+    const fn new(notify: Notifiers) -> Self
+    const fn notify(&self) -> &Notifiers
+    derives Clone, Debug
   struct ServiceClientOptions #[non_exhaustive]
     pub fail_fast: Option<bool>
     pub validates: Option<bool>

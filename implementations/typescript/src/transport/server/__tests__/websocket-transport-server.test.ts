@@ -2368,7 +2368,7 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
     }
   });
 
-  test("an error after listening is the server's own, with an empty handle, and it stays open", async () => {
+  test("an error after listening is the server's own, with no handle, and it stays open", async () => {
     const fake = createFakeWebSocketServer();
     const server = createWebSocketTransportServer({ WebSocketServer: fake.FakeWebSocketServer });
 
@@ -2380,7 +2380,7 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
     const failure = new Error('late');
     fake.instances[0]?.emit('error', failure);
 
-    expect(await error).toEqual([failure, '']);
+    expect(await error).toEqual([failure, undefined]);
     expect(server.isOpen()).toBe(true);
     await server.stop();
   });
@@ -2600,7 +2600,7 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
     await server.stop();
   });
 
-  test("terminates a connection whose upgraded socket is read by more than ws's own listener, reporting it with an empty handle", async () => {
+  test("terminates a connection whose upgraded socket is read by more than ws's own listener, reporting it with no handle", async () => {
     const fake = createFakeWebSocketServer();
     const server = createWebSocketTransportServer({
       heartbeat: Infinity,
@@ -2634,7 +2634,7 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
       [
         'error',
         new ProgrammerError("an upgraded socket is read by ws's own listener alone, not by 2"),
-        '',
+        undefined,
       ],
     ]);
     expect(server.clients).toEqual([]);
@@ -3993,8 +3993,8 @@ test.describe('WebSocketTransportServer, the refusals it tells', () => {
         return [error.message, connectionHandle];
       })
     ).toEqual([
-      ['a refusal listener that throws', ''],
-      ['a refusal listener that throws', ''],
+      ['a refusal listener that throws', undefined],
+      ['a refusal listener that throws', undefined],
     ]);
     // and it upgrades as before
     expect(await statusLineOf(port, requestOf('GET / HTTP/1.1'))).toBe(
@@ -5124,7 +5124,9 @@ test.describe('WebSocketTransportServer, a message partway', () => {
     const told: string[] = [];
 
     server.on('error', (error, connectionHandle) => {
-      told.push(`error: ${error.message}${connectionHandle === '' ? ' (no connection)' : ''}`);
+      told.push(
+        `error: ${error.message}${connectionHandle === undefined ? ' (no connection)' : ''}`
+      );
     });
     server.on('close', (wasClean, connectionHandle) => {
       told.push(`${wasClean ? 'clean close' : 'close'}: ${connectionHandle}`);

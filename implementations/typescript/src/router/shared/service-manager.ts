@@ -11,24 +11,26 @@ import { DEBUG_EVENT, DEPRECATED_EVENT, DROPPED_EVENT } from './constants';
 import { checkDeclaration, checkProcedureKind, type DeclarationWay } from './identity';
 import { createNotification } from './notification';
 import { createProcedureMap } from './procedure-map';
+import { checkHandle, recipientsTo, recipientsToEach, recipientsToOthers } from './recipients';
 import { createServiceRequester, REQUEST_DEFAULTS } from './service-requester';
 import { createServiceResolver } from './service-resolver';
 import { createServiceTrace } from './service-trace';
 import type {
   ConnectionHandle,
+  ICommandOptions,
   INotification,
   INotificationDependencies,
   INotificationResolver,
   INotificationResolverDependencies,
-  INotifyOptions,
+  INotifier,
   IProcedure,
   IRequestResolver,
   IRequestResolverDependencies,
   IRouterLike,
   IServiceManager,
   IServiceManagerOptions,
-  ISubscriber,
   NotificationResolverCallback,
+  Recipients,
   RequestResolverCallback,
   ResolverFailure,
   RouterSide,
@@ -125,24 +127,6 @@ const nameAfter = <Resolver extends (...params: never[]) => unknown>(
   return Object.defineProperty(Object.assign(resolver, procedureOf(procedure)), 'name', {
     value: procedure.procedureName,
   });
-};
-
-/**
- * Whether a notification goes to a subscription, by its connection and the session holding it, as
- * `options` say; `undefined` when each gets it.
- */
-const filterOf = <Handle extends string>(
-  options?: INotifyOptions<Handle>
-): ((subscriber: ISubscriber<Handle>) => boolean) | undefined => {
-  const { exclude, filter } = options ?? {};
-
-  if (exclude === undefined && filter === undefined) {
-    return undefined;
-  }
-
-  return (subscriber) => {
-    return subscriber.connectionHandle !== exclude && (filter === undefined || filter(subscriber));
-  };
 };
 
 /**
@@ -420,54 +404,66 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
       callback: NotificationResolverCallback<RequestPayload, ResponsePayload, Failure, Handle>
     ): INotificationResolver<NotificationPayload, Handle> => {
       const { serializer } = dependencies;
+      const notifierOf = (
+        recipients?: Recipients<Handle>
+      ): INotifier<NotificationPayload, Handle> => {
+        return async (notification, notifyOptions) => {
+          // * the one check a notification makes while nobody listens
+          const step = isDebugging()
+            ? ({
+                direction: 'tx',
+                started: notifiedNow(),
+                tx: notification,
+                type: 'notification',
+              } as const)
+            : undefined;
+
+          if (step !== undefined) {
+            trace(procedure, step);
+          }
+
+          // a value that does not write goes to the router in its payload's place, for it to count
+          // failed at each subscription it was for and report, as spec 17.2, item 6, has it
+          let payload: Uint8Array | Error;
+          let failure: unknown;
+
+          try {
+            payload = serializer.encodeNotification(notification);
+          } catch (reason) {
+            payload = toError(reason);
+            failure = payload;
+          }
+
+          try {
+            await router.notify(payload, {
+              filter: notifyOptions?.filter,
+              key: notifyOptions?.key,
+              procedure: procedureOf(resolver),
+              recipients,
+            });
+          } catch (reason) {
+            failure = reason;
+          }
+
+          // what keeps it from going out is told at the start it was sent with
+          if (failure !== undefined && step !== undefined) {
+            trace(procedure, { ...step, error: failure });
+          }
+        };
+      };
       // its `notify` given before it is registered: the router declares a resolver that notifies
       const resolver = Object.assign(
         createResolver(procedure, { callback, dependencies, type: 'request' }),
         {
-          notify: async (
-            notification: NotificationPayload,
-            notifyOptions?: INotifyOptions<Handle>
-          ): Promise<void> => {
-            // * the one check a notification makes while nobody listens
-            const step = isDebugging()
-              ? ({
-                  direction: 'tx',
-                  started: notifiedNow(),
-                  tx: notification,
-                  type: 'notification',
-                } as const)
-              : undefined;
-
-            if (step !== undefined) {
-              trace(procedure, step);
-            }
-
-            // a value that does not write goes to the router in its payload's place, for it to count
-            // failed at each subscription it was for and report, as spec 17.2, item 6, has it
-            let payload: Uint8Array | Error;
-            let failure: unknown;
-
-            try {
-              payload = serializer.encodeNotification(notification);
-            } catch (reason) {
-              payload = toError(reason);
-              failure = payload;
-            }
-
-            try {
-              await router.notify(payload, {
-                filter: filterOf(notifyOptions),
-                key: notifyOptions?.key,
-                procedure: procedureOf(resolver),
-              });
-            } catch (reason) {
-              failure = reason;
-            }
-
-            // what keeps it from going out is told at the start it was sent with
-            if (failure !== undefined && step !== undefined) {
-              trace(procedure, { ...step, error: failure });
-            }
+          notify: notifierOf(),
+          to: (connectionHandle: Handle) => {
+            return notifierOf(recipientsTo(connectionHandle));
+          },
+          toEach: (connectionHandles: Iterable<Handle>) => {
+            return notifierOf(recipientsToEach(connectionHandles));
+          },
+          toOthers: (connectionHandle: Handle) => {
+            return notifierOf(recipientsToOthers(connectionHandle));
           },
         }
       );
@@ -490,7 +486,22 @@ export const createServiceManager = <Handle extends string = ConnectionHandle>(
     getCommand: (procedure, dependencies) => {
       checkMaker(procedure, MAKERS.command);
 
-      return requestOf(procedure, { dependencies, type: 'command' });
+      const requester = requestOf(procedure, { dependencies, type: 'command' });
+
+      return Object.freeze({
+        ...procedureOf(procedure),
+
+        to: (connectionHandle: Handle) => {
+          checkHandle(connectionHandle, 'to');
+
+          return (
+            requestPayload: Parameters<typeof requester>[0],
+            commandOptions?: ICommandOptions
+          ) => {
+            return requester(requestPayload, { ...commandOptions, connectionHandle });
+          };
+        },
+      });
     },
     getCommandResolver,
     getNotification,
@@ -550,10 +561,9 @@ export type {
   IAdmissionRequest,
   IApplicationFailure,
   IBeforeRequest,
-  IBoundCall,
-  IBoundCommand,
   ICommand,
   ICommandOptions,
+  ICommandRequester,
   IDebugEvent,
   IDebugFilter,
   IFailure,
@@ -568,6 +578,7 @@ export type {
   INotificationResponse,
   INotificationSerializerClient,
   INotificationSerializerServer,
+  INotifier,
   INotifyOptions,
   INotifyRequest,
   IProcedure,
@@ -584,7 +595,6 @@ export type {
   IRequestResolverDependencies,
   IRequestResolverProps,
   IRequestSerializerClient,
-  IRegistrar,
   IRegistrationOptions,
   IRequestSerializerServer,
   IResolvedRequestOptions,
@@ -603,6 +613,7 @@ export type {
   NotificationKey,
   NotificationResolverCallback,
   ProcedureId,
+  Recipients,
   RedactedHeader,
   RequestResolverCallback,
   ResolverFailure,

@@ -40,7 +40,7 @@ fn counting() -> (
         resolved,
         Arc::new(move |_request, response: Response<RawCodec>| {
             counted.fetch_add(1, Ordering::SeqCst);
-            response.result(Bytes::from_static(b"ok"))
+            response.answer(Bytes::from_static(b"ok"))
         }),
     )
 }
@@ -225,7 +225,7 @@ async fn retains_a_router_never_disposed_and_the_resolver_its_service_manager_re
             .expect("a command resolver")
             .on(Arc::new(move |_request, response: Response<RawCodec>| {
                 drop(Arc::clone(&held));
-                response.result(Bytes::new())
+                response.answer(Bytes::new())
             }))
             .expect("registered");
         scripted.settle().await;

@@ -16,6 +16,7 @@ import { ShopClient, ShopServer } from '../golden/typescript/subsets/shop_bead.t
 // types
 
 declare const beadClient: ConstructorParameters<typeof ShopClient>[0];
+declare const connectionHandle: Parameters<ShopServer['to']>[0];
 
 // definition
 
@@ -32,7 +33,7 @@ export const serverUses = (): readonly unknown[] => {
     await response(request.payload);
   });
 
-  return [server.notify.watchOrders, server.command.refreshCatalogue];
+  return [server.notify.watchOrders, server.to(connectionHandle).command.refreshCatalogue];
 };
 
 /** The client's uses: a requester of a procedure it calls, and of one it does not. */

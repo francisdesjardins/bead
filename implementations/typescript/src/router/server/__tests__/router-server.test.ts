@@ -1101,7 +1101,7 @@ test.describe('createRouterServer', () => {
       open(first);
       open(second);
 
-      const running = command('run')({ ...options, connectionHandle: second });
+      const running = command.to(second)('run', { ...options });
 
       deliver(second, resultOf(2, text.encode('done')));
 
@@ -1505,9 +1505,12 @@ test.describe('createRouterServer', () => {
 
       await sleep(0);
 
-      const reached = async (notifyOptions?: Parameters<typeof resolver.notify>[1]) => {
+      const reached = async (
+        notifier = resolver.notify,
+        notifyOptions?: Parameters<typeof resolver.notify>[1]
+      ) => {
         sent.length = 0;
-        await resolver.notify('flash', notifyOptions);
+        await notifier('flash', notifyOptions);
 
         return sent.map(({ connectionHandle }) => {
           return connectionHandle;
@@ -1515,17 +1518,17 @@ test.describe('createRouterServer', () => {
       };
 
       expect(await reached()).toEqual([first, second, third]);
-      expect(await reached({ exclude: second })).toEqual([first, third]);
+      expect(await reached(resolver.toOthers(second))).toEqual([first, third]);
+      expect(await reached(resolver.toEach([third, first, third]))).toEqual([third, first]);
       expect(
-        await reached({
+        await reached(undefined, {
           filter: ({ connectionHandle }) => {
             return connectionHandle !== first;
           },
         })
       ).toEqual([second, third]);
       expect(
-        await reached({
-          exclude: third,
+        await reached(resolver.toOthers(third), {
           filter: ({ connectionHandle }) => {
             return connectionHandle !== first;
           },
@@ -1604,8 +1607,9 @@ test.describe('createRouterServer', () => {
         '',
         (value) => {
           taken.push(value);
-        }
-      )(options);
+        },
+        options
+      );
 
       await expect(resolver.notify('flash')).resolves.toBeUndefined();
       expect(taken).toEqual(['flash']);
@@ -3112,9 +3116,9 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         await client.connect({ host, port });
 
         // the client asks, the server answers, announcing the session it gives
-        await expect(
-          client.services.getRequest(echo, { serializer: asking })('hi')()
-        ).resolves.toBe('HI');
+        await expect(client.services.getRequest(echo, { serializer: asking })('hi')).resolves.toBe(
+          'HI'
+        );
         expect(client.router.sessionToken).toBe(TOKEN);
 
         // the client subscribes, the server notifies it: right behind the answer, and after
@@ -3126,14 +3130,12 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         const notification = client.services.getNotification(news, {
           serializer: asking,
           unsubscribe: async (callId, response) => {
-            unsubscribed.push(
-              `${String(callId)} ${response} ${await unsubscribe(String(callId))()}`
-            );
+            unsubscribed.push(`${String(callId)} ${response} ${await unsubscribe(String(callId))}`);
           },
         });
         const registration = await notification('subscribe', (payload) => {
           heard.push(payload);
-        })();
+        });
 
         await newsResolver.notify('flash');
         await expect
@@ -3144,9 +3146,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
 
         // the server asks the client, naming its connection, on an even call id
         await expect(
-          serverServices.getCommand(ping, { serializer: asking })('ping')({
-            connectionHandle: await asked.promise,
-          })
+          serverServices.getCommand(ping, { serializer: asking }).to(await asked.promise)('ping')
         ).resolves.toBe('pong');
 
         // unsubscribed at the server, by the call id that subscribed, by the time it is taken away
@@ -3170,7 +3170,7 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS) {
         });
         await notification('subscribe', () => {
           return undefined;
-        })();
+        });
         await client.disconnect();
 
         expect(dropped).toEqual([news]);
@@ -6237,7 +6237,7 @@ test.describe('createRouterServer, its metrics', () => {
     // * the server asks its client back, by a command, before it answers
     serverServices.getRequestResolver(ask, { serializer: answering })(
       async ({ connectionHandle }, response) => {
-        return response(await asked('now')({ connectionHandle, timeout: 1_000 }));
+        return response(await asked.to(connectionHandle)('now', { timeout: 1_000 }));
       }
     );
     createServiceManager(client).getCommandResolver(clockOf, { serializer: answering })(
@@ -6249,12 +6249,8 @@ test.describe('createRouterServer, its metrics', () => {
 
     const clientServices = createServiceManager(client);
 
-    await expect(clientServices.getRequest(echo, { serializer: asking })('hi')()).resolves.toBe(
-      'hi'
-    );
-    await expect(clientServices.getRequest(ask, { serializer: asking })('')()).resolves.toBe(
-      'noon'
-    );
+    await expect(clientServices.getRequest(echo, { serializer: asking })('hi')).resolves.toBe('hi');
+    await expect(clientServices.getRequest(ask, { serializer: asking })('')).resolves.toBe('noon');
     await sleep(0);
 
     // the command: made by the server, among its client families; answered by the client, among
@@ -7034,7 +7030,7 @@ test("a listener's panic is reported and the transport goes on", async () => {
   await using transport = createMemoryTransportClient();
   using client = createRouterClient(transport);
   const caller = createServiceManager(client);
-  const reported = Promise.withResolvers<{ error: Error; connectionHandle: Handle | '' }>();
+  const reported = Promise.withResolvers<{ error: Error; connectionHandle: Handle | undefined }>();
   const routerReports: unknown[] = [];
   const broken = new Error('this listener breaks, on purpose');
 
@@ -7056,7 +7052,7 @@ test("a listener's panic is reported and the transport goes on", async () => {
 
   try {
     await transport.connect({ server: memory });
-    await expect(caller.getRequest(echo, { serializer: asking })('hi')()).resolves.toBe('hi');
+    await expect(caller.getRequest(echo, { serializer: asking })('hi')).resolves.toBe('hi');
 
     const failure = await reported.promise;
 
@@ -7125,9 +7121,7 @@ test('a client and a server ask, answer, subscribe, notify, unsubscribe and comm
     await clientTransport.connect({ server: memory });
 
     // the client asks, the server answers, announcing the session it gives
-    await expect(clientServices.getRequest(echo, { serializer: asking })('hi')()).resolves.toBe(
-      'HI'
-    );
+    await expect(clientServices.getRequest(echo, { serializer: asking })('hi')).resolves.toBe('HI');
     expect(clientRouter.sessionToken).toBe(TOKEN);
 
     // the client subscribes, the server notifies it: right behind the answer, and after
@@ -7139,12 +7133,12 @@ test('a client and a server ask, answer, subscribe, notify, unsubscribe and comm
     const notification = clientServices.getNotification(news, {
       serializer: asking,
       unsubscribe: async (callId, response) => {
-        unsubscribed.push(`${String(callId)} ${response} ${await unsubscribe(String(callId))()}`);
+        unsubscribed.push(`${String(callId)} ${response} ${await unsubscribe(String(callId))}`);
       },
     });
     const registration = await notification('subscribe', (payload) => {
       heard.push(payload);
-    })();
+    });
 
     await newsResolver.notify('flash');
     await expect
@@ -7155,9 +7149,7 @@ test('a client and a server ask, answer, subscribe, notify, unsubscribe and comm
 
     // the server asks the client, naming its connection, on an even call id
     await expect(
-      serverServices.getCommand(ping, { serializer: asking })('ping')({
-        connectionHandle: await asked.promise,
-      })
+      serverServices.getCommand(ping, { serializer: asking }).to(await asked.promise)('ping')
     ).resolves.toBe('pong');
 
     // unsubscribed at the server, by the call id that subscribed, by the time it is taken away
@@ -7181,7 +7173,7 @@ test('a client and a server ask, answer, subscribe, notify, unsubscribe and comm
     });
     await notification('subscribe', () => {
       return undefined;
-    })();
+    });
     await clientTransport.disconnect();
 
     expect(dropped).toEqual([news]);

@@ -382,13 +382,13 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
 
     interop.on(
         &procedures_of.echo,
-        callback_of(|request, response| response.result(request.payload)),
+        callback_of(|request, response| response.answer(request.payload)),
     )?;
 
     interop.on(
         &procedures_of.fail,
         callback_of(|_request, response| {
-            response.failure(&InteropFailures::ON_PURPOSE.of("this procedure fails, on purpose"))
+            response.fail(&InteropFailures::ON_PURPOSE.of("this procedure fails, on purpose"))
         }),
     )?;
 
@@ -431,7 +431,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                     // * its answer goes out through its router as it is made, and the handler runs
                     // on after it
                     if is_answering_first {
-                        response.result(json!(milliseconds)).await?;
+                        response.answer(json!(milliseconds)).await?;
                     }
 
                     let signal = request.signal.token().clone();
@@ -469,7 +469,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                         return Ok(());
                     }
 
-                    response.result(json!(milliseconds)).await
+                    response.answer(json!(milliseconds)).await
                 })
             }),
         )?;
@@ -486,14 +486,14 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                     .copied()
                     .unwrap_or(0);
 
-                response.result(json!(count))
+                response.answer(json!(count))
             }),
         )?;
     }
 
     interop.on(
         &procedures_of.denied,
-        callback_of(|_request, response| response.result(Value::Null)),
+        callback_of(|_request, response| response.answer(Value::Null)),
     )?;
 
     interop.on(
@@ -516,7 +516,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
             };
 
             match bytes_of(length) {
-                Ok(value) => response.result(Value::String(value)),
+                Ok(value) => response.answer(Value::String(value)),
                 Err(refused) => Box::pin(async move { Err(refused) }),
             }
         }),
@@ -540,7 +540,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                         .and_then(Value::as_f64)
                         .filter(|hold| *hold >= 1.0);
                     let Some(hold) = hold else {
-                        return response.result(Value::Null).await;
+                        return response.answer(Value::Null).await;
                     };
 
                     response
@@ -564,12 +564,12 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
 
                     let outcome = if fail {
                         response
-                            .failure(
+                            .fail(
                                 &InteropFailures::ON_PURPOSE.of("this procedure fails, on purpose"),
                             )
                             .await
                     } else {
-                        response.result(Value::Null).await
+                        response.answer(Value::Null).await
                     };
 
                     answered.send(()).ok();
@@ -599,7 +599,6 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                         .and_then(Value::as_str)
                         .map(str::to_owned);
                     let value = request.payload.get("value").cloned().unwrap_or(Value::Null);
-                    let handle = Arc::clone(&request.connection_handle);
                     let session_key = session_key_of(
                         request
                             .session
@@ -607,15 +606,18 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                             .and_then(|session| session.identifier.as_ref()),
                     );
                     let held = holds_key_of(&request);
-                    let mut options = NotifyOptions::default();
+                    let mut options = NotifyOptions::default().filter(Arc::new(
+                        move |subscriber: &bead::Subscriber| {
+                            session_key_of(subscriber.identifier.as_ref()) == session_key
+                        },
+                    ));
 
-                    options.filter = Some(Arc::new(move |subscriber: &bead::Subscriber| {
-                        subscriber.connection_handle == handle
-                            && session_key_of(subscriber.identifier.as_ref()) == session_key
-                    }));
                     options.key = key.map(bead::NotificationKey::Text);
 
-                    ticks.notify(value, &options).await;
+                    ticks
+                        .to(&request.connection_handle)
+                        .notify(value, &options)
+                        .await;
 
                     let due: Vec<Hold> = {
                         let mut holds = locked(&kept.holds);
@@ -643,7 +645,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                         drop(hold.answered.await);
                     }
 
-                    response.result(Value::Null).await
+                    response.answer(Value::Null).await
                 })
             }),
         )?;
@@ -679,7 +681,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                         .await
                         .map_err(ResolverError::other)?;
 
-                    response.result(name).await
+                    response.answer(name).await
                 })
             }),
         )?;
@@ -700,7 +702,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                         .is_some_and(|session| session.identifier.is_some())
                     {
                         return response
-                            .failure(
+                            .fail(
                                 &Failure::protocol(ProtocolCode::ACCESS_DENIED, RouterSide::Server)
                                     .saying("a call in a credential's session ends no connection's session"),
                             )
@@ -709,7 +711,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
 
                     sessions.delete(Arc::clone(&request.connection_handle)).await;
 
-                    response.result(Value::Null).await
+                    response.answer(Value::Null).await
                 })
             }),
         )?;
@@ -718,7 +720,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
     // the name its call's session holds, whatever its connection's holds meanwhile
     interop.on(
         &procedures_of.whoami,
-        callback_of(|request, response| response.result(name_of(request.session.as_deref()))),
+        callback_of(|request, response| response.answer(name_of(request.session.as_deref()))),
     )?;
 
     // the server asks its client back, by a command, before it answers
@@ -731,17 +733,18 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                 let clock = clock.clone();
 
                 Box::pin(async move {
-                    let mut options = CommandOptions::new(Arc::clone(&request.connection_handle));
-
-                    options.timeout = Some(Duration::from_millis(CLOCK_MILLISECONDS));
-
                     let time = clock
-                        .call(Value::String(QUESTION.to_owned()), &options)
+                        .to(&request.connection_handle)
+                        .call(
+                            Value::String(QUESTION.to_owned()),
+                            &CommandOptions::default()
+                                .timeout(Duration::from_millis(CLOCK_MILLISECONDS)),
+                        )
                         .map_err(failed)?
                         .await
                         .map_err(ResolverError::other)?;
 
-                    response.result(time).await
+                    response.answer(time).await
                 })
             }),
         )?;
@@ -789,7 +792,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                             .is_some_and(DestinationRegistration::is_closed)
                     {
                         return response
-                            .failure(
+                            .fail(
                                 &InteropFailures::REGISTERED_ALREADY
                                     .of("that destination is registered already"),
                             )
@@ -822,7 +825,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                         ));
                     }
 
-                    response.result(json!(destination)).await
+                    response.answer(json!(destination)).await
                 })
             }),
         )?;
@@ -848,9 +851,9 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
                 };
 
                 match taken {
-                    None => response.result(Value::Bool(false)),
+                    None => response.answer(Value::Bool(false)),
                     Some((_, _, registration)) => {
-                        response.result(Value::Bool(registration.unregister()))
+                        response.answer(Value::Bool(registration.unregister()))
                     }
                 }
             }),
@@ -872,7 +875,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
 
                     router.end_session(identifier).await;
 
-                    response.result(Value::Null).await
+                    response.answer(Value::Null).await
                 })
             }),
         )?;
@@ -889,7 +892,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
 
                     router.end_sessions_of(issuer).await;
 
-                    response.result(Value::Null).await
+                    response.answer(Value::Null).await
                 })
             }),
         )?;
@@ -901,7 +904,7 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
         callback_of(|request, response| {
             let count = names_of(&request.payload).map_or(0, |names| names.len());
 
-            response.result(json!(count))
+            response.answer(json!(count))
         }),
     )?;
 
@@ -929,6 +932,6 @@ pub fn offer_interop_client(client: &Client) -> Result<(), ProgrammerError> {
             RequestResolverDependencies::new(JsonCodec, JsonCodec),
         )?
         .on(callback_of(|_request, response| {
-            response.result(Value::String("noon".to_owned()))
+            response.answer(Value::String("noon".to_owned()))
         }))
 }

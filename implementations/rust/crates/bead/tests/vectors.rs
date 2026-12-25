@@ -802,7 +802,7 @@ async fn refused_credential(vector: &CredentialRefusalVector) -> Result<(), Fail
             RequestResolverDependencies::new(JsonCodec, JsonCodec),
         )?
         .on(Arc::new(|request, response: bead::Response<JsonCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))?;
 
     let (first, second): (ConnectionHandle, ConnectionHandle) =

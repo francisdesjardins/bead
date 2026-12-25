@@ -15,7 +15,7 @@ namespace Bead;
 /// starts nothing: an application starts each transport it joined, at its own address, and the
 /// join serves no port of its own, one port for two coming from a proxy in front of them.
 /// </summary>
-public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
+public sealed class JoinedTransportServer : IServerTransport, IAsyncDisposable
 {
     // constants
 
@@ -46,7 +46,7 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
     /// on a clock other than the first's. Each transport's type is read once, in order, and only then
     /// each one's clock; what a transport throws as it is read reaches the caller as thrown.
     /// </summary>
-    public JoinedServerTransport(IReadOnlyList<IServerTransport> transports)
+    public JoinedTransportServer(IReadOnlyList<IServerTransport> transports)
     {
         ArgumentNullException.ThrowIfNull(transports);
 
@@ -106,7 +106,7 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
         });
         _listeners = new ListenerGuard((reason, connectionHandle) =>
         {
-            ListenerGuard.TellError(Error, (reason, connectionHandle ?? ""));
+            ListenerGuard.TellError(Error, (reason, connectionHandle));
         });
 
         _told = [.. _transports.Select((_) =>
@@ -175,7 +175,7 @@ public sealed class JoinedServerTransport : IServerTransport, IAsyncDisposable
     /// What went wrong on a connection of any of its transports, as each told it, and what a
     /// listener of the join's own events threw, the join going on as if it returned (spec 15.1).
     /// </summary>
-    public event Action<Exception, string>? Error;
+    public event Action<Exception, string?>? Error;
 
     /// <summary>None: its handles are of several types, its transports'.</summary>
     public string? Type

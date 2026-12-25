@@ -90,7 +90,7 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
     private readonly RecordingAdapter _adapter;
     private readonly Dictionary<string, Peer> _peers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _captured = new(StringComparer.Ordinal);
-    private readonly ConcurrentQueue<(Exception Reason, string ConnectionHandle)> _reports = new();
+    private readonly ConcurrentQueue<(Exception Reason, string? ConnectionHandle)> _reports = new();
     private readonly ConcurrentQueue<TransportServerRefusal> _refusals = new();
     private readonly ConcurrentQueue<(bool IsClean, string ConnectionHandle)> _closes = new();
     private readonly ConcurrentQueue<string> _routerReports = new();
@@ -155,7 +155,7 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
             };
             _client.Error += (reason) =>
             {
-                _reports.Enqueue((reason, ""));
+                _reports.Enqueue((reason, null));
             };
 
             return;
@@ -1172,7 +1172,7 @@ internal sealed class BrokerCasePlayer : IAsyncDisposable
 
         var (reason, connectionHandle) = came.Value;
 
-        Assert.Equal(on.Length == 0 ? "on no connection" : $"on {on}", connectionHandle.Length == 0 ? "on no connection" : $"on {PeerOf(connectionHandle)}");
+        Assert.Equal(on.Length == 0 ? "on no connection" : $"on {on}", connectionHandle is null ? "on no connection" : $"on {PeerOf(connectionHandle)}");
         Assert.All(words.EnumerateArray().Select((word) =>
         {
             return word.GetString()!;

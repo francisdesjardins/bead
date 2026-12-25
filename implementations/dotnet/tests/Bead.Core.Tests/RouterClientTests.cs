@@ -201,14 +201,14 @@ public sealed partial class RouterClientTests
         link.Client.Error += reports.Enqueue;
         link.ServerServices.GetRequestResolver(ask, new RequestResolverDependencies<string, string> { Serializer = Text })(async (request, response) =>
         {
-            await response.Answer(await command("now")(new CommandOptions { ConnectionHandle = request.ConnectionHandle, Timeout = TimeSpan.FromSeconds(1) }));
+            await response.Answer(await command.To(request.ConnectionHandle)("now", new CommandOptions { Timeout = TimeSpan.FromSeconds(1) }));
         });
         link.ClientServices.GetCommandResolver(clock, new RequestResolverDependencies<string, string> { Serializer = Text })((_, response) =>
         {
             return response.Answer("noon");
         });
 
-        Assert.Equal("noon", await link.ClientServices.GetRequest(ask, new RequestDependencies<string, string> { Serializer = Text })("")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("noon", await link.ClientServices.GetRequest(ask, new RequestDependencies<string, string> { Serializer = Text })("").WaitAsync(Patience, Cancelled));
         Assert.Equal([2u], link.ClientReceived.OfType<RequestHeader>().Select((header) => { return header.CallId; }));
         Assert.Empty(reports);
     }
@@ -243,7 +243,7 @@ public sealed partial class RouterClientTests
 
     // helpers
 
-    private static Func<JsonElement, BoundCall<JsonElement>> RequesterOf(IServiceManagerClient services, string procedureName)
+    private static Request<JsonElement, JsonElement> RequesterOf(IServiceManagerClient services, string procedureName)
     {
         return services.GetRequest(
             InteropProcedures.All.Single((procedure) =>
@@ -463,7 +463,7 @@ public sealed partial class RouterClientTests
     {
         using var link = new Link();
 
-        var echoed = await RequesterOf(link.ClientServices, "echo")(JsonOf("{\"a\":[1,\"two\"]}"))().WaitAsync(Patience, Cancelled);
+        var echoed = await RequesterOf(link.ClientServices, "echo")(JsonOf("{\"a\":[1,\"two\"]}")).WaitAsync(Patience, Cancelled);
 
         Assert.Equal("{\"a\":[1,\"two\"]}", echoed.GetRawText());
     }
@@ -475,7 +475,7 @@ public sealed partial class RouterClientTests
 
         InteropHandlers.OfferClient(new InteropClient(link.AsClient));
 
-        var asked = await RequesterOf(link.ClientServices, "ask")(JsonOf("null"))().WaitAsync(Patience, Cancelled);
+        var asked = await RequesterOf(link.ClientServices, "ask")(JsonOf("null")).WaitAsync(Patience, Cancelled);
 
         Assert.Equal("\"noon\"", asked.GetRawText());
         Assert.Contains(link.ClientReceived, (header) =>
@@ -515,7 +515,7 @@ public sealed partial class RouterClientTests
 
         await Assert.ThrowsAsync<DisconnectException>(() =>
         {
-            return clock(JsonOf("null"))(new CommandOptions { ConnectionHandle = "type=WS;ip=127.0.0.1;port=1;ordinal=1" }).WaitAsync(Patience, Cancelled);
+            return clock.To("type=WS;ip=127.0.0.1;port=1;ordinal=1")(JsonOf("null")).WaitAsync(Patience, Cancelled);
         });
     }
 
@@ -531,7 +531,7 @@ public sealed partial class RouterClientTests
 
         var failure = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return requester(JsonOf("1"))().WaitAsync(Patience, Cancelled);
+            return requester(JsonOf("1")).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal((ushort)ProtocolCode.PayloadUndecodable, failure.Code);
@@ -549,7 +549,7 @@ public sealed partial class RouterClientTests
 
         var failure = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return RequesterOf(new ServiceManager(router), "echo")(JsonOf($"\"{new string('x', 2 * 1_048_576)}\""))()
+            return RequesterOf(new ServiceManager(router), "echo")(JsonOf($"\"{new string('x', 2 * 1_048_576)}\""))
                 .WaitAsync(Patience, Cancelled);
         });
 
@@ -611,7 +611,7 @@ public sealed partial class RouterClientTests
             transport.Deliver(EnvelopeCodec.WriteEnvelope(new Envelope { Header = new ResultHeader { CallId = 9, Credential = Token } }));
 
             Task waiting = usesServices
-                ? RequesterOf(new ServiceManager(router), "slow")(JsonOf("{\"milliseconds\":3600000}"))()
+                ? RequesterOf(new ServiceManager(router), "slow")(JsonOf("{\"milliseconds\":3600000}"))
                 : router.Request(ReadOnlyMemory<byte>.Empty, RequestOf());
 
             await scheduler.WhenIdle();
@@ -2173,13 +2173,13 @@ public sealed partial class RouterClientTests
             }
         };
 
-        var whole = asking("a")();
+        var whole = asking("a");
 
         transport.Deliver(new Envelope { Header = new ResultHeader { CallId = 1 }, Payload = Text.Encode("b") });
         Assert.Equal("b", await whole.WaitAsync(Patience, Cancelled));
 
         // its opening carries its call id as a whole request does; the server refuses it there
-        var opening = asking(new string('x', 3_000))();
+        var opening = asking(new string('x', 3_000));
 
         transport.Deliver(FailureOf(3, ProtocolCode.SessionRequired));
         Assert.Equal((ushort)ProtocolCode.SessionRequired, (await Assert.ThrowsAsync<FailureException>(() =>
@@ -2223,8 +2223,8 @@ public sealed partial class RouterClientTests
             }
         };
 
-        var first = asking("a")();
-        var second = asking("b")();
+        var first = asking("a");
+        var second = asking("b");
 
         // one batch, the second call's answer first
         transport.Deliver(new Envelope { Header = new ResultHeader { CallId = 3 }, Payload = Text.Encode("answers b") });
@@ -2287,7 +2287,7 @@ public sealed partial class RouterClientTests
             }
 
             return Task.CompletedTask;
-        })();
+        });
 
         // its result once its tx step was told, its request on its way by then: the registration
         // asks it from another thread, which settling the router does not wait for
@@ -2341,10 +2341,10 @@ public sealed partial class RouterClientTests
         var registering = notification.Register("subscribe", (_) =>
         {
             // * made from within the notification's callback
-            reading.TrySetResult(asking("read")());
+            reading.TrySetResult(asking("read"));
 
             return Task.CompletedTask;
-        })();
+        });
 
         await subscribed.Task.WaitAsync(Patience, Cancelled);
         transport.Deliver(ResultOf(1));
@@ -2401,7 +2401,7 @@ public sealed partial class RouterClientTests
 
         Assert.Equal(
             "b",
-            await services.GetRequest(Service, new RequestDependencies<string, string> { Serializer = Text })("a")().WaitAsync(Patience, Cancelled));
+            await services.GetRequest(Service, new RequestDependencies<string, string> { Serializer = Text })("a").WaitAsync(Patience, Cancelled));
         Assert.Equal([(false, true)], told);
     }
 
@@ -3630,14 +3630,14 @@ public sealed partial class RouterClientTests
         using var router = new RouterClient(transport, new RouterClientOptions { Scheduler = scheduler, ResolverScheduler = scheduler });
 
         var services = new ServiceManager(router);
-        var first = RequesterOf(services, "echo")(JsonOf("null"))();
+        var first = RequesterOf(services, "echo")(JsonOf("null"));
 
         await scheduler.WhenIdle();
         transport.Deliver(EnvelopeCodec.WriteEnvelope(new Envelope { Header = new ResultHeader { CallId = 1, Credential = Token }, Payload = "null"u8.ToArray() }));
         await first.WaitAsync(Patience, Cancelled);
         Assert.Equal(Token, router.SessionToken);
 
-        var waiting = RequesterOf(services, "echo")(JsonOf("null"))();
+        var waiting = RequesterOf(services, "echo")(JsonOf("null"));
 
         await scheduler.WhenIdle();
         transport.Replace();

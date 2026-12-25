@@ -76,7 +76,7 @@ public sealed class ClientAdmissions : global::Bead.IServiceAdmissions<ClientPro
     }
 }
 
-/// <summary>The requester of each command of <c>Client</c>, its server's, by its rpc's name.</summary>
+/// <summary>The commands of <c>Client</c> to one connection, each by its rpc's name.</summary>
 public sealed class ClientCommands
 {
 }
@@ -84,6 +84,22 @@ public sealed class ClientCommands
 /// <summary>What notifies the subscribers of each procedure of <c>Client</c> that notifies.</summary>
 public sealed class ClientNotifiers
 {
+}
+
+/// <summary>What the server side of <c>Client</c> sends: to every subscriber, or to the connections a helper names.</summary>
+public sealed class ClientOutbound
+{
+    /// <summary>Notifies each procedure's subscribers.</summary>
+    public required ClientNotifiers Notify { get; init; }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnection<ClientCommands, ClientNotifiers>> To { get; init; }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public required global::System.Func<global::System.Collections.Generic.IEnumerable<string>, global::Bead.ServiceConnections<ClientNotifiers>> ToEach { get; init; }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnections<ClientNotifiers>> ToOthers { get; init; }
 }
 
 /// <summary>Each procedure's resolver the server side of <c>Client</c> answers, by its rpc's name: every one is required.</summary>
@@ -108,35 +124,82 @@ public sealed class ClientNotifications
 }
 
 /// <summary>The server side of <c>Client</c>, offered on one Bead server: only its resolvers are written.</summary>
-/// <typeparam name="TData">What a session of its server keeps.</typeparam>
-public sealed class ClientServer<TData>
+public sealed class ClientServer
 {
-    private readonly global::Bead.ServiceServer<ClientProcedures, TData> _service;
+    private readonly global::Bead.ServiceServer<ClientProcedures> _service;
 
     /// <summary>The server side of <c>Client</c>, whose procedures name no hook.</summary>
     public ClientServer()
-        : this(new global::Bead.ServiceServer<ClientProcedures, TData>(ClientProcedures.All))
+        : this(new global::Bead.ServiceServer<ClientProcedures>(ClientProcedures.All))
     {
     }
 
     /// <summary>The server side of <c>Client</c>, given the layer's options, which name no hook.</summary>
     public ClientServer(global::Bead.ServiceServerOptions<ClientProcedures> options)
-        : this(new global::Bead.ServiceServer<ClientProcedures, TData>(ClientProcedures.All, options))
+        : this(new global::Bead.ServiceServer<ClientProcedures>(ClientProcedures.All, options))
     {
     }
 
-    private ClientServer(global::Bead.ServiceServer<ClientProcedures, TData> service)
+    private ClientServer(global::Bead.ServiceServer<ClientProcedures> service)
     {
         _service = service;
-        Command = new ClientCommands();
-        Notify = new ClientNotifiers();
+        Outbound = new ClientOutbound
+        {
+            Notify = NotifiersTo(global::Bead.Recipients.Every),
+            To = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnection<ClientCommands, ClientNotifiers>
+                {
+                    Command = new ClientCommands(),
+                    Notify = NotifiersTo(global::Bead.Recipients.To(connectionHandle)),
+                };
+            },
+            ToEach = (connectionHandles) =>
+            {
+                return new global::Bead.ServiceConnections<ClientNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToEach(connectionHandles)),
+                };
+            },
+            ToOthers = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnections<ClientNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToOthers(connectionHandle)),
+                };
+            },
+        };
     }
 
-    /// <summary>The requester of each command, made as the service is offered.</summary>
-    public ClientCommands Command { get; }
+    /// <summary>What it sends: to every subscriber, or to the connections a helper names.</summary>
+    public ClientOutbound Outbound { get; }
 
     /// <summary>Notifies each procedure's subscribers.</summary>
-    public ClientNotifiers Notify { get; }
+    public ClientNotifiers Notify
+    {
+        get
+        {
+            return Outbound.Notify;
+        }
+    }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public global::Bead.ServiceConnection<ClientCommands, ClientNotifiers> To(string connectionHandle)
+    {
+        return Outbound.To(connectionHandle);
+    }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public global::Bead.ServiceConnections<ClientNotifiers> ToEach(global::System.Collections.Generic.IEnumerable<string> connectionHandles)
+    {
+        return Outbound.ToEach(connectionHandles);
+    }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public global::Bead.ServiceConnections<ClientNotifiers> ToOthers(string connectionHandle)
+    {
+        return Outbound.ToOthers(connectionHandle);
+    }
 
     /// <summary>Registers a request's resolver, before or after the offer.</summary>
     public void On<TRequest, TResult, TFailure>(
@@ -157,7 +220,7 @@ public sealed class ClientServer<TData>
     }
 
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
-    public void Offer(global::Bead.IBeadServer<TData> server)
+    public void Offer(global::Bead.IBeadServer server)
     {
         _service.Offer(server);
     }
@@ -166,6 +229,11 @@ public sealed class ClientServer<TData>
     public global::System.Collections.Generic.IReadOnlyList<global::Bead.Procedure> ProceduresWithoutResolver()
     {
         return _service.ProceduresWithoutResolver();
+    }
+
+    private static ClientNotifiers NotifiersTo(global::Bead.Recipients recipients)
+    {
+        return new ClientNotifiers();
     }
 }
 
@@ -183,7 +251,7 @@ public sealed class ClientClient
     }
 
     /// <summary>Reports a reading.</summary>
-    public global::System.Func<global::System.Text.Json.JsonElement, global::Bead.BoundCall<global::System.Text.Json.JsonElement>> Report { get; }
+    public global::Bead.Request<global::System.Text.Json.JsonElement, global::System.Text.Json.JsonElement> Report { get; }
 
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public ClientNotifications Notifications { get; }
@@ -201,5 +269,5 @@ public sealed class ClientClient
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion7;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
 }

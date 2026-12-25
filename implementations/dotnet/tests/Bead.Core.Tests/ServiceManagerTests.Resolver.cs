@@ -96,7 +96,7 @@ public sealed partial class ServiceManagerTests
         var limited = Echo with { MaximumPayloadBytes = 64 };
 
         manager.GetCommandResolver(limited, Answered())(Unanswering);
-        await manager.GetRequest(limited, Asked)(new Text("hi"))().WaitAsync(Patience, Cancelled);
+        await manager.GetRequest(limited, Asked)(new Text("hi")).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(64, Assert.Single(router.RegisteredResolvers).MaximumPayloadBytes);
         Assert.Equal(limited, Assert.Single(router.Requests).Request.Procedure);

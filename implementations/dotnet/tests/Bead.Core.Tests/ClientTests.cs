@@ -115,7 +115,7 @@ public sealed class ClientTests
     {
         await using var client = new Client<EchoTransport>(new EchoTransport());
 
-        Assert.Equal("hello", await client.Services.GetRequest(Echo, Text)("hello")().WaitAsync(Patience, Cancelled));
+        Assert.Equal("hello", await client.Services.GetRequest(Echo, Text)("hello").WaitAsync(Patience, Cancelled));
     }
 
     [Fact]
@@ -183,7 +183,7 @@ public sealed class ClientTests
     public async Task A_call_made_just_before_a_client_s_dispose_goes_then_its_transport_closes()
     {
         await using var served = await Serve();
-        var calling = OutcomeOf(served.Client.Services.GetRequest(Echo, Text)("made")());
+        var calling = OutcomeOf(served.Client.Services.GetRequest(Echo, Text)("made"));
 
         await served.Client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
         await served.Closed.Task.WaitAsync(Patience, Cancelled);
@@ -209,7 +209,7 @@ public sealed class ClientTests
                 if (Interlocked.Increment(ref tellings) == 1)
                 {
                     made.SetResult((
-                        OutcomeOf(served.Client.Services.GetRequest(Echo, Text)("made")()),
+                        OutcomeOf(served.Client.Services.GetRequest(Echo, Text)("made")),
                         isDisposed ? served.Client.DisposeAsync().AsTask() : Task.CompletedTask));
                 }
             };
@@ -288,7 +288,7 @@ public sealed class ClientTests
             return client.DisposeAsync().AsTask().WaitAsync(Patience, Cancelled);
         }));
         Assert.Equal([("DisposeAsync", (object?)false)], transport.Calls);
-        Assert.Equal("DisconnectException: the router was disposed", await OutcomeOf(echo("after")()));
+        Assert.Equal("DisconnectException: the router was disposed", await OutcomeOf(echo("after")));
     }
 
     [Fact]

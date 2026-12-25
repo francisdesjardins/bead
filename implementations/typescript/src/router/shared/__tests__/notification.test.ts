@@ -75,12 +75,10 @@ const createNotified = (
     },
     requesterOf: (subscribes) => {
       return (requestPayload) => {
-        return () => {
-          asked.requests.push(`${requestPayload} for ${subscribes().procedureName}`);
-          callId += 2;
+        asked.requests.push(`${requestPayload} for ${subscribes().procedureName}`);
+        callId += 2;
 
-          return Promise.resolve({ callId, payload: 'subscribed' });
-        };
+        return Promise.resolve({ callId, payload: 'subscribed' });
       };
     },
     router: {
@@ -121,10 +119,10 @@ test.describe('createNotification', () => {
     await Promise.all([
       notification('first', (payload) => {
         heard.push(`a ${payload}`);
-      })(),
+      }),
       notification('second', (payload) => {
         heard.push(`b ${payload}`);
-      })(),
+      }),
     ]);
     void notification.trigger(text.encode('flash'));
 
@@ -145,10 +143,10 @@ test.describe('createNotification', () => {
     });
     const first = await notification('s', () => {
       return undefined;
-    })();
+    });
     const second = await notification('s', () => {
       return undefined;
-    })();
+    });
 
     await first.unregister();
 
@@ -166,7 +164,7 @@ test.describe('createNotification', () => {
     const { asked, notification } = createNotified();
     const registration = await notification('s', () => {
       return undefined;
-    })();
+    });
 
     await registration[Symbol.asyncDispose]();
 
@@ -178,10 +176,10 @@ test.describe('createNotification', () => {
     const heard: string[] = [];
     const registration = await notification('s', (payload) => {
       heard.push(payload);
-    })();
+    });
     const registering = notification('s', () => {
       return undefined;
-    })();
+    });
 
     notification.drop?.();
     held.delete(notification);
@@ -212,13 +210,13 @@ test.describe('createNotification', () => {
 
     await notification('s', () => {
       return 'sync';
-    })();
+    });
     await notification('s', () => {
       return fetched;
-    })();
+    });
     await notification('s', () => {
       return Promise.reject(new Error('fetch failed'));
-    })();
+    });
 
     const settling = notification.trigger(text.encode('flash')).then((settled) => {
       isSettled = true;
@@ -279,18 +277,18 @@ test.describe('createNotification', () => {
 
     await notification('s', () => {
       return late.promise;
-    })();
+    });
     await notification('s', () => {
       throw thrown;
-    })();
+    });
     await notification('s', async (value) => {
       await Promise.resolve();
       worked.push(value);
-    })();
+    });
     await resolver.notify('flash');
 
     // a later call answered over the same connection: what the notification queued has run
-    await expect(pinged('')()).resolves.toBe('pong');
+    await expect(pinged('')).resolves.toBe('pong');
     expect(worked).toEqual(['flash']);
     expect(errors).toEqual([thrown]);
     expect(credits).toEqual([]);
@@ -301,7 +299,7 @@ test.describe('createNotification', () => {
         return credits;
       })
       .toEqual([2]);
-    await expect(pinged('')()).resolves.toBe('pong');
+    await expect(pinged('')).resolves.toBe('pong');
     expect(errors).toEqual([thrown, rejected]);
     expect(credits).toEqual([2]);
   });
@@ -323,9 +321,9 @@ test.describe('createNotification', () => {
     const callback = (payload: string) => {
       heard.push(payload);
     };
-    const first = await notification('s', callback)();
+    const first = await notification('s', callback);
 
-    await notification('s', callback)();
+    await notification('s', callback);
     await notification.trigger(text.encode('both'));
     await first.unregister();
     await first.unregister();
@@ -343,7 +341,7 @@ test.describe('createNotification', () => {
 
     await notification('s', () => {
       return undefined;
-    })();
+    });
 
     expect(() => {
       void notification.trigger(new Uint8Array(0));

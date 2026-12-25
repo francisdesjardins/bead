@@ -92,11 +92,6 @@ fn windowed(pair: &Pair, (name, window): (&str, u64)) -> Result<ServiceClient, P
     )
 }
 
-// a command's call to the pair's one connection
-fn command_options(pair: &Pair) -> CommandOptions {
-    CommandOptions::new(Arc::clone(&pair.connection_handle))
-}
-
 // the failure a call fails with; a call that is taken fails the test
 fn failure_of<T: core::fmt::Debug>(called: Result<T, CallError>) -> Failure {
     match called {
@@ -118,7 +113,8 @@ async fn admits_a_command_by_its_rule() {
         service
             .command_of(&greeter.guarded)
             .expect("given early")
-            .call("who".to_owned(), &command_options(&pair))
+            .to(&pair.connection_handle)
+            .call("who".to_owned(), &CommandOptions::default())
             .expect_err("called before the offer")
             .message(),
         "guarded is a command made as its service is offered, not before"
@@ -134,7 +130,7 @@ async fn admits_a_command_by_its_rule() {
 
                 Box::pin(async move {
                     stored.await.map_err(ResolverError::other)?;
-                    response.result("in".to_owned()).await
+                    response.answer("in".to_owned()).await
                 })
             }),
         )
@@ -142,13 +138,13 @@ async fn admits_a_command_by_its_rule() {
     client
         .on(
             &greeter.clock,
-            Arc::new(|_, response| response.result("noon".to_owned())),
+            Arc::new(|_, response| response.answer("noon".to_owned())),
         )
         .expect("clock answered");
     client
         .on(
             &greeter.guarded,
-            Arc::new(|request, response| response.result(format!("guarded {}", request.payload))),
+            Arc::new(|request, response| response.answer(format!("guarded {}", request.payload))),
         )
         .expect("guarded answered");
     service.offer(&pair.server).expect("offered");
@@ -157,7 +153,8 @@ async fn admits_a_command_by_its_rule() {
         service
             .command_of(descriptor)
             .expect("its command")
-            .call(payload.to_owned(), &command_options(&pair))
+            .to(&pair.connection_handle)
+            .call(payload.to_owned(), &CommandOptions::default())
             .expect("a call")
     };
 
@@ -298,7 +295,7 @@ async fn a_request_to_a_procedure_that_notifies_opens_no_subscription() {
             &greeter.news,
             Arc::new(move |request, response| {
                 locked(&opening).push(request.header.opens_subscription);
-                response.result("headlines".to_owned())
+                response.answer("headlines".to_owned())
             }),
         )
         .expect("news registered");
@@ -471,14 +468,14 @@ async fn fails_a_call_before_it_goes_with_payload_invalid_when_its_options_say_s
             &echo.echo,
             Arc::new(move |request, response| {
                 locked(&sending).push(request.payload.clone());
-                response.result(request.payload)
+                response.answer(request.payload)
             }),
         )
         .expect("echo registered");
     server
         .on_notifying(
             &echo.news,
-            Arc::new(|_, response| response.result(String::new())),
+            Arc::new(|_, response| response.answer(String::new())),
         )
         .expect("news registered");
     server.offer(&pair.server).expect("offered");
@@ -576,7 +573,7 @@ async fn validates_a_subscribing_request_as_a_plain_one_when_its_options_say_so(
                         .register_notification()
                         .await
                         .map_err(ResolverError::other)?;
-                    response.result(request.payload).await
+                    response.answer(request.payload).await
                 })
             }),
         )
@@ -622,7 +619,7 @@ async fn answers_payload_invalid_to_a_command_its_rules_refuse_before_its_resolv
             &shout,
             Arc::new(move |request, response| {
                 locked(&hearing).push(request.payload.clone());
-                response.result(request.payload.to_uppercase())
+                response.answer(request.payload.to_uppercase())
             }),
         )
         .expect("shout answered");
@@ -632,7 +629,8 @@ async fn answers_payload_invalid_to_a_command_its_rules_refuse_before_its_resolv
         server
             .command_of(&shout)
             .expect("its command")
-            .call(payload.to_owned(), &command_options(&pair))
+            .to(&pair.connection_handle)
+            .call(payload.to_owned(), &CommandOptions::default())
             .expect("a call")
     };
     let refused = failure_of(command("").await);
@@ -669,7 +667,7 @@ async fn sends_a_command_s_unlisted_code_as_written_and_reports_it() {
     client
         .on(
             &clock,
-            Arc::new(move |_, response| response.failure(&too_loud.of("too loud"))),
+            Arc::new(move |_, response| response.fail(&too_loud.of("too loud"))),
         )
         .expect("clock answered");
     server.offer(&pair.server).expect("offered");
@@ -677,7 +675,8 @@ async fn sends_a_command_s_unlisted_code_as_written_and_reports_it() {
     let failure = server
         .command_of(&clock)
         .expect("its command")
-        .call("now".to_owned(), &command_options(&pair))
+        .to(&pair.connection_handle)
+        .call("now".to_owned(), &CommandOptions::default())
         .expect("a call")
         .await
         .expect_err("a failure");

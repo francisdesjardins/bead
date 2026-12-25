@@ -37,7 +37,7 @@ public sealed class BeadWiringStationService<TData>
     public required global::Bead.ServiceServerOptions<global::Bead.Stations.V1.StationProcedures> Server { get; init; }
 
     /// <summary>Its resolvers, made over its server class.</summary>
-    public required global::System.Func<global::Bead.Stations.V1.StationServer<TData>, global::Bead.Stations.V1.StationResolvers> Resolvers { get; init; }
+    public required global::System.Func<global::Bead.Stations.V1.StationServer, global::Bead.Stations.V1.StationResolvers> Resolvers { get; init; }
 
     /// <summary>Its commands' resolvers, made over each client class.</summary>
     public required global::System.Func<global::Bead.Stations.V1.StationClient, global::Bead.Stations.V1.StationCommandResolvers> Commands { get; init; }
@@ -267,11 +267,10 @@ public sealed class BeadWiringServerAddresses
 }
 
 /// <summary>Each service offered on the server, by its name.</summary>
-/// <typeparam name="TData">What a session of its server keeps.</typeparam>
-public sealed class BeadWiringServers<TData>
+public sealed class BeadWiringServers
 {
     /// <summary>The server side of <c>Station</c>.</summary>
-    public required global::Bead.Stations.V1.StationServer<TData> Station { get; init; }
+    public required global::Bead.Stations.V1.StationServer Station { get; init; }
 }
 
 /// <summary>Each broker kind's participants, a side each: their reports, their gauges.</summary>
@@ -434,9 +433,9 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 
         _amqpBrokerTransport = amqpServerParticipant.Server(amqpShaped with { Names = amqpOptions.Names, Procedures = null, ProceduresByName = amqpOptions.ProceduresByName });
         _memory = new global::Bead.MemoryTransportServer();
-        Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([_webSocketTransport, _httpTransport, _mqttBrokerTransport, _amqpBrokerTransport, _memory]), options.Server);
+        Server = new global::Bead.Server<TData>(new global::Bead.JoinedTransportServer([_webSocketTransport, _httpTransport, _mqttBrokerTransport, _amqpBrokerTransport, _memory]), options.Server);
 
-        var @stationService = new global::Bead.Stations.V1.StationServer<TData>(options.Services.Station.Server);
+        var @stationService = new global::Bead.Stations.V1.StationServer(options.Services.Station.Server);
         var @stationServiceResolvers = options.Services.Station.Resolvers(@stationService);
 
         // * one line a procedure: the compiler holds the record whole
@@ -444,7 +443,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
         @stationService.On(global::Bead.Stations.V1.StationProcedures.Watch, @stationServiceResolvers.Watch);
         @stationService.Offer(Server);
 
-        Services = new BeadWiringServers<TData>
+        Services = new BeadWiringServers
         {
             Station = @stationService,
         };
@@ -538,7 +537,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
     public global::Bead.Server<TData> Server { get; }
 
     /// <summary>Each service offered on it, by its name.</summary>
-    public BeadWiringServers<TData> Services { get; }
+    public BeadWiringServers Services { get; }
 
     /// <summary>The gateway, over the in-memory transport.</summary>
     public global::Bead.Transcoding.Http.HttpGateway Gateway { get; }
@@ -616,5 +615,5 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion9;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
 }

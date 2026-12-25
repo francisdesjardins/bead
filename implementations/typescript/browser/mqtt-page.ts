@@ -46,14 +46,14 @@ const callOverMqtt = async (target: IMqttPageTarget): Promise<IMqttPageReport> =
   const participant = createBrokerParticipant({
     adapter: createMqttBrokerAdapter({ id: target.id, password: target.password, url: target.url }),
   });
-  const client = createClient({ transport: participant.transportClient() });
+  const client = createClient({ transport: participant.client() });
 
   try {
     await client.connect({ server: target.server });
 
     const interop = new InteropClient(client);
-    const echoed = await interop.echo({ over: 'MQTT 5' })();
-    const whoami = await interop.whoami(null)({
+    const echoed = await interop.echo({ over: 'MQTT 5' });
+    const whoami = await interop.whoami(null, {
       credential: { carried: 'Interop sub=ada', scheme: CredentialScheme.ELSEWHERE },
     });
 

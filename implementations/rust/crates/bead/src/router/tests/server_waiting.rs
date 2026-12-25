@@ -73,7 +73,7 @@ fn resolve(
                     .await
                     .map_err(ResolverError::other)?;
                 if request.payload != "hold" {
-                    return response.result("ok".to_owned()).await;
+                    return response.answer("ok".to_owned()).await;
                 }
                 if matches!(outcome, Outcome::Cancel) {
                     request.signal.token().cancelled().await;
@@ -81,8 +81,8 @@ fn resolve(
                 }
                 released.cancelled().await;
                 match outcome {
-                    Outcome::Fail => response.failure(&failure()).await,
-                    Outcome::Answer | Outcome::Cancel => response.result("held".to_owned()).await,
+                    Outcome::Fail => response.fail(&failure()).await,
+                    Outcome::Answer | Outcome::Cancel => response.answer("held".to_owned()).await,
                 }
             })
         }))

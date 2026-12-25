@@ -368,7 +368,7 @@ public sealed partial class HttpCallerTests
         var news = new RequestProcedure<HttpCallerTests, string, string, string, NoFailure>(ProcedureOf("news", 4), new ProcedureBindings<string, string, string> { Admission = AdmissionRule.None, Request = PayloadCodecs.Text, Result = PayloadCodecs.Text, Notification = PayloadCodecs.Text });
         await using var memory = new MemoryTransportServer();
         await using var server = new Server<string>(memory);
-        var service = new ServiceServer<HttpCallerTests, string>([echo, raw, json, news]);
+        var service = new ServiceServer<HttpCallerTests>([echo, raw, json, news]);
         service.On(echo, (request, response) => { return response.Answer(request.Payload + "!"); });
         service.On(raw, (request, response) => { return response.Answer(request.Payload); });
         service.On(json, (request, response) => { return response.Answer(request.Payload); });

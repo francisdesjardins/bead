@@ -103,19 +103,19 @@ public static class Calling
 
         try
         {
-            await hello.CountDown(new CountDownRequest { From = 3 })();
+            await hello.CountDown(new CountDownRequest { From = 3 });
         }
         catch (FailureException exception)
         {
             Say($"countDown before sayHello: {FailureOf(exception)}");
         }
 
-        Say($"sayHello Bead: {Escaped.Of((await hello.SayHello(new SayHelloRequest { Name = "Bead" })()).Greeting)}");
-        Say($"sayHello, nameless: {Escaped.Of((await hello.SayHello(new SayHelloRequest { Name = "" })()).Greeting)}");
+        Say($"sayHello Bead: {Escaped.Of((await hello.SayHello(new SayHelloRequest { Name = "Bead" })).Greeting)}");
+        Say($"sayHello, nameless: {Escaped.Of((await hello.SayHello(new SayHelloRequest { Name = "" })).Greeting)}");
 
         try
         {
-            await hello.CountDown(new CountDownRequest { From = 11 })();
+            await hello.CountDown(new CountDownRequest { From = 11 });
         }
         catch (FailureException exception)
         {
@@ -150,7 +150,7 @@ public static class Calling
             {
                 counted.TrySetResult();
             }
-        })();
+        });
 
         await counted.Task;
         await registration.Unregister();
@@ -166,7 +166,7 @@ public static class Calling
 
         try
         {
-            await hello.SayHello(new SayHelloRequest { Name = "" })();
+            await hello.SayHello(new SayHelloRequest { Name = "" });
         }
         catch (FailureException exception)
         {

@@ -111,7 +111,7 @@ const until = async (condition: () => boolean, what: string): Promise<void> => {
 /** A participant `server` over `broker` whose server transport serves `interop`, started. */
 const servingOf = async (broker: IMemoryBroker) => {
   const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
-  const server = participant.transportServer({ names: ['interop'] });
+  const server = participant.server({ names: ['interop'] });
 
   await server.start();
 
@@ -126,7 +126,7 @@ const startPlayed = async (clock?: IClock): Promise<IPlayed> => {
   const broker = createMemoryBroker();
   const { participant, server } = await servingOf(broker);
   const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }), clock });
-  const client = ada.transportClient();
+  const client = ada.client();
   const counts = countsOf(server);
 
   await ada.start();
@@ -244,9 +244,9 @@ test.describe('createBrokerTransportClient', () => {
     const watcher = broker.adapter({ id: 'watcher' });
     const opens: string[] = [];
     const servers = [one, two].map((participant) => {
-      return participant.transportServer({ group: true, names: ['interop'] });
+      return participant.server({ isInGroup: true, names: ['interop'] });
     });
-    const client = ada.transportClient();
+    const client = ada.client();
     const heard: string[] = [];
 
     // * a member of the group alone sees each OPEN; the watcher, alone, sees every one
@@ -295,7 +295,7 @@ test.describe('createBrokerTransportClient', () => {
     const broker = createMemoryBroker({ clock });
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }), clock });
     const silent = broker.adapter({ id: 'silent' });
-    const client = ada.transportClient();
+    const client = ada.client();
 
     // nothing serves the name: its broker says so, and the connect fails at once, its refusal
     // the cause
@@ -356,7 +356,7 @@ test.describe('createBrokerTransportClient', () => {
     const broker = createMemoryBroker();
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
     const peer = await peerOf(broker);
-    const client = ada.transportClient();
+    const client = ada.client();
     const told: [boolean, string][] = [];
 
     client.on('message', ({ data }) => {
@@ -396,7 +396,7 @@ test.describe('createBrokerTransportClient', () => {
     const broker = createMemoryBroker();
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
     const peer = await peerOf(broker);
-    const client = ada.transportClient();
+    const client = ada.client();
     const told: string[] = [];
 
     client.on('message', ({ data }) => {
@@ -448,7 +448,7 @@ test.describe('createBrokerTransportClient', () => {
     const broker = createMemoryBroker();
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
     const peer = await peerOf(broker);
-    const client = ada.transportClient();
+    const client = ada.client();
     const closes: [boolean, boolean][] = [];
 
     client.on('close', (wasClean, wasQuick) => {
@@ -542,9 +542,9 @@ test.describe('createBrokerTransportClient', () => {
   test('refuses to send a credential no field carries or what is no envelope, keeping its connection, and closes it by a RESET where its disconnect is not clean', async () => {
     const broker = createMemoryBroker();
     const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
-    const server = participant.transportServer({ names: ['interop'] });
+    const server = participant.server({ names: ['interop'] });
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
-    const client = ada.transportClient();
+    const client = ada.client();
     const closes: [boolean, string][] = [];
 
     server.on('close', (wasClean, connectionHandle) => {
@@ -593,7 +593,7 @@ test.describe('createBrokerTransportClient', () => {
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
     // * a server of the test's own, which answers an OPEN only as the test does
     const peer = await peerOf(broker);
-    const client = ada.transportClient();
+    const client = ada.client();
     const refusals: Awaited<ReturnType<typeof sendRefusalOf>>[] = [];
 
     // never connected
@@ -633,7 +633,7 @@ test.describe('createBrokerTransportClient', () => {
     // closed by a dispose: before any connect, as a connect is under way, during a reconnection,
     // each read as the dispose settles, then once what it interrupted ended, with no close told
     for (const phase of ['never connected', 'connecting', 'reconnecting'] as const) {
-      const disposed = ada.transportClient();
+      const disposed = ada.client();
       let interrupted: Promise<unknown> | undefined;
 
       if (phase === 'reconnecting') {
@@ -703,7 +703,7 @@ test.describe('createBrokerTransportClient', () => {
     };
 
     // * disposed before its link is up: no OPEN goes
-    const early = ada.transportClient();
+    const early = ada.client();
     const linking = early.connect({ server: 'interop' }).catch((reason: unknown) => {
       return reason;
     });
@@ -717,7 +717,7 @@ test.describe('createBrokerTransportClient', () => {
     expect(peer.heard).toEqual([]);
 
     // disposed as its OPEN awaits its answer
-    const client = ada.transportClient();
+    const client = ada.client();
     const connecting = client.connect({ server: 'interop' }).catch((reason: unknown) => {
       return reason;
     });
@@ -737,8 +737,8 @@ test.describe('createBrokerTransportClient', () => {
   test("gives up its own wait as its connect is given up while its participant links, a sibling server's start kept (spec 15.21)", async () => {
     const { asked, held, release } = heldStartOf(createMemoryBroker().adapter({ id: 'ada' }));
     const participant = createBrokerParticipant({ adapter: held });
-    const client = participant.transportClient();
-    const server = participant.transportServer({ names: ['echo'] });
+    const client = participant.client();
+    const server = participant.server({ names: ['echo'] });
     const giving = new AbortController();
     const connecting = client.connect({ server: 'interop', signal: giving.signal });
     const cancelled = expect(connecting).rejects.toBeInstanceOf(CancelError);
@@ -778,7 +778,7 @@ test.describe('createBrokerTransportClient', () => {
       const broker = createMemoryBroker();
       const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
       const peer = await peerOf(broker);
-      const client = ada.transportClient();
+      const client = ada.client();
       const closes: [boolean, boolean][] = [];
 
       client.on('close', (wasClean, wasQuick) => {
@@ -879,9 +879,9 @@ test.describe('createBrokerTransportClient', () => {
   test('reports what a listener of its events threw, and tells the listeners after it', async () => {
     const broker = createMemoryBroker();
     const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
-    const server = participant.transportServer({ names: ['interop'] });
+    const server = participant.server({ names: ['interop'] });
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
-    const client = ada.transportClient();
+    const client = ada.client();
     const told: number[] = [];
     const reported: string[] = [];
 
@@ -913,7 +913,7 @@ test.describe('createBrokerTransportClient', () => {
     const broker = createMemoryBroker();
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
     const peer = await peerOf(broker);
-    const client = ada.transportClient();
+    const client = ada.client();
 
     // none held: not secure
     expect(client.isSecure).toBe(false);
@@ -948,9 +948,9 @@ test.describe('createBrokerTransportClient', () => {
   test('refuses a fixed delay out of bounds as reconnect is called, nothing changed', async () => {
     const broker = createMemoryBroker();
     const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
-    const server = participant.transportServer({ names: ['interop'] });
+    const server = participant.server({ names: ['interop'] });
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
-    const client = ada.transportClient();
+    const client = ada.client();
     const aborted = AbortSignal.abort();
     const told: string[] = [];
     const closed: string[] = [];
@@ -988,7 +988,7 @@ test.describe('createBrokerTransportClient', () => {
     expect([client.isOpen(), client.socket === before, told, closed]).toEqual([true, true, [], []]);
 
     // its state's guards first: a client never connected says so
-    await expect(ada.transportClient().reconnect({ delay: Infinity })).rejects.toThrow(
+    await expect(ada.client().reconnect({ delay: Infinity })).rejects.toThrow(
       new ProgrammerError('the transport client was never connected')
     );
 
@@ -998,10 +998,10 @@ test.describe('createBrokerTransportClient', () => {
   test('refuses a reconnection never connected, under way, while it connects, or given up already, and ends closed once its attempts run out', async () => {
     const broker = createMemoryBroker();
     const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
-    const server = participant.transportServer({ names: ['interop'] });
+    const server = participant.server({ names: ['interop'] });
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
     const silent = broker.adapter({ id: 'silent' });
-    const client = ada.transportClient();
+    const client = ada.client();
 
     await silent.start();
     await silent.subscribe(['bead', 's', 'quiet']);
@@ -1058,8 +1058,8 @@ test.describe('createBrokerTransportClient', () => {
     const broker = createMemoryBroker();
     const { participant, server } = await servingOf(broker);
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
-    const never = ada.transportClient();
-    const connected = ada.transportClient();
+    const never = ada.client();
+    const connected = ada.client();
     const { options, tapped } = tapping();
     let reconnects = 0;
 
@@ -1100,7 +1100,7 @@ test.describe('createBrokerTransportClient', () => {
     const broker = createMemoryBroker();
     const { participant, server } = await servingOf(broker);
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
-    const client = ada.transportClient();
+    const client = ada.client();
 
     await client.connect({ server: 'interop' });
     await ada[Symbol.asyncDispose]();
@@ -1156,7 +1156,7 @@ test.describe('createBrokerTransportClient', () => {
       const ada = createBrokerParticipant({
         adapter: broker.adapter({ id: `ada-${String(index)}` }),
       });
-      const client = ada.transportClient();
+      const client = ada.client();
 
       await client.connect({ server: 'interop' });
 
@@ -1174,7 +1174,7 @@ test.describe('createBrokerTransportClient', () => {
 
     // * its signal, on a client that connected before: its state and its kept target as they were
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
-    const client = ada.transportClient();
+    const client = ada.client();
 
     await client.connect({ server: 'interop' });
     await client.disconnect();
@@ -1191,7 +1191,7 @@ test.describe('createBrokerTransportClient', () => {
     const broker = createMemoryBroker();
     const { participant, server } = await servingOf(broker);
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }) });
-    const client = ada.transportClient();
+    const client = ada.client();
     const cancelling = new AbortController();
     const told: string[] = [];
     let opened = 0;
@@ -1227,7 +1227,7 @@ test.describe('createBrokerTransportClient', () => {
     const clock = createTestClock();
     const broker = createMemoryBroker({ clock });
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }), clock });
-    const client = ada.transportClient();
+    const client = ada.client();
     const { options, tapped } = tapping();
 
     // its first attempt refused: nothing serves the name yet
@@ -1262,7 +1262,7 @@ test.describe('createBrokerTransportClient', () => {
     const broker = createMemoryBroker({ clock });
     const serving = await servingOf(broker);
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }), clock });
-    const client = ada.transportClient();
+    const client = ada.client();
 
     await client.connect({ server: 'interop' });
     await serving.server.stop();
@@ -1303,7 +1303,7 @@ test.describe('createBrokerTransportClient', () => {
     const bob = other.adapter({ id: 'bob' });
     const holding = heldOf(bob);
     const participant = createBrokerParticipant({ adapter: holding.held, reconnects: false });
-    const attempting = participant.transportClient();
+    const attempting = participant.client();
 
     participant.on('error', noop);
     await attempting.connect({ server: 'interop' });
@@ -1360,7 +1360,7 @@ test.describe('createBrokerTransportClient', () => {
         },
       });
       const participant = createBrokerParticipant({ adapter: counting, reconnects });
-      const client = participant.transportClient();
+      const client = participant.client();
       const again: Promise<unknown>[] = [];
 
       participant.on('error', noop);
@@ -1398,7 +1398,7 @@ test.describe('createBrokerTransportClient', () => {
     const fli = createBrokerParticipant({
       adapter: refusingOf(broker.adapter({ id: 'fli' }), 2),
     });
-    const client = fli.transportClient();
+    const client = fli.client();
 
     // * its connect fails as a connect, the adapter's misuse its cause
     const failed = await client.connect({ server: 'interop' }).catch((reason: unknown) => {
@@ -1435,7 +1435,7 @@ test.describe('createBrokerTransportClient', () => {
     const broker = createMemoryBroker({ clock });
     const holding = heldOf(broker.adapter({ id: 'ada' }));
     const participant = createBrokerParticipant({ adapter: holding.held, clock });
-    const client = participant.transportClient();
+    const client = participant.client();
 
     holding.holding.isHolding = true;
 
@@ -1470,7 +1470,7 @@ test.describe('createBrokerTransportClient', () => {
       clock,
       reconnect: waits.options,
     });
-    const other = relinking.transportClient();
+    const other = relinking.client();
 
     relinking.on('error', noop);
     await relinking.start();
@@ -1519,7 +1519,7 @@ test.describe('createBrokerTransportClient', () => {
       holding.isHolding = true;
 
       const ada = createBrokerParticipant({ adapter: held });
-      const client = ada.transportClient();
+      const client = ada.client();
       const connecting = outcomeOf(client.connect({ server: 'interop' }));
 
       await until(() => {
@@ -1552,7 +1552,7 @@ test.describe('createBrokerTransportClient', () => {
     const broker = createMemoryBroker({ clock });
     const serving = await servingOf(broker);
     const ada = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }), clock });
-    const client = ada.transportClient();
+    const client = ada.client();
 
     await client.connect({ server: 'interop' });
     await serving.server.stop();
@@ -1584,7 +1584,7 @@ test.describe('createBrokerTransportClient', () => {
     const serving = await servingOf(broker);
     const holding = stopsHeldOf(broker.adapter({ id: 'ada' }));
     const participant = createBrokerParticipant({ adapter: holding.held });
-    const client = participant.transportClient();
+    const client = participant.client();
     let reconnects = 0;
 
     client.on('reconnect', () => {

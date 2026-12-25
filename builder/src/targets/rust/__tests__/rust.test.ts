@@ -402,15 +402,13 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
 
   holdGolden({ folder: WIRING_GOLDEN, written, specVersion: input.blueprint.specVersion });
 
-  // * the wiring names the runtime's contract 10, whose client's dispose disposes its transport
-  // after its router and gives its failure; the service's file, whose records stand on the
-  // callbacks of contract 7, keeps 7
+  // * the wiring and the service's file name the runtime's contract 11
   expect(contentOf(written, 'bead_wiring.rs')).toContain(
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_10;'
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;'
   );
   expect(contentOf(written, 'mod.rs')).toContain('pub mod bead_wiring {');
   expect(contentOf(written, 'services/__buffa.rs')).toContain(
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;'
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;'
   );
 });
 
@@ -641,43 +639,44 @@ test('refuses two transports whose keys render as one field of SERVED_PROCEDURES
 });
 
 test("refuses a package whose module is a type its parent package's service gives beside it", () => {
-  const blueprint = applyPatch(interop(), [
-    {
-      op: 'add',
-      path: '/proto',
-      value: {
-        files: [
-          { path: 'acme/v1/api.proto', package: 'acme.v1' },
-          { path: 'acme/v1/server.proto', package: 'acme.v1.InteropServer' },
-        ],
-        messages: [],
+  for (const type of ['InteropServer', 'InteropOutbound']) {
+    const blueprint = applyPatch(interop(), [
+      {
+        op: 'add',
+        path: '/proto',
+        value: {
+          files: [
+            { path: 'acme/v1/api.proto', package: 'acme.v1' },
+            { path: 'acme/v1/other.proto', package: `acme.v1.${type}` },
+          ],
+          messages: [],
+        },
       },
-    },
-    {
-      op: 'add',
-      path: '/services/0/proto',
-      value: { file: 'acme/v1/api.proto', fullName: 'acme.v1.InteropService' },
-    },
-    {
-      op: 'add',
-      path: '/services/1',
-      value: {
-        ...interop().services[0],
-        serviceId: 2,
-        serviceName: 'Other',
-        proto: { file: 'acme/v1/server.proto', fullName: 'acme.v1.InteropServer.OtherService' },
+      {
+        op: 'add',
+        path: '/services/0/proto',
+        value: { file: 'acme/v1/api.proto', fullName: 'acme.v1.InteropService' },
       },
-    },
-  ]) as IBlueprint;
+      {
+        op: 'add',
+        path: '/services/1',
+        value: {
+          ...interop().services[0],
+          serviceId: 2,
+          serviceName: 'Other',
+          proto: { file: 'acme/v1/other.proto', fullName: `acme.v1.${type}.OtherService` },
+        },
+      },
+    ]) as IBlueprint;
+    const generating = () => {
+      return rustTarget.generate(interopInput(blueprint), DEFAULTS);
+    };
 
-  expect(() => {
-    return rustTarget.generate(interopInput(blueprint), DEFAULTS);
-  }).toThrow(InputError);
-  expect(() => {
-    return rustTarget.generate(interopInput(blueprint), DEFAULTS);
-  }).toThrow(
-    /the package acme\.v1\.InteropServer's module is InteropServer, a type the service Interop of acme\.v1 gives beside it/u
-  );
+    expect(generating).toThrow(InputError);
+    expect(generating).toThrow(
+      `the package acme.v1.${type}'s module is ${type}, a type the service Interop of acme.v1 gives beside it`
+    );
+  }
 });
 
 test("a service's proto file steers its path, whichever the source, and one with none lands at the root", () => {
@@ -726,7 +725,7 @@ test('writes two services of one .proto in one file, the contract with the runti
 
   expect(content).toContain('pub struct CommentsServer {\n');
   expect(content).toContain('pub struct OldCommentsServer {\n');
-  expect(content.match(/GENERATED_CODE_SUPPORTS_VERSION_7;/gu)).toHaveLength(1);
+  expect(content.match(/GENERATED_CODE_SUPPORTS_VERSION_11;/gu)).toHaveLength(1);
   expect(content.match(/^\/\/ @generated/gmu)).toHaveLength(1);
 });
 
@@ -1078,6 +1077,7 @@ test('marks every type of a deprecated service', () => {
     'pub struct OldCommentsServerOptions {',
     'pub struct OldCommentsCommands;',
     'pub struct OldCommentsNotifiers;',
+    'pub struct OldCommentsOutbound {',
     'pub struct OldCommentsResolvers {',
     'pub struct OldCommentsWindows;',
     'pub struct OldCommentsClientOptions {',
@@ -1096,7 +1096,7 @@ test('marks every type of a deprecated service', () => {
 
   // and its procedure, deprecated through it: its descriptor, its registration, its resolver's
   // field and its requester
-  expect(content.split(deprecated('Use CommentsService.'))).toHaveLength(18);
+  expect(content.split(deprecated('Use CommentsService.'))).toHaveLength(19);
 });
 
 test('marks a deprecated failure where a caller and a resolver name it', () => {

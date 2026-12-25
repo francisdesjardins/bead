@@ -133,7 +133,7 @@ async fn resolver_sides() {
     let resolving = || RequestResolverDependencies::new(TextCodec, TextCodec);
     let notifying = || NotificationResolverDependencies::new(resolving(), TextCodec);
     let answered: crate::managers::service::ResolverCallback<TextCodec, TextCodec> =
-        Arc::new(|request, response| response.result(request.payload));
+        Arc::new(|request, response| response.answer(request.payload));
 
     // on a client's router
     let client = ClientFixture::new();
@@ -652,7 +652,8 @@ async fn procedure_payload_limit() {
         .expect("declared");
     fixture.transport.open(&handle_of(1), true);
     let waiting = requester
-        .call("hi".to_owned(), &CommandOptions::new(handle_of(1)))
+        .to(&handle_of(1))
+        .call("hi".to_owned(), &CommandOptions::default())
         .expect("a command");
     fixture.clock.settle().await;
     assert_eq!(

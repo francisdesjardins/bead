@@ -36,7 +36,7 @@ public static class UseDeprecated
     }
 
     /// <summary>The implementer's uses: a resolver registered, a command's requester, a notifier.</summary>
-    public static object?[] ImplementerUses(GreeterServer<object> server, CommentsServer<object> comments)
+    public static object?[] ImplementerUses(GreeterServer server, CommentsServer comments)
     {
         // reported: 'GreeterProcedures.Watch' is obsolete: 'Use sayHello.'
         server.On(GreeterProcedures.Watch, null!);
@@ -48,7 +48,7 @@ public static class UseDeprecated
         return
         [
             // reported: 'GreeterCommands.Name.get' is obsolete: 'No replacement is named.'
-            server.Command.Name,
+            server.To("a handle").Command.Name,
             // reported: 'GreeterNotifiers.Watch.get' is obsolete: 'Use sayHello.'
             server.Notify.Watch,
         ];

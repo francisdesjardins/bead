@@ -6,8 +6,8 @@ import type { IPatternTable, IViolationRule, IViolationSink } from "@francisdesj
 import { bytesStartWith, codePointLength, entriesByKey, isUnique, matchesPattern, protoCodecOf, validatorOf } from "@francisdesjardins/bead/proto";
 import type { Address, Member } from "./rules_pb.ts";
 import { Member_ReceiptSchema, MemberSchema } from "./rules_pb.ts";
-import type { IServiceClient, IServiceClientOptions, IServiceServer, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_7, requestOf } from "@francisdesjardins/bead/service";
+import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
+import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf } from "@francisdesjardins/bead/service";
 
 
 // * each request's rules, judged before its resolver, every rule a site of its own (spec 18, decision 0035)
@@ -294,38 +294,53 @@ export type RegistryClientOptions = IServiceClientOptions<typeof RegistryProcedu
 export type RegistryWindows = NonNullable<RegistryClientOptions['windows']>;
 
 /**
+ * What the server side of `bead.messages.v1.RegistryService` sends: to every subscriber, or to the connections a helper names.
+ */
+export type RegistryOutbound = IServiceOutbound<typeof RegistryProcedures>;
+
+/**
  * The server side of `bead.messages.v1.RegistryService`, offered on one Bead server: only its resolvers are written.
  */
-export class RegistryServer<Data = unknown> {
-  /**
-   * The requester of each command, made as the service is offered.
-   */
-  public readonly command: IServiceServer<typeof RegistryProcedures, Data>['command'];
+export class RegistryServer {
   /**
    * Notifies each procedure's subscribers.
    */
-  public readonly notify: IServiceServer<typeof RegistryProcedures, Data>['notify'];
+  public readonly notify: IServiceServer<typeof RegistryProcedures>['notify'];
+  /**
+   * Its commands and its notifications to the one connection a handle names.
+   */
+  public readonly to: IServiceServer<typeof RegistryProcedures>['to'];
+  /**
+   * Its notifications to each connection of a list of handles, once each.
+   */
+  public readonly toEach: IServiceServer<typeof RegistryProcedures>['toEach'];
+  /**
+   * Its notifications to every connection but the one a handle names.
+   */
+  public readonly toOthers: IServiceServer<typeof RegistryProcedures>['toOthers'];
   /**
    * Offers every resolver, now and later, on one Bead server, once.
    */
-  public readonly offer: IServiceServer<typeof RegistryProcedures, Data>['offer'];
+  public readonly offer: IServiceServer<typeof RegistryProcedures>['offer'];
   /**
    * Registers a procedure's resolver by its name, before or after the offer.
    */
-  public readonly on: IServiceServer<typeof RegistryProcedures, Data>['on'];
+  public readonly on: IServiceServer<typeof RegistryProcedures>['on'];
   /**
    * The procedures a client calls that no resolver answers yet.
    */
-  public readonly proceduresWithoutResolver: IServiceServer<typeof RegistryProcedures, Data>['proceduresWithoutResolver'];
+  public readonly proceduresWithoutResolver: IServiceServer<typeof RegistryProcedures>['proceduresWithoutResolver'];
 
   /**
    * Its options, which name no hook.
    */
   public constructor(options?: RegistryServerOptions) {
-    const service = createServiceServer<typeof RegistryProcedures, Data>(RegistryProcedures, options);
+    const service = createServiceServer<typeof RegistryProcedures>(RegistryProcedures, options);
 
-    this.command = service.command;
     this.notify = service.notify;
+    this.to = service.to;
+    this.toEach = service.toEach;
+    this.toOthers = service.toOthers;
     this.offer = service.offer;
     this.on = service.on;
     this.proceduresWithoutResolver = service.proceduresWithoutResolver;
@@ -363,4 +378,4 @@ export class RegistryClient {
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator
-void GENERATED_CODE_SUPPORTS_VERSION_7;
+void GENERATED_CODE_SUPPORTS_VERSION_11;

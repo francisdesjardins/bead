@@ -290,7 +290,7 @@ async fn keeps_its_connection_when_the_application_drops_its_last_handle() {
         )
         .expect("clock resolved")
         .on(Arc::new(|_request, response: Response<JsonCodec>| {
-            response.result(Value::from("noon"))
+            response.answer(Value::from("noon"))
         }))
         .expect("clock registered");
 
@@ -315,13 +315,12 @@ async fn keeps_its_connection_when_the_application_drops_its_last_handle() {
     );
     assert_eq!(memory.clients().len(), 1, "its server holds it still");
 
-    let options = CommandOptions::new(connection_handle);
-
     let asked = server
         .services()
         .get_command(&command, RequestDependencies::new(JsonCodec, JsonCodec))
         .expect("clock asked")
-        .call(Value::Null, &options)
+        .to(&connection_handle)
+        .call(Value::Null, &CommandOptions::default())
         .expect("clock called");
 
     clock.settle().await;

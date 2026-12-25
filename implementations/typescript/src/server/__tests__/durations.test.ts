@@ -382,7 +382,8 @@ const callOfManager: Way = async (given) => {
   });
 
   const refusal = await thrownBy(() => {
-    return manager.getRequest({ ...echo, deprecation: {} }, { serializer })(new Uint8Array(0))(
+    return manager.getRequest({ ...echo, deprecation: {} }, { serializer })(
+      new Uint8Array(0),
       optionOf('timeout', given)
     );
   });
@@ -414,7 +415,7 @@ const defaultOfManager: Way = async (given) => {
     return { moved: [], refusal: building.refusal };
   }
 
-  await building.built.getRequest(echo, { serializer })(new Uint8Array(0))();
+  await building.built.getRequest(echo, { serializer })(new Uint8Array(0));
 
   return { held: handed[0]?.timeout };
 };
@@ -1518,7 +1519,7 @@ const acceptTimeoutOfServer: Way = async (given) => {
     heartbeat: Infinity,
   });
   const building = attempt(() => {
-    return participant.transportServer({ names: ['interop'], ...optionOf('acceptTimeout', given) });
+    return participant.server({ names: ['interop'], ...optionOf('acceptTimeout', given) });
   });
 
   if ('refusal' in building) {
@@ -1566,7 +1567,7 @@ const bodyGracePeriodOfParticipant: Way = async (given) => {
   }
 
   const participant = building.built;
-  const server = participant.transportServer({ names: ['interop'] });
+  const server = participant.server({ names: ['interop'] });
   const peer = broker.adapter({ id: 'peer' });
   let acceptor: Uint8Array = new Uint8Array(8);
 
@@ -1616,7 +1617,7 @@ const connectOfBroker: Way = async (given) => {
   const silent = broker.adapter({ id: 'silent' });
   const opens: unknown[] = [];
   const participant = createBrokerParticipant({ adapter: broker.adapter({ id: 'ada' }), clock });
-  const client = participant.transportClient();
+  const client = participant.client();
 
   silent.on('message', ({ payload, settle }) => {
     opens.push(payload);

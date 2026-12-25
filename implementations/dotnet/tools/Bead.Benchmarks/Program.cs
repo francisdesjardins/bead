@@ -439,7 +439,7 @@ internal static class Program
 
             Task<JsonElement> Call()
             {
-                return connection.Interop.Echo(body)();
+                return connection.Interop.Echo(body);
             }
 
             for (var index = 0; index < 500; index++)
@@ -514,7 +514,7 @@ internal static class Program
             {
                 await using var client = new MemoryClient();
                 await client.Connect(transport);
-                _ = await new InteropClient(client).Echo(body)();
+                _ = await new InteropClient(client).Echo(body);
                 await client.Disconnect();
             }
 
@@ -601,7 +601,7 @@ internal static class Program
 
             room.Release();
             return Task.CompletedTask;
-        })();
+        });
         var clock = Stopwatch.StartNew();
         var due = 0.0;
         var end = options.Seconds * 1_000.0;
@@ -653,7 +653,7 @@ internal static class Program
         var body = JsonSerializer.SerializeToElement(new string('x', TransferSize));
         Task<JsonElement> Call()
         {
-            return connection.Interop.Echo(body)(new RequestOptions { Timeout = TimeSpan.FromSeconds(30) });
+            return connection.Interop.Echo(body, new RequestOptions { Timeout = TimeSpan.FromSeconds(30) });
         }
 
         if ((await Call()).GetString() != body.GetString())

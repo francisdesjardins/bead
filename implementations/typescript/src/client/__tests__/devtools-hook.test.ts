@@ -158,7 +158,7 @@ test.describe('announceToDevtools', () => {
       try {
         expect(sources).toHaveLength(1);
         expect(client.services.isDebugging).toBe(false);
-        await expect(client.services.getRequest(ECHO, { serializer })('hello')()).resolves.toBe(
+        await expect(client.services.getRequest(ECHO, { serializer })('hello')).resolves.toBe(
           'hello'
         );
       } finally {
@@ -200,7 +200,7 @@ test.describe('announceToDevtools', () => {
     const heard = watchOf(sources[0]);
 
     expect(client.services.isDebugging).toBe(true);
-    await expect(echo('hello')()).resolves.toBe('hello');
+    await expect(echo('hello')).resolves.toBe('hello');
     expect(
       heard.calls.map(([error, { direction, procedureName }]) => {
         return [error, direction, procedureName];
@@ -221,7 +221,7 @@ test.describe('announceToDevtools', () => {
     heard.stop?.();
 
     expect(client.services.isDebugging).toBe(false);
-    await expect(echo('again')()).resolves.toBe('again');
+    await expect(echo('again')).resolves.toBe('again');
     expect([heard.calls.length, heard.envelopes.length]).toEqual([2, 2]);
     await client[Symbol.asyncDispose]();
   });
@@ -233,9 +233,9 @@ test.describe('announceToDevtools', () => {
     const first = watchOf(sources[0]);
     const second = watchOf(sources[0]);
 
-    await echo('one')();
+    await echo('one');
     first.stop?.();
-    await echo('two')();
+    await echo('two');
 
     expect([first.calls.length, first.envelopes.length]).toEqual([2, 2]);
     expect([second.calls.length, second.envelopes.length]).toEqual([4, 4]);
@@ -251,7 +251,7 @@ test.describe('announceToDevtools', () => {
     const counted = createClient({ transport: createEchoTransport() }, { metricsRegistry });
     const uncounted = createClient({ transport: createEchoTransport() });
 
-    await counted.services.getRequest(ECHO, { serializer })('hello')();
+    await counted.services.getRequest(ECHO, { serializer })('hello');
 
     expect(sources[0]?.exposition()?.text).toContain(
       'bead_client_call_started_total{service="2",procedure="echo",type="request"} 1'
@@ -327,7 +327,7 @@ test.describe('announceToDevtools', () => {
 
     const refused = createClient({ transport: createEchoTransport() });
 
-    await expect(refused.services.getRequest(ECHO, { serializer })('still here')()).resolves.toBe(
+    await expect(refused.services.getRequest(ECHO, { serializer })('still here')).resolves.toBe(
       'still here'
     );
     await refused[Symbol.asyncDispose]();
@@ -356,7 +356,7 @@ test.describe('announceToDevtools', () => {
 
     const unread = createClient({ transport: createEchoTransport() });
 
-    await expect(unread.services.getRequest(ECHO, { serializer })('still here')()).resolves.toBe(
+    await expect(unread.services.getRequest(ECHO, { serializer })('still here')).resolves.toBe(
       'still here'
     );
     await expect(unread[Symbol.asyncDispose]()).resolves.toBeUndefined();
@@ -370,9 +370,9 @@ test.describe('announceToDevtools', () => {
 
     const unreadable = createClient({ transport: createEchoTransport() });
 
-    await expect(
-      unreadable.services.getRequest(ECHO, { serializer })('still here')()
-    ).resolves.toBe('still here');
+    await expect(unreadable.services.getRequest(ECHO, { serializer })('still here')).resolves.toBe(
+      'still here'
+    );
     await expect(unreadable[Symbol.asyncDispose]()).resolves.toBeUndefined();
   });
 });

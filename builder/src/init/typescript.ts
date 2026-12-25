@@ -125,9 +125,12 @@ const resolverOf = (
 
   return [
     '() => {',
-    procedure.procedureKind === 'notifies'
-      ? `${indent}  // TODO: answer ${procedure.procedureName}, then notify its subscribers by ${details.service}.notify.${procedure.procedureName}`
-      : `${indent}  // TODO: answer ${procedure.procedureName}`,
+    ...(procedure.procedureKind === 'notifies'
+      ? [
+          `${indent}  // TODO: answer ${procedure.procedureName}, then notify its subscribers by ${details.service}.notify.${procedure.procedureName},`,
+          `${indent}  // or those of one connection by ${details.service}.to(connectionHandle).notify.${procedure.procedureName}`,
+        ]
+      : [`${indent}  // TODO: answer ${procedure.procedureName}`]),
     `${indent}  throw new Error('TODO: answer ${procedure.procedureName}');`,
     `${indent}}`,
   ];
@@ -205,7 +208,8 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
       'src/resolvers.ts',
       [
         "// The resolvers of each service this server answers, each a factory over the service's server",
-        '// class, so it reaches `command` and `notify`. Each fails its call until it is written.',
+        '// class, so it reaches `notify`, and `to`, `toEach` and `toOthers`, which name the connections it',
+        '// sends to. Each fails its call until it is written.',
         '',
         ...served.map((service) => {
           return `import type { ${service.name}Resolvers, ${service.name}Server, ${service.name}ServerOptions } from '${moduleOf(service, { out: project.out, depth: 0 })}';`;
@@ -219,7 +223,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
             ...serverOptionsOf(service),
             '',
             `/** The resolvers of ${service.name}, over its server class. */`,
-            `export const ${key}Resolvers = <Data>(_${key}: ${service.name}Server<Data>): ${service.name}Resolvers => {`,
+            `export const ${key}Resolvers = (_${key}: ${service.name}Server): ${service.name}Resolvers => {`,
             '  return {',
             ...service.resolved.flatMap((procedure) => {
               return joined(`    ${procedure.procedureName}: `, {
@@ -249,7 +253,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
             '',
             `import type { ${service.name}Resolvers, ${service.name}Server } from '${moduleOf(service, { out: project.out, depth: 2 })}';`,
             '',
-            `export const ${typescriptIdentifierOf(procedure.procedureName)} = <Data>(_${key}: ${service.name}Server<Data>): ${service.name}Resolvers['${procedure.procedureName}'] => {`,
+            `export const ${typescriptIdentifierOf(procedure.procedureName)} = (_${key}: ${service.name}Server): ${service.name}Resolvers['${procedure.procedureName}'] => {`,
             ...joined('  return ', {
               lines: resolverOf(procedure, { own: project.own, service: key, indent: '  ' }),
               tail: ';',
@@ -275,7 +279,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
           ...serverOptionsOf(service),
           '',
           `/** The resolvers of ${service.name}, over its server class. */`,
-          `export const ${key}Resolvers = <Data>(${key}: ${service.name}Server<Data>): ${service.name}Resolvers => {`,
+          `export const ${key}Resolvers = (${key}: ${service.name}Server): ${service.name}Resolvers => {`,
           `  return { ${service.resolved
             .map((procedure) => {
               return `${procedure.procedureName}: ${typescriptIdentifierOf(procedure.procedureName)}(${key})`;
@@ -418,7 +422,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
             ...service.calls.flatMap((procedure) => {
               return [
                 '  try {',
-                `    say(\`${procedure.procedureName}: \${shown(await ${key}.${procedure.procedureName}(${requestOf(procedure, project.own)})())}\`);`,
+                `    say(\`${procedure.procedureName}: \${shown(await ${key}.${procedure.procedureName}(${requestOf(procedure, project.own)}))}\`);`,
                 '  } catch (error) {',
                 `    say(\`${procedure.procedureName}: \${lineOf(error)}\`);`,
                 '  }',
@@ -433,7 +437,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
                   '  try {',
                   `    await ${key}.notifications.${procedure.procedureName}(${defaultOf(procedure.request)}, (notification) => {`,
                   `      say(\`${procedure.procedureName} notifies: \${shown(notification)}\`);`,
-                  '    })();',
+                  '    });',
                   '  } catch (error) {',
                   `    say(\`${procedure.procedureName} notifies: \${lineOf(error)}\`);`,
                   '  }',
@@ -696,7 +700,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
               "  process.stderr.write(`${String(connectionHandle ?? 'no connection')}: ${lineOf(error)}\\n`);",
               '});',
               "wiring.server.transport.on('error', (error, connectionHandle) => {",
-              "  process.stderr.write(`${connectionHandle === '' ? 'no connection' : connectionHandle}: ${lineOf(error)}\\n`);",
+              "  process.stderr.write(`${connectionHandle ?? 'no connection'}: ${lineOf(error)}\\n`);",
               '});',
               "wiring.server.transport.on('refusal', ({ reason, status }) => {",
               '  process.stderr.write(`refused ${String(status)} ${reason}\\n`);',

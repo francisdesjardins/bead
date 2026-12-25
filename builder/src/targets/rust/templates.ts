@@ -24,7 +24,7 @@ import type {
   IProcedureEntry,
 } from '../../model/blueprint.ts';
 import { deprecationOf, type IServiceModel, isMessage } from '../../model/service.ts';
-import { INDENT, statementOf } from '../lines.ts';
+import { INDENT, joined, statementOf } from '../lines.ts';
 import { deprecationTextOf } from '../target.ts';
 import { identifierOf, snakeIdentifierOf, toSnakeCase } from './names.ts';
 
@@ -65,6 +65,35 @@ const NATIVE = Object.freeze({
 export const ERROR = '::bead::ProgrammerError';
 
 const ERROR_LINK = `[\`ProgrammerError\`](${ERROR})`;
+
+// what a server side sends with no helper
+const NOTIFY_DOC = "Notifies each procedure's subscribers.";
+
+// the helpers that name the connections a notification or a command goes to, in their order: what
+// each takes, its argument's name, and the recipients it makes of it
+const HELPERS = Object.freeze([
+  {
+    name: 'to',
+    takes: 'connection_handle: &::bead::ConnectionHandle',
+    argument: 'connection_handle',
+    recipients: '::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))',
+    doc: 'Its commands and its notifications to the one connection a handle names.',
+  },
+  {
+    name: 'to_each',
+    takes: 'connection_handles: Handles',
+    argument: 'connection_handles',
+    recipients: '::bead::Recipients::to_each(connection_handles)',
+    doc: 'Its notifications to each connection of a list of handles, once each.',
+  },
+  {
+    name: 'to_others',
+    takes: 'connection_handle: &::bead::ConnectionHandle',
+    argument: 'connection_handle',
+    recipients: '::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))',
+    doc: 'Its notifications to every connection but the one a handle names.',
+  },
+] as const);
 
 // ! the characters rustc refuses in a comment or a literal: a lone CR, which ends no line of Rust's,
 // and the bidirectional controls of CVE-2021-42574 (`text_direction_codepoint_in_comment` and
@@ -538,10 +567,12 @@ export const printService = (model: IServiceModel, options: IRustTemplateOptions
       ),
     ];
   };
-  const requesterDocOf = (procedure: IProcedureEntry): string[] => {
+  const callDocOf = (procedure: IProcedureEntry): string[] => {
+    const kind = procedure.procedureKind === 'command' ? 'command' : 'requester of';
+
     return docOf(
       {
-        summary: `The requester of \`${procedure.procedureName}\`.`,
+        summary: `The ${kind} \`${procedure.procedureName}\`.`,
         description: procedure.description,
       },
       INDENT
@@ -727,9 +758,9 @@ export const printService = (model: IServiceModel, options: IRustTemplateOptions
           ]),
       ...handlesOf({
         name: `${name}Commands`,
-        summary: `The requester of each command of ${shown}, its server's, by its name.`,
+        summary: `The commands of ${shown} to one connection, each by its name.`,
         held: servedSide.commands,
-        fieldDoc: requesterDocOf,
+        fieldDoc: callDocOf,
         type: (procedure) => {
           return `::bead::Command<${pairOf(procedure)}>`;
         },
@@ -840,7 +871,7 @@ export const printService = (model: IServiceModel, options: IRustTemplateOptions
         name: `${name}Requesters`,
         summary: `The requester of each procedure of ${shown} its server answers, its client's, by its name.`,
         held: calledSide.answered,
-        fieldDoc: requesterDocOf,
+        fieldDoc: callDocOf,
         type: (procedure) => {
           return `::bead::Request<${pairOf(procedure)}>`;
         },
@@ -880,7 +911,116 @@ export const printService = (model: IServiceModel, options: IRustTemplateOptions
   };
 
   if (servedSide !== undefined) {
-    // * the server: the layer's members, its records built as it is
+    // * what the server sends: a requester a command, and the notifiers of every subscriber, each
+    // helper giving the records made over the connections it names
+    const outbound = `${name}Outbound`;
+    // ! `ask_` keeps a command named `notify` clear of the notifiers' field
+    const askOf = (procedure: IProcedureEntry): string => {
+      return `ask_${toSnakeCase(procedure.procedureName)}`;
+    };
+    // a helper's function, `body` its one expression: the outbound's, and the server's over it
+    const helperOf = (helper: (typeof HELPERS)[number], body: readonly string[]): string[] => {
+      const head = `${INDENT}pub fn ${helper.name}`;
+      const given =
+        helper.name === 'to'
+          ? `::bead::ServiceConnection<${name}Commands, ${name}Notifiers>`
+          : `::bead::ServiceConnections<${name}Notifiers>`;
+
+      return [
+        '',
+        ...docOf({ summary: helper.doc }, INDENT),
+        `${INDENT}#[must_use]`,
+        ...(helper.name === 'to_each'
+          ? [
+              `${head}<'handle, Handles>(&self, ${helper.takes}) -> ${given}`,
+              `${INDENT}where`,
+              `${INDENT}${INDENT}Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,`,
+              `${INDENT}{`,
+            ]
+          : [`${head}(&self, ${helper.takes}) -> ${given} {`]),
+        ...body,
+        `${INDENT}}`,
+      ];
+    };
+    const at = `${INDENT}${INDENT}`;
+
+    lines.push(
+      '',
+      ...docOf(
+        {
+          summary: `What the server side of ${shown} sends: to every subscriber, or to the connections a helper names.`,
+        },
+        ''
+      ),
+      ...serviceMark,
+      '#[derive(Debug, Clone)]',
+      '#[non_exhaustive]',
+      `pub struct ${outbound} {`,
+      ...servedSide.commands.map((procedure) => {
+        return `${INDENT}${askOf(procedure)}: ::bead::CommandRequester<${pairOf(procedure)}>,`;
+      }),
+      `${INDENT}notify: ${name}Notifiers,`,
+      '}',
+      '',
+      `impl ${outbound} {`,
+      `${INDENT}/// ${NOTIFY_DOC}`,
+      `${INDENT}#[must_use]`,
+      `${INDENT}pub const fn notify(&self) -> &${name}Notifiers {`,
+      `${at}&self.notify`,
+      `${INDENT}}`,
+      ...HELPERS.flatMap((helper) => {
+        const notifiers = `self.notifiers_to(&${helper.recipients})`;
+
+        return helperOf(
+          helper,
+          helper.name === 'to'
+            ? [
+                `${at}::bead::ServiceConnection::new(`,
+                ...joined(`${at}${INDENT}`, {
+                  lines: recordValueOf(`${name}Commands`, {
+                    fields: servedSide.commands.map((procedure) => {
+                      return [
+                        fieldOf(procedure),
+                        `self.${askOf(procedure)}.to(${helper.argument})`,
+                      ] as const;
+                    }),
+                    indent: `${at}${INDENT}`,
+                  }),
+                  tail: ',',
+                }),
+                `${at}${INDENT}${notifiers},`,
+                `${at})`,
+              ]
+            : [`${at}::bead::ServiceConnections::new(${notifiers})`]
+        );
+      }),
+      '',
+      // a service that notifies nothing has an empty record, whoever it is for
+      ...(servedSide.notifying.length === 0
+        ? [
+            `${INDENT}fn notifiers_to(&self, _recipients: &::bead::Recipients) -> ${name}Notifiers {`,
+            `${at}self.notify.clone()`,
+          ]
+        : [
+            `${INDENT}fn notifiers_to(&self, recipients: &::bead::Recipients) -> ${name}Notifiers {`,
+            ...joined(at, {
+              lines: recordValueOf(`${name}Notifiers`, {
+                fields: servedSide.notifying.map((procedure) => {
+                  return [
+                    fieldOf(procedure),
+                    `self.notify.${fieldOf(procedure)}.addressed(recipients)`,
+                  ] as const;
+                }),
+                indent: at,
+              }),
+              tail: '',
+            }),
+          ]),
+      `${INDENT}}`,
+      '}'
+    );
+
+    // * the server: the layer's members, what it sends built as it is
     const server = `${name}Server`;
     const built = builtOverOf(servedSide.held);
 
@@ -897,8 +1037,7 @@ export const printService = (model: IServiceModel, options: IRustTemplateOptions
       `pub struct ${server} {`,
       `${INDENT}procedures: &'static ${procedures},`,
       `${INDENT}service: ::bead::ServiceServer,`,
-      `${INDENT}command: ${name}Commands,`,
-      `${INDENT}notify: ${name}Notifiers,`,
+      `${INDENT}outbound: ${outbound},`,
       '}',
       '',
       `impl ${server} {`,
@@ -934,50 +1073,54 @@ export const printService = (model: IServiceModel, options: IRustTemplateOptions
         value: [...built.slice(0, -1), `${String(built.at(-1))}, &layer)?`],
         indent: `${INDENT}${INDENT}`,
       }),
-      ...statementOf('let command = ', {
-        value: recordValueOf(`${name}Commands`, {
-          fields: servedSide.commands.map((procedure) => {
-            return [
-              fieldOf(procedure),
-              `service.command_of(&procedures.${fieldOf(procedure)})?`,
-            ] as const;
-          }),
-          indent: `${INDENT}${INDENT}`,
+      ...statementOf('let outbound = ', {
+        value: recordValueOf(outbound, {
+          fields: [
+            ...servedSide.commands.map((procedure) => {
+              return [
+                askOf(procedure),
+                `service.command_of(&procedures.${fieldOf(procedure)})?`,
+              ] as const;
+            }),
+            [
+              'notify',
+              recordValueOf(`${name}Notifiers`, {
+                fields: servedSide.notifying.map((procedure) => {
+                  return [
+                    fieldOf(procedure),
+                    `service.notifier_of(&procedures.${fieldOf(procedure)})?`,
+                  ] as const;
+                }),
+                indent: `${at}${INDENT}`,
+              }).join('\n'),
+            ],
+          ],
+          indent: at,
         }),
-        indent: `${INDENT}${INDENT}`,
-      }),
-      ...statementOf('let notify = ', {
-        value: recordValueOf(`${name}Notifiers`, {
-          fields: servedSide.notifying.map((procedure) => {
-            return [
-              fieldOf(procedure),
-              `service.notifier_of(&procedures.${fieldOf(procedure)})?`,
-            ] as const;
-          }),
-          indent: `${INDENT}${INDENT}`,
-        }),
-        indent: `${INDENT}${INDENT}`,
+        indent: at,
       }),
       '',
       `${INDENT}${INDENT}Ok(Self {`,
       `${INDENT}${INDENT}${INDENT}procedures,`,
       `${INDENT}${INDENT}${INDENT}service,`,
-      `${INDENT}${INDENT}${INDENT}command,`,
-      `${INDENT}${INDENT}${INDENT}notify,`,
+      `${INDENT}${INDENT}${INDENT}outbound,`,
       `${INDENT}${INDENT}})`,
       `${INDENT}}`,
       '',
-      `${INDENT}/// The requester of each command, made as the service is offered.`,
+      `${INDENT}/// What it sends: to every subscriber, or to the connections a helper names.`,
       `${INDENT}#[must_use]`,
-      `${INDENT}pub const fn command(&self) -> &${name}Commands {`,
-      `${INDENT}${INDENT}&self.command`,
+      `${INDENT}pub fn outbound(&self) -> ${outbound} {`,
+      `${INDENT}${INDENT}self.outbound.clone()`,
       `${INDENT}}`,
       '',
-      `${INDENT}/// Notifies each procedure's subscribers.`,
+      `${INDENT}/// ${NOTIFY_DOC}`,
       `${INDENT}#[must_use]`,
       `${INDENT}pub const fn notify(&self) -> &${name}Notifiers {`,
-      `${INDENT}${INDENT}&self.notify`,
+      `${INDENT}${INDENT}self.outbound.notify()`,
       `${INDENT}}`,
+      ...HELPERS.flatMap((helper) => {
+        return helperOf(helper, [`${at}self.outbound.${helper.name}(${helper.argument})`]);
+      }),
       ...servedSide.answered.flatMap((procedure) => {
         return registrationOf(procedure, {
           summary:

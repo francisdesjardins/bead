@@ -101,7 +101,7 @@ pub struct RegistryServerOptions {
     pub validates: Option<bool>,
 }
 
-/// The requester of each command of `bead.messages.v1.RegistryService`, its server's, by its name.
+/// The commands of `bead.messages.v1.RegistryService` to one connection, each by its name.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct RegistryCommands;
@@ -156,13 +156,55 @@ pub struct RegistryRequesters {
 #[non_exhaustive]
 pub struct RegistryNotifications;
 
+/// What the server side of `bead.messages.v1.RegistryService` sends: to every subscriber, or to the connections a helper names.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct RegistryOutbound {
+    notify: RegistryNotifiers,
+}
+
+impl RegistryOutbound {
+    /// Notifies each procedure's subscribers.
+    #[must_use]
+    pub const fn notify(&self) -> &RegistryNotifiers {
+        &self.notify
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<RegistryCommands, RegistryNotifiers> {
+        ::bead::ServiceConnection::new(
+            RegistryCommands,
+            self.notifiers_to(&::bead::Recipients::To(::std::sync::Arc::clone(connection_handle))),
+        )
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<RegistryNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::to_each(connection_handles)))
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<RegistryNotifiers> {
+        ::bead::ServiceConnections::new(self.notifiers_to(&::bead::Recipients::ToOthers(::std::sync::Arc::clone(connection_handle))))
+    }
+
+    fn notifiers_to(&self, _recipients: &::bead::Recipients) -> RegistryNotifiers {
+        self.notify.clone()
+    }
+}
+
 /// The server side of `bead.messages.v1.RegistryService`, offered on one Bead server: only its resolvers are written.
 #[derive(Debug, Clone)]
 pub struct RegistryServer {
     procedures: &'static RegistryProcedures,
     service: ::bead::ServiceServer,
-    command: RegistryCommands,
-    notify: RegistryNotifiers,
+    outbound: RegistryOutbound,
 }
 
 impl RegistryServer {
@@ -179,27 +221,48 @@ impl RegistryServer {
         layer.validates = options.validates;
 
         let service = ::bead::ServiceServer::new(procedures.all(), &layer)?;
-        let command = RegistryCommands;
-        let notify = RegistryNotifiers;
+        let outbound = RegistryOutbound {
+            notify: RegistryNotifiers,
+        };
 
         Ok(Self {
             procedures,
             service,
-            command,
-            notify,
+            outbound,
         })
     }
 
-    /// The requester of each command, made as the service is offered.
+    /// What it sends: to every subscriber, or to the connections a helper names.
     #[must_use]
-    pub const fn command(&self) -> &RegistryCommands {
-        &self.command
+    pub fn outbound(&self) -> RegistryOutbound {
+        self.outbound.clone()
     }
 
     /// Notifies each procedure's subscribers.
     #[must_use]
     pub const fn notify(&self) -> &RegistryNotifiers {
-        &self.notify
+        self.outbound.notify()
+    }
+
+    /// Its commands and its notifications to the one connection a handle names.
+    #[must_use]
+    pub fn to(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnection<RegistryCommands, RegistryNotifiers> {
+        self.outbound.to(connection_handle)
+    }
+
+    /// Its notifications to each connection of a list of handles, once each.
+    #[must_use]
+    pub fn to_each<'handle, Handles>(&self, connection_handles: Handles) -> ::bead::ServiceConnections<RegistryNotifiers>
+    where
+        Handles: ::core::iter::IntoIterator<Item = &'handle ::bead::ConnectionHandle>,
+    {
+        self.outbound.to_each(connection_handles)
+    }
+
+    /// Its notifications to every connection but the one a handle names.
+    #[must_use]
+    pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<RegistryNotifiers> {
+        self.outbound.to_others(connection_handle)
     }
 
     /// Registers the resolver of `register`, before or after the offer.
@@ -825,4 +888,4 @@ fn rules_of_address_country(message: &super::super::super::super::messages::bead
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_7;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;

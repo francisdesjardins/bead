@@ -180,14 +180,14 @@ impl Fixture {
                         .lock()
                         .unwrap()
                         .push(request.connection_handle.to_string());
-                    response.result(request.payload)
+                    response.answer(request.payload)
                 }),
             )
             .expect("echo answered");
         offered
             .on(
                 &service.raw,
-                Arc::new(|request, response| response.result(request.payload)),
+                Arc::new(|request, response| response.answer(request.payload)),
             )
             .expect("raw answered");
         let refuse_news = Arc::new(AtomicBool::new(false));
@@ -197,12 +197,12 @@ impl Fixture {
                 &service.news,
                 Arc::new(move |_request, response| {
                     if refusing.load(Ordering::SeqCst) {
-                        response.failure(&Failure::protocol(
+                        response.fail(&Failure::protocol(
                             ProtocolCode::SESSION_REQUIRED,
                             crate::constants::RouterSide::Server,
                         ))
                     } else {
-                        response.result("open".to_owned())
+                        response.answer("open".to_owned())
                     }
                 }),
             )

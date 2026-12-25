@@ -171,7 +171,7 @@ public sealed class BrokerTransportServerTests
         await using var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
         await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
         var peer = await RawPeer.Of((broker, "peer"));
-        var reported = new ConcurrentQueue<(string Message, string ConnectionHandle)>();
+        var reported = new ConcurrentQueue<(string Message, string? ConnectionHandle)>();
         var refusals = new ConcurrentQueue<int>();
 
         server.Error += (reason, connectionHandle) =>
@@ -214,7 +214,7 @@ public sealed class BrokerTransportServerTests
             "its ACCEPT");
 
         Assert.Equal([BrokerParcelKinds.Accept], KindsOf(peer.Heard));
-        Assert.Equal(Enumerable.Repeat(("an OPEN to the name interop does not read, dropped: an id that is no token", ""), opens.Count), reported);
+        Assert.Equal(Enumerable.Repeat(("an OPEN to the name interop does not read, dropped: an id that is no token", (string?)null), opens.Count), reported);
         Assert.Empty(refusals);
         Assert.Equal((0L, 1L), (server.Gauges().Counts["connections"], server.Gauges().Counts["halfOpen"]));
         await peer.Adapter.Stop();
@@ -389,7 +389,7 @@ public sealed class BrokerTransportServerTests
         await using var server = participant.Server(new BrokerTransportServerOptions { Names = ["interop"], MaximumUnsentBytes = 1 });
         var peer = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "peer" });
         var heard = new ConcurrentQueue<(byte Kind, ulong Sequence, int? Code)>();
-        var told = new ConcurrentQueue<(string Message, string ConnectionHandle)>();
+        var told = new ConcurrentQueue<(string Message, string? ConnectionHandle)>();
 
         server.Error += (reason, connectionHandle) =>
         {
@@ -423,7 +423,7 @@ public sealed class BrokerTransportServerTests
             },
             "its CLOSE, reported");
         Assert.Equal([(BrokerParcelKinds.Close, 1UL, (int?)4000)], heard);
-        Assert.Equal([("a half-open connection of peer is closed with 4000: what waits for its broker would pass maximumUnsentBytes, 1 byte", "")], told);
+        Assert.Equal([("a half-open connection of peer is closed with 4000: what waits for its broker would pass maximumUnsentBytes, 1 byte", null)], told);
         Assert.Equal((0L, 0L), (server.Gauges().Counts["connections"], server.Gauges().Counts["halfOpen"]));
     }
 
@@ -436,7 +436,7 @@ public sealed class BrokerTransportServerTests
         await using var ada = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }));
         await using var first = ada.Client();
         await using var second = ada.Client();
-        var told = new ConcurrentQueue<(string Message, string ConnectionHandle)>();
+        var told = new ConcurrentQueue<(string Message, string? ConnectionHandle)>();
 
         server.Connection += (_) =>
         {
@@ -472,7 +472,7 @@ public sealed class BrokerTransportServerTests
                 return told.Count == 2;
             },
             "the refusal listener's throw reported");
-        Assert.Equal([("a connection listener threw", "type=BROKER;participant=ada;ordinal=1"), ("a refusal listener threw", "")], told);
+        Assert.Equal([("a connection listener threw", "type=BROKER;participant=ada;ordinal=1"), ("a refusal listener threw", null)], told);
         Assert.Equal(ReadyState.Open, first.ReadyState);
     }
 

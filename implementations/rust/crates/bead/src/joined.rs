@@ -217,14 +217,14 @@ impl ServerListener for Forwarding {
 /// whose dispose is an `async` block is not disposed when every future of the join's dispose is
 /// dropped. A transport whose own dispose awaits its join's waits on itself.
 #[derive(Clone)]
-pub struct JoinedServerTransport {
+pub struct JoinedTransportServer {
     inner: Arc<JoinedInner>,
 }
 
-impl fmt::Debug for JoinedServerTransport {
+impl fmt::Debug for JoinedTransportServer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("JoinedServerTransport")
+            .debug_struct("JoinedTransportServer")
             .field("transports", &self.inner.transports)
             .finish_non_exhaustive()
     }
@@ -259,7 +259,7 @@ fn summed(parts: Vec<Gauges>) -> Gauges {
     sum
 }
 
-impl JoinedServerTransport {
+impl JoinedTransportServer {
     /// A join of `transports`, each told on from now.
     ///
     /// # Errors
@@ -344,7 +344,7 @@ impl JoinedServerTransport {
     }
 }
 
-impl ServerTransport for JoinedServerTransport {
+impl ServerTransport for JoinedTransportServer {
     fn send(
         &self,
         message: TransportMessage,

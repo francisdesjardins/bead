@@ -71,7 +71,7 @@ internal static class ConversationPlayer
     // within a telling — on the first telling of its kind on a connection, and once, a call of its
     // command on that connection, its answer let go. A call made there goes as its side takes it,
     // behind what that turn sends (spec 9.0)
-    private static void Listen(JsonElement conversation, (RouterServer Router, ServiceServer<InteropProcedures, string> Interop) server)
+    private static void Listen(JsonElement conversation, (RouterServer Router, ServiceServer<InteropProcedures> Interop) server)
     {
         if (!conversation.TryGetProperty("listener", out var listener))
         {
@@ -83,7 +83,6 @@ internal static class ConversationPlayer
         Assert.Contains(telling, Tellings);
         Assert.Contains(listener.GetProperty("command").GetString()!, ListenerCommands);
 
-        var clock = server.Interop.CommandOf(InteropProcedures.Clock);
         var told = new HashSet<string>(StringComparer.Ordinal);
 
         void Ask(string connectionHandle)
@@ -93,11 +92,9 @@ internal static class ConversationPlayer
                 return;
             }
 
-            _ = clock(JsonSerializer.SerializeToElement(InteropHandlers.Question))(new CommandOptions
-            {
-                ConnectionHandle = connectionHandle,
-                Timeout = Patience,
-            }).ContinueWith(
+            _ = server.Interop.CommandOf(InteropProcedures.Clock, connectionHandle)(
+                JsonSerializer.SerializeToElement(InteropHandlers.Question),
+                new CommandOptions { Timeout = Patience }).ContinueWith(
                 static (asked) =>
                 {
                     _ = asked.Exception;

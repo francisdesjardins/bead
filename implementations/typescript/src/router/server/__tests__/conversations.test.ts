@@ -157,8 +157,8 @@ test("answers slow once its server's clock passed its wait, never before", async
   const slow = createServiceManager(caller)
     .getRequest(InteropProcedures.slow.procedure, { serializer: PAYLOAD_CODECS.json })({
       milliseconds: 1_000,
-    })()
-    .then((payload) => {
+    })
+    .then((payload: unknown) => {
       answered = payload;
     });
 

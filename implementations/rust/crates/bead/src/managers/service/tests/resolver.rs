@@ -63,7 +63,7 @@ async fn makes_a_resolver_named_after_its_procedure_that_answers_its_callbacks_r
             assert_eq!(request.payload, serde_json::json!({"text": "hi"}));
             assert_eq!(request.connection_handle, handle_of(1));
             assert_eq!(request.header, header());
-            response.result(serde_json::json!({"text": "hi!"}))
+            response.answer(serde_json::json!({"text": "hi!"}))
         }),
         call_type: DebugType::Request,
         listed: None,
@@ -115,7 +115,7 @@ async fn makes_and_registers_the_resolver_only_once_it_is_given_its_callback() {
     );
     define
         .on(Arc::new(|request, response| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("registered with its callback");
     fixture.transport.deliver(
@@ -142,7 +142,7 @@ async fn hands_the_callback_a_decoded_request_and_sends_its_answer_back() {
             assert_eq!(request.payload, "hi");
             assert_eq!(request.connection_handle, handle_of(1));
             assert_eq!(request.header, header());
-            response.result(format!("{}!", request.payload))
+            response.answer(format!("{}!", request.payload))
         }),
     );
     resolver
@@ -167,7 +167,7 @@ async fn hands_the_callback_the_signal_of_its_call_which_its_cancel_aborts() {
             assert!(!request.signal.is_aborted());
             signal.abort(SignalReason::Cancelled);
             assert!(request.signal.is_aborted());
-            response.result("late".to_owned())
+            response.answer("late".to_owned())
         }),
     );
     resolver.resolve(request).await.expect("resolved");
@@ -183,7 +183,7 @@ async fn application_failure_answer() {
     let failure = application(7, "why");
     let resolver = resolving(
         &fixture,
-        Arc::new(move |_, response| response.failure(&failure)),
+        Arc::new(move |_, response| response.fail(&failure)),
     );
     resolver
         .resolve(props(&recording, b"hi"))
@@ -234,7 +234,7 @@ async fn a_callback_that_fails_after_it_answered_is_not_answered_again() {
         &fixture,
         Arc::new(|request, response| {
             Box::pin(async move {
-                response.result(request.payload).await?;
+                response.answer(request.payload).await?;
                 Err(ResolverError::other(std::io::Error::other("after")))
             })
         }),
@@ -265,7 +265,7 @@ async fn an_answer_the_router_cannot_send_is_answered_as_failed_and_the_callback
             let refusal = refusal.clone();
             Box::pin(async move {
                 let error = response
-                    .result(request.payload)
+                    .answer(request.payload)
                     .await
                     .expect_err("the router refuses");
                 assert_eq!(error.to_string(), refusal.to_string());
@@ -302,7 +302,7 @@ async fn tells_an_answer_its_router_cannot_send_once_with_why_beside_it() {
             Box::pin(async move {
                 clock.advance(Duration::from_millis(10)).await;
                 response
-                    .result(request.payload)
+                    .answer(request.payload)
                     .await
                     .expect_err("the callback hears the refusal");
                 Ok(())
@@ -372,7 +372,7 @@ async fn tells_with_no_failure_an_answer_that_did_not_go_once_its_call_was_cance
                 // its requester cancels as it answers: its answer goes nowhere
                 request.signal.abort(SignalReason::Cancelled);
                 response
-                    .result(request.payload)
+                    .answer(request.payload)
                     .await
                     .expect_err("the callback hears its call cancelled");
                 Ok(())
@@ -417,7 +417,7 @@ async fn tells_once_its_router_settled_it_an_answer_nobody_waits_on() {
             .expect("defined")
             .on(Arc::new(move |request, response| {
                 Box::pin(async move {
-                    let mut answering = response.result(request.payload);
+                    let mut answering = response.answer(request.payload);
                     if is_polled {
                         // * polled once: its answer handed to its router, which has yet to settle it
                         assert!(
@@ -497,7 +497,7 @@ async fn traces_an_application_failure_as_the_answer_with_its_request_and_durati
             let clock = Arc::clone(&clock);
             Box::pin(async move {
                 clock.advance(Duration::from_millis(30)).await;
-                response.failure(&application(7, "why")).await
+                response.fail(&application(7, "why")).await
             })
         }),
     );
@@ -588,7 +588,7 @@ async fn an_answer_that_cannot_go_out_leaves_the_request_to_be_answered_as_faile
         result: Arc::new(Unwritable),
         validate: None,
         fail_fast: false,
-        callback: Arc::new(|request, response| response.result(request.payload)),
+        callback: Arc::new(|request, response| response.answer(request.payload)),
         call_type: DebugType::Request,
         listed: None,
     };
@@ -603,7 +603,7 @@ async fn an_answer_that_cannot_go_out_leaves_the_request_to_be_answered_as_faile
     ] {
         let resolver = resolving(
             &fixture,
-            Arc::new(move |_, response| response.failure(&failure)),
+            Arc::new(move |_, response| response.fail(&failure)),
         );
         resolver
             .resolve(props(&recording, b"hi"))

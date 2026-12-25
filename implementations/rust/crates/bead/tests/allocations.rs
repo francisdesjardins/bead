@@ -57,7 +57,7 @@ async fn allocated_of(registry: Option<&MetricsRegistry>) -> Allocated {
         )
         .expect("echo resolved")
         .on(std::sync::Arc::new(
-            |request, response: Response<TextCodec>| response.result(request.payload),
+            |request, response: Response<TextCodec>| response.answer(request.payload),
         ))
         .expect("echo registered");
 

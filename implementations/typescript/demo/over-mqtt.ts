@@ -48,7 +48,7 @@ export const serverOverMqtt = (reach: IMqttReach, options: IServerOptions) => {
     adapter: createMqttBrokerAdapter({ id: SERVER_ID, ...reach }),
   });
   const server = createServer<BrokerTransportServer, string>(
-    { transport: participant.transportServer({ names: [DEMO_NAME] }) },
+    { transport: participant.server({ names: [DEMO_NAME] }) },
     options
   );
 
@@ -76,7 +76,7 @@ export const clientOverMqtt = (
   const participant = createBrokerParticipant({
     adapter: createMqttBrokerAdapter({ id: CLIENT_ID, ...reach }),
   });
-  const client = createClient({ transport: participant.transportClient() }, options);
+  const client = createClient({ transport: participant.client() }, options);
 
   return {
     client,

@@ -98,8 +98,8 @@ test.describe('createServiceManager', () => {
       { serializer }
     );
 
-    await expect(request({ text: 'one' })()).resolves.toEqual({ text: 'one' });
-    await expect(request({ text: 'two' })()).resolves.toEqual({ text: 'two' });
+    await expect(request({ text: 'one' })).resolves.toEqual({ text: 'one' });
+    await expect(request({ text: 'two' })).resolves.toEqual({ text: 'two' });
     expect(heard).toEqual(['echo', 'echo']);
     expect(calls.report).toEqual([
       { connectionHandle: undefined, error: failure },
@@ -149,11 +149,11 @@ test.describe('createServiceManager', () => {
       }
 
       // * each one still called through them
-      await expect(request.call(undefined, { text: 'call' })()).resolves.toEqual({ text: 'call' });
-      await expect(request.apply(undefined, [{ text: 'apply' }])()).resolves.toEqual({
+      await expect(request.call(undefined, { text: 'call' })).resolves.toEqual({ text: 'call' });
+      await expect(request.apply(undefined, [{ text: 'apply' }])).resolves.toEqual({
         text: 'apply',
       });
-      await expect(request.bind(undefined, { text: 'bind' })()()).resolves.toEqual({
+      await expect(request.bind(undefined, { text: 'bind' })()).resolves.toEqual({
         text: 'bind',
       });
     });
@@ -203,7 +203,7 @@ test.describe('createServiceManager', () => {
         return Promise.resolve(answer);
       };
 
-      const failing = manager.getRequest(echo, { serializer })({ text: 'x' })({ destinationId: 4 });
+      const failing = manager.getRequest(echo, { serializer })({ text: 'x' }, { destinationId: 4 });
 
       const failure: unknown = await failing.catch((reason: unknown) => {
         return reason;
@@ -313,45 +313,46 @@ test.describe('createServiceManager', () => {
       expect(late).toEqual([expect.any(ProgrammerError)]);
     });
 
-    test('tells the router whom its options keep: none excluded, and those the filter keeps', async () => {
+    test("names a connection by the same helpers on a manager's command and its notifier", async () => {
       const { calls, router } = createFakeRouter();
       const manager = createServiceManager(router);
-      const resolver = manager.getNotificationResolver(echo, { serializer: serverSerializer })(
-        () => {
-          return Promise.resolve();
-        }
-      );
-      const handles = ['a', 'b', 'c'];
+      const news = manager.getNotificationResolver(echo, { serializer: serverSerializer })(() => {
+        return Promise.resolve();
+      });
+      const ask = manager.getCommand({ ...echo, procedureId: 2 }, { serializer });
+      const filter = () => {
+        return true;
+      };
 
-      await resolver.notify({ text: 'news' }, {});
-      await resolver.notify({ text: 'news' }, { exclude: 'b' });
-      await resolver.notify(
-        { text: 'news' },
-        {
-          filter: ({ connectionHandle }) => {
-            return connectionHandle !== 'a';
-          },
-        }
-      );
-      await resolver.notify(
-        { text: 'news' },
-        {
-          exclude: 'c',
-          filter: ({ connectionHandle }) => {
-            return connectionHandle !== 'a';
-          },
-        }
-      );
+      await news.notify({ text: 'all' });
+      await news.to('a')({ text: 'one' });
+      await news.toEach(['b', 'a', 'b'])({ text: 'some' }, { filter });
+      await news.toOthers('c')({ text: 'others' }, { filter, key: 1 });
+      await expect(ask.to('b')({ text: 'who' }, { timeout: 9 })).resolves.toEqual({ text: 'who' });
 
-      expect(
-        calls.notify.map(({ filter }) => {
-          return filter === undefined
-            ? 'each'
-            : handles.filter((connectionHandle) => {
-                return filter({ connectionHandle });
-              });
-        })
-      ).toEqual(['each', ['a', 'c'], ['b', 'c'], ['b']]);
+      expect(calls.notify).toEqual([
+        { payload: { text: 'all' }, procedure: echo },
+        { payload: { text: 'one' }, procedure: echo, recipients: { only: new Set(['a']) } },
+        {
+          filter,
+          payload: { text: 'some' },
+          procedure: echo,
+          recipients: { only: new Set(['b', 'a']) },
+        },
+        {
+          filter,
+          key: 1,
+          payload: { text: 'others' },
+          procedure: echo,
+          recipients: { except: 'c' },
+        },
+      ]);
+      expect(calls.request[0]?.request.options).toEqual({ connectionHandle: 'b', timeout: 9 });
+      // * the requester carries its procedure, and is called by `to` alone
+      expect(ask).toEqual({ ...echo, procedureId: 2, to: expect.any(Function) });
+      expect(() => {
+        return ask.to(undefined as never);
+      }).toThrow(new ProgrammerError("to takes a connection's handle, a string, not undefined"));
     });
 
     test("hands the filter one subscriber, its connection and its session's identifier", async () => {
@@ -368,7 +369,6 @@ test.describe('createServiceManager', () => {
       await resolver.notify(
         { text: 'news' },
         {
-          exclude: 'b',
           filter: (subscriber) => {
             seen.push(subscriber);
 
@@ -382,8 +382,7 @@ test.describe('createServiceManager', () => {
       expect([
         filter?.({ connectionHandle: 'a', identifier: grace }),
         filter?.({ connectionHandle: 'a' }),
-        filter?.({ connectionHandle: 'b', identifier: grace }),
-      ]).toEqual([true, false, false]);
+      ]).toEqual([true, false]);
       expect(seen).toEqual([
         { connectionHandle: 'a', identifier: grace },
         { connectionHandle: 'a' },
@@ -483,7 +482,7 @@ test.describe('createServiceManager', () => {
 
       await notification({ text: 'subscribe' }, ({ text }) => {
         heard.push(text);
-      })();
+      });
       deliver(echo, { text: 'one' });
       deliver(echo, { text: 'two' });
 
@@ -498,9 +497,13 @@ test.describe('createServiceManager', () => {
       const manager = createServiceManager(router);
       const notification = manager.getNotification(echo, { serializer });
 
-      await notification({ text: 's' }, () => {
-        return undefined;
-      })({ destinationId: 3, timeout: 50 });
+      await notification(
+        { text: 's' },
+        () => {
+          return undefined;
+        },
+        { destinationId: 3, timeout: 50 }
+      );
 
       expect(calls.request[0]?.request).toEqual({
         options: { destinationId: 3, signal: undefined, timeout: 50 },
@@ -523,7 +526,7 @@ test.describe('createServiceManager', () => {
 
       await manager.getNotification(echo, { serializer })({ text: 's' }, ({ text }) => {
         heard.push(text);
-      })();
+      });
 
       expect(heard).toEqual(['right behind']);
     });
@@ -536,10 +539,10 @@ test.describe('createServiceManager', () => {
 
       await notification({ text: 'subscribe' }, ({ text }) => {
         heard.push(`first ${text}`);
-      })();
+      });
       await notification({ text: 'subscribe' }, ({ text }) => {
         heard.push(`second ${text}`);
-      })();
+      });
       deliver(echo, { text: 'news' });
 
       expect(calls.request.length).toBe(1);
@@ -560,10 +563,10 @@ test.describe('createServiceManager', () => {
 
       const first = notification({ text: 'a' }, ({ text }) => {
         heard.push(`a ${text}`);
-      })();
+      });
       const second = notification({ text: 'b' }, ({ text }) => {
         heard.push(`b ${text}`);
-      })();
+      });
 
       answered.resolve(answerOf(encode({ text: 'a' })));
       await Promise.all([first, second]);
@@ -588,7 +591,7 @@ test.describe('createServiceManager', () => {
       await expect(
         notification({ text: 'a' }, ({ text }) => {
           heard.push(`a ${text}`);
-        })()
+        })
       ).rejects.toBe(failure);
       expect(holds(echo)).toBe(false);
 
@@ -598,7 +601,7 @@ test.describe('createServiceManager', () => {
 
       await notification({ text: 'b' }, ({ text }) => {
         heard.push(`b ${text}`);
-      })();
+      });
       deliver(echo, { text: 'news' });
 
       expect(calls.request.length).toBe(2);
@@ -619,7 +622,7 @@ test.describe('createServiceManager', () => {
       await expect(
         notification({ text: 'a' }, () => {
           return undefined;
-        })()
+        })
       ).rejects.toMatchObject({ code: ProtocolCode.PAYLOAD_UNDECODABLE });
       expect(holds(echo)).toBe(false);
       expect(calls.unregisterOptions).toEqual([undefined]);
@@ -633,10 +636,10 @@ test.describe('createServiceManager', () => {
 
       const first = await notification({ text: 's' }, ({ text }) => {
         heard.push(`first ${text}`);
-      })();
+      });
       const second = await notification({ text: 's' }, ({ text }) => {
         heard.push(`second ${text}`);
-      })();
+      });
 
       await first.unregister();
       await first.unregister();
@@ -672,10 +675,10 @@ test.describe('createServiceManager', () => {
       });
       const first = await notification({ text: 's' }, () => {
         return undefined;
-      })();
+      });
       const second = await notification({ text: 's' }, () => {
         return undefined;
-      })();
+      });
 
       await first.unregister();
 
@@ -701,7 +704,7 @@ test.describe('createServiceManager', () => {
       });
       const registration = await notification({ text: 's' }, () => {
         return undefined;
-      })();
+      });
 
       await expect(registration.unregister()).rejects.toBe(failure);
       expect(holds(echo)).toBe(false);
@@ -711,7 +714,7 @@ test.describe('createServiceManager', () => {
       // what comes next is not held back by it
       await notification({ text: 's' }, () => {
         return undefined;
-      })();
+      });
 
       expect(calls.request.length).toBe(2);
     });
@@ -737,7 +740,7 @@ test.describe('createServiceManager', () => {
       });
       const registration = await notification({ text: 's' }, ({ text }) => {
         heard.push(`first ${text}`);
-      })();
+      });
 
       drop();
       await registration.unregister();
@@ -748,7 +751,7 @@ test.describe('createServiceManager', () => {
 
       await notification({ text: 's' }, ({ text }) => {
         heard.push(`second ${text}`);
-      })();
+      });
       deliver(echo, { text: 'news' });
 
       expect(heard).toEqual(['second news']);
@@ -780,7 +783,7 @@ test.describe('createServiceManager', () => {
       });
       await manager.getNotification(echo, { serializer })({ text: 's' }, () => {
         return undefined;
-      })();
+      });
       drop();
 
       expect(heard).toEqual(['echo']);
@@ -815,7 +818,7 @@ test.describe('createServiceManager', () => {
         ({ text }) => {
           heard.push(text);
         }
-      )();
+      );
 
       // held by the router, its request in flight
       await requested.promise;
@@ -837,7 +840,7 @@ test.describe('createServiceManager', () => {
       {
         await using registration = await notification({ text: 's' }, () => {
           return undefined;
-        })();
+        });
 
         expect(registration).toBeDefined();
       }
@@ -854,14 +857,14 @@ test.describe('createServiceManager', () => {
 
       const leaving = await notification({ text: 's' }, () => {
         return undefined;
-      })();
+      });
 
       control.unregisterGate = gate.promise;
 
       const left = leaving.unregister();
       const joining = notification({ text: 's' }, ({ text }) => {
         heard.push(text);
-      })();
+      });
 
       gate.resolve(undefined);
       await left;
@@ -881,8 +884,8 @@ test.describe('createServiceManager', () => {
         heard.push(text);
       };
 
-      const first = await notification({ text: 's' }, callback)();
-      const second = await notification({ text: 's' }, callback)();
+      const first = await notification({ text: 's' }, callback);
+      const second = await notification({ text: 's' }, callback);
 
       await first.unregister();
       await first.unregister();
@@ -917,7 +920,7 @@ test.describe('createServiceManager', () => {
 
       const first = notification({ text: 'a' }, () => {
         return undefined;
-      })().then(() => {
+      }).then(() => {
         settled.push('first');
       });
 
@@ -927,7 +930,7 @@ test.describe('createServiceManager', () => {
 
       const second = notification({ text: 'b' }, () => {
         return undefined;
-      })().then(() => {
+      }).then(() => {
         settled.push('second');
       });
 
@@ -953,7 +956,7 @@ test.describe('createServiceManager', () => {
       await expect(
         notification({ text: 'a' }, ({ text }) => {
           heard.push(`a ${text}`);
-        })()
+        })
       ).rejects.toThrow('refused by the broker');
       expect(holds(echo)).toBe(false);
       expect(calls.unregisterNotification).toEqual(['echo']);
@@ -964,7 +967,7 @@ test.describe('createServiceManager', () => {
 
       await notification({ text: 'b' }, ({ text }) => {
         heard.push(`b ${text}`);
-      })();
+      });
       deliver(echo, { text: 'news' });
 
       // the first never asked: the router could not hold it
@@ -983,12 +986,12 @@ test.describe('createServiceManager', () => {
         ({ text }) => {
           heard.push(text);
         }
-      )();
+      );
 
       await expect(
         second.getNotification(echo, { serializer })({ text: 's' }, () => {
           return undefined;
-        })()
+        })
       ).rejects.toBeInstanceOf(ProgrammerError);
 
       deliver(echo, { text: 'news' });
@@ -1010,10 +1013,10 @@ test.describe('createServiceManager', () => {
 
       await first({ text: 's' }, ({ text }) => {
         heard.push(`first ${text}`);
-      })();
+      });
       await second({ text: 's' }, ({ text }) => {
         heard.push(`second ${text}`);
-      })();
+      });
       deliver(echo, { text: 'news' });
 
       expect(heard).toEqual(['first news', 'second news']);
@@ -1128,7 +1131,7 @@ test.describe('createServiceManager', () => {
 
       await notification({ text: 's' }, () => {
         return undefined;
-      })();
+      });
 
       const seen = recordDebug(manager);
       const sent = recordDebug(notifying);
@@ -1162,7 +1165,7 @@ test.describe('createServiceManager', () => {
 
       await notification({ text: 's' }, (payload) => {
         heard.push(payload);
-      })();
+      });
 
       const seen = recordDebug(manager);
       let failure: unknown;

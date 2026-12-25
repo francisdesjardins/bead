@@ -4133,7 +4133,7 @@ test.describe('createHTTPTransportServer, its edges', () => {
   test('listens on the port it was asked for, reports it when the server reports none, takes a late error as its own, and closes its sessions as it stops', async () => {
     const fake = createFakeHTTPServer({ address: null });
     const server = createHTTPTransportServer({ createServer: fake.createServer });
-    const errors: [string, string][] = [];
+    const errors: [string, string | undefined][] = [];
     const starting = server.start({ address: host, port: 4_321 });
     let closed = 0;
 
@@ -4169,7 +4169,7 @@ test.describe('createHTTPTransportServer, its edges', () => {
 
     ended.emit('close');
 
-    expect(errors).toEqual([['late', '']]);
+    expect(errors).toEqual([['late', undefined]]);
     expect(server.isOpen()).toBe(true);
     expect(server.gauges().counts['http2Sessions']).toBe(1);
 
@@ -5826,9 +5826,9 @@ test.describe('createHTTPTransportServer, the refusals it tells', () => {
       })
     ).toEqual([HTTP_REFUSALS.ORIGIN, HTTP_REFUSALS.PATH, HTTP_REFUSALS.CONNECTION_UNKNOWN]);
     expect(namesOf(events, 'error')).toEqual([
-      ['error', 'a refusal listener that throws', ''],
-      ['error', 'a refusal listener that throws', ''],
-      ['error', 'a refusal listener that throws', ''],
+      ['error', 'a refusal listener that throws', undefined],
+      ['error', 'a refusal listener that throws', undefined],
+      ['error', 'a refusal listener that throws', undefined],
     ]);
     // and it draws a connection as before
     expect((await post(url)).status).toBe(201);

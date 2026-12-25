@@ -8,7 +8,7 @@ import { GENERATED_CODE_SUPPORTS_VERSION_8 } from "@francisdesjardins/bead/servi
  */
 export const SERVED_PROCEDURES = Object.freeze({
   /**
-   * The procedures the transport `webSocket` takes: Class/report, Client/report, Options/report, Async/report, Object/report, Server/report.
+   * The procedures the transport `webSocket` takes: Class/report, Client/report, Options/report, Async/report, Object/report, Server/report, To/to, Mqtt/offer, Mqtt/to, Mqtt/notify, Mqtt/command.
    */
   webSocket: Object.freeze([
     Object.freeze({ serviceId: 1, procedureId: 1 }),
@@ -17,6 +17,11 @@ export const SERVED_PROCEDURES = Object.freeze({
     Object.freeze({ serviceId: 4, procedureId: 1 }),
     Object.freeze({ serviceId: 5, procedureId: 1 }),
     Object.freeze({ serviceId: 6, procedureId: 1 }),
+    Object.freeze({ serviceId: 7, procedureId: 1 }),
+    Object.freeze({ serviceId: 8, procedureId: 1 }),
+    Object.freeze({ serviceId: 8, procedureId: 2 }),
+    Object.freeze({ serviceId: 8, procedureId: 3 }),
+    Object.freeze({ serviceId: 8, procedureId: 4 }),
   ]),
 });
 

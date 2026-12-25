@@ -913,7 +913,7 @@ test.describe('joinTransports', () => {
     const call = (router: typeof memoryRouter | typeof workerRouter, payload: string) => {
       return createServiceManager(router).getRequest(echo, { serializer: PAYLOAD_CODECS.text })(
         payload
-      )();
+      );
     };
 
     expect(await Promise.all([call(memoryRouter, 'one'), call(workerRouter, 'two')])).toEqual([

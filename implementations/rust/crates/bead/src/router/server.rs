@@ -46,9 +46,9 @@ use crate::router::intake::Intake;
 use crate::router::requester::CoreRequest;
 use crate::router::types::{
     AccessRefusal, BoxFuture, CallAddress, CallSession, ConnectionHandle, Gauges,
-    IntakeLimitsOptions, NotifyRequest, RequestCredential, RouterActivity, RouterAnswer,
-    RouterError, RouterLimits, RouterLimitsOptions, RouterRequest, RouterResult, SessionIdentifier,
-    Signal, TransportMessage, intake_limits_of, limits_of, session_key_of,
+    IntakeLimitsOptions, NotifyRequest, Recipients, RequestCredential, RouterActivity,
+    RouterAnswer, RouterError, RouterLimits, RouterLimitsOptions, RouterRequest, RouterResult,
+    SessionIdentifier, Signal, TransportMessage, intake_limits_of, limits_of, session_key_of,
 };
 use crate::session_token::SessionToken;
 use crate::transport::{
@@ -1394,23 +1394,29 @@ pub(crate) fn end_session(
     }
 }
 
-/// Which subscriptions a notification goes to, and the key a paced queue keeps the last of.
-pub(crate) type Notifying = (Option<NotifyFilter>, Option<NotificationKey>);
+/// Which connections a notification goes to, which of their subscriptions, and the key a paced queue
+/// keeps the last of.
+pub(crate) type Notifying = (Recipients, Option<NotifyFilter>, Option<NotificationKey>);
 
 /// What a notification goes to: each subscription a filter keeps, by its subscriber.
 pub type NotifyFilter =
     Arc<dyn Fn(&ConnectionHandle, Option<&SessionIdentifier>) -> bool + Send + Sync>;
 
-/// Sends a notification's payload to each subscription its procedure holds that `filter` keeps; or,
-/// given why its value does not write, sends it to none, counts it failed, and reports why once.
+/// Sends a notification's payload to each subscription its procedure holds on the connections
+/// `recipients` names that `filter` keeps; or, given why its value does not write, sends it to
+/// none, counts it failed, and reports why once.
 pub(crate) fn notify(
     state: &mut ServerState,
-    (payload, procedure, (filter, key)): (Result<Bytes, RouterError>, ProcedureAddress, Notifying),
+    (payload, procedure, (recipients, filter, key)): (
+        Result<Bytes, RouterError>,
+        ProcedureAddress,
+        Notifying,
+    ),
 ) -> Result<(), RouterError> {
     // who gets it is settled before any is sent
     let mut targets = Vec::new();
 
-    for subscription in state.notifications.candidates(procedure) {
+    for subscription in state.notifications.candidates(procedure, &recipients) {
         let kept = filter.as_ref().map_or(Ok(true), |filter| {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 filter(
@@ -2108,9 +2114,10 @@ impl RouterServer {
         request_on(&self.shared.owner.downgrade(), ((payload, request), signal))
     }
 
-    /// Sends a notification's payload to each subscription its procedure holds that `filter`
-    /// keeps; or, given why its value does not write, to none. Its future gives the outcome of
-    /// choosing its subscribers; each transport's send failure is reported with its connection.
+    /// Sends a notification's payload to each subscription its procedure holds on the connections
+    /// `recipients` names that `filter` keeps; or, given why its value does not write, to none.
+    /// Its future gives the outcome of choosing its subscribers; each transport's send failure is
+    /// reported with its connection.
     ///
     /// # Errors
     ///
@@ -2122,6 +2129,7 @@ impl RouterServer {
     ) -> BoxFuture<Result<(), RouterError>> {
         let NotifyRequest {
             procedure,
+            recipients,
             filter,
             key,
         } = request;
@@ -2131,10 +2139,9 @@ impl RouterServer {
             return Box::pin(async { Ok(()) });
         }
 
-        let posted = self
-            .shared
-            .owner
-            .run(move |state: &mut ServerState| notify(state, (payload, procedure, (filter, key))));
+        let posted = self.shared.owner.run(move |state: &mut ServerState| {
+            notify(state, (payload, procedure, (recipients, filter, key)))
+        });
 
         Box::pin(async move { posted.await.unwrap_or(Ok(())) })
     }

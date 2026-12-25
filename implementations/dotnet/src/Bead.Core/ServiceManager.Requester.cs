@@ -49,50 +49,33 @@ public sealed partial class ServiceManager
         }
 
         // a requester of a client's: given a payload, then options, one request
-        internal Func<TRequest, BoundCall<TResponse>> RequesterOf<TRequest, TResponse>(
+        internal Request<TRequest, TResponse> RequesterOf<TRequest, TResponse>(
             Procedure procedure,
             RequestDependencies<TRequest, TResponse> dependencies)
         {
             // declared as it is made (spec/debugging.md 7.2): each of its calls carries its series
             var series = _router.DeclareRequester(procedure);
 
-            async Task<TResponse> Called(TRequest payload, RequestOptions? options)
+            return async (payload, options) =>
             {
                 return (await CallOf(payload, (procedure, dependencies.Serializer, OptionsOf(options), (DebugType.Request, null, series)))).Response;
-            }
-
-            return (payload) =>
-            {
-                return (options) =>
-                {
-                    return Called(payload, options);
-                };
             };
         }
 
-        // a requester of a server's: given a payload, then options that name a connection, one command
-        internal Func<TRequest, BoundCommand<TResponse>> CommanderOf<TRequest, TResponse>(
+        // a requester of a server's: given a connection, then a payload and options, one command
+        internal CommandRequester<TRequest, TResponse> CommanderOf<TRequest, TResponse>(
             Procedure procedure,
             RequestDependencies<TRequest, TResponse> dependencies)
         {
             var series = _router.DeclareRequester(procedure);
 
-            async Task<TResponse> Called(TRequest payload, CommandOptions options)
+            return new CommandRequester<TRequest, TResponse>((connectionHandle) =>
             {
-                return (await CallOf(payload, (procedure, dependencies.Serializer, OptionsOf(options), (DebugType.Command, null, series)))).Response;
-            }
-
-            return (payload) =>
-            {
-                return (options) =>
+                return async (payload, options) =>
                 {
-                    // ! a caller whose nullable context is off can pass none; a connection it leaves
-                    // none is the router's to refuse
-                    ArgumentNullException.ThrowIfNull(options);
-
-                    return Called(payload, options);
+                    return (await CallOf(payload, (procedure, dependencies.Serializer, OptionsOf(connectionHandle, options), (DebugType.Command, null, series)))).Response;
                 };
-            };
+            });
         }
 
         // a request's options, with the defaults applied: the call's, then the manager's, which is 5 s
@@ -111,16 +94,16 @@ public sealed partial class ServiceManager
 
         // a command's options, with the defaults applied: its connection, and its close on timeout, the
         // call's or else the manager's
-        private ResolvedRequestOptions OptionsOf(CommandOptions given)
+        private ResolvedRequestOptions OptionsOf(string connectionHandle, CommandOptions? given)
         {
             return new ResolvedRequestOptions
             {
-                CancellationToken = given.CancellationToken,
-                CloseOnTimeout = given.CloseOnTimeout ?? _closeOnTimeout,
-                ConnectionHandle = given.ConnectionHandle,
-                Credential = given.Credential,
-                DestinationId = given.DestinationId,
-                Timeout = TimeoutOf(given.Timeout),
+                CancellationToken = given?.CancellationToken ?? CancellationToken.None,
+                CloseOnTimeout = given?.CloseOnTimeout ?? _closeOnTimeout,
+                ConnectionHandle = connectionHandle,
+                Credential = given?.Credential,
+                DestinationId = given?.DestinationId,
+                Timeout = TimeoutOf(given?.Timeout),
             };
         }
 

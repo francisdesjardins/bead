@@ -317,7 +317,7 @@ export const mountSignUp = (client: IClient, { reasonOf }: ISignUpOptions): void
     showRequest();
 
     try {
-      const { welcome } = await requester.signUp(requestOf())(PUBLIC);
+      const { welcome } = await requester.signUp(requestOf(), PUBLIC);
 
       status.textContent = `signed up: ${welcome}`;
       httpAnswer.textContent = welcomedOf(welcome);

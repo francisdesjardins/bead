@@ -1,5 +1,6 @@
 //! A notifier's registration, encoded values, subscriber filters and pacing keys.
 
+use core::time::Duration;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
@@ -8,16 +9,16 @@ use super::{Fixture, Recording, header, locked, props};
 use crate::NotificationResolverDependencies;
 use crate::clock::SharedClock;
 use crate::debug::{DebugDirection, DebugType};
-use crate::envelope::{CreditHeader, Envelope, RequestHeader};
+use crate::envelope::{CreditHeader, Envelope, RequestHeader, ResultHeader};
 use crate::errors::{CallError, ResolverError};
 use crate::identity::Procedure;
 use crate::managers::notification::NotificationKey;
 use crate::managers::service::{
-    Notifier, NotifyOptions, RequestResolverDependencies, ServiceManager, ServiceManagerOptions,
-    ServiceRouter, Subscriber, filter_of,
+    CommandOptions, Notifier, NotifyOptions, RequestDependencies, RequestResolverDependencies,
+    ServiceManager, ServiceManagerOptions, ServiceRouter, Subscriber, filter_of,
 };
 use crate::payloads::TextCodec;
-use crate::router::types::SessionIdentifier;
+use crate::router::types::{ConnectionHandle, SessionIdentifier};
 use crate::testing::pair::echo;
 use crate::testing::{SteppingClock, instants};
 
@@ -42,13 +43,17 @@ fn notifier(fixture: &Fixture) -> Notifier<TextCodec> {
         )
         .expect("defined")
         .on(Arc::new(|request, response| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("registered")
 }
 
 async fn subscribe(fixture: &Fixture, paced: bool) {
-    fixture.transport.open(&Arc::from("a"), true);
+    subscribe_on(fixture, (&Arc::from("a"), paced)).await;
+}
+
+async fn subscribe_on(fixture: &Fixture, (handle, paced): (&ConnectionHandle, bool)) {
+    fixture.transport.open(handle, true);
     fixture.transport.deliver(
         &Envelope::Request {
             header: RequestHeader {
@@ -59,7 +64,7 @@ async fn subscribe(fixture: &Fixture, paced: bool) {
             },
             payload: Bytes::from_static(b"subscribe"),
         },
-        &Arc::from("a"),
+        handle,
     );
     fixture.clock.settle().await;
     assert!(
@@ -155,7 +160,7 @@ async fn its_callback_may_subscribe_the_requester_before_answering_and_is_given_
                     .await
                     .map_err(ResolverError::other)?;
                 assert_eq!(call_id, 7);
-                response.result(call_id.to_string()).await?;
+                response.answer(call_id.to_string()).await?;
                 assert!(matches!(
                     response.register_notification().await,
                     Err(CallError::Refused(_))
@@ -177,52 +182,86 @@ async fn its_callback_may_subscribe_the_requester_before_answering_and_is_given_
     assert_eq!(*locked(&recording.subscriptions), 1);
 }
 
-#[test]
-fn tells_the_router_whom_its_options_keep_none_excluded_and_those_the_filter_keeps() {
-    let options = [
-        NotifyOptions::default(),
-        NotifyOptions {
-            exclude: Some(Arc::from("b")),
-            ..NotifyOptions::default()
+#[tokio::test]
+async fn names_a_connection_by_the_same_helpers_on_a_manager_s_command_and_its_notifier() {
+    let fixture = Fixture::new();
+    let news = notifier(&fixture);
+    let [a, b, c] = ["a", "b", "c"].map(Arc::<str>::from);
+    let ask = fixture
+        .manager
+        .get_command(
+            &Procedure {
+                procedure_kind: Some(crate::constants::ProcedureKind::Command),
+                ..echo()
+            },
+            RequestDependencies::new(TextCodec, TextCodec),
+        )
+        .expect("declared");
+
+    for handle in [&a, &b, &c] {
+        subscribe_on(&fixture, (handle, false)).await;
+    }
+
+    let keeps = NotifyOptions::default().filter(Arc::new({
+        let a = Arc::clone(&a);
+
+        move |subscriber| subscriber.connection_handle != a
+    }));
+
+    for (notifier, options, expected) in [
+        (news.clone(), NotifyOptions::default(), vec!["a", "b", "c"]),
+        (news.to(&a), NotifyOptions::default(), vec!["a"]),
+        (
+            news.to_each([&b, &a, &b]),
+            NotifyOptions::default(),
+            vec!["b", "a"],
+        ),
+        (news.to_each([&b, &a, &b]), keeps.clone(), vec!["b"]),
+        (
+            news.to_others(&c),
+            keeps.key(NotificationKey::Number(1)),
+            vec!["b"],
+        ),
+    ] {
+        notifier.notify("flash".to_owned(), &options).await;
+        fixture.clock.settle().await;
+
+        let sent = fixture.transport.take();
+        let reached: Vec<&str> = sent.iter().map(|(handle, _)| handle.as_ref()).collect();
+
+        assert_eq!(reached, expected, "{notifier:?}");
+    }
+
+    let call = ask
+        .to(&b)
+        .call(
+            "who".to_owned(),
+            &CommandOptions::default().timeout(Duration::from_millis(9)),
+        )
+        .expect("called");
+
+    fixture.clock.settle().await;
+    assert_eq!(fixture.clock.dues(), [Duration::from_millis(9)]);
+
+    let sent = fixture.transport.take();
+    let [(on, Envelope::Request { header, .. })] = sent.as_slice() else {
+        panic!("one command, not {sent:?}");
+    };
+
+    assert_eq!(*on, b);
+    fixture.transport.deliver(
+        &Envelope::Result {
+            header: ResultHeader {
+                call_id: header.call_id,
+                total: None,
+                credential: None,
+            },
+            payload: Bytes::from_static(b"who"),
         },
-        NotifyOptions {
-            filter: Some(Arc::new(|subscriber| {
-                subscriber.connection_handle.as_ref() != "a"
-            })),
-            ..NotifyOptions::default()
-        },
-        NotifyOptions {
-            exclude: Some(Arc::from("c")),
-            filter: Some(Arc::new(|subscriber| {
-                subscriber.connection_handle.as_ref() != "a"
-            })),
-            ..NotifyOptions::default()
-        },
-    ];
-    let kept: Vec<Vec<&str>> = options
-        .iter()
-        .map(|options| {
-            let filter = filter_of(options);
-            ["a", "b", "c"]
-                .into_iter()
-                .filter(|handle| {
-                    filter
-                        .as_ref()
-                        .is_none_or(|filter| filter(&Arc::from(*handle), None))
-                })
-                .collect()
-        })
-        .collect();
-    assert!(filter_of(&options[0]).is_none());
-    assert_eq!(
-        kept,
-        [
-            vec!["a", "b", "c"],
-            vec!["a", "c"],
-            vec!["b", "c"],
-            vec!["b"]
-        ]
+        &b,
     );
+    assert_eq!(call.await.expect("answered"), "who");
+    fixture.router.dispose().await.expect("disposed");
 }
 
 #[test]
@@ -230,7 +269,6 @@ fn hands_the_filter_one_subscriber_its_connection_and_its_sessions_identifier() 
     let seen = Arc::new(Mutex::new(Vec::new()));
     let hearing = Arc::clone(&seen);
     let filter = filter_of(&NotifyOptions {
-        exclude: Some(Arc::from("b")),
         filter: Some(Arc::new(move |subscriber| {
             locked(&hearing).push(subscriber.clone());
             subscriber.identifier.is_some()
@@ -245,9 +283,8 @@ fn hands_the_filter_one_subscriber_its_connection_and_its_sessions_identifier() 
         [
             filter(&Arc::from("a"), Some(&grace)),
             filter(&Arc::from("a"), None),
-            filter(&Arc::from("b"), Some(&grace)),
         ],
-        [true, false, false]
+        [true, false]
     );
     assert_eq!(
         *locked(&seen),

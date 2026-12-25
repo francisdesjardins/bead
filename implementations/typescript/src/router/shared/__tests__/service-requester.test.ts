@@ -78,17 +78,43 @@ test.describe('createServiceManager', () => {
       }).toEqual({ ...echo, procedureId: 72, procedureKind: 'request' });
     });
 
-    test('gives a bound call no promise is, so awaiting it with its options forgotten does not compile', async () => {
-      const manager = createServiceManager(createFakeRouter('client').router);
+    test('calls with its payload, then its options, in one call', async () => {
+      const { calls, router } = createFakeRouter('client');
+      const manager = createServiceManager(router);
       const request = manager.getRequest(echo, { serializer });
-      const forgotten = async (): Promise<unknown> => {
-        // the very mistake the type refuses, which the lint's await-thenable sees too
-        // @ts-expect-error TS1320: the bound call awaited, its options' call forgotten, sends nothing
-        return await request({ text: 'hello' }); // oxlint-disable-line typescript/await-thenable, typescript/return-await
+      const news = manager.getNotification({ ...echo, procedureId: 5 }, { serializer });
+      const noted = () => {
+        return undefined;
       };
 
-      await expect(request({ text: 'hello' })()).resolves.toEqual({ text: 'hello' });
-      await expect(forgotten()).resolves.toBeInstanceOf(Function);
+      await expect(request({ text: 'a' })).resolves.toEqual({ text: 'a' });
+      await expect(request({ text: 'b' }, { timeout: 100 })).resolves.toEqual({ text: 'b' });
+
+      await using _registration = await news({ text: 'c' }, noted, { timeout: 200 });
+
+      expect(
+        calls.request.map(({ payload, request: { options } }) => {
+          return [payload.text, options.timeout];
+        })
+      ).toEqual([
+        ['a', REQUEST_DEFAULTS.timeout],
+        ['b', 100],
+        ['c', 200],
+      ]);
+
+      // the call in two steps, which the types refuse; never run
+      const refused = (): unknown[] => {
+        return [
+          // @ts-expect-error a call gives its answer's promise, never a function of its options
+          request({ text: 'a' })(),
+          // @ts-expect-error a registration alike
+          news({ text: 'a' }, noted)(),
+          // @ts-expect-error `map` gives an index where the options go
+          [{ text: 'a' }].map(request),
+        ];
+      };
+
+      expect(refused).toBeInstanceOf(Function);
     });
 
     test('sends the encoded payload with the resolved options, and decodes the answer', async () => {
@@ -96,7 +122,7 @@ test.describe('createServiceManager', () => {
       const manager = createServiceManager(router);
       const request = manager.getRequest(echo, { serializer });
 
-      await expect(request({ text: 'hello' })({ timeout: 100 })).resolves.toEqual({
+      await expect(request({ text: 'hello' }, { timeout: 100 })).resolves.toEqual({
         text: 'hello',
       });
       expect(calls.request).toEqual([
@@ -117,12 +143,12 @@ test.describe('createServiceManager', () => {
       const request = manager.getRequest(echo, { serializer });
       const { signal } = new AbortController();
 
-      await request({ text: 'a' })();
-      await request({ text: 'b' })({ destinationId: 2, signal, timeout: 9 });
+      await request({ text: 'a' });
+      await request({ text: 'b' }, { destinationId: 2, signal, timeout: 9 });
       await createServiceManager(router, {
         // @ts-expect-error: a destination is a call's own, never a default
         defaults: { destinationId: 4 },
-      }).getRequest(echo, { serializer })({ text: 'c' })();
+      }).getRequest(echo, { serializer })({ text: 'c' });
 
       expect(
         calls.request.map(({ request: { options } }) => {
@@ -144,18 +170,24 @@ test.describe('createServiceManager', () => {
       const elsewhere = { carried: 'Bearer secret', scheme: CredentialScheme.ELSEWHERE } as const;
 
       for (const credential of [{ scheme: CredentialScheme.OPAQUE } as const, jwt, elsewhere]) {
-        await manager.getRequest(echo, { serializer })({ text: 'a' })({ credential });
+        await manager.getRequest(echo, { serializer })({ text: 'a' }, { credential });
       }
 
-      await manager.getRequest(echo, { serializer })({ text: 'b' })();
+      await manager.getRequest(echo, { serializer })({ text: 'b' });
 
       expect(seen).toHaveLength(8);
-      await manager.getRequest(echo, { serializer })({ text: 'c' })({
-        credential: { scheme: CredentialScheme.JWT, token: 'a.b.c' },
-      });
-      await manager.getRequest(echo, { serializer })({ text: 'd' })({
-        credential: { carried: 'Interop sub=ada', scheme: CredentialScheme.ELSEWHERE },
-      });
+      await manager.getRequest(echo, { serializer })(
+        { text: 'c' },
+        {
+          credential: { scheme: CredentialScheme.JWT, token: 'a.b.c' },
+        }
+      );
+      await manager.getRequest(echo, { serializer })(
+        { text: 'd' },
+        {
+          credential: { carried: 'Interop sub=ada', scheme: CredentialScheme.ELSEWHERE },
+        }
+      );
 
       expect(
         calls.request.map(({ request }) => {
@@ -204,7 +236,7 @@ test.describe('createServiceManager', () => {
         return Promise.reject(failure);
       };
 
-      await expect(manager.getRequest(echo, { serializer })({ text: 'x' })()).rejects.toBe(failure);
+      await expect(manager.getRequest(echo, { serializer })({ text: 'x' })).rejects.toBe(failure);
       expect(
         seen.map(({ error }) => {
           return error;
@@ -216,9 +248,7 @@ test.describe('createServiceManager', () => {
         return Promise.reject(lookalike);
       };
 
-      await expect(manager.getRequest(echo, { serializer })({ text: 'x' })()).rejects.toBe(
-        lookalike
-      );
+      await expect(manager.getRequest(echo, { serializer })({ text: 'x' })).rejects.toBe(lookalike);
       expect(seen[3]?.info.rx).toBeUndefined();
       expect(seen[3]?.error).toBe(lookalike);
 
@@ -228,7 +258,7 @@ test.describe('createServiceManager', () => {
         return Promise.reject(reset);
       };
 
-      await expect(manager.getRequest(echo, { serializer })({ text: 'x' })()).rejects.toBe(reset);
+      await expect(manager.getRequest(echo, { serializer })({ text: 'x' })).rejects.toBe(reset);
       expect(seen[5]?.info.rx).toBeUndefined();
       expect(
         seen.map(({ error }) => {
@@ -261,7 +291,7 @@ test.describe('createServiceManager', () => {
         }
       );
 
-      await expect(request({ text: 'x' })()).rejects.toBe(refusal);
+      await expect(request({ text: 'x' })).rejects.toBe(refusal);
       expect(calls.request).toEqual([]);
       expect(seen).toEqual([]);
       expect(deprecated).toEqual([]);
@@ -285,8 +315,8 @@ test.describe('createServiceManager', () => {
 
       expect(calls.declareRequester).toEqual(['echo']);
 
-      await asking({ text: 'x' })();
-      await asking({ text: 'y' })();
+      await asking({ text: 'x' });
+      await asking({ text: 'y' });
 
       expect(calls.declareRequester).toEqual(['echo']);
       expect(
@@ -309,11 +339,11 @@ test.describe('createServiceManager', () => {
         { serializer }
       );
 
-      await old({ text: 'a' })();
-      await old({ text: 'b' })();
-      await manager.getRequest(echo, { serializer })({ text: 'c' })();
+      await old({ text: 'a' });
+      await old({ text: 'b' });
+      await manager.getRequest(echo, { serializer })({ text: 'c' });
       // present, even empty, is deprecated
-      await manager.getRequest({ ...echo, deprecation: {} }, { serializer })({ text: 'd' })();
+      await manager.getRequest({ ...echo, deprecation: {} }, { serializer })({ text: 'd' });
 
       expect(seen).toEqual([
         [{ ...echo, deprecation: { message: 'use echo2' } }],
@@ -359,10 +389,8 @@ test.describe('createServiceManager', () => {
         closeOnTimeout?: boolean
       ): Promise<unknown> => {
         return manager
-          .getCommand(echo, { serializer })({ text: 'run' })({
-            closeOnTimeout,
-            connectionHandle,
-          })
+          .getCommand(echo, { serializer })
+          .to(connectionHandle)({ text: 'run' }, { closeOnTimeout })
           .catch((reason: unknown) => {
             return reason;
           });
@@ -408,10 +436,10 @@ test.describe('createServiceManager', () => {
       };
 
       await expect(
-        manager.getCommand(echo, { serializer })({ text: 'run' })({
-          closeOnTimeout: true,
-          connectionHandle,
-        })
+        manager.getCommand(echo, { serializer }).to(connectionHandle)(
+          { text: 'run' },
+          { closeOnTimeout: true }
+        )
       ).rejects.toBe(late);
       expect(told).toEqual([
         ['tx', null, undefined],
@@ -426,16 +454,16 @@ test.describe('createServiceManager', () => {
       const seen = recordDebug(manager);
       const command = manager.getCommand(echo, { serializer });
 
-      await expect(command({ text: 'run' })({ connectionHandle })).resolves.toEqual({
+      await expect(command.to(connectionHandle)({ text: 'run' })).resolves.toEqual({
         text: 'run',
       });
 
-      // @ts-expect-error: a command names the connection it goes to
-      await command({ text: 'run' })().catch(() => {
-        return undefined;
-      });
-
-      expect(command.name).toBe('echo');
+      // past the types, a requester has no other call
+      expect(() => {
+        // @ts-expect-error: a command names the connection it goes to
+        return command({ text: 'run' }) as unknown;
+      }).toThrow(TypeError);
+      expect(command.procedureName).toBe('echo');
       expect(calls.request[0]?.request.options.connectionHandle).toBe(connectionHandle);
       expect(
         seen.slice(0, 2).map(({ info }) => {
@@ -456,10 +484,10 @@ test.describe('createServiceManager', () => {
         defaults: { closeOnTimeout: true },
       });
       const seen = recordDebug(manager);
-      const command = manager.getCommand(echo, { serializer })({ text: 'run' });
+      const command = manager.getCommand(echo, { serializer }).to(connectionHandle);
 
-      await command({ connectionHandle });
-      await command({ closeOnTimeout: false, connectionHandle });
+      await command({ text: 'run' });
+      await command({ text: 'run' }, { closeOnTimeout: false });
 
       expect(
         seen
@@ -477,7 +505,8 @@ test.describe('createServiceManager', () => {
       const manager = createServiceManager(router as IRouterLike<'server'>);
 
       await manager
-        .getRequest(echo, { serializer })({ text: 'a' })(
+        .getRequest(echo, { serializer })(
+          { text: 'a' },
           // @ts-expect-error: a client's call names no connection to close
           { closeOnTimeout: true }
         )
@@ -485,9 +514,11 @@ test.describe('createServiceManager', () => {
           return undefined;
         });
       await manager
-        .getNotification(echo, { serializer })({ text: 'a' }, () => {
-          return undefined;
-        })(
+        .getNotification(echo, { serializer })(
+          { text: 'a' },
+          () => {
+            return undefined;
+          },
           // @ts-expect-error: a notification's registration names no connection to close
           { closeOnTimeout: true }
         )
@@ -495,7 +526,8 @@ test.describe('createServiceManager', () => {
           return undefined;
         });
       await manager
-        .getRequest(echo, { serializer })({ text: 'a' })(
+        .getRequest(echo, { serializer })(
+          { text: 'a' },
           // @ts-expect-error: a client's call names no connection
           { connectionHandle: 'server' }
         )
@@ -503,11 +535,12 @@ test.describe('createServiceManager', () => {
           return undefined;
         });
       await manager
-        .getNotification(echo, { serializer })({ text: 'a' }, () => {
-          return undefined;
-        })(
-          // @ts-expect-error: a registration presents no credential: its subscription is the
-          // connection's
+        .getNotification(echo, { serializer })(
+          { text: 'a' },
+          () => {
+            return undefined;
+          },
+          // @ts-expect-error: a registration presents no credential: its subscription is the connection's
           { credential: { scheme: CredentialScheme.OPAQUE } }
         )
         .catch(() => {
@@ -525,7 +558,7 @@ test.describe('createServiceManager', () => {
       });
       const seen = recordDebug(manager);
 
-      await expect(manager.getRequest(echo, { serializer })({ text: 'run' })()).resolves.toEqual({
+      await expect(manager.getRequest(echo, { serializer })({ text: 'run' })).resolves.toEqual({
         text: 'run',
       });
 
@@ -545,30 +578,35 @@ test.describe('createServiceManager', () => {
     test('a command names the connection it goes to, as the types require', async () => {
       const { calls, router } = createFakeRouter();
       const manager = createServiceManager(router as IRouterLike<TransportServerConnectionHandle>);
-      const command = manager.getCommand(echo, { serializer })({ text: 'a' });
+      const command = manager.getCommand(echo, { serializer });
       // a router whose handle is any string requires it all the same
-      const anyHandle = createServiceManager(router).getCommand(echo, { serializer })({
-        text: 'b',
-      });
+      const anyHandle = createServiceManager(router).getCommand(echo, { serializer });
 
-      await command({ connectionHandle });
-      await anyHandle({ connectionHandle, timeout: 10 });
-      // past the types, a router refuses it at the call; this one echoes it
-      // @ts-expect-error: a command names the connection it goes to
-      await command();
-      // @ts-expect-error: its options name it
-      await command({ timeout: 10 });
-      // @ts-expect-error: on a router whose handle is any string too
-      await anyHandle({ destinationId: 4 });
+      await command.to(connectionHandle)({ text: 'a' });
+      await anyHandle.to(connectionHandle)({ text: 'b' }, { timeout: 10 });
+      // * the connection is the one `to` names, whatever an option says past the types
+      await anyHandle.to(connectionHandle)(
+        { text: 'c' },
+        // @ts-expect-error: no option of a command names a connection
+        { connectionHandle: 'another' }
+      );
 
       expect(
         calls.request.map(({ request }) => {
           return request.options.connectionHandle;
         })
-      ).toEqual([connectionHandle, connectionHandle, undefined, undefined, undefined]);
+      ).toEqual([connectionHandle, connectionHandle, connectionHandle]);
+      expect(() => {
+        // @ts-expect-error: a command names the connection it goes to
+        return command.to();
+      }).toThrow(ProgrammerError);
+      expect(() => {
+        // @ts-expect-error: on a router whose handle is any string too
+        return anyHandle.to();
+      }).toThrow(ProgrammerError);
     });
 
-    // decision 0047: a command's options are a request's and its own, its connection and its close
+    // decision 0047: a command's options are a request's and its own, its close on timeout
     test("a command's options carry every option of a request's", () => {
       const { signal } = new AbortController();
       const credential = { scheme: CredentialScheme.OPAQUE } as const;
@@ -585,7 +623,7 @@ test.describe('createServiceManager', () => {
         timeout: 'timeout',
       };
       const command: ICommandOptions = {
-        connectionHandle,
+        closeOnTimeout: true,
         credential,
         destinationId: 4,
         signal,
@@ -597,7 +635,7 @@ test.describe('createServiceManager', () => {
       expect(Object.keys(carried).sort()).toEqual(
         Object.keys(command)
           .filter((key) => {
-            return key !== 'connectionHandle';
+            return key !== 'closeOnTimeout';
           })
           .sort()
       );
@@ -668,7 +706,7 @@ test.describe('createServiceManager', () => {
       expect(command({ ...echo, serviceId: 0 })).toContain('is out of its range');
       expect(server.calls.declareRequester).toEqual([]);
       expect(server.calls.registerNotification).toEqual([]);
-      expect(onServer.getCommand(echo, { serializer }).name).toBe('echo');
+      expect(onServer.getCommand(echo, { serializer }).procedureName).toBe('echo');
       expect(server.calls.declareRequester).toEqual(['echo']);
 
       // on a client's router

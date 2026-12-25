@@ -15,25 +15,27 @@ use bead::{
     BrokerTransportServerOptions, CallError, ClientOptions, Credentials, ElsewhereSession,
     HttpClientOptions, HttpGatewayOptions, HttpGatewayStartOptions,
     HttpTransportClientConnectOptions, HttpTransportServerOptions, JsonCodec, MetricsRegistry,
-    MetricsRegistryOptions, MqttBrokerAdapter, MqttBrokerAdapterOptions, ProtocolCode,
-    RequestCredential, RequestOptions, ResolverCallback, RouterLimitsOptions, ServerOptions,
-    TransportServerStartOptions, WebSocketClientOptions, WebSocketTransportClientConnectOptions,
-    WebSocketTransportServerOptions,
+    MetricsRegistryOptions, MqttBrokerAdapter, MqttBrokerAdapterOptions, PayloadCodec,
+    ProtocolCode, RequestCredential, RequestOptions, ResolverCallback, RouterLimitsOptions,
+    ServerOptions, TextCodec, TransportServerStartOptions, WebSocketClientOptions,
+    WebSocketTransportClientConnectOptions, WebSocketTransportServerOptions,
 };
 use bead_goldens::keyword_wiring::bead_wiring::{
     Wiring as KeywordWiring, WiringAsyncService, WiringClassService, WiringClientService,
-    WiringClientTransports as KeywordClientTransports, WiringObjectService,
+    WiringClientTransports as KeywordClientTransports, WiringMqttService, WiringObjectService,
     WiringOptions as KeywordOptions, WiringOptionsService, WiringServerService,
     WiringServerTransports as KeywordServerTransports, WiringServices as KeywordServices,
-    WiringTransports as KeywordTransports, WiringWebSocketClient as KeywordWebSocketClient,
+    WiringToService, WiringTransports as KeywordTransports,
+    WiringWebSocketClient as KeywordWebSocketClient,
     WiringWebSocketServer as KeywordWebSocketServer,
 };
 use bead_goldens::keyword_wiring::services::{
     AsyncClientOptions, AsyncResolvers, AsyncServerOptions, ClassClientOptions, ClassResolvers,
     ClassServerOptions, ClientClientOptions, ClientResolvers, ClientServerOptions,
-    ObjectClientOptions, ObjectResolvers, ObjectServerOptions, OptionsClientOptions,
-    OptionsResolvers, OptionsServerOptions, ServerClientOptions, ServerResolvers,
-    ServerServerOptions,
+    MqttClientOptions, MqttCommandResolvers, MqttResolvers, MqttServerOptions, ObjectClientOptions,
+    ObjectResolvers, ObjectServerOptions, OptionsClientOptions, OptionsResolvers,
+    OptionsServerOptions, ServerClientOptions, ServerResolvers, ServerServerOptions,
+    ToClientOptions, ToCommandResolvers, ToResolvers, ToServerOptions,
 };
 use bead_goldens::wiring::bead_wiring::{
     Wiring, WiringBrokerClient, WiringBrokerName, WiringBrokers, WiringClientTransports,
@@ -138,15 +140,15 @@ fn options_of(ports: &Ports, shapes: Shapes) -> WiringOptions {
             }),
             resolvers: Arc::new(|_station| StationResolvers {
                 report: Arc::new(|request, response| {
-                    Box::pin(async move { response.result(request.payload).await })
+                    Box::pin(async move { response.answer(request.payload).await })
                 }),
                 watch: Arc::new(|request, response| {
-                    Box::pin(async move { response.result(request.payload).await })
+                    Box::pin(async move { response.answer(request.payload).await })
                 }),
             }),
             commands: Arc::new(|_station| StationCommandResolvers {
                 ask_name: Arc::new(|_request, response| {
-                    Box::pin(async move { response.result("station".to_owned()).await })
+                    Box::pin(async move { response.answer("station".to_owned()).await })
                 }),
             }),
             client: StationClientOptions::default(),
@@ -225,9 +227,14 @@ fn measured() -> ResolverCallback<JsonCodec, JsonCodec> {
         Box::pin(async move {
             let length = serde_json::to_string(&request.payload).map_or(0, |written| written.len());
 
-            response.result(json!({ "length": length })).await
+            response.answer(json!({ "length": length })).await
         })
     })
+}
+
+// what no test calls: the services whose procedures bear the names of the runtime's members
+fn uncalled<Codec: PayloadCodec>(_: Codec) -> ResolverCallback<Codec, Codec> {
+    Arc::new(|_request, _response| Box::pin(async { Ok(()) }))
 }
 
 // the keyword wiring's options: its WebSocket transport on the loopback at `port`, its client
@@ -278,6 +285,31 @@ fn keyword_options_of(port: u16, given: Given) -> KeywordOptions {
             server: ServerServerOptions::default(),
             resolvers: Arc::new(|_server| ServerResolvers { report: measured() }),
             client: ServerClientOptions::default(),
+        },
+        to: WiringToService {
+            server: ToServerOptions::default(),
+            resolvers: Arc::new(|_server| ToResolvers {
+                to: uncalled(JsonCodec),
+            }),
+            commands: Arc::new(|_client| ToCommandResolvers {
+                notify: uncalled(TextCodec),
+            }),
+            client: ToClientOptions::default(),
+        },
+        mqtt: WiringMqttService {
+            server: MqttServerOptions::default(),
+            resolvers: Arc::new(|_server| MqttResolvers {
+                offer: uncalled(JsonCodec),
+                to: uncalled(JsonCodec),
+                notify: uncalled(JsonCodec),
+                command: uncalled(JsonCodec),
+            }),
+            commands: Arc::new(|_client| MqttCommandResolvers {
+                to_each: uncalled(TextCodec),
+                to_others: uncalled(TextCodec),
+                outbound: uncalled(TextCodec),
+            }),
+            client: MqttClientOptions::default(),
         },
     };
     let transports = KeywordTransports {

@@ -2230,7 +2230,7 @@ test.describe('createAmqpBrokerAdapter', () => {
           return address === NAME_QUEUE ? 'hold' : 'take';
         };
 
-        const serving = participant.transportServer({ names: ['interop'] }).start();
+        const serving = participant.server({ names: ['interop'] }).start();
 
         await link.until(() => {
           return link.heldAttaches === 1;
@@ -2365,7 +2365,7 @@ test.describe('createAmqpBrokerAdapter', () => {
         reported.push(error.message);
       });
 
-      const starting = participant.transportServer({ names: ['alpha', 'beta'] }).start();
+      const starting = participant.server({ names: ['alpha', 'beta'] }).start();
       const first = await script.link();
 
       await starting;
@@ -2973,7 +2973,7 @@ test.describe('createAmqpBrokerAdapter', () => {
     const adapter = adapterOf(script);
     const participant = createBrokerParticipant({ adapter, heartbeat: Infinity });
     const server = createBrokerTransportServer(participant, {
-      group: true,
+      isInGroup: true,
       maximumConnections: 1,
       names: ['interop'],
     });
@@ -4776,8 +4776,8 @@ test.describe('createAmqpBrokerAdapter, against a broker over AMQP 1.0', () => {
     const callingAdapter = adapterFor('bob');
     const serving = createBrokerParticipant({ adapter: servingAdapter, heartbeat: Infinity });
     const calling = createBrokerParticipant({ adapter: callingAdapter, heartbeat: Infinity });
-    const server = serving.transportServer({ names: ['interop'] });
-    const client = calling.transportClient();
+    const server = serving.server({ names: ['interop'] });
+    const client = calling.client();
     const received: number[][] = [];
     const answered: number[][] = [];
     const payload = Uint8Array.of(0xa1, 0x16, 0, 2, 0, 0, 0, 1);
@@ -5177,7 +5177,7 @@ test.describe('createAmqpBrokerAdapter, against a broker over AMQP 1.0', () => {
       // * what earlier runs left in the name's queue purged
       await requestOf(fixture, { method: 'DELETE', path: '/queues/bead.s.interop/messages' });
 
-      const server = serving.transportServer({ names: ['interop'] });
+      const server = serving.server({ names: ['interop'] });
       let opened = 0;
 
       server.on('connection', () => {
@@ -5186,7 +5186,7 @@ test.describe('createAmqpBrokerAdapter, against a broker over AMQP 1.0', () => {
       await server.start();
 
       // * a connection it holds, whose CLOSE its stop sends and awaits a round trip
-      const holding = calling.transportClient();
+      const holding = calling.client();
       const closes: boolean[] = [];
 
       holding.on('close', (wasClean) => {
@@ -5200,7 +5200,7 @@ test.describe('createAmqpBrokerAdapter, against a broker over AMQP 1.0', () => {
       // * an OPEN published as its stop lets its name go: its receiver hands it nothing, and it
       // goes back to its name's queue, where its connect waits
       const stopping = serving.stop();
-      const client = calling.transportClient();
+      const client = calling.client();
       const outcome = { value: 'waiting' };
       const connecting = client.connect({ server: 'interop', timeout: 15_000 }).then(
         () => {

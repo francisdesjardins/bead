@@ -162,7 +162,7 @@ server.router.on('error', (error, connectionHandle) => {
   console.error(connectionHandle ?? 'no connection', error);
 });
 server.transport.on('error', (error, connectionHandle) => {
-  console.error(connectionHandle === '' ? 'the transport' : connectionHandle, error);
+  console.error(connectionHandle ?? 'the transport', error);
 });
 server.transport.on('refusal', ({ reason, status }) => {
   console.warn(`refused ${String(status)} ${reason}`);
@@ -321,7 +321,7 @@ refuses what it cannot read with a `SyntaxError`, and what it cannot write with 
 ### Serving
 
 ```ts
-const greeter = createServiceServer<typeof GreeterProcedures, string>(GreeterProcedures, {
+const greeter = createServiceServer(GreeterProcedures, {
   admissions: {
     polite: {
       admits: ({ session }) => {
@@ -340,7 +340,7 @@ greeter.on('sayHello', (request, response) => {
 greeter.offer(server);
 
 await greeter.notify.news('a new greeting', { key: 'latest' });
-await greeter.command.clock('now')({ connectionHandle });
+await greeter.to(connectionHandle).command.clock('now');
 ```
 
 `on` gives a procedure its resolver, once. `offer` binds the service to one server, and `on` still works
@@ -354,8 +354,13 @@ is answered `PROCEDURE_FAILED`: the error goes to the router's `error`, and none
 A hook runs before the payload is read. It is synchronous, sees the request's header and the call's session,
 and admits only by returning `true`. A call it refuses is answered `ACCESS_DENIED` with its `detail`.
 
-A command names the connection it goes to. When nobody answers it in time, `closeOnCommandTimeout: true` on
-the server closes that connection.
+`notify.<name>` reaches every subscriber. `to(connectionHandle)` narrows it to one connection,
+`toEach(connectionHandles)` to each connection of a list, and `toOthers(connectionHandle)` to every connection
+but one. Each gives a `notify` of its own, and its `filter` option narrows it further. A notification to a
+handle no connection has reaches nobody.
+
+A command goes to one connection, by `to(connectionHandle).command.<name>`, and fails when that connection is
+closed. When nobody answers it in time, `closeOnCommandTimeout: true` on the server closes that connection.
 
 ### Calling
 
@@ -367,19 +372,18 @@ greeter.on('clock', (_request, response) => {
 });
 
 const greeting = await greeter.request
-  .sayHello('Ada')({ timeout: 2_000 })
+  .sayHello('Ada', { timeout: 2_000 })
   .catch((error: unknown) => {
     return GreeterFailures.is(error, 'NOBODY_TO_GREET') ? 'nobody' : Promise.reject(error);
   });
 
 await using news = await greeter.notifications.news('subscribe', (item) => {
   render(item);
-})();
+});
 ```
 
-A call is curried: the payload first, then its options. Forgetting the second pair of parentheses does not
-compile, since what the first gives cannot be awaited. The options take a `timeout`, 5 seconds by default, a
-`signal` that cancels the call at the server too, a `credential` and a `destinationId`.
+A call takes its payload, then its options. The options take a `timeout`, 5 seconds by default, a `signal`
+that cancels the call at the server too, a `credential` and a `destinationId`.
 
 `on` answers the server's commands. A command resolver stays registered through a reconnection.
 
@@ -399,11 +403,10 @@ violation.
 
 ### Subscriptions
 
-`notifications.<name>(payload, callback)()` subscribes and gives a registration. `await using` or its
-`unregister()` takes the callback away, and the last one taken away ends the subscription. On the server,
-`notify.<name>` reaches every subscriber, or the ones its `exclude` and `filter` options keep. When the
-server ends a subscription, because its session ended or its queue is full, the client's services emit
-`dropped` with the failure.
+`notifications.<name>(payload, callback, options?)` subscribes and gives a registration. `await using` or
+its `unregister()` takes the callback away, and the last one taken away ends the subscription. When the server
+ends a subscription, because its session ended or its queue is full, the client's services emit `dropped` with
+the failure.
 
 Give a window to pace a subscription. With `windows: { news: 1 }`, the server sends the next notification
 once your callback and the promise it returns have settled. Meanwhile, a notification waits in a queue on
@@ -563,14 +566,14 @@ A participant is one link to a broker, through an adapter. Its transports serve 
 const broker = createMemoryBroker();
 const serving = createBrokerParticipant({ adapter: broker.adapter({ id: 'server' }) });
 const calling = createBrokerParticipant({ adapter: broker.adapter({ id: 'client' }) });
-const transport = serving.transportServer({ names: ['interop'] });
-const client = calling.transportClient();
+const transport = serving.server({ names: ['interop'] });
+const client = calling.client();
 
 await transport.start();
 await client.connect({ server: 'interop' });
 ```
 
-With `group: true`, the broker places each new connection on one of the servers that share the name. The
+With `isInGroup: true`, the broker places each new connection on one of the servers that share the name. The
 connection then stays between its two ends. `connect` fails when no server has the name.
 
 When the link is lost, every connection of the participant closes, and the participant links itself again.
@@ -590,7 +593,7 @@ const adapter = createMqttBrokerAdapter({
   url: 'mqtts://broker.example:8883',
 });
 const participant = createBrokerParticipant({ adapter });
-const transport = participant.transportServer({ group: true, names: ['interop'] });
+const transport = participant.server({ isInGroup: true, names: ['interop'] });
 
 await transport.start();
 ```
@@ -618,7 +621,7 @@ const adapter = createAmqpBrokerAdapter({
   url: 'amqps://broker.example:5671',
 });
 const participant = createBrokerParticipant({ adapter });
-const transport = participant.transportServer({ group: true, names: ['interop'] });
+const transport = participant.server({ isInGroup: true, names: ['interop'] });
 
 await transport.start();
 ```

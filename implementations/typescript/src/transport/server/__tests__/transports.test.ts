@@ -306,7 +306,7 @@ interface IReport {
 
 /** What the server's transport reported of its own, and the connection it came with. */
 interface ITransportError {
-  connectionHandle: TransportServerConnectionHandle | '';
+  connectionHandle: TransportServerConnectionHandle | undefined;
   message: string;
 }
 
@@ -1505,7 +1505,7 @@ const playBrokerCase = async (
   const values = new Map<string, string>();
   const reports: IReport[] = [];
   const refusals: ITransportServerRefusal[] = [];
-  const errors: { connectionHandle: string; error: Error }[] = [];
+  const errors: { connectionHandle: string | undefined; error: Error }[] = [];
   const closes: { address: string | undefined; wasClean: boolean }[] = [];
   const received: Uint8Array[] = [];
   // the peer each connection the server told was opened by, by its handle
@@ -1544,7 +1544,7 @@ const playBrokerCase = async (
     });
 
     if (isClient) {
-      client = participant.transportClient();
+      client = participant.client();
       client.on('message', ({ data }) => {
         received.push(new Uint8Array(data as ArrayBuffer | Uint8Array));
       });
@@ -1552,13 +1552,13 @@ const playBrokerCase = async (
         closes.push({ address: undefined, wasClean });
       });
       client.on('error', (error) => {
-        errors.push({ connectionHandle: '', error });
+        errors.push({ connectionHandle: undefined, error });
       });
     } else {
       const names = options.names ?? ['interop'];
-      const transportServer = participant.transportServer({
+      const transportServer = participant.server({
         acceptTimeout: options.acceptTimeout,
-        group: options.group,
+        isInGroup: options.group,
         maximumConnections: options.maximumConnections,
         maximumConnectionsPerAddress: options.maximumConnectionsPerAddress,
         maximumUnsentBytes: options.maximumUnsentBytes,
@@ -1873,13 +1873,14 @@ const playBrokerCase = async (
 
       if (step.reported !== undefined) {
         const reported = await nextOf(errors, PATIENCE);
-        const handle = reported?.connectionHandle ?? '';
+        const handle = reported?.connectionHandle;
         const isNamed = !isClient && step.on !== undefined;
 
         expect(reported, `${at}: a report`).toBeDefined();
-        expect(isNamed ? addresses.get(handle) : handle, `${at}: the connection reported`).toBe(
-          isNamed ? step.on : ''
-        );
+        expect(
+          isNamed ? addresses.get(handle ?? '') : handle,
+          `${at}: the connection reported`
+        ).toBe(isNamed ? step.on : undefined);
 
         for (const word of step.reported) {
           expect(reported?.error.message, `${at}: the report`).toContain(word);

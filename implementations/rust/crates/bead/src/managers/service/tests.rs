@@ -226,14 +226,11 @@ fn service_dependency_diagnostics_name_their_codecs_and_options_without_their_ca
         "NotificationDependencies { window: Some(7), .. }"
     );
     let mut notify = NotifyOptions::default();
+    assert_eq!(format!("{notify:?}"), "NotifyOptions { key: None, .. }");
+    notify.key = Some(crate::managers::notification::NotificationKey::Number(1));
     assert_eq!(
         format!("{notify:?}"),
-        "NotifyOptions { exclude: None, key: None, .. }"
-    );
-    notify.exclude = Some(Arc::from("a"));
-    assert_eq!(
-        format!("{notify:?}"),
-        "NotifyOptions { exclude: Some(\"a\"), key: None, .. }"
+        "NotifyOptions { key: Some(Number(1)), .. }"
     );
 }
 
@@ -289,7 +286,11 @@ async fn resolver_and_command_diagnostics_name_their_procedure_without_registeri
         .expect("a command");
     assert_eq!(
         format!("{command:?}"),
-        format!("Command {{ procedure: {command_procedure:?}, .. }}")
+        format!("CommandRequester {{ procedure: {command_procedure:?}, .. }}")
+    );
+    assert_eq!(
+        format!("{:?}", command.to(&Arc::from("a"))),
+        format!("Command {{ procedure: {command_procedure:?}, connection_handle: \"a\", .. }}")
     );
     let resolver = fixture
         .manager
@@ -370,13 +371,13 @@ async fn a_request_is_answered_once_a_second_answer_is_a_programmer_error_and_se
         Arc::new(|request, response| {
             assert_eq!(format!("{response:?}"), "Response { call_id: 7, .. }");
             Box::pin(async move {
-                response.result(request.payload.clone()).await?;
+                response.answer(request.payload.clone()).await?;
                 let second = response
-                    .result(request.payload)
+                    .answer(request.payload)
                     .await
                     .expect_err("a second result");
                 let third = response
-                    .failure(&Failure::protocol(
+                    .fail(&Failure::protocol(
                         ProtocolCode::ACCESS_DENIED,
                         RouterSide::Server,
                     ))
@@ -413,7 +414,7 @@ async fn a_request_is_answered_once_a_second_answer_is_a_programmer_error_and_se
                         let gate = &gate;
                         scope.spawn(move || {
                             gate.wait();
-                            response.result("hi".to_owned())
+                            response.answer("hi".to_owned())
                         })
                     })
                     .collect::<Vec<_>>();

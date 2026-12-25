@@ -97,7 +97,7 @@ fn serve_echo(pair: &Pair, delay: Option<Duration>) {
                     wait.await.ok();
                 }
 
-                response.result(request.payload).await
+                response.answer(request.payload).await
             })
         }))
         .expect("echo registered");
@@ -315,7 +315,7 @@ async fn tells_a_call_made_and_its_answer_with_the_call_id_its_router_drew_and_t
         )
         .expect("a command resolved")
         .on(Arc::new(|request, response: Response<JsonCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("a command registered");
 
@@ -332,10 +332,8 @@ async fn tells_a_call_made_and_its_answer_with_the_call_id_its_router_drew_and_t
         .get_command(&either, RequestDependencies::new(JsonCodec, JsonCodec))
         .expect("a command");
     let commanding = command
-        .call(
-            json!({ "text": "b" }),
-            &CommandOptions::new(Arc::clone(&pair.connection_handle)),
-        )
+        .to(&pair.connection_handle)
+        .call(json!({ "text": "b" }), &CommandOptions::default())
         .expect("a command made");
 
     pair.settle().await;
@@ -518,7 +516,7 @@ async fn tells_a_duration_in_whole_milliseconds_its_fraction_dropped() {
                     released.await.ok();
                 }
 
-                response.result(request.payload).await
+                response.answer(request.payload).await
             })
         }))
         .expect("echo registered");
@@ -574,7 +572,7 @@ async fn tells_a_duration_from_readings_0_3_ms_and_2_3_ms_as_2_ms_the_difference
                     released.await.ok();
                 }
 
-                response.result(request.payload).await
+                response.answer(request.payload).await
             })
         }))
         .expect("echo registered");
@@ -658,7 +656,7 @@ async fn a_notification_starts_as_it_is_heard_or_sent_and_a_failed_notify_tells_
         )
         .expect("ticks resolved")
         .on(Arc::new(|_request, response: Response<JsonCodec>| {
-            response.result(Value::Null)
+            response.answer(Value::Null)
         }))
         .expect("ticks registered");
     let failing = notifying
@@ -675,7 +673,7 @@ async fn a_notification_starts_as_it_is_heard_or_sent_and_a_failed_notify_tells_
         )
         .expect("late resolved")
         .on(Arc::new(|_request, response: Response<JsonCodec>| {
-            response.result(Value::Null)
+            response.answer(Value::Null)
         }))
         .expect("late registered");
     let notification = hearing
@@ -800,7 +798,7 @@ async fn reads_no_clock_for_a_call_made_a_request_answered_a_notification_sent_a
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<JsonCodec>| {
-            response.result(request.payload)
+            response.answer(request.payload)
         }))
         .expect("echo registered");
     let notifier = notifying
@@ -813,7 +811,7 @@ async fn reads_no_clock_for_a_call_made_a_request_answered_a_notification_sent_a
         )
         .expect("ticks resolved")
         .on(Arc::new(|_request, response: Response<JsonCodec>| {
-            response.result(Value::Null)
+            response.answer(Value::Null)
         }))
         .expect("ticks registered");
     let notification = hearing
@@ -1050,7 +1048,7 @@ async fn tells_a_notification_sent_or_heard_with_no_call_id() {
         )
         .expect("ticks resolved")
         .on(Arc::new(|_request, response: Response<JsonCodec>| {
-            response.result(Value::Null)
+            response.answer(Value::Null)
         }))
         .expect("ticks registered");
     let notification = pair
@@ -1158,7 +1156,7 @@ async fn tells_a_callback_that_fails_before_it_answers_as_an_answer_that_did_not
         .on(Arc::new(|request, response: Response<JsonCodec>| {
             Box::pin(async move {
                 if request.payload == json!("after") {
-                    response.result(Value::Null).await?;
+                    response.answer(Value::Null).await?;
                 }
 
                 Err(ResolverError::other("this callback fails"))

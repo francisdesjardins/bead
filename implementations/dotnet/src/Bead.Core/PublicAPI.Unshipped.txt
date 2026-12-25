@@ -1,1 +1,143 @@
 #nullable enable
+*REMOVED*Bead.BoundCall<TResponse>
+*REMOVED*Bead.BoundCommand<TResponse>
+*REMOVED*Bead.BrokerTransportServer.Error -> System.Action<System.Exception!, string!>?
+Bead.BrokerTransportServer.Error -> System.Action<System.Exception!, string?>?
+Bead.Command<TRequest, TResponse>
+*REMOVED*Bead.CommandOptions.ConnectionHandle.get -> string!
+*REMOVED*Bead.CommandOptions.ConnectionHandle.init -> void
+Bead.CommandRequester<TRequest, TResponse>
+Bead.CommandRequester<TRequest, TResponse>.To(string! connectionHandle) -> Bead.Command<TRequest, TResponse>!
+Bead.IBeadServer
+Bead.IBeadServer.Gauges() -> System.Threading.Tasks.Task<Bead.ServerGauges!>!
+Bead.IBeadServer.Health() -> System.Threading.Tasks.Task<Bead.Health!>!
+Bead.IBeadServer.RequireCredential.get -> Bead.BeforeRequest!
+Bead.IBeadServer.RequireSession.get -> Bead.BeforeRequest!
+Bead.IBeadServer.Router.get -> Bead.RouterServer!
+Bead.IBeadServer.Services.get -> Bead.IServiceManagerServer!
+Bead.IBeadServer.ShareLegBSession.get -> Bead.BeforeRequest!
+Bead.IBeadServer.Transport.get -> Bead.IServerTransport!
+*REMOVED*Bead.IBeadServer<TData>.Gauges() -> System.Threading.Tasks.Task<Bead.ServerGauges!>!
+*REMOVED*Bead.IBeadServer<TData>.Health() -> System.Threading.Tasks.Task<Bead.Health!>!
+*REMOVED*Bead.IBeadServer<TData>.RequireCredential.get -> Bead.BeforeRequest!
+*REMOVED*Bead.IBeadServer<TData>.RequireSession.get -> Bead.BeforeRequest!
+*REMOVED*Bead.IBeadServer<TData>.Router.get -> Bead.RouterServer!
+*REMOVED*Bead.IBeadServer<TData>.Services.get -> Bead.IServiceManagerServer!
+*REMOVED*Bead.IBeadServer<TData>.ShareLegBSession.get -> Bead.BeforeRequest!
+*REMOVED*Bead.IBeadServer<TData>.Transport.get -> Bead.IServerTransport!
+*REMOVED*Bead.INotification<TRequest, TNotification>.Register(TRequest payload, System.Func<TNotification, System.Threading.Tasks.Task!>! callback) -> Bead.Registrar!
+Bead.INotification<TRequest, TNotification>.Register(TRequest payload, System.Func<TNotification, System.Threading.Tasks.Task!>! callback, Bead.RegistrationOptions? options = null) -> System.Threading.Tasks.Task<Bead.INotificationRegistration!>!
+Bead.INotificationResolver<TNotification>.To(string! connectionHandle) -> Bead.Notifier<TNotification>!
+Bead.INotificationResolver<TNotification>.ToEach(System.Collections.Generic.IEnumerable<string!>! connectionHandles) -> Bead.Notifier<TNotification>!
+Bead.INotificationResolver<TNotification>.ToOthers(string! connectionHandle) -> Bead.Notifier<TNotification>!
+*REMOVED*Bead.IServerTransport.Error -> System.Action<System.Exception!, string!>?
+Bead.IServerTransport.Error -> System.Action<System.Exception!, string?>?
+Bead.IServiceManagerClient.GetRequest<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> Bead.Request<TRequest, TResponse>!
+*REMOVED*Bead.IServiceManagerClient.GetRequest<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> System.Func<TRequest, Bead.BoundCall<TResponse>!>!
+Bead.IServiceManagerServer.GetCommand<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> Bead.CommandRequester<TRequest, TResponse>!
+*REMOVED*Bead.IServiceManagerServer.GetCommand<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> System.Func<TRequest, Bead.BoundCommand<TResponse>!>!
+*REMOVED*Bead.JoinedServerTransport
+*REMOVED*Bead.JoinedServerTransport.CarriesCredential(string! connectionHandle) -> bool
+*REMOVED*Bead.JoinedServerTransport.Clock.get -> System.TimeProvider!
+*REMOVED*Bead.JoinedServerTransport.Close -> System.Action<bool, string!>?
+*REMOVED*Bead.JoinedServerTransport.CloseConnection(string! connectionHandle) -> System.Threading.Tasks.Task<bool>!
+*REMOVED*Bead.JoinedServerTransport.Connection -> System.Action<string!>?
+*REMOVED*Bead.JoinedServerTransport.DisposeAsync() -> System.Threading.Tasks.ValueTask
+*REMOVED*Bead.JoinedServerTransport.Error -> System.Action<System.Exception!, string!>?
+*REMOVED*Bead.JoinedServerTransport.Gauges() -> Bead.Gauges!
+*REMOVED*Bead.JoinedServerTransport.IsSecure(string! connectionHandle) -> bool
+*REMOVED*Bead.JoinedServerTransport.IsTwoWay(string! connectionHandle) -> bool
+*REMOVED*Bead.JoinedServerTransport.JoinedServerTransport(System.Collections.Generic.IReadOnlyList<Bead.IServerTransport!>! transports) -> void
+*REMOVED*Bead.JoinedServerTransport.Listen -> System.Action<bool, string!>?
+*REMOVED*Bead.JoinedServerTransport.Message -> System.Action<Bead.TransportMessage, string!>?
+*REMOVED*Bead.JoinedServerTransport.NamesProcedures() -> bool
+*REMOVED*Bead.JoinedServerTransport.Pause(string! connectionHandle) -> void
+*REMOVED*Bead.JoinedServerTransport.Refusal -> System.Action<Bead.TransportServerRefusal!>?
+*REMOVED*Bead.JoinedServerTransport.Resume(string! connectionHandle) -> void
+*REMOVED*Bead.JoinedServerTransport.Send(Bead.TransportMessage message, string! connectionHandle) -> System.Threading.Tasks.Task!
+*REMOVED*Bead.JoinedServerTransport.Shutdown() -> System.Threading.Tasks.Task!
+*REMOVED*Bead.JoinedServerTransport.TakesProcedure(string! connectionHandle, Bead.ProcedureAddress address) -> bool
+*REMOVED*Bead.JoinedServerTransport.Transports.get -> System.Collections.Generic.IReadOnlyList<Bead.IServerTransport!>!
+*REMOVED*Bead.JoinedServerTransport.Type.get -> string?
+Bead.JoinedTransportServer
+Bead.JoinedTransportServer.CarriesCredential(string! connectionHandle) -> bool
+Bead.JoinedTransportServer.Clock.get -> System.TimeProvider!
+Bead.JoinedTransportServer.Close -> System.Action<bool, string!>?
+Bead.JoinedTransportServer.CloseConnection(string! connectionHandle) -> System.Threading.Tasks.Task<bool>!
+Bead.JoinedTransportServer.Connection -> System.Action<string!>?
+Bead.JoinedTransportServer.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Bead.JoinedTransportServer.Error -> System.Action<System.Exception!, string?>?
+Bead.JoinedTransportServer.Gauges() -> Bead.Gauges!
+Bead.JoinedTransportServer.IsSecure(string! connectionHandle) -> bool
+Bead.JoinedTransportServer.IsTwoWay(string! connectionHandle) -> bool
+Bead.JoinedTransportServer.JoinedTransportServer(System.Collections.Generic.IReadOnlyList<Bead.IServerTransport!>! transports) -> void
+Bead.JoinedTransportServer.Listen -> System.Action<bool, string!>?
+Bead.JoinedTransportServer.Message -> System.Action<Bead.TransportMessage, string!>?
+Bead.JoinedTransportServer.NamesProcedures() -> bool
+Bead.JoinedTransportServer.Pause(string! connectionHandle) -> void
+Bead.JoinedTransportServer.Refusal -> System.Action<Bead.TransportServerRefusal!>?
+Bead.JoinedTransportServer.Resume(string! connectionHandle) -> void
+Bead.JoinedTransportServer.Send(Bead.TransportMessage message, string! connectionHandle) -> System.Threading.Tasks.Task!
+Bead.JoinedTransportServer.Shutdown() -> System.Threading.Tasks.Task!
+Bead.JoinedTransportServer.TakesProcedure(string! connectionHandle, Bead.ProcedureAddress address) -> bool
+Bead.JoinedTransportServer.Transports.get -> System.Collections.Generic.IReadOnlyList<Bead.IServerTransport!>!
+Bead.JoinedTransportServer.Type.get -> string?
+*REMOVED*Bead.MemoryTransportServer.Error -> System.Action<System.Exception!, string!>?
+Bead.MemoryTransportServer.Error -> System.Action<System.Exception!, string?>?
+*REMOVED*Bead.NotifyOptions.Exclude.get -> string?
+*REMOVED*Bead.NotifyOptions.Exclude.init -> void
+Bead.NotifyRequest.Recipients.get -> Bead.Recipients!
+Bead.NotifyRequest.Recipients.init -> void
+Bead.Recipients
+*REMOVED*Bead.Registrar
+Bead.Request<TRequest, TResponse>
+Bead.ServiceClient<TService>.RequesterOf<TRequest, TResult, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TFailure>! procedure) -> Bead.Request<TRequest, TResult>!
+*REMOVED*Bead.ServiceClient<TService>.RequesterOf<TRequest, TResult, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TFailure>! procedure) -> System.Func<TRequest, Bead.BoundCall<TResult>!>!
+Bead.ServiceClient<TService>.RequesterOf<TRequest, TResult, TNotification, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TNotification, TFailure>! procedure) -> Bead.Request<TRequest, TResult>!
+*REMOVED*Bead.ServiceClient<TService>.RequesterOf<TRequest, TResult, TNotification, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TNotification, TFailure>! procedure) -> System.Func<TRequest, Bead.BoundCall<TResult>!>!
+Bead.ServiceConnection<TCommands, TNotifiers>
+Bead.ServiceConnection<TCommands, TNotifiers>.Command.get -> TCommands
+Bead.ServiceConnection<TCommands, TNotifiers>.Command.init -> void
+Bead.ServiceConnection<TCommands, TNotifiers>.Notify.get -> TNotifiers
+Bead.ServiceConnection<TCommands, TNotifiers>.Notify.init -> void
+Bead.ServiceConnection<TCommands, TNotifiers>.ServiceConnection() -> void
+Bead.ServiceConnections<TNotifiers>
+Bead.ServiceConnections<TNotifiers>.Notify.get -> TNotifiers
+Bead.ServiceConnections<TNotifiers>.Notify.init -> void
+Bead.ServiceConnections<TNotifiers>.ServiceConnections() -> void
+Bead.ServiceManager.GetCommand<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> Bead.CommandRequester<TRequest, TResponse>!
+*REMOVED*Bead.ServiceManager.GetCommand<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> System.Func<TRequest, Bead.BoundCommand<TResponse>!>!
+Bead.ServiceManager.GetRequest<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> Bead.Request<TRequest, TResponse>!
+*REMOVED*Bead.ServiceManager.GetRequest<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> System.Func<TRequest, Bead.BoundCall<TResponse>!>!
+*REMOVED*Bead.ServiceServer<TService, TData>
+*REMOVED*Bead.ServiceServer<TService, TData>.CommandOf<TRequest, TResult, TFailure>(Bead.CommandProcedure<TService, TRequest, TResult, TFailure>! procedure) -> System.Func<TRequest, Bead.BoundCommand<TResult>!>!
+*REMOVED*Bead.ServiceServer<TService, TData>.NotifierOf<TRequest, TResult, TNotification, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TNotification, TFailure>! procedure) -> Bead.Notifier<TNotification>!
+*REMOVED*Bead.ServiceServer<TService, TData>.Offer(Bead.IBeadServer<TData>! server) -> void
+*REMOVED*Bead.ServiceServer<TService, TData>.On<TRequest, TResult, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TFailure>! procedure, Bead.ServiceResolverCallback<TRequest, TResult, TFailure>! callback) -> void
+*REMOVED*Bead.ServiceServer<TService, TData>.On<TRequest, TResult, TNotification, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TNotification, TFailure>! procedure, Bead.ServiceNotificationResolverCallback<TRequest, TResult, TFailure>! callback) -> void
+*REMOVED*Bead.ServiceServer<TService, TData>.ProceduresWithoutResolver() -> System.Collections.Generic.IReadOnlyList<Bead.Procedure!>!
+*REMOVED*Bead.ServiceServer<TService, TData>.ServiceServer(System.Collections.Generic.IReadOnlyList<Bead.IServiceProcedure<TService>!>! procedures) -> void
+*REMOVED*Bead.ServiceServer<TService, TData>.ServiceServer(System.Collections.Generic.IReadOnlyList<Bead.IServiceProcedure<TService>!>! procedures, Bead.ServiceServerOptions<TService>! options) -> void
+Bead.ServiceServer<TService>
+Bead.ServiceServer<TService>.CommandOf<TRequest, TResult, TFailure>(Bead.CommandProcedure<TService, TRequest, TResult, TFailure>! procedure, string! connectionHandle) -> Bead.Command<TRequest, TResult>!
+Bead.ServiceServer<TService>.NotifierOf<TRequest, TResult, TNotification, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TNotification, TFailure>! procedure, Bead.Recipients? recipients = null) -> Bead.Notifier<TNotification>!
+Bead.ServiceServer<TService>.Offer(Bead.IBeadServer! server) -> void
+Bead.ServiceServer<TService>.On<TRequest, TResult, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TFailure>! procedure, Bead.ServiceResolverCallback<TRequest, TResult, TFailure>! callback) -> void
+Bead.ServiceServer<TService>.On<TRequest, TResult, TNotification, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TNotification, TFailure>! procedure, Bead.ServiceNotificationResolverCallback<TRequest, TResult, TFailure>! callback) -> void
+Bead.ServiceServer<TService>.ProceduresWithoutResolver() -> System.Collections.Generic.IReadOnlyList<Bead.Procedure!>!
+Bead.ServiceServer<TService>.ServiceServer(System.Collections.Generic.IReadOnlyList<Bead.IServiceProcedure<TService>!>! procedures) -> void
+Bead.ServiceServer<TService>.ServiceServer(System.Collections.Generic.IReadOnlyList<Bead.IServiceProcedure<TService>!>! procedures, Bead.ServiceServerOptions<TService>! options) -> void
+*REMOVED*const Bead.GeneratedCode.SupportsVersion10 = true -> bool
+const Bead.GeneratedCode.SupportsVersion11 = true -> bool
+*REMOVED*const Bead.GeneratedCode.SupportsVersion6 = true -> bool
+*REMOVED*const Bead.GeneratedCode.SupportsVersion7 = true -> bool
+*REMOVED*const Bead.GeneratedCode.SupportsVersion9 = true -> bool
+static Bead.Recipients.Every.get -> Bead.Recipients!
+static Bead.Recipients.To(string! connectionHandle) -> Bead.Recipients!
+static Bead.Recipients.ToEach(System.Collections.Generic.IEnumerable<string!>! connectionHandles) -> Bead.Recipients!
+static Bead.Recipients.ToOthers(string! connectionHandle) -> Bead.Recipients!
+*REMOVED*virtual Bead.BoundCall<TResponse>.Invoke(Bead.RequestOptions? options = null) -> System.Threading.Tasks.Task<TResponse>!
+*REMOVED*virtual Bead.BoundCommand<TResponse>.Invoke(Bead.CommandOptions! options) -> System.Threading.Tasks.Task<TResponse>!
+virtual Bead.Command<TRequest, TResponse>.Invoke(TRequest payload, Bead.CommandOptions? options = null) -> System.Threading.Tasks.Task<TResponse>!
+*REMOVED*virtual Bead.Registrar.Invoke(Bead.RegistrationOptions? options = null) -> System.Threading.Tasks.Task<Bead.INotificationRegistration!>!
+virtual Bead.Request<TRequest, TResponse>.Invoke(TRequest payload, Bead.RequestOptions? options = null) -> System.Threading.Tasks.Task<TResponse>!

@@ -11,50 +11,32 @@ public static class GeneratedCode
 {
     /// <summary>
     /// The runtime carries what the route table of an output with a <c>gateway</c> names (decision
-    /// 0037), beside the contract 6: <c>Bead.Transcoding</c>'s <c>HttpRoute</c>,
-    /// <c>HttpRouteTemplate</c> and <c>HttpPayload</c>, which a gateway reads its routes and its
-    /// messages' JSON by. A route table calls no codec.
+    /// 0037): <c>Bead.Transcoding</c>'s <c>HttpRoute</c>, <c>HttpRouteTemplate</c> and
+    /// <c>HttpPayload</c>, which a gateway reads its routes and its messages' JSON by. A route table
+    /// calls no codec.
     /// </summary>
     public const bool SupportsVersion5 = true;
 
     /// <summary>
-    /// The runtime carries the service layer, its descriptors, its catalogue and its codecs, its
-    /// options typed by the service, a client side's Bead client apart from them; the runtime codec
-    /// of a <c>proto</c> message, <c>Bead.Protobuf</c>'s <c>ProtoCodecs</c>, which a generated
-    /// binding names and which holds spec 17.9 whole: its records checked, <c>ProtoRecords</c>
-    /// (decision 0028), its bound, a closed enum's undeclared number dropped (17.9.8), and a
-    /// message that leaves a required field unset refused both ways by its required walk (17.9.7,
-    /// decision 0042); and the payload rules a generated file's validators judge a request by
-    /// (decision 0035): a descriptor's <c>Validate</c> a <see cref="RequestValidator{TRequest}"/>,
-    /// and <c>Bead.Protobuf</c>'s <c>Validators</c>, <c>IViolationSink</c>, <c>ViolationRule</c>,
-    /// <c>PatternTable</c> and <c>Pattern</c>.
-    /// </summary>
-    public const bool SupportsVersion6 = true;
-
-    /// <summary>
-    /// The runtime carries <see cref="BoundCommand{TResponse}"/> and <see cref="CommandOptions"/>,
-    /// which a server class's commands are typed by, and <see cref="Notifier{TNotification}"/>,
-    /// which its notifiers are, beside the contract 6: a command's options a record of their own,
-    /// its connection required, and a notifier's optional.
-    /// </summary>
-    public const bool SupportsVersion7 = true;
-
-    /// <summary>
     /// The runtime carries a server transport's option <c>Procedures</c>, the addresses it takes,
     /// which a generated <c>BeadServed.cs</c> gives each transport of a server, by the key
-    /// <c>beadc.yaml</c> names it (decision 0048), beside the contract 7.
+    /// <c>beadc.yaml</c> names it (decision 0048).
     /// </summary>
     public const bool SupportsVersion8 = true;
 
     /// <summary>
-    /// Beside the contract 8, the runtime carries the factories and option types a generated
-    /// <c>BeadWiring.cs</c> calls.
+    /// The runtime carries what a generated service file and a generated <c>BeadWiring.cs</c> need:
+    /// the service layer, its descriptors, its catalogue and its codecs, its options typed by the
+    /// service; <c>Bead.Protobuf</c>'s <c>ProtoCodecs</c>, which holds spec 17.9 whole (decisions
+    /// 0028 and 0042), and what a generated validator is made of, <c>Validators</c>,
+    /// <c>IViolationSink</c>, <c>ViolationRule</c>, <c>PatternTable</c> and <c>Pattern</c> (decision
+    /// 0035); a call in one, <see cref="Request{TRequest, TResponse}"/> and
+    /// <see cref="Command{TRequest, TResponse}"/>, its options second; a service's server with no
+    /// session type, which names its connections by <see cref="Recipients"/>,
+    /// <see cref="ServiceConnection{TCommands, TNotifiers}"/> and
+    /// <see cref="ServiceConnections{TNotifiers}"/>; and, for a wiring, the transports,
+    /// <see cref="JoinedTransportServer"/> among them, their options, and a client whose dispose
+    /// disposes its transport once its router's own dispose ran.
     /// </summary>
-    public const bool SupportsVersion9 = true;
-
-    /// <summary>
-    /// Beside the contract 9, a client's dispose disposes its transport once its router's own
-    /// dispose ran.
-    /// </summary>
-    public const bool SupportsVersion10 = true;
+    public const bool SupportsVersion11 = true;
 }

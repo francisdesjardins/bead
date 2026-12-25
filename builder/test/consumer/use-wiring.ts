@@ -23,8 +23,8 @@ import type { StationResolvers } from '../golden/typescript/wiring/station_bead.
 // types
 
 // the server transports' options, `ws`'s server and `node:http`'s among them, which main hands them
-declare const transport: IWiringOptions<unknown>['transports']['server']['webSocket']['transport'];
-declare const httpTransport: IWiringOptions<unknown>['transports']['server']['http']['transport'];
+declare const transport: IWiringOptions['transports']['server']['webSocket']['transport'];
+declare const httpTransport: IWiringOptions['transports']['server']['http']['transport'];
 
 // definition
 

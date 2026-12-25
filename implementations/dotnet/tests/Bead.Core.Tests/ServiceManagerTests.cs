@@ -134,7 +134,7 @@ public sealed partial class ServiceManagerTests
     // the runtime, and why each step moved, in the commit. A call made holds the refusal its rules
     // may judge it with, which its router's request carries (decision 0035); a request answered, the
     // refusal its payload's codec may give, whose reason its answer carries (spec 17.2)
-    private static readonly long[] AllocatedWhileNobodyListens = [1264, 992, 560, 672];
+    private static readonly long[] AllocatedWhileNobodyListens = [1264, 992, 544, 672];
 
     // helpers
 
@@ -334,7 +334,7 @@ public sealed partial class ServiceManagerTests
 
         var failure = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return manager.GetRequest(Echo, Asked)(new Text("x"))(new RequestOptions { DestinationId = 4 })
+            return manager.GetRequest(Echo, Asked)(new Text("x"), new RequestOptions { DestinationId = 4 })
                 .WaitAsync(Patience, Cancelled);
         });
 
@@ -427,41 +427,44 @@ public sealed partial class ServiceManagerTests
     }
 
     [Fact]
-    public async Task Tells_the_router_whom_its_options_keep_none_excluded_and_those_the_filter_keeps()
+    public async Task Names_a_connection_by_the_same_helpers_on_a_manager_s_command_and_its_notifier()
     {
         var router = new RecordingRouter();
-        var resolver = new ServiceManager(router).GetNotificationResolver(Echo, Notifying)(UnansweringNotified);
-        string[] handles = ["a", "b", "c"];
+        var manager = new ServiceManager(router);
+        var news = manager.GetNotificationResolver(Echo, Notifying)(UnansweringNotified);
+        var ask = manager.GetCommand(Echo, Asked);
 
-        await resolver.Notify(new Text("news"), new NotifyOptions()).WaitAsync(Patience, Cancelled);
-        await resolver.Notify(new Text("news"), new NotifyOptions { Exclude = "b" }).WaitAsync(Patience, Cancelled);
-        await resolver.Notify(new Text("news"), new NotifyOptions
+        static bool Keeps(Subscriber subscriber)
         {
-            Filter = (subscriber) =>
-            {
-                return subscriber.ConnectionHandle != "a";
-            },
-        }).WaitAsync(Patience, Cancelled);
-        await resolver.Notify(new Text("news"), new NotifyOptions
-        {
-            Exclude = "c",
-            Filter = (subscriber) =>
-            {
-                return subscriber.ConnectionHandle != "a";
-            },
-        }).WaitAsync(Patience, Cancelled);
+            return true;
+        }
+
+        await news.Notify(new Text("all")).WaitAsync(Patience, Cancelled);
+        await news.To("a")(new Text("one")).WaitAsync(Patience, Cancelled);
+        await news.ToEach(["b", "a", "b"])(new Text("some"), new NotifyOptions { Filter = Keeps }).WaitAsync(Patience, Cancelled);
+        await news.ToOthers("c")(new Text("others"), new NotifyOptions { Filter = Keeps, Key = 1 }).WaitAsync(Patience, Cancelled);
+        Assert.Equal(
+            new Text("who"),
+            await ask.To("b")(new Text("who"), new CommandOptions { Timeout = TimeSpan.FromMilliseconds(9) }).WaitAsync(Patience, Cancelled));
 
         Assert.Equal(
-            ["each", "a c", "b c", "b"],
+            ["all: every", "one: only a", "some: only b a, filtered", "others: except c, filtered, keyed 1"],
             router.Notified.Select((notified) =>
             {
-                return notified.Request.Filter is { } filter
-                    ? string.Join(' ', handles.Where((handle) =>
-                    {
-                        return filter(new Subscriber { ConnectionHandle = handle });
-                    }))
-                    : "each";
+                var (payload, request) = notified;
+                var whom = request.Recipients switch
+                {
+                    { Only: { } only } => $"only {string.Join(' ', only)}",
+                    { Except: { } except } => $"except {except}",
+                    _ => "every",
+                };
+
+                return $"{payload.Value}: {whom}{(request.Filter is null ? "" : ", filtered")}{(request.Key is null ? "" : $", keyed {request.Key}")}";
             }));
+
+        var options = Assert.Single(router.Requests).Request.Options;
+
+        Assert.Equal(("b", TimeSpan.FromMilliseconds(9)), (options.ConnectionHandle, options.Timeout));
     }
 
     [Fact]
@@ -509,7 +512,7 @@ public sealed partial class ServiceManagerTests
         var heard = new List<string>();
         var notification = new ServiceManager(router).GetNotification(Echo, Notified());
 
-        await notification.Register(new Text("subscribe"), HeardBy(heard))().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("subscribe"), HeardBy(heard)).WaitAsync(Patience, Cancelled);
         await router.Deliver(Echo.Address, new Text("one")).WaitAsync(Patience, Cancelled);
         await router.Deliver(Echo.Address, new Text("two")).WaitAsync(Patience, Cancelled);
 
@@ -524,7 +527,7 @@ public sealed partial class ServiceManagerTests
         var router = new RecordingRouter(RouterSide.Client);
         var notification = new ServiceManager(router).GetNotification(Echo, Notified());
 
-        await notification.Register(new Text("s"), Unheard)(new RegistrationOptions { DestinationId = 3, Timeout = TimeSpan.FromMilliseconds(50) })
+        await notification.Register(new Text("s"), Unheard, new RegistrationOptions { DestinationId = 3, Timeout = TimeSpan.FromMilliseconds(50) })
             .WaitAsync(Patience, Cancelled);
 
         // its series, a requester's of the procedure, declared as the notification was made
@@ -551,7 +554,7 @@ public sealed partial class ServiceManagerTests
             return EchoOf(payload);
         };
 
-        await new ServiceManager(router).GetNotification(Echo, Notified()).Register(new Text("s"), HeardBy(heard))()
+        await new ServiceManager(router).GetNotification(Echo, Notified()).Register(new Text("s"), HeardBy(heard))
             .WaitAsync(Patience, Cancelled);
 
         Assert.Equal(["right behind"], heard);
@@ -564,8 +567,8 @@ public sealed partial class ServiceManagerTests
         var heard = new List<string>();
         var notification = new ServiceManager(router).GetNotification(Echo, Notified());
 
-        await notification.Register(new Text("subscribe"), HeardBy(heard, "first"))().WaitAsync(Patience, Cancelled);
-        await notification.Register(new Text("subscribe"), HeardBy(heard, "second"))().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("subscribe"), HeardBy(heard, "first")).WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("subscribe"), HeardBy(heard, "second")).WaitAsync(Patience, Cancelled);
         await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
 
         Assert.Single(router.Requests);
@@ -586,8 +589,8 @@ public sealed partial class ServiceManagerTests
             return answered.Task;
         };
 
-        var first = notification.Register(new Text("a"), HeardBy(heard, "a"))();
-        var second = notification.Register(new Text("b"), HeardBy(heard, "b"))();
+        var first = notification.Register(new Text("a"), HeardBy(heard, "a"));
+        var second = notification.Register(new Text("b"), HeardBy(heard, "b"));
 
         answered.SetResult(ResultOf(Encode(new Text("a"))));
         await Task.WhenAll(first, second).WaitAsync(Patience, Cancelled);
@@ -612,12 +615,12 @@ public sealed partial class ServiceManagerTests
         };
         Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() =>
         {
-            return notification.Register(new Text("a"), HeardBy(heard, "a"))().WaitAsync(Patience, Cancelled);
+            return notification.Register(new Text("a"), HeardBy(heard, "a")).WaitAsync(Patience, Cancelled);
         }));
         Assert.False(router.Holds(Echo.Address));
 
         router.Answer = EchoOf;
-        await notification.Register(new Text("b"), HeardBy(heard, "b"))().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("b"), HeardBy(heard, "b")).WaitAsync(Patience, Cancelled);
         await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(2, router.Requests.Count);
@@ -640,7 +643,7 @@ public sealed partial class ServiceManagerTests
 
         var failure = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return notification.Register(new Text("a"), Unheard)().WaitAsync(Patience, Cancelled);
+            return notification.Register(new Text("a"), Unheard).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal((ushort)ProtocolCode.PayloadUndecodable, failure.Code);
@@ -654,8 +657,8 @@ public sealed partial class ServiceManagerTests
         var router = new RecordingRouter(RouterSide.Client);
         var heard = new List<string>();
         var notification = new ServiceManager(router).GetNotification(Echo, Notified());
-        var first = await notification.Register(new Text("s"), HeardBy(heard, "first"))().WaitAsync(Patience, Cancelled);
-        var second = await notification.Register(new Text("s"), HeardBy(heard, "second"))().WaitAsync(Patience, Cancelled);
+        var first = await notification.Register(new Text("s"), HeardBy(heard, "first")).WaitAsync(Patience, Cancelled);
+        var second = await notification.Register(new Text("s"), HeardBy(heard, "second")).WaitAsync(Patience, Cancelled);
 
         await first.Unregister().WaitAsync(Patience, Cancelled);
         await first.Unregister().WaitAsync(Patience, Cancelled);
@@ -688,8 +691,8 @@ public sealed partial class ServiceManagerTests
 
             return Task.CompletedTask;
         }));
-        var first = await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
-        var second = await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
+        var first = await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
+        var second = await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
 
         await first.Unregister().WaitAsync(Patience, Cancelled);
 
@@ -712,7 +715,7 @@ public sealed partial class ServiceManagerTests
         {
             return Task.FromException(failure);
         }));
-        var registration = await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
+        var registration = await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
 
         Assert.Same(failure, await Assert.ThrowsAsync<IOException>(() =>
         {
@@ -724,7 +727,7 @@ public sealed partial class ServiceManagerTests
         Assert.Equal([("echo", true)], router.UnregisteredNotifications);
 
         // what comes next is not held back by it
-        await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(2, router.Requests.Count);
     }
@@ -749,7 +752,7 @@ public sealed partial class ServiceManagerTests
 
             return Task.CompletedTask;
         }));
-        var registration = await notification.Register(new Text("s"), HeardBy(heard, "first"))().WaitAsync(Patience, Cancelled);
+        var registration = await notification.Register(new Text("s"), HeardBy(heard, "first")).WaitAsync(Patience, Cancelled);
 
         router.Drop();
         await registration.Unregister().WaitAsync(Patience, Cancelled);
@@ -758,7 +761,7 @@ public sealed partial class ServiceManagerTests
         Assert.Empty(unsubscribed);
         Assert.Empty(router.UnregisteredNotifications);
 
-        await notification.Register(new Text("s"), HeardBy(heard, "second"))().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("s"), HeardBy(heard, "second")).WaitAsync(Patience, Cancelled);
         await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(["second news"], heard);
@@ -791,14 +794,14 @@ public sealed partial class ServiceManagerTests
 
         var notification = manager.GetNotification(Echo, Notified());
 
-        await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
         router.Drop();
 
         Assert.Equal<(Procedure, Failure?)>([(Echo, null)], dropped);
         Assert.Equal<(Exception, string?)>([(thrown, null)], router.Reports);
 
         // the next registration asks anew, as after any drop
-        await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
         Assert.Equal(2, router.Requests.Count);
     }
 
@@ -852,7 +855,7 @@ public sealed partial class ServiceManagerTests
         };
 
         // held by the router, its request in flight
-        var registering = new ServiceManager(router).GetNotification(Echo, Notified()).Register(new Text("s"), HeardBy(heard))();
+        var registering = new ServiceManager(router).GetNotification(Echo, Notified()).Register(new Text("s"), HeardBy(heard));
 
         router.Drop();
         answered.SetResult(ResultOf(Encode(new Text("ok"))));
@@ -872,7 +875,7 @@ public sealed partial class ServiceManagerTests
         var router = new RecordingRouter(RouterSide.Client);
         var notification = new ServiceManager(router).GetNotification(Echo, Notified());
 
-        await using (var registration = await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled))
+        await using (var registration = await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled))
         {
             Assert.NotNull(registration);
         }
@@ -887,12 +890,12 @@ public sealed partial class ServiceManagerTests
         var heard = new List<string>();
         var notification = new ServiceManager(router).GetNotification(Echo, Notified());
         var gate = new TaskCompletionSource();
-        var leaving = await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
+        var leaving = await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
 
         router.UnregisterGate = gate.Task;
 
         var left = leaving.Unregister();
-        var joining = notification.Register(new Text("s"), HeardBy(heard))();
+        var joining = notification.Register(new Text("s"), HeardBy(heard));
 
         gate.SetResult();
         await left.WaitAsync(Patience, Cancelled);
@@ -910,8 +913,8 @@ public sealed partial class ServiceManagerTests
         var heard = new List<string>();
         var notification = new ServiceManager(router).GetNotification(Echo, Notified());
         var callback = HeardBy(heard);
-        var first = await notification.Register(new Text("s"), callback)().WaitAsync(Patience, Cancelled);
-        var second = await notification.Register(new Text("s"), callback)().WaitAsync(Patience, Cancelled);
+        var first = await notification.Register(new Text("s"), callback).WaitAsync(Patience, Cancelled);
+        var second = await notification.Register(new Text("s"), callback).WaitAsync(Patience, Cancelled);
 
         await first.Unregister().WaitAsync(Patience, Cancelled);
         await first.Unregister().WaitAsync(Patience, Cancelled);
@@ -938,12 +941,12 @@ public sealed partial class ServiceManagerTests
 
         router.SubscribeGate = gate.Task;
 
-        var first = notification.Register(new Text("a"), Unheard)();
+        var first = notification.Register(new Text("a"), Unheard);
 
         // the router holds it now, and is still subscribing
         Assert.True(router.Holds(Echo.Address));
 
-        var second = notification.Register(new Text("b"), Unheard)();
+        var second = notification.Register(new Text("b"), Unheard);
         var ordered = second.ContinueWith((completed) =>
         {
             Assert.True(completed.IsCompletedSuccessfully);
@@ -968,7 +971,7 @@ public sealed partial class ServiceManagerTests
 
         var failure = await Assert.ThrowsAsync<IOException>(() =>
         {
-            return notification.Register(new Text("a"), HeardBy(heard, "a"))().WaitAsync(Patience, Cancelled);
+            return notification.Register(new Text("a"), HeardBy(heard, "a")).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal("refused by the broker", failure.Message);
@@ -976,7 +979,7 @@ public sealed partial class ServiceManagerTests
         Assert.Equal([("echo", true)], router.UnregisteredNotifications);
 
         router.SubscribeError = null;
-        await notification.Register(new Text("b"), HeardBy(heard, "b"))().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("b"), HeardBy(heard, "b")).WaitAsync(Patience, Cancelled);
         await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
 
         // the first never asked: the router could not hold it
@@ -990,12 +993,12 @@ public sealed partial class ServiceManagerTests
         var router = new RecordingRouter(RouterSide.Client);
         var heard = new List<string>();
 
-        await using var registration = await new ServiceManager(router).GetNotification(Echo, Notified()).Register(new Text("s"), HeardBy(heard))()
+        await using var registration = await new ServiceManager(router).GetNotification(Echo, Notified()).Register(new Text("s"), HeardBy(heard))
             .WaitAsync(Patience, Cancelled);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
         {
-            return new ServiceManager(router).GetNotification(Echo, Notified()).Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
+            return new ServiceManager(router).GetNotification(Echo, Notified()).Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
         });
         await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
 
@@ -1014,8 +1017,8 @@ public sealed partial class ServiceManagerTests
 
         Assert.Same(first, second);
 
-        await first.Register(new Text("s"), HeardBy(heard, "first"))().WaitAsync(Patience, Cancelled);
-        await second.Register(new Text("s"), HeardBy(heard, "second"))().WaitAsync(Patience, Cancelled);
+        await first.Register(new Text("s"), HeardBy(heard, "first")).WaitAsync(Patience, Cancelled);
+        await second.Register(new Text("s"), HeardBy(heard, "second")).WaitAsync(Patience, Cancelled);
         await router.Deliver(Echo.Address, new Text("news")).WaitAsync(Patience, Cancelled);
 
         Assert.Equal(["first news", "second news"], heard);
@@ -1093,7 +1096,7 @@ public sealed partial class ServiceManagerTests
         var notification = manager.GetNotification(Echo, Notified());
         var resolver = notifying.GetNotificationResolver(Echo, Notifying)(UnansweringNotified);
 
-        await notification.Register(new Text("s"), Unheard)().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("s"), Unheard).WaitAsync(Patience, Cancelled);
 
         var seen = RecordDebug(manager);
         var sent = RecordDebug(notifying);
@@ -1122,7 +1125,7 @@ public sealed partial class ServiceManagerTests
         var heard = new List<string>();
         var notification = manager.GetNotification(Echo, Notified());
 
-        await notification.Register(new Text("s"), HeardBy(heard))().WaitAsync(Patience, Cancelled);
+        await notification.Register(new Text("s"), HeardBy(heard)).WaitAsync(Patience, Cancelled);
 
         var seen = RecordDebug(manager);
 
@@ -1152,7 +1155,6 @@ public sealed partial class ServiceManagerTests
 
         await resolver.Notify(new Text("news"), new NotifyOptions
         {
-            Exclude = "b",
             Filter = (subscriber) =>
             {
                 heard.Add((subscriber.ConnectionHandle, subscriber.Identifier));
@@ -1164,12 +1166,11 @@ public sealed partial class ServiceManagerTests
         var filter = Assert.Single(router.Notified).Request.Filter!;
 
         Assert.Equal(
-            [true, false, false],
+            [true, false],
             new[]
             {
                 filter(new Subscriber { ConnectionHandle = "a", Identifier = grace }),
                 filter(new Subscriber { ConnectionHandle = "a" }),
-                filter(new Subscriber { ConnectionHandle = "b", Identifier = grace }),
             });
         Assert.Equal([("a", (SessionIdentifier?)grace), ("a", null)], heard);
     }

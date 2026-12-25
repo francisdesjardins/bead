@@ -82,8 +82,8 @@ const participants = [mqttParticipant, amqpParticipant].filter((each) => {
 });
 const brokerServers = participants.flatMap((participant) => {
   return [
-    participant.transportServer({ names: ['interop-ts'] }),
-    participant.transportServer({ group: true, names: ['interop-both'] }),
+    participant.server({ names: ['interop-ts'] }),
+    participant.server({ isInGroup: true, names: ['interop-both'] }),
   ].map((transport) => {
     return createBeadServer<typeof transport, string>({ transport }, { credentials });
   });

@@ -59,7 +59,7 @@ async fn moves_the_end_of_a_session_kept_by_a_call_whose_credential_renews_it_an
                     .register_notification()
                     .await
                     .map_err(crate::errors::ResolverError::other)?;
-                response.result("subscribed".to_owned()).await
+                response.answer("subscribed".to_owned()).await
             })
         }))
         .expect("news registered");

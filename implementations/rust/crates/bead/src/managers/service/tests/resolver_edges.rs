@@ -35,13 +35,13 @@ async fn single_resolver_answer() {
         callback: Arc::new(move |request, response| {
             let hearing = Arc::clone(&hearing);
             Box::pin(async move {
-                response.result(request.payload.clone()).await?;
+                response.answer(request.payload.clone()).await?;
                 let result = response
-                    .result(request.payload)
+                    .answer(request.payload)
                     .await
                     .expect_err("a second result");
                 let failure = response
-                    .failure(&Failure::application(
+                    .fail(&Failure::application(
                         core::num::NonZeroU16::new(1).expect("an application code"),
                         "",
                     ))
@@ -92,7 +92,7 @@ async fn admission_failure_answer() {
         let wrong_side = refusal.side() == Some(RouterSide::Client);
         let resolver = resolving(
             &fixture,
-            Arc::new(move |_, response| response.failure(&refusal)),
+            Arc::new(move |_, response| response.fail(&refusal)),
         );
         let outcome = resolver.resolve(props(&recording, b"hi")).await;
         if wrong_side {
@@ -132,7 +132,7 @@ async fn command_resolver_trace(source_case: bool) {
         )
         .expect("defined")
         .on(Arc::new(move |request, response| {
-            response.result(if source_case {
+            response.answer(if source_case {
                 format!("{} done", request.payload)
             } else {
                 format!("{}!", request.payload)
@@ -205,7 +205,7 @@ async fn application_code_bounds() {
         let resolver = resolving(
             &fixture,
             Arc::new(move |_, response| {
-                response.failure(&Failure::application(
+                response.fail(&Failure::application(
                     core::num::NonZeroU16::new(code).expect("a nonzero code"),
                     "",
                 ))
@@ -442,7 +442,7 @@ async fn are_typed_a_refusal_of_admission_or_the_procedures_own_and_no_other() {
         let failure = answered.clone();
         let resolver = resolving(
             &fixture,
-            Arc::new(move |_, response| response.failure(&failure)),
+            Arc::new(move |_, response| response.fail(&failure)),
         );
         resolver
             .resolve(props(&recording, b"hi"))
@@ -460,7 +460,7 @@ async fn are_typed_a_refusal_of_admission_or_the_procedures_own_and_no_other() {
     let resolver = resolving(
         &fixture,
         Arc::new(|_, response| {
-            response.failure(&Failure::protocol(
+            response.fail(&Failure::protocol(
                 ProtocolCode::SERVICE_UNKNOWN,
                 RouterSide::Server,
             ))

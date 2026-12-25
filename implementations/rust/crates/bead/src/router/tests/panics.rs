@@ -504,7 +504,7 @@ async fn answers_a_verifier_that_throws_at_once_procedure_failed_and_reports_it_
         .expect("echo resolved")
         .on(Arc::new(
             |request, response: crate::managers::service::Response<crate::payloads::RawCodec>| {
-                response.result(request.payload)
+                response.answer(request.payload)
             },
         ))
         .expect("echo registered");

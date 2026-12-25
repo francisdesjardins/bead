@@ -256,7 +256,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
                   : [
                       {
                         summary: 'Its resolvers, made over its server class.',
-                        declaration: `public required global::System.Func<${qualified('Server')}<TData>, ${qualified('Resolvers')}> Resolvers { get; init; }`,
+                        declaration: `public required global::System.Func<${qualified('Server')}, ${qualified('Resolvers')}> Resolvers { get; init; }`,
                       },
                     ]),
               ]
@@ -604,7 +604,6 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         {
           type: typeOf('Servers'),
           summary: 'Each service offered on the server, by its name.',
-          data: true,
         },
         wired
           .filter(({ server }) => {
@@ -613,7 +612,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           .map(({ name, qualified }) => {
             return {
               summary: `The server side of <c>${name}</c>.`,
-              declaration: `public required ${qualified('Server')}<TData> ${name} { get; init; }`,
+              declaration: `public required ${qualified('Server')} ${name} { get; init; }`,
             };
           })
       )
@@ -793,7 +792,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     ];
 
     constructor.push(
-      `Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([${joined.join(', ')}]), options.Server);`
+      `Server = new global::Bead.Server<TData>(new global::Bead.JoinedTransportServer([${joined.join(', ')}]), options.Server);`
     );
 
     for (const { name, qualified, server } of wired) {
@@ -805,7 +804,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
 
       constructor.push(
         '',
-        `var ${local} = new ${qualified('Server')}<TData>(options.Services.${name}.Server);`
+        `var ${local} = new ${qualified('Server')}(options.Services.${name}.Server);`
       );
 
       if (server.answered.length > 0) {
@@ -826,7 +825,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
 
     constructor.push(
       '',
-      `Services = new ${typeOf('Servers')}<TData>`,
+      `Services = new ${typeOf('Servers')}`,
       '{',
       ...wired
         .filter(({ server }) => {
@@ -1032,7 +1031,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
           `${INDENT}public global::Bead.Server<TData> Server { get; }`,
           '',
           `${INDENT}/// <summary>Each service offered on it, by its name.</summary>`,
-          `${INDENT}public ${typeOf('Servers')}<TData> Services { get; }`,
+          `${INDENT}public ${typeOf('Servers')} Services { get; }`,
         ]
       : []),
     ...(model.gateway
@@ -1104,7 +1103,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
     'file static class GeneratedCodeContract',
     '{',
-    '    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion9;',
+    '    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;',
     '}',
     ''
   );

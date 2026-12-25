@@ -1,16 +1,32 @@
 import { UninterpretedOption_NamePartSchema } from '@bufbuild/protobuf/wkt';
 import { expect, test } from '@playwright/test';
 import { protoCodecOf } from '../../proto/codec';
-import { FailureScope, ProtocolCode } from '../../router/shared/constants';
-import { FailureError } from '../../router/shared/errors';
+import {
+  CLIENT_FAILURES,
+  CredentialScheme,
+  EnvelopeKind,
+  FailureScope,
+  LIMIT_DEFAULTS,
+  ProtocolCode,
+} from '../../router/shared/constants';
+import { bytesOf, readEnvelope, writeEnvelope } from '../../router/shared/envelope';
+import { DisconnectError, FailureError } from '../../router/shared/errors';
 import { type IPayloadCodec, PAYLOAD_CODECS } from '../../router/shared/payloads';
 import type { IProcedure, IRequestResolver } from '../../router/shared/types';
 import { violationsOf } from '../../router/shared/violations';
+import { createServer } from '../../server/server';
+import type { IServer } from '../../server/types';
+import { createMemoryTransportClient } from '../../transport/client/memory-transport-client';
+import { createMemoryTransportServer } from '../../transport/server/memory-transport-server';
+import type {
+  IJoinedTransportServer,
+  TransportServerConnectionHandle,
+} from '../../transport/server/types';
 import { ProgrammerError } from '../../transport/shared/errors';
 import { noop } from '../../transport/shared/noop';
 import { commandOf, type IAdmissionHook, requestOf } from '../descriptors';
 import { createServiceClient } from '../service-client';
-import { createServiceServer } from '../service-server';
+import { createServiceServer, type IServiceOutbound } from '../service-server';
 import {
   at,
   CONNECTION,
@@ -18,9 +34,12 @@ import {
   deprecationsIn,
   GreeterFailures,
   GreeterProcedures,
+  NOBODY,
   NOT_EMPTY,
   NOT_EMPTY_DETAIL,
   notEmpty,
+  openRoom,
+  roomOf,
   SHARED_ADDRESSES,
 } from './fixtures';
 
@@ -64,7 +83,7 @@ const UNSET =
 
 /** The greeter's server side, its hook admitting every call unless one is given. */
 const greeterOf = (hook: IAdmissionHook = loud) => {
-  return createServiceServer<typeof GreeterProcedures, string>(GreeterProcedures, {
+  return createServiceServer(GreeterProcedures, {
     admissions: { loud: hook },
   });
 };
@@ -98,7 +117,7 @@ test.describe('createServiceServer', () => {
     });
     greeter.offer(connected.server);
 
-    await expect(client.notifications.news('subscribe', noop)()).rejects.toMatchObject({
+    await expect(client.notifications.news('subscribe', noop)).rejects.toMatchObject({
       code: ProtocolCode.ACCESS_DENIED,
       detail: 'news refused',
     });
@@ -115,7 +134,7 @@ test.describe('createServiceServer', () => {
       });
       greeter.offer(connected.server);
 
-      await expect(client.request.sayHello('Bead')()).resolves.toBe('Hello, Bead!');
+      await expect(client.request.sayHello('Bead')).resolves.toBe('Hello, Bead!');
     });
 
     test('refuses a call in no session SESSION_REQUIRED', async () => {
@@ -128,7 +147,7 @@ test.describe('createServiceServer', () => {
       });
       greeter.offer(connected.server);
 
-      expect(await codeOf(client.request.whoami('who')())).toBe(ProtocolCode.SESSION_REQUIRED);
+      expect(await codeOf(client.request.whoami('who'))).toBe(ProtocolCode.SESSION_REQUIRED);
     });
 
     test("refuses with a hook's detail ACCESS_DENIED, in a session or in none", async () => {
@@ -156,14 +175,14 @@ test.describe('createServiceServer', () => {
 
       for (const _session of ['none', 'in one']) {
         try {
-          await client.request.shout('hi')();
+          await client.request.shout('hi');
         } catch (error) {
           const { code, detail } = error as FailureError;
 
           refusals.push([code, detail]);
         }
 
-        await client.request.login('ada')();
+        await client.request.login('ada');
       }
 
       expect(refusals).toEqual([
@@ -191,7 +210,7 @@ test.describe('createServiceServer', () => {
       });
       greeter.offer(connected.server);
 
-      expect(await codeOf(client.request.shout('hi')())).toBe(ProtocolCode.PROCEDURE_FAILED);
+      expect(await codeOf(client.request.shout('hi'))).toBe(ProtocolCode.PROCEDURE_FAILED);
       expect(reported).toEqual([[thrown, CONNECTION]]);
     });
 
@@ -253,11 +272,9 @@ test.describe('createServiceServer', () => {
     });
     greeter.offer(connected.server);
 
-    const failure = await client.request
-      .sayHello('')()
-      .catch((error: unknown) => {
-        return error;
-      });
+    const failure = await client.request.sayHello('').catch((error: unknown) => {
+      return error;
+    });
 
     expect(GreeterFailures.is(failure, 'NOBODY_TO_GREET')).toBe(true);
     expect(failure).toMatchObject({ code: 1, detail: 'a name is needed' });
@@ -278,11 +295,9 @@ test.describe('createServiceServer', () => {
     });
     greeter.offer(connected.server);
 
-    const failure = await client.request
-      .sayHello('Bead')()
-      .catch((error: unknown) => {
-        return error;
-      });
+    const failure = await client.request.sayHello('Bead').catch((error: unknown) => {
+      return error;
+    });
 
     expect(GreeterFailures.is(failure, 'TOO_LOUD')).toBe(true);
     expect(reported).toEqual([[expect.any(ProgrammerError), CONNECTION]]);
@@ -302,8 +317,8 @@ test.describe('createServiceServer', () => {
       return response('in');
     });
 
-    await expect(client.request.sayHello('Bead')()).resolves.toBe('Hello, Bead!');
-    await expect(client.request.login('ada')()).resolves.toBe('in');
+    await expect(client.request.sayHello('Bead')).resolves.toBe('Hello, Bead!');
+    await expect(client.request.login('ada')).resolves.toBe('in');
   });
 
   test('refuses on twice, offered or not', async () => {
@@ -361,20 +376,19 @@ test.describe('createServiceServer', () => {
     });
 
     expect(() => {
-      return greeter.command.clock('now');
+      return greeter.to(CONNECTION).command.clock('now');
     }).toThrow(ProgrammerError);
     expect(declared).toEqual([]);
 
     greeter.offer(connected.server);
 
     for (const asked of ['now', 'again']) {
-      await expect(
-        greeter.command.clock(asked)({ connectionHandle: CONNECTION, timeout: 1_000 })
-      ).resolves.toBe(`noon, ${asked}`);
+      await expect(greeter.to(CONNECTION).command.clock(asked, { timeout: 1_000 })).resolves.toBe(
+        `noon, ${asked}`
+      );
     }
 
     expect(declared.toSorted()).toEqual(['clock', 'guarded']);
-    expect({ ...greeter.command.clock }).toMatchObject({ procedureName: 'clock', serviceId: 7 });
   });
 
   test('notifies nothing before it is offered, and resolves', async () => {
@@ -394,7 +408,7 @@ test.describe('createServiceServer', () => {
 
     await using _registration = await client.notifications.news('subscribe', (notification) => {
       heard.push(notification);
-    })();
+    });
 
     await greeter.notify.news('after');
     await expect
@@ -442,7 +456,7 @@ test.describe('createServiceServer', () => {
         return procedureName;
       })
     ).toEqual(['login', 'news', 'shout', 'whoami']);
-    expect(await codeOf(client.request.login('ada')())).toBe(ProtocolCode.PROCEDURE_UNKNOWN);
+    expect(await codeOf(client.request.login('ada'))).toBe(ProtocolCode.PROCEDURE_UNKNOWN);
   });
 
   test('declares each resolver and requester once to a registry', async () => {
@@ -473,8 +487,9 @@ test.describe('createServiceServer', () => {
       return response('in');
     });
 
-    await greeter.command
-      .clock('now')({ connectionHandle: CONNECTION, timeout: 50 })
+    await greeter
+      .to(CONNECTION)
+      .command.clock('now', { timeout: 50 })
       .catch(() => {
         return undefined;
       });
@@ -515,13 +530,11 @@ test.describe('createServiceServer', () => {
     });
     echo.offer(connected.server);
 
-    await expect(client.request.echo('hi')()).resolves.toBe('hi');
+    await expect(client.request.echo('hi')).resolves.toBe('hi');
 
-    const refused = await client.request
-      .echo('')()
-      .catch((error: unknown) => {
-        return error as FailureError;
-      });
+    const refused = await client.request.echo('').catch((error: unknown) => {
+      return error as FailureError;
+    });
 
     expect(refused).toBeInstanceOf(FailureError);
     expect(refused).toMatchObject({
@@ -569,8 +582,8 @@ test.describe('createServiceServer', () => {
     });
     echo.offer(connected.server);
 
-    await expect(client.request.echo('hi')()).resolves.toBe('hi');
-    expect(await codeOf(client.request.echo('')())).toBe(ProtocolCode.PROCEDURE_FAILED);
+    await expect(client.request.echo('hi')).resolves.toBe('hi');
+    expect(await codeOf(client.request.echo(''))).toBe(ProtocolCode.PROCEDURE_FAILED);
     expect(seen).toEqual(['hi']);
     expect(reported).toEqual([expect.any(RangeError)]);
   });
@@ -609,7 +622,7 @@ test.describe('createServiceServer', () => {
     validating.offer(connected.server);
 
     const refused = await failureOf(
-      validating.command.shout('')({ connectionHandle: CONNECTION, timeout: 1_000 })
+      validating.to(CONNECTION).command.shout('', { timeout: 1_000 })
     );
 
     expect(refused).toBeInstanceOf(FailureError);
@@ -621,9 +634,9 @@ test.describe('createServiceServer', () => {
       side: 'server',
     });
     expect(heard).toEqual([]);
-    await expect(
-      validating.command.shout('hi')({ connectionHandle: CONNECTION, timeout: 1_000 })
-    ).resolves.toBe('HI');
+    await expect(validating.to(CONNECTION).command.shout('hi', { timeout: 1_000 })).resolves.toBe(
+      'HI'
+    );
     expect(heard).toEqual(['hi']);
   });
 
@@ -662,9 +675,9 @@ test.describe('createServiceServer', () => {
     });
     validating.offer(connected.server);
 
-    await expect(
-      validating.command.shout('hi')({ connectionHandle: CONNECTION, timeout: 1_000 })
-    ).rejects.toBe(broken);
+    await expect(validating.to(CONNECTION).command.shout('hi', { timeout: 1_000 })).rejects.toBe(
+      broken
+    );
     expect(heard).toEqual([]);
     expect(serverReports).toEqual([]);
     expect(clientReports).toEqual([]);
@@ -702,13 +715,13 @@ test.describe('createServiceServer', () => {
     validating.offer(connected.server);
 
     // * the rule's own throw, passed on as it is: no Bead failure, and its client heard nothing
-    await expect(
-      validating.command.shout('')({ connectionHandle: CONNECTION, timeout: 1_000 })
-    ).rejects.toBe(broken);
+    await expect(validating.to(CONNECTION).command.shout('', { timeout: 1_000 })).rejects.toBe(
+      broken
+    );
     expect(heard).toEqual([]);
-    await expect(
-      validating.command.shout('hi')({ connectionHandle: CONNECTION, timeout: 1_000 })
-    ).resolves.toBe('HI');
+    await expect(validating.to(CONNECTION).command.shout('hi', { timeout: 1_000 })).resolves.toBe(
+      'HI'
+    );
     expect(heard).toEqual(['hi']);
   });
 
@@ -733,11 +746,9 @@ test.describe('createServiceServer', () => {
     });
     server.offer(connected.server);
 
-    const refused = await client.request
-      .part(PARTIAL)()
-      .catch((error: unknown) => {
-        return error as FailureError;
-      });
+    const refused = await client.request.part(PARTIAL).catch((error: unknown) => {
+      return error as FailureError;
+    });
 
     expect(refused).toBeInstanceOf(FailureError);
     expect(refused).toMatchObject({
@@ -767,9 +778,7 @@ test.describe('createServiceServer', () => {
     });
     server.offer(connected.server);
 
-    expect(await codeOf(client.request.part(new Uint8Array())())).toBe(
-      ProtocolCode.PROCEDURE_FAILED
-    );
+    expect(await codeOf(client.request.part(new Uint8Array()))).toBe(ProtocolCode.PROCEDURE_FAILED);
     expect(
       reported.map((error) => {
         return [(error as Error).message, ((error as Error).cause as Error).message];
@@ -800,7 +809,7 @@ test.describe('createServiceServer', () => {
       tick: at(9, 5).command('tick'),
       tickToo: at(9, 6).command('tick'),
     };
-    const service = createServiceServer<typeof procedures, string>(procedures);
+    const service = createServiceServer(procedures);
     const client = createServiceClient(procedures, connected.client);
     const heard: string[] = [];
 
@@ -836,19 +845,19 @@ test.describe('createServiceServer', () => {
     service.offer(connected.server);
 
     for (const name of ['ask', 'askToo'] as const) {
-      await expect(client.request[name]('')()).resolves.toBe(name);
+      await expect(client.request[name]('')).resolves.toBe(name);
     }
 
     for (const name of ['tick', 'tickToo'] as const) {
-      await expect(
-        service.command[name]('')({ connectionHandle: CONNECTION, timeout: 1_000 })
-      ).resolves.toBe(name);
+      await expect(service.to(CONNECTION).command[name]('', { timeout: 1_000 })).resolves.toBe(
+        name
+      );
     }
 
     for (const name of ['news', 'newsToo'] as const) {
       await using _registration = await client.notifications[name]('', (notification) => {
         heard.push(`${name}: ${notification}`);
-      })();
+      });
 
       await service.notify[name](name);
       await expect
@@ -865,8 +874,8 @@ test.describe('createServiceServer', () => {
     await using connected = await connectWorker();
     const asked = { ping: at(9, 1).request('ping') };
     const commanded = { ping: at(9, 1).command('ping') };
-    const answering = createServiceServer<typeof asked, string>(asked);
-    const commanding = createServiceServer<typeof commanded, string>(commanded);
+    const answering = createServiceServer(asked);
+    const commanding = createServiceServer(commanded);
     const requesting = createServiceClient(asked, connected.client);
     const obeying = createServiceClient(commanded, connected.client);
 
@@ -879,16 +888,444 @@ test.describe('createServiceServer', () => {
     answering.offer(connected.server);
     commanding.offer(connected.server);
 
-    await expect(requesting.request.ping('')()).resolves.toBe('the server');
-    await expect(
-      commanding.command.ping('')({ connectionHandle: CONNECTION, timeout: 1_000 })
-    ).resolves.toBe('the client');
+    await expect(requesting.request.ping('')).resolves.toBe('the server');
+    await expect(commanding.to(CONNECTION).command.ping('', { timeout: 1_000 })).resolves.toBe(
+      'the client'
+    );
+  });
+
+  test('offers a service on a server of any session type', async () => {
+    const transport = createMemoryTransportServer();
+    await using server = createServer<typeof transport, { id: number }>({ transport });
+    await using connected = await connectWorker();
+
+    // a server of string sessions, and one of records, taken by one parameter with no type argument
+    for (const offered of [connected.server, server]) {
+      const greeter = greeterOf();
+
+      greeter.on('sayHello', (request, response) => {
+        return response(`Hello, ${request.payload}!`);
+      });
+      greeter.offer(offered);
+      expect(() => {
+        greeter.offer(offered);
+      }).toThrow(ProgrammerError);
+    }
+
+    const client = createServiceClient(GreeterProcedures, connected.client);
+
+    await expect(client.request.sayHello('Bead')).resolves.toBe('Hello, Bead!');
+
+    // over transports joined too; never run
+    const offerJoined = (joined: IServer<IJoinedTransportServer, string>) => {
+      greeterOf().offer(joined);
+      // @ts-expect-error a service is offered on a server, never on its transport
+      greeterOf().offer(transport);
+    };
+
+    expect(offerJoined).toBeInstanceOf(Function);
+  });
+
+  test('refuses a command called before its service is offered, at the call', async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+    const client = createServiceClient(GreeterProcedures, connected.client);
+
+    client.on('clock', (_request, response) => {
+      return response('noon');
+    });
+
+    // * thrown at the call, never by its promise
+    const { command } = greeter.to(CONNECTION);
+
+    expect(() => {
+      return command.clock('now');
+    }).toThrow(
+      new ProgrammerError('clock is a command made as its service is offered, not before')
+    );
+
+    greeter.offer(connected.server);
+
+    // what `to` gave before the offer works after it
+    await expect(command.clock('now')).resolves.toBe('noon');
+  });
+
+  test('sends one connection a command and a notification by to', async () => {
+    await using opened = await openRoom();
+    const { bob, reached, room } = opened;
+    const { command, notify } = room.to(bob);
+
+    await expect(command.askName('who?', { timeout: 1_000 })).resolves.toBe('bob');
+    expect(
+      await reached(() => {
+        return notify.join('hi');
+      })
+    ).toEqual(['bob']);
+  });
+
+  test('notifies by to every session the connection holds, and no other connection', async () => {
+    const procedures = roomOf();
+    const { procedureId, serviceId } = procedures.join.procedure;
+    const transport = createMemoryTransportServer();
+    await using server = createServer(
+      { transport },
+      {
+        credentials: {
+          verify: (carried) => {
+            return Promise.resolve({ data: carried, id: carried });
+          },
+        },
+      }
+    );
+    const room = createServiceServer(procedures);
+    const handles: TransportServerConnectionHandle[] = [];
+    // each as its peer, its call and what it said
+    const heard: string[] = [];
+    const answered: number[] = [];
+
+    room.on('join', ({ connectionHandle }, response) => {
+      handles.push(connectionHandle);
+
+      return response('joined');
+    });
+    room.offer(server);
+    await transport.start();
+
+    // two peers, each subscribed in its connection's session and in ada's, whom it presents: a Bead
+    // client subscribes in its connection's alone
+    const peers = [0, 1].map((peer) => {
+      const client = createMemoryTransportClient();
+
+      client.on('message', ({ data }) => {
+        const envelope = readEnvelope(bytesOf(data), {
+          ...LIMIT_DEFAULTS,
+          failures: CLIENT_FAILURES,
+        });
+
+        if (envelope?.kind === EnvelopeKind.NOTIFICATION) {
+          heard.push(
+            `${String(peer)} ${String(envelope.header.callId)} ${new TextDecoder().decode(envelope.payload)}`
+          );
+        } else if (envelope?.kind === EnvelopeKind.RESULT) {
+          answered.push(envelope.header.callId);
+        }
+      });
+
+      return client;
+    });
+
+    for (const client of peers) {
+      await client.connect({ server: transport });
+
+      for (const [callId, credential] of [
+        [1, undefined],
+        [3, 'ada'],
+      ] as const) {
+        await client.send({
+          ...(credential === undefined ? {} : { credential }),
+          data: writeEnvelope({
+            header: {
+              callId,
+              credential:
+                credential === undefined ? undefined : { scheme: CredentialScheme.ELSEWHERE },
+              kind: EnvelopeKind.REQUEST,
+              opensSubscription: true,
+              procedureId,
+              serviceId,
+            },
+            kind: EnvelopeKind.REQUEST,
+            payload: new Uint8Array(0),
+          }),
+        });
+      }
+    }
+
+    await expect
+      .poll(() => {
+        return answered.length;
+      })
+      .toBe(4);
+
+    await room.to(handles[0]!).notify.join('one');
+    await room.notify.join('last');
+    await expect
+      .poll(() => {
+        return heard.length;
+      })
+      .toBe(6);
+
+    expect(heard.toSorted()).toEqual([
+      '0 1 last',
+      '0 1 one',
+      '0 3 last',
+      '0 3 one',
+      '1 1 last',
+      '1 3 last',
+    ]);
+
+    for (const client of peers) {
+      await client.disconnect();
+    }
+  });
+
+  test('notifies each connection of a list once, one given twice among them, and nobody for an empty list', async () => {
+    await using opened = await openRoom();
+    const { ada, eve, reached, room } = opened;
+
+    expect(
+      await reached(() => {
+        return room.toEach([eve, ada, eve]).notify.join('hi');
+      })
+    ).toEqual(['ada', 'eve']);
+    // * whatever iterates
+    expect(
+      await reached(() => {
+        return room.toEach(new Set([ada])).notify.join('hi');
+      })
+    ).toEqual(['ada']);
+    expect(
+      await reached(() => {
+        return room.toEach([]).notify.join('hi');
+      })
+    ).toEqual([]);
+  });
+
+  test('reads a list of connections as it is given, never as it grows after', async () => {
+    await using opened = await openRoom();
+    const { ada, bob, reached, room } = opened;
+    const joined = [ada];
+    const { notify } = room.toEach(joined);
+
+    joined.push(bob);
+
+    expect(
+      await reached(() => {
+        return notify.join('hi');
+      })
+    ).toEqual(['ada']);
+  });
+
+  test('notifies every connection but the one toOthers names', async () => {
+    await using opened = await openRoom();
+    const { bob, reached, room } = opened;
+
+    expect(
+      await reached(() => {
+        return room.toOthers(bob).notify.join('hi');
+      })
+    ).toEqual(['ada', 'eve']);
+  });
+
+  test('passes over a handle no connection has, and fails a command to it', async () => {
+    await using opened = await openRoom();
+    const { ada, reached, room } = opened;
+
+    expect(
+      await reached(() => {
+        return room.to(NOBODY).notify.join('hi');
+      })
+    ).toEqual([]);
+    expect(
+      await reached(() => {
+        return room.toEach([NOBODY, ada]).notify.join('hi');
+      })
+    ).toEqual(['ada']);
+    expect(
+      await reached(() => {
+        return room.toOthers(NOBODY).notify.join('hi');
+      })
+    ).toEqual(['ada', 'bob', 'eve']);
+
+    const failed = room.to(NOBODY).command.askName('who?');
+
+    await expect(failed).rejects.toBeInstanceOf(DisconnectError);
+    await expect(failed).rejects.toThrow('is not an open connection');
+  });
+
+  test('keeps by the filter among the connections each helper names', async () => {
+    await using opened = await openRoom();
+    const { ada, bob, reached, room } = opened;
+    const options = {
+      filter: ({ connectionHandle }: { connectionHandle: TransportServerConnectionHandle }) => {
+        return connectionHandle !== ada;
+      },
+    };
+
+    expect(
+      await reached(() => {
+        return room.notify.join('hi', options);
+      })
+    ).toEqual(['bob', 'eve']);
+    expect(
+      await reached(() => {
+        return room.to(ada).notify.join('hi', options);
+      })
+    ).toEqual([]);
+    expect(
+      await reached(() => {
+        return room.toEach([ada, bob]).notify.join('hi', options);
+      })
+    ).toEqual(['bob']);
+    expect(
+      await reached(() => {
+        return room.toOthers(bob).notify.join('hi', options);
+      })
+    ).toEqual(['eve']);
+  });
+
+  test('encodes a notification once for the connections of a list', async () => {
+    await using opened = await openRoom();
+    const { ada, bob, encoded, eve, reached, room } = opened;
+
+    expect(
+      await reached(() => {
+        return room.toEach([ada, bob, eve]).notify.join('hi');
+      })
+    ).toEqual(['ada', 'bob', 'eve']);
+    expect(encoded).toEqual(['hi', 'last']);
+  });
+
+  test('reaches nobody through what to gave once its connection closed, and fails its command', async () => {
+    await using opened = await openRoom();
+    const { bob, leave, reached, room } = opened;
+    const { command, notify } = room.to(bob);
+
+    await leave('bob');
+
+    expect(
+      await reached(() => {
+        return notify.join('hi');
+      })
+    ).toEqual([]);
+
+    const failed = command.askName('who?');
+
+    await expect(failed).rejects.toBeInstanceOf(DisconnectError);
+    await expect(failed).rejects.toThrow('is not an open connection');
+  });
+
+  test("refuses a handle that is no string, given to to, to toOthers or in toEach's list", () => {
+    const room = createServiceServer(roomOf());
+    const missing = undefined as never;
+
+    // * refused as the helper is called, its service offered or not
+    expect(() => {
+      return room.to(missing);
+    }).toThrow(new ProgrammerError("to takes a connection's handle, a string, not undefined"));
+    expect(() => {
+      return room.toOthers(missing);
+    }).toThrow(
+      new ProgrammerError("toOthers takes a connection's handle, a string, not undefined")
+    );
+    expect(() => {
+      return room.toEach([NOBODY, missing]);
+    }).toThrow(new ProgrammerError("toEach takes a connection's handle, a string, not undefined"));
+
+    // what the types refuse of it; never run
+    const refused = (byName: ReadonlyMap<string, TransportServerConnectionHandle>) => {
+      const handle = byName.get('ada');
+
+      return [
+        // @ts-expect-error a handle that may be missing
+        room.to(handle),
+        // @ts-expect-error the same, left out
+        room.toOthers(handle),
+        // @ts-expect-error the same, in a list
+        room.toEach([handle]),
+      ];
+    };
+
+    expect(refused).toBeInstanceOf(Function);
+  });
+
+  test("refuses a string and what does not iterate for toEach's list", () => {
+    const room = createServiceServer(roomOf());
+
+    // * a string iterates, and would name a connection a character
+    for (const [given, written] of [
+      [NOBODY, `"${NOBODY}"`],
+      [undefined, 'undefined'],
+      [null, 'null'],
+      [7, '7'],
+      [{ handle: NOBODY }, 'an object'],
+    ] as const) {
+      expect(() => {
+        return room.toEach(given as never);
+      }, written).toThrow(
+        new ProgrammerError(`toEach takes a list of connections' handles, not ${written}`)
+      );
+    }
+
+    // what the types refuse of a helper and of what it gives; never run
+    const refused = (): unknown[] => {
+      return [
+        // @ts-expect-error one handle is no list of them
+        room.toEach(NOBODY),
+        // @ts-expect-error a command waits for one connection's answer
+        room.toEach([NOBODY]).command,
+        // @ts-expect-error a command goes through `to`
+        room.command,
+        // @ts-expect-error the one left out is `toOthers`'s to name
+        room.notify.join('hi', { exclude: NOBODY }),
+      ];
+    };
+
+    expect(refused).toBeInstanceOf(Function);
+  });
+
+  test('fakes what a service sends by plain functions', async () => {
+    type RoomOutbound = IServiceOutbound<ReturnType<typeof roomOf>>;
+
+    // what a resolver would do with what it is given
+    const greet = async ({ notify, to, toEach, toOthers }: RoomOutbound): Promise<string> => {
+      const name = await to(NOBODY).command.askName('who?');
+
+      await notify.join(`${name} is here`);
+      await toEach([NOBODY]).notify.join('welcome');
+      await toOthers(NOBODY).notify.join('say hello');
+
+      return name;
+    };
+    const sent: string[] = [];
+    const notifyOf = (whom: string): RoomOutbound['notify'] => {
+      return {
+        join: (said) => {
+          sent.push(`${whom}: ${said}`);
+
+          return Promise.resolve();
+        },
+      };
+    };
+    const fake: RoomOutbound = {
+      notify: notifyOf('all'),
+      to: (connectionHandle) => {
+        return {
+          command: {
+            askName: () => {
+              return Promise.resolve('Ada');
+            },
+          },
+          notify: notifyOf(connectionHandle),
+        };
+      },
+      toEach: (connectionHandles) => {
+        return { notify: notifyOf([...connectionHandles].join(' ')) };
+      },
+      toOthers: (connectionHandle) => {
+        return { notify: notifyOf(`not ${connectionHandle}`) };
+      },
+    };
+
+    await expect(greet(fake)).resolves.toBe('Ada');
+    expect(sent).toEqual(['all: Ada is here', `${NOBODY}: welcome`, `not ${NOBODY}: say hello`]);
+    // * a service's server goes where the fake goes, by its shape; this one is not offered
+    await expect(greet(createServiceServer(roomOf()))).rejects.toThrow(ProgrammerError);
   });
 
   test("a mapped member keeps its descriptor's @deprecated", async () => {
     // * each command's requester, notifier and resolver of a deprecated descriptor is flagged at each use, and none of another
     expect(await deprecationsIn('deprecated-server-uses.ts')).toEqual({
-      directives: 4,
+      directives: 7,
       files: 1,
       reports: [],
     });

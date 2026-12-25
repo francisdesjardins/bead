@@ -28,7 +28,7 @@ fn resolve(served: &Served) {
         )
         .expect("echo resolved")
         .on(Arc::new(|request, response: Response<TextCodec>| {
-            response.result(format!("{}!", request.payload))
+            response.answer(format!("{}!", request.payload))
         }))
         .expect("echo registered");
 }

@@ -105,7 +105,7 @@ async fn answers_an_admission_s_session_required_to_a_call_that_presented_a_cred
         .get_request_resolver(&echo(), dependencies)
         .expect("echo resolved")
         .on(Arc::new(|_, response: Response<TextCodec>| {
-            response.result("admitted".to_owned())
+            response.answer("admitted".to_owned())
         }))
         .expect("registered");
     for (call_id, credential, carried) in [
@@ -500,7 +500,7 @@ async fn answers_a_subscribing_call_whose_jwts_end_passes_before_its_answer_with
                                 .map_err(crate::errors::ResolverError::other)?;
                             crate::testing::rest(Duration::ZERO).await;
                         }
-                        response.result("subscribed".to_owned()).await
+                        response.answer("subscribed".to_owned()).await
                     })
                 }))
                 .expect("the notification registered");
@@ -1064,7 +1064,7 @@ async fn answers_a_call_under_an_es256_key_off_its_curve_procedure_failed_and_re
         .expect("echo resolved")
         .on(Arc::new(
             |request, response: crate::managers::service::Response<crate::payloads::RawCodec>| {
-                response.result(request.payload)
+                response.answer(request.payload)
             },
         ))
         .expect("echo registered");

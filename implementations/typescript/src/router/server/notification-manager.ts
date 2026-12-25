@@ -173,17 +173,23 @@ export const createNotificationManager = (
       return notifications;
     },
 
-    candidates: ({ procedureId, serviceId }) => {
+    candidates: ({ procedureId, serviceId }, recipients) => {
       const candidates = notifications.get(serviceId)?.get(procedureId);
 
       if (candidates === undefined) {
         return [];
       }
 
-      return candidates
-        .entries()
-        .flatMap(([connectionHandle, sessions]) => {
-          return sessions.values().map((callId) => {
+      // * each connection named is looked up: every subscriber is walked for no name, or one left out
+      const connectionHandles =
+        recipients?.only?.values() ??
+        candidates.keys().filter((connectionHandle) => {
+          return connectionHandle !== recipients?.except;
+        });
+
+      return connectionHandles
+        .flatMap((connectionHandle) => {
+          return Array.from(candidates.get(connectionHandle)?.values() ?? [], (callId) => {
             const target = targetsByConnection.get(connectionHandle)?.get(callId);
 
             return target === undefined

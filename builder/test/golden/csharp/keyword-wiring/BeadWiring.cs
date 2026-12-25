@@ -7,7 +7,7 @@
 
 namespace Bead.KeywordWiring.V1;
 
-/// <summary>What the wiring of <c>Class</c>, <c>Client</c>, <c>Options</c>, <c>Async</c>, <c>Object</c>, <c>Server</c> is given: each service's options and resolvers, and each transport's options (decision 0058).</summary>
+/// <summary>What the wiring of <c>Class</c>, <c>Client</c>, <c>Options</c>, <c>Async</c>, <c>Object</c>, <c>Server</c>, <c>To</c>, <c>Mqtt</c> is given: each service's options and resolvers, and each transport's options (decision 0058).</summary>
 /// <typeparam name="TData">What a session of its server keeps.</typeparam>
 public sealed class BeadWiringOptions<TData>
 {
@@ -42,6 +42,12 @@ public sealed class BeadWiringServices<TData>
 
     /// <summary>The service <c>Server</c>.</summary>
     public required BeadWiringServerService<TData> Server { get; init; }
+
+    /// <summary>The service <c>To</c>.</summary>
+    public required BeadWiringToService<TData> To { get; init; }
+
+    /// <summary>The service <c>Mqtt</c>.</summary>
+    public required BeadWiringMqttService<TData> Mqtt { get; init; }
 }
 
 /// <summary>What the wiring takes of <c>Class</c>: its options and its resolvers.</summary>
@@ -52,7 +58,7 @@ public sealed class BeadWiringClassService<TData>
     public required global::Bead.ServiceServerOptions<global::Bead.KeywordWiring.V1.ClassProcedures> Server { get; init; }
 
     /// <summary>Its resolvers, made over its server class.</summary>
-    public required global::System.Func<global::Bead.KeywordWiring.V1.ClassServer<TData>, global::Bead.KeywordWiring.V1.ClassResolvers> Resolvers { get; init; }
+    public required global::System.Func<global::Bead.KeywordWiring.V1.ClassServer, global::Bead.KeywordWiring.V1.ClassResolvers> Resolvers { get; init; }
 
     /// <summary>Its client class's options: the windows of its notifications.</summary>
     public global::Bead.ServiceClientOptions<global::Bead.KeywordWiring.V1.ClassProcedures>? Client { get; init; }
@@ -66,7 +72,7 @@ public sealed class BeadWiringClientService<TData>
     public required global::Bead.ServiceServerOptions<global::Bead.KeywordWiring.V1.ClientProcedures> Server { get; init; }
 
     /// <summary>Its resolvers, made over its server class.</summary>
-    public required global::System.Func<global::Bead.KeywordWiring.V1.ClientServer<TData>, global::Bead.KeywordWiring.V1.ClientResolvers> Resolvers { get; init; }
+    public required global::System.Func<global::Bead.KeywordWiring.V1.ClientServer, global::Bead.KeywordWiring.V1.ClientResolvers> Resolvers { get; init; }
 
     /// <summary>Its client class's options: the windows of its notifications.</summary>
     public global::Bead.ServiceClientOptions<global::Bead.KeywordWiring.V1.ClientProcedures>? Client { get; init; }
@@ -80,7 +86,7 @@ public sealed class BeadWiringOptionsService<TData>
     public required global::Bead.ServiceServerOptions<global::Bead.KeywordWiring.V1.OptionsProcedures> Server { get; init; }
 
     /// <summary>Its resolvers, made over its server class.</summary>
-    public required global::System.Func<global::Bead.KeywordWiring.V1.OptionsServer<TData>, global::Bead.KeywordWiring.V1.OptionsResolvers> Resolvers { get; init; }
+    public required global::System.Func<global::Bead.KeywordWiring.V1.OptionsServer, global::Bead.KeywordWiring.V1.OptionsResolvers> Resolvers { get; init; }
 
     /// <summary>Its client class's options: the windows of its notifications.</summary>
     public global::Bead.ServiceClientOptions<global::Bead.KeywordWiring.V1.OptionsProcedures>? Client { get; init; }
@@ -94,7 +100,7 @@ public sealed class BeadWiringAsyncService<TData>
     public required global::Bead.ServiceServerOptions<global::Bead.KeywordWiring.V1.AsyncProcedures> Server { get; init; }
 
     /// <summary>Its resolvers, made over its server class.</summary>
-    public required global::System.Func<global::Bead.KeywordWiring.V1.AsyncServer<TData>, global::Bead.KeywordWiring.V1.AsyncResolvers> Resolvers { get; init; }
+    public required global::System.Func<global::Bead.KeywordWiring.V1.AsyncServer, global::Bead.KeywordWiring.V1.AsyncResolvers> Resolvers { get; init; }
 
     /// <summary>Its client class's options: the windows of its notifications.</summary>
     public global::Bead.ServiceClientOptions<global::Bead.KeywordWiring.V1.AsyncProcedures>? Client { get; init; }
@@ -108,7 +114,7 @@ public sealed class BeadWiringObjectService<TData>
     public required global::Bead.ServiceServerOptions<global::Bead.KeywordWiring.V1.ObjectProcedures> Server { get; init; }
 
     /// <summary>Its resolvers, made over its server class.</summary>
-    public required global::System.Func<global::Bead.KeywordWiring.V1.ObjectServer<TData>, global::Bead.KeywordWiring.V1.ObjectResolvers> Resolvers { get; init; }
+    public required global::System.Func<global::Bead.KeywordWiring.V1.ObjectServer, global::Bead.KeywordWiring.V1.ObjectResolvers> Resolvers { get; init; }
 
     /// <summary>Its client class's options: the windows of its notifications.</summary>
     public global::Bead.ServiceClientOptions<global::Bead.KeywordWiring.V1.ObjectProcedures>? Client { get; init; }
@@ -122,10 +128,44 @@ public sealed class BeadWiringServerService<TData>
     public required global::Bead.ServiceServerOptions<global::Bead.KeywordWiring.V1.ServerProcedures> Server { get; init; }
 
     /// <summary>Its resolvers, made over its server class.</summary>
-    public required global::System.Func<global::Bead.KeywordWiring.V1.ServerServer<TData>, global::Bead.KeywordWiring.V1.ServerResolvers> Resolvers { get; init; }
+    public required global::System.Func<global::Bead.KeywordWiring.V1.ServerServer, global::Bead.KeywordWiring.V1.ServerResolvers> Resolvers { get; init; }
 
     /// <summary>Its client class's options: the windows of its notifications.</summary>
     public global::Bead.ServiceClientOptions<global::Bead.KeywordWiring.V1.ServerProcedures>? Client { get; init; }
+}
+
+/// <summary>What the wiring takes of <c>To</c>: its options and its resolvers.</summary>
+/// <typeparam name="TData">What a session of its server keeps.</typeparam>
+public sealed class BeadWiringToService<TData>
+{
+    /// <summary>Its server class's options, its hooks among them.</summary>
+    public required global::Bead.ServiceServerOptions<global::Bead.KeywordWiring.V1.ToProcedures> Server { get; init; }
+
+    /// <summary>Its resolvers, made over its server class.</summary>
+    public required global::System.Func<global::Bead.KeywordWiring.V1.ToServer, global::Bead.KeywordWiring.V1.ToResolvers> Resolvers { get; init; }
+
+    /// <summary>Its commands' resolvers, made over each client class.</summary>
+    public required global::System.Func<global::Bead.KeywordWiring.V1.ToClient, global::Bead.KeywordWiring.V1.ToCommandResolvers> Commands { get; init; }
+
+    /// <summary>Its client class's options: the windows of its notifications.</summary>
+    public global::Bead.ServiceClientOptions<global::Bead.KeywordWiring.V1.ToProcedures>? Client { get; init; }
+}
+
+/// <summary>What the wiring takes of <c>Mqtt</c>: its options and its resolvers.</summary>
+/// <typeparam name="TData">What a session of its server keeps.</typeparam>
+public sealed class BeadWiringMqttService<TData>
+{
+    /// <summary>Its server class's options, its hooks among them.</summary>
+    public required global::Bead.ServiceServerOptions<global::Bead.KeywordWiring.V1.MqttProcedures> Server { get; init; }
+
+    /// <summary>Its resolvers, made over its server class.</summary>
+    public required global::System.Func<global::Bead.KeywordWiring.V1.MqttServer, global::Bead.KeywordWiring.V1.MqttResolvers> Resolvers { get; init; }
+
+    /// <summary>Its commands' resolvers, made over each client class.</summary>
+    public required global::System.Func<global::Bead.KeywordWiring.V1.MqttClient, global::Bead.KeywordWiring.V1.MqttCommandResolvers> Commands { get; init; }
+
+    /// <summary>Its client class's options: the windows of its notifications.</summary>
+    public global::Bead.ServiceClientOptions<global::Bead.KeywordWiring.V1.MqttProcedures>? Client { get; init; }
 }
 
 /// <summary>Each transport the wiring makes, each broker kind's links, and the gateway.</summary>
@@ -187,26 +227,31 @@ public sealed class BeadWiringServerAddresses
 }
 
 /// <summary>Each service offered on the server, by its name.</summary>
-/// <typeparam name="TData">What a session of its server keeps.</typeparam>
-public sealed class BeadWiringServers<TData>
+public sealed class BeadWiringServers
 {
     /// <summary>The server side of <c>Class</c>.</summary>
-    public required global::Bead.KeywordWiring.V1.ClassServer<TData> Class { get; init; }
+    public required global::Bead.KeywordWiring.V1.ClassServer Class { get; init; }
 
     /// <summary>The server side of <c>Client</c>.</summary>
-    public required global::Bead.KeywordWiring.V1.ClientServer<TData> Client { get; init; }
+    public required global::Bead.KeywordWiring.V1.ClientServer Client { get; init; }
 
     /// <summary>The server side of <c>Options</c>.</summary>
-    public required global::Bead.KeywordWiring.V1.OptionsServer<TData> Options { get; init; }
+    public required global::Bead.KeywordWiring.V1.OptionsServer Options { get; init; }
 
     /// <summary>The server side of <c>Async</c>.</summary>
-    public required global::Bead.KeywordWiring.V1.AsyncServer<TData> Async { get; init; }
+    public required global::Bead.KeywordWiring.V1.AsyncServer Async { get; init; }
 
     /// <summary>The server side of <c>Object</c>.</summary>
-    public required global::Bead.KeywordWiring.V1.ObjectServer<TData> Object { get; init; }
+    public required global::Bead.KeywordWiring.V1.ObjectServer Object { get; init; }
 
     /// <summary>The server side of <c>Server</c>.</summary>
-    public required global::Bead.KeywordWiring.V1.ServerServer<TData> Server { get; init; }
+    public required global::Bead.KeywordWiring.V1.ServerServer Server { get; init; }
+
+    /// <summary>The server side of <c>To</c>.</summary>
+    public required global::Bead.KeywordWiring.V1.ToServer To { get; init; }
+
+    /// <summary>The server side of <c>Mqtt</c>.</summary>
+    public required global::Bead.KeywordWiring.V1.MqttServer Mqtt { get; init; }
 }
 
 /// <summary>Each client, by its transport.</summary>
@@ -239,9 +284,15 @@ public sealed class BeadWiringWebSocketServices
 
     /// <summary>The client side of <c>Server</c>, over it.</summary>
     public required global::Bead.KeywordWiring.V1.ServerClient Server { get; init; }
+
+    /// <summary>The client side of <c>To</c>, over it.</summary>
+    public required global::Bead.KeywordWiring.V1.ToClient To { get; init; }
+
+    /// <summary>The client side of <c>Mqtt</c>, over it.</summary>
+    public required global::Bead.KeywordWiring.V1.MqttClient Mqtt { get; init; }
 }
 
-/// <summary>The wiring of <c>Class</c>, <c>Client</c>, <c>Options</c>, <c>Async</c>, <c>Object</c>, <c>Server</c>: its server and each service offered on it, its gateway, and each client with its services; <see cref="Start"/> starts each server transport, the gateway, then connects each client, <see cref="Stop"/> the reverse.</summary>
+/// <summary>The wiring of <c>Class</c>, <c>Client</c>, <c>Options</c>, <c>Async</c>, <c>Object</c>, <c>Server</c>, <c>To</c>, <c>Mqtt</c>: its server and each service offered on it, its gateway, and each client with its services; <see cref="Start"/> starts each server transport, the gateway, then connects each client, <see cref="Stop"/> the reverse.</summary>
 /// <typeparam name="TData">What a session of its server keeps.</typeparam>
 public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 {
@@ -255,51 +306,68 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 
         _options = options;
         _webSocketTransport = new global::Bead.Transport.WebSockets.WebSocketTransportServer(options.Transports.Server.WebSocket.Transport with { Procedures = ServedProcedures.WebSocket });
-        Server = new global::Bead.Server<TData>(new global::Bead.JoinedServerTransport([_webSocketTransport]), options.Server);
+        Server = new global::Bead.Server<TData>(new global::Bead.JoinedTransportServer([_webSocketTransport]), options.Server);
 
-        var @classService = new global::Bead.KeywordWiring.V1.ClassServer<TData>(options.Services.Class.Server);
+        var @classService = new global::Bead.KeywordWiring.V1.ClassServer(options.Services.Class.Server);
         var @classServiceResolvers = options.Services.Class.Resolvers(@classService);
 
         // * one line a procedure: the compiler holds the record whole
         @classService.On(global::Bead.KeywordWiring.V1.ClassProcedures.Report, @classServiceResolvers.Report);
         @classService.Offer(Server);
 
-        var @clientService = new global::Bead.KeywordWiring.V1.ClientServer<TData>(options.Services.Client.Server);
+        var @clientService = new global::Bead.KeywordWiring.V1.ClientServer(options.Services.Client.Server);
         var @clientServiceResolvers = options.Services.Client.Resolvers(@clientService);
 
         // * one line a procedure: the compiler holds the record whole
         @clientService.On(global::Bead.KeywordWiring.V1.ClientProcedures.Report, @clientServiceResolvers.Report);
         @clientService.Offer(Server);
 
-        var @optionsService = new global::Bead.KeywordWiring.V1.OptionsServer<TData>(options.Services.Options.Server);
+        var @optionsService = new global::Bead.KeywordWiring.V1.OptionsServer(options.Services.Options.Server);
         var @optionsServiceResolvers = options.Services.Options.Resolvers(@optionsService);
 
         // * one line a procedure: the compiler holds the record whole
         @optionsService.On(global::Bead.KeywordWiring.V1.OptionsProcedures.Report, @optionsServiceResolvers.Report);
         @optionsService.Offer(Server);
 
-        var @asyncService = new global::Bead.KeywordWiring.V1.AsyncServer<TData>(options.Services.Async.Server);
+        var @asyncService = new global::Bead.KeywordWiring.V1.AsyncServer(options.Services.Async.Server);
         var @asyncServiceResolvers = options.Services.Async.Resolvers(@asyncService);
 
         // * one line a procedure: the compiler holds the record whole
         @asyncService.On(global::Bead.KeywordWiring.V1.AsyncProcedures.Report, @asyncServiceResolvers.Report);
         @asyncService.Offer(Server);
 
-        var @objectService = new global::Bead.KeywordWiring.V1.ObjectServer<TData>(options.Services.Object.Server);
+        var @objectService = new global::Bead.KeywordWiring.V1.ObjectServer(options.Services.Object.Server);
         var @objectServiceResolvers = options.Services.Object.Resolvers(@objectService);
 
         // * one line a procedure: the compiler holds the record whole
         @objectService.On(global::Bead.KeywordWiring.V1.ObjectProcedures.Report, @objectServiceResolvers.Report);
         @objectService.Offer(Server);
 
-        var @serverService = new global::Bead.KeywordWiring.V1.ServerServer<TData>(options.Services.Server.Server);
+        var @serverService = new global::Bead.KeywordWiring.V1.ServerServer(options.Services.Server.Server);
         var @serverServiceResolvers = options.Services.Server.Resolvers(@serverService);
 
         // * one line a procedure: the compiler holds the record whole
         @serverService.On(global::Bead.KeywordWiring.V1.ServerProcedures.Report, @serverServiceResolvers.Report);
         @serverService.Offer(Server);
 
-        Services = new BeadWiringServers<TData>
+        var @toService = new global::Bead.KeywordWiring.V1.ToServer(options.Services.To.Server);
+        var @toServiceResolvers = options.Services.To.Resolvers(@toService);
+
+        // * one line a procedure: the compiler holds the record whole
+        @toService.On(global::Bead.KeywordWiring.V1.ToProcedures.To, @toServiceResolvers.To);
+        @toService.Offer(Server);
+
+        var @mqttService = new global::Bead.KeywordWiring.V1.MqttServer(options.Services.Mqtt.Server);
+        var @mqttServiceResolvers = options.Services.Mqtt.Resolvers(@mqttService);
+
+        // * one line a procedure: the compiler holds the record whole
+        @mqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.Offer, @mqttServiceResolvers.Offer);
+        @mqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.To, @mqttServiceResolvers.To);
+        @mqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.Notify, @mqttServiceResolvers.Notify);
+        @mqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.Command, @mqttServiceResolvers.Command);
+        @mqttService.Offer(Server);
+
+        Services = new BeadWiringServers
         {
             Class = @classService,
             Client = @clientService,
@@ -307,6 +375,8 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
             Async = @asyncService,
             Object = @objectService,
             Server = @serverService,
+            To = @toService,
+            Mqtt = @mqttService,
         };
 
         var webSocketClient = new global::Bead.Transport.WebSockets.WebSocketClient(options.Transports.Client.WebSocket.Client);
@@ -316,6 +386,16 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
         var webSocketAsyncService = new global::Bead.KeywordWiring.V1.AsyncClient(webSocketClient, options.Services.Async.Client);
         var webSocketObjectService = new global::Bead.KeywordWiring.V1.ObjectClient(webSocketClient, options.Services.Object.Client);
         var webSocketServerService = new global::Bead.KeywordWiring.V1.ServerClient(webSocketClient, options.Services.Server.Client);
+        var webSocketToService = new global::Bead.KeywordWiring.V1.ToClient(webSocketClient, options.Services.To.Client);
+        var webSocketToServiceCommands = options.Services.To.Commands(webSocketToService);
+
+        webSocketToService.On(global::Bead.KeywordWiring.V1.ToProcedures.Notify, webSocketToServiceCommands.Notify);
+        var webSocketMqttService = new global::Bead.KeywordWiring.V1.MqttClient(webSocketClient, options.Services.Mqtt.Client);
+        var webSocketMqttServiceCommands = options.Services.Mqtt.Commands(webSocketMqttService);
+
+        webSocketMqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.ToEach, webSocketMqttServiceCommands.ToEach);
+        webSocketMqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.ToOthers, webSocketMqttServiceCommands.ToOthers);
+        webSocketMqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.Outbound, webSocketMqttServiceCommands.Outbound);
 
         Clients = new BeadWiringClients
         {
@@ -328,6 +408,8 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
                 Async = webSocketAsyncService,
                 Object = webSocketObjectService,
                 Server = webSocketServerService,
+                To = webSocketToService,
+                Mqtt = webSocketMqttService,
             },
         };
     }
@@ -336,7 +418,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
     public global::Bead.Server<TData> Server { get; }
 
     /// <summary>Each service offered on it, by its name.</summary>
-    public BeadWiringServers<TData> Services { get; }
+    public BeadWiringServers Services { get; }
 
     /// <summary>Each client, by its transport, and each service over it.</summary>
     public BeadWiringClients Clients { get; }
@@ -389,5 +471,5 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion9;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
 }

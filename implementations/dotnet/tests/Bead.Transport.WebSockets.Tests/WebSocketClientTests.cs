@@ -48,7 +48,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
         return document.RootElement.Clone();
     }
 
-    private Func<JsonElement, BoundCall<JsonElement>> RequesterOf(string procedureName)
+    private Request<JsonElement, JsonElement> RequesterOf(string procedureName)
     {
         return _client.Services.GetRequest(
             InteropProcedures.All.Single((procedure) =>
@@ -140,7 +140,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
 
     private static Task<string> RawCall(WebSocketClient client, string payload, RequestOptions? options = null)
     {
-        return client.Services.GetRequest(RawEcho, new RequestDependencies<string, string> { Serializer = new TextSerializer() })(payload)(options);
+        return client.Services.GetRequest(RawEcho, new RequestDependencies<string, string> { Serializer = new TextSerializer() })(payload, options);
     }
 
     private static Envelope ResultTo(uint callId, string payload)
@@ -204,7 +204,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
         {
             heard.Writer.TryWrite(payload);
             return Task.CompletedTask;
-        })();
+        });
         var callId = (await peer.Next()).Header.CallId;
         await peer.Send(new Envelope { Header = new NotificationHeader { CallId = callId }, Payload = "first"u8.ToArray() });
         await peer.Send(ResultTo(callId, ""));
@@ -294,7 +294,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
 
         var slow = client.Services.GetRequest(
             InteropProcedures.Slow.Procedure,
-            new RequestDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() })(JsonOf("{\"milliseconds\":3600000}"))(new RequestOptions { Timeout = TimeSpan.FromSeconds(1) });
+            new RequestDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() })(JsonOf("{\"milliseconds\":3600000}"), new RequestOptions { Timeout = TimeSpan.FromSeconds(1) });
 
         await sent.Task.WaitAsync(Patience, Cancelled);
         time.Advance(TimeSpan.FromSeconds(1));
@@ -307,11 +307,11 @@ public sealed class WebSocketClientTests : IAsyncLifetime
     [Fact]
     public async Task Calls_the_server_and_reads_its_failures_as_the_peer_s()
     {
-        Assert.Equal("{\"a\":1}", (await RequesterOf("echo")(JsonOf("{\"a\":1}"))().WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("{\"a\":1}", (await RequesterOf("echo")(JsonOf("{\"a\":1}")).WaitAsync(Patience, Cancelled)).GetRawText());
 
         var failure = await Assert.ThrowsAsync<FailureException>(() =>
         {
-            return RequesterOf("fail")(JsonOf("null"))().WaitAsync(Patience, Cancelled);
+            return RequesterOf("fail")(JsonOf("null")).WaitAsync(Patience, Cancelled);
         });
 
         Assert.Equal(7, failure.Code);
@@ -324,7 +324,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
     {
         InteropHandlers.OfferClient(new InteropClient(_client));
 
-        Assert.Equal("\"noon\"", (await RequesterOf("ask")(JsonOf("null"))().WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("\"noon\"", (await RequesterOf("ask")(JsonOf("null")).WaitAsync(Patience, Cancelled)).GetRawText());
     }
 
     [Fact]
@@ -350,7 +350,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
             return stopped.Task;
         });
 
-        var held = _client.Services.GetRequest(Held, new RequestDependencies<string, string> { Serializer = text })("held")(new RequestOptions { CancellationToken = source.Token });
+        var held = _client.Services.GetRequest(Held, new RequestDependencies<string, string> { Serializer = text })("held", new RequestOptions { CancellationToken = source.Token });
 
         // ! cancelled once its resolver started, as the TypeScript twin waits: a cancel that comes
         // before its turn starts none, and cancels nothing it would hear
@@ -367,7 +367,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
     public async Task Takes_its_layers_apart_in_reverse_rejecting_what_waits_as_disposed_then_closing()
     {
         var sent = RequestSent();
-        var slow = RequesterOf("slow")(JsonOf("{\"milliseconds\":3600000}"))();
+        var slow = RequesterOf("slow")(JsonOf("{\"milliseconds\":3600000}"));
         var errors = new ConcurrentQueue<Exception>();
         var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -390,7 +390,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
     public async Task Rejects_what_waits_once_the_server_stops()
     {
         var sent = RequestSent();
-        var slow = RequesterOf("slow")(JsonOf("{\"milliseconds\":3600000}"))();
+        var slow = RequesterOf("slow")(JsonOf("{\"milliseconds\":3600000}"));
         var closed = new TaskCompletionSource<bool>();
 
         _client.Transport.Close += (wasClean, _) =>
@@ -460,7 +460,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
 
         Assert.Equal(ReadyState.Open, _client.Transport.ReadyState);
         Assert.Same(_client.Transport, _client.Router.Transport);
-        Assert.Equal("{\"a\":1}", (await RequesterOf("echo")(JsonOf("{\"a\":1}"))().WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("{\"a\":1}", (await RequesterOf("echo")(JsonOf("{\"a\":1}")).WaitAsync(Patience, Cancelled)).GetRawText());
     }
 
     [Fact]
@@ -534,7 +534,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
         // only this side's router hears the transport's reconnect through its interface, the
         // transport's own name being the method's: this pins that the two meet
         var sent = RequestSent();
-        var slow = RequesterOf("slow")(JsonOf("{\"milliseconds\":3600000}"))();
+        var slow = RequesterOf("slow")(JsonOf("{\"milliseconds\":3600000}"));
 
         await sent;
         await _client.Reconnect().WaitAsync(Patience, Cancelled);
@@ -544,7 +544,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
             return slow.WaitAsync(Patience, Cancelled);
         })).Message);
         Assert.Equal(ReadyState.Open, _client.Transport.ReadyState);
-        Assert.Equal("{\"a\":1}", (await RequesterOf("echo")(JsonOf("{\"a\":1}"))().WaitAsync(Patience, Cancelled)).GetRawText());
+        Assert.Equal("{\"a\":1}", (await RequesterOf("echo")(JsonOf("{\"a\":1}")).WaitAsync(Patience, Cancelled)).GetRawText());
     }
 
     // debugging 9.7
@@ -558,7 +558,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
         {
             return unconnected.Services.GetRequest(
                 InteropProcedures.Echo.Procedure,
-                new RequestDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() })(JsonOf("null"))()
+                new RequestDependencies<JsonElement, JsonElement> { Serializer = new JsonPayloads() })(JsonOf("null"))
                 .WaitAsync(Patience, Cancelled);
         });
 
@@ -576,7 +576,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
 
         Assert.Equal("the transport client is closed, not open", (await Assert.ThrowsAsync<DisconnectException>(() =>
         {
-            return RequesterOf("echo")(JsonOf("null"))().WaitAsync(Patience, Cancelled);
+            return RequesterOf("echo")(JsonOf("null")).WaitAsync(Patience, Cancelled);
         })).Message);
         Assert.Empty(received);
     }
@@ -608,7 +608,7 @@ public sealed class WebSocketClientTests : IAsyncLifetime
         {
             return client.Services.GetRequest(
                 InteropProcedures.Echo.Procedure,
-                new RequestDependencies<string, string> { Serializer = new TextSerializer() })("much too long")()
+                new RequestDependencies<string, string> { Serializer = new TextSerializer() })("much too long")
                 .WaitAsync(Patience, Cancelled);
         });
 

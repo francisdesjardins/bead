@@ -227,7 +227,7 @@ test.describe('createClient', () => {
       { serializer }
     );
 
-    await expect(echo('hello')()).resolves.toBe('hello');
+    await expect(echo('hello')).resolves.toBe('hello');
   });
 
   test("runs its router on its transport's clock, which a façade is given through its transport's options, and refuses a router on another", async () => {
@@ -282,7 +282,7 @@ test.describe('createClient', () => {
   test("a call made just before a client's dispose goes, then its transport closes", async () => {
     await using served = await createServed();
     const { client, heard } = served;
-    const calling = outcomeOf(echoOf(client)('made')());
+    const calling = outcomeOf(echoOf(client)('made'));
 
     await client[Symbol.asyncDispose]();
     await turn();
@@ -301,7 +301,7 @@ test.describe('createClient', () => {
     client.router.on('error', () => {
       if (made.length === 0) {
         made.push({
-          calling: outcomeOf(echoOf(client)('made')()),
+          calling: outcomeOf(echoOf(client)('made')),
           disposing: client[Symbol.asyncDispose](),
         });
       }
@@ -362,9 +362,7 @@ test.describe('createClient', () => {
     // * a later dispose settles with the first, its transport's not called again
     expect(await outcomeOf(client[Symbol.asyncDispose]())).toBe(failed);
     expect(disposals).toBe(1);
-    expect(await outcomeOf(echo('after')())).toEqual(
-      new DisconnectError('the router was disposed')
-    );
+    expect(await outcomeOf(echo('after'))).toEqual(new DisconnectError('the router was disposed'));
   });
 
   test('a client disposes of all it holds though its transport throws as it is let go of, and fails with it', async () => {
@@ -433,7 +431,7 @@ test.describe('createClient', () => {
       { serializer }
     );
 
-    await expect(echo('layered')()).resolves.toBe('layered');
+    await expect(echo('layered')).resolves.toBe('layered');
   });
 
   test('builds its router with the limits given, its own or the factory given for it', async () => {
@@ -460,10 +458,10 @@ test.describe('createClient', () => {
     };
 
     expect(given).toEqual([{ clock: PLATFORM_CLOCK, limits }]);
-    await expect(echoOf(limited)('much too long')()).rejects.toMatchObject({
+    await expect(echoOf(limited)('much too long')).rejects.toMatchObject({
       detail: 'a payload is 8 bytes at most, not 13',
     });
-    await expect(echoOf(layered)('much too long')()).rejects.toMatchObject({
+    await expect(echoOf(layered)('much too long')).rejects.toMatchObject({
       detail: 'a payload is 8 bytes at most, not 13',
     });
   });

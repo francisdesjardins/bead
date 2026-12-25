@@ -1213,7 +1213,7 @@ test.describe('createMqttBrokerAdapter', () => {
     const size = 60_000;
     const adapter = adapterOf(script, { delivery: BROKER_DELIVERIES.AT_MOST_ONCE });
     await using participant = createBrokerParticipant({ adapter, heartbeat: Infinity });
-    const client = participant.transportClient({ maximumUnsentBytes: bound });
+    const client = participant.client({ maximumUnsentBytes: bound });
     const errors: string[] = [];
     client.on('error', (error) => {
       errors.push(error.message);
@@ -2776,7 +2776,7 @@ test.describe('createMqttBrokerAdapter', () => {
       await subackOf(link, 1);
       await starting;
 
-      const server = participant.transportServer({ names: ['interop'] });
+      const server = participant.server({ names: ['interop'] });
       const serving = failureOf(server.start()).then((failure) => {
         log.push(failure === undefined ? 'started' : `failed: ${(failure as Error).message}`);
       });
@@ -3321,7 +3321,7 @@ test.describe('createMqttBrokerAdapter', () => {
         reported.push(error.message);
       });
 
-      const server = participant.transportServer({ names: ['alpha', 'beta'] });
+      const server = participant.server({ names: ['alpha', 'beta'] });
       const starting = server.start();
       const first = await script.link();
 
@@ -7529,7 +7529,7 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
     const outcomes: string[] = [];
     // each connect's outcome: opened by a member, refused 503 by the stopping one, or lost
     const connectOnce = async (): Promise<void> => {
-      const client = calling.transportClient();
+      const client = calling.client();
 
       try {
         await client.connect({ server: name, timeout: 3_000 });
@@ -7543,8 +7543,8 @@ test.describe('createMqttBrokerAdapter, against a broker over MQTT 5', () => {
     };
 
     try {
-      await stopping.transportServer({ group: true, names: [name] }).start();
-      await twin.transportServer({ group: true, names: [name] }).start();
+      await stopping.server({ isInGroup: true, names: [name] }).start();
+      await twin.server({ isInGroup: true, names: [name] }).start();
       await calling.start();
 
       for (let round = 0; round < 2; round += 1) {

@@ -6,7 +6,7 @@ namespace Hello;
 
 /// <summary>
 /// HelloService's resolvers and its hook, as the C# side answers them: the only code its server
-/// writes, beside the generated <see cref="HelloServer{TData}"/>.
+/// writes, beside the generated <see cref="HelloServer"/>.
 /// </summary>
 public static class Resolvers
 {
@@ -24,13 +24,13 @@ public static class Resolvers
     /// that <c>sayHello</c> greeted. A count past 10 never reaches it: its request's rule refuses it
     /// first.
     /// </summary>
-    public static HelloServer<TData> OfferHello<TData>(IBeadServer<TData> server)
+    public static HelloServer OfferHello(IBeadServer server)
     {
         ArgumentNullException.ThrowIfNull(server);
 
         // the connections sayHello greeted, each until it closes
         var greeted = new ConcurrentDictionary<string, bool>();
-        var hello = new HelloServer<TData>(new ServiceServerOptions<HelloProcedures>
+        var hello = new HelloServer(new ServiceServerOptions<HelloProcedures>
         {
             Admissions = new HelloAdmissions
             {
@@ -54,7 +54,7 @@ public static class Resolvers
         {
             var connectionHandle = request.ConnectionHandle;
             var name = request.Payload.Name.Length == 0
-                ? (await hello.Command.AskName(new AskNameRequest { Question = Question })(new CommandOptions { ConnectionHandle = connectionHandle })).Name
+                ? (await hello.To(connectionHandle).Command.AskName(new AskNameRequest { Question = Question })).Name
                 : request.Payload.Name;
 
             if (name.Length == 0)
@@ -70,22 +70,14 @@ public static class Resolvers
 
         hello.On(HelloProcedures.CountDown, async (request, response) =>
         {
-            var connectionHandle = request.ConnectionHandle;
+            var caller = hello.To(request.ConnectionHandle);
             var from = request.Payload.From;
 
             await response.Answer(new CountDownResponse { Ticks = from + 1 });
 
             for (var remaining = from; remaining >= 0; remaining -= 1)
             {
-                await hello.Notify.CountDown(
-                    new Tick { Remaining = remaining },
-                    new NotifyOptions
-                    {
-                        Filter = (subscriber) =>
-                        {
-                            return subscriber.ConnectionHandle == connectionHandle;
-                        },
-                    });
+                await caller.Notify.CountDown(new Tick { Remaining = remaining });
             }
         });
 

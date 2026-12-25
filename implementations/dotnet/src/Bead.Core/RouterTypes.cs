@@ -321,14 +321,12 @@ public sealed record RequestOptions
 }
 
 /// <summary>
-/// What a command takes, as the server that makes it gives it: a request's options, the connection
-/// it goes to, required, and its close on timeout. What it leaves out is the manager's.
+/// What a command takes, as the server that makes it gives it: a request's options, and its close
+/// on timeout. What it leaves out is the manager's. Its connection is named by
+/// <see cref="CommandRequester{TRequest, TResponse}.To"/>.
 /// </summary>
 public sealed record CommandOptions
 {
-    /// <summary>The connection the command goes to: a server's names its client.</summary>
-    public required string ConnectionHandle { get; init; }
-
     /// <summary>
     /// Whether the command unanswered in time closes the connection it went to: a server's manager
     /// closes it; none takes the manager's default.

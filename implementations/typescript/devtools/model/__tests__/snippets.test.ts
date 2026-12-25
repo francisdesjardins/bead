@@ -17,9 +17,11 @@ test.describe('codeOfCall', () => {
     const code = codeOfCall(trafficCall('relayed')) ?? '';
 
     expect(code).toContain(
-      'await services.getRequest({ procedureId: 3, procedureName: "increment", serviceId: 1, serviceRevision: 1 }, { serializer })(1)({ destinationId: 7 });'
+      'await services.getRequest({ procedureId: 3, procedureName: "increment", serviceId: 1, serviceRevision: 1 }, { serializer })(1, { destinationId: 7 });'
     );
-    expect(codeOfCall(trafficCall('counter'))).toContain('services.getNotification(');
+    expect(codeOfCall(trafficCall('counter'))).toContain(
+      'const registration = await services.getNotification('
+    );
     expect(codeOfCall(trafficCall('whoami'))).toContain('it presented a credential, JWT');
   });
 

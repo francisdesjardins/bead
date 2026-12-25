@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use bead::{
     ConnectionHandle, HttpGateway, HttpGatewayOptions, HttpGatewayStartOptions,
-    JoinedServerTransport, MemoryTransportServer, MemoryTransportServerOptions, RouterError,
+    JoinedTransportServer, MemoryTransportServer, MemoryTransportServerOptions, RouterError,
     Server, ServerOptions, ServerTransport, TransportServerStartOptions, WebSocketTransportServer,
     WebSocketTransportServerOptions,
 };
@@ -48,7 +48,7 @@ async fn started(port: u16) -> Result<(Serving, u16, u16), String> {
         .map_err(|error| line_of(&error))?;
     let transports: Vec<Arc<dyn ServerTransport>> =
         vec![Arc::new(web_socket.clone()), Arc::new(memory.clone())];
-    let joined = JoinedServerTransport::new(transports).map_err(|error| line_of(&error))?;
+    let joined = JoinedTransportServer::new(transports).map_err(|error| line_of(&error))?;
     let server = Server::new(Arc::new(joined), &ServerOptions::default())
         .map_err(|error| line_of(&error))?;
 

@@ -65,7 +65,7 @@ hello
 
         async move {
             response
-                .result(AskNameResponse {
+                .answer(AskNameResponse {
                     name: if is_first { NAME } else { "" }.to_owned(),
                     ..AskNameResponse::default()
                 })
@@ -81,7 +81,8 @@ client
 ```
 
 Options are structs you fill by assignment, over `default()` or over the `new` that takes the required ones,
-as in the blocks below. Those beadc generates in your own crate can also be written as literals, as here.
+as in the blocks below. Those a call takes have a setter for each field too, so you can write them in the
+call. Those beadc generates in your own crate can also be written as literals, as here.
 
 `client.services()` makes the calls, `client.router()` holds the client's credential, and `client.transport()`
 the connection. `HttpClient` is the same client over HTTP. `pathname` is `/` by default over WebSocket and
@@ -240,16 +241,50 @@ resolvers and its admission hook.
 
 A generated server has an `on_…` for each procedure, and `offer` binds the service to one server. A resolver
 is a closure that takes the request and what answers it, and returns a future. It answers with
-`response.result(…)`, or with `response.failure(…)` for a failure its procedure lists. Resolvers run as tasks
+`response.answer(…)`, or with `response.fail(…)` for a failure its procedure lists. Resolvers run as tasks
 of your runtime, so two calls can run at once. `request.signal` is cancelled when the client cancels or its
 connection closes. `procedures_without_resolver()` lists what nobody answers yet. A call to one of them gets
 `PROCEDURE_UNKNOWN`, or `SERVICE_UNKNOWN` when no procedure of the service has a resolver.
 
-On the client, `hello.request().say_hello.call(payload, &options)?.await` makes a call. The `?` is for a call
-refused as you make it, for a timeout of zero, say. The options take a `timeout`, 5 seconds by default, a
-`signal`, a `credential` and a `destination_id`. The error is a `CallError`: `Failure`, `TimedOut`,
-`Cancelled` or `Disconnected` for most. `HelloFailures::is(&error, …)` recognizes a failure of the service's
-own.
+On the server, `hello.notify()` reaches every subscriber. `hello.to(&handle)` narrows it to one connection,
+`to_each(&handles)` to each connection of a list, and `to_others(&handle)` to every connection but one. Each
+gives a `notify()` of its own, and the `filter` of `NotifyOptions` narrows it further. A notification to a
+handle no connection has reaches nobody. `hello.outbound()` gives a resolver the same four, to move into its
+closure:
+
+```rust
+let caller = outbound.to(&request.connection_handle);
+
+caller
+    .notify()
+    .count_down
+    .notify(
+        Tick {
+            remaining,
+            ..Tick::default()
+        },
+        &NotifyOptions::default(),
+    )
+    .await;
+```
+
+A command goes to one connection, by `hello.to(&handle).command()`, and fails when that connection is closed.
+When nobody answers it in time, `close_on_command_timeout`, in `ServerOptions`, closes that connection.
+
+On the client, a call takes its payload, then its options:
+
+```rust
+let answer = hello
+    .request()
+    .say_hello
+    .call(payload, &RequestOptions::default().timeout(Duration::from_secs(2)))?
+    .await?;
+```
+
+The first `?` is for a call refused as you make it, for a timeout of zero, say. The options take a
+`timeout`, 5 seconds by default, a `signal`, a `credential` and a `destination_id`. The error is a
+`CallError`: `Failure`, `TimedOut`, `Cancelled` or `Disconnected` for most.
+`HelloFailures::is(&error, …)` recognizes a failure of the service's own.
 
 `hello.notifications().count_down.register(payload, callback, &options).await` subscribes, and the
 registration's `unregister()` takes the callback away. With a window of 1, as in the client above, the server
@@ -290,7 +325,7 @@ envelope goes in a request of its own, and the client keeps one more open, a lis
 sends its notifications and commands. `Some(false)` as `is_listening` turns that off: the client's
 subscriptions are then refused, and a command to it fails.
 
-`MemoryTransportClient` connects to a `MemoryTransportServer` of the same process. `JoinedServerTransport`
+`MemoryTransportClient` connects to a `MemoryTransportServer` of the same process. `JoinedTransportServer`
 makes one server transport of several, so one server and its services answer on all of them. Start each
 transport yourself. Two transports of one type are refused.
 
@@ -334,7 +369,7 @@ let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default()
     .map_err(|error| line_of(&error))?;
 let transports: Vec<Arc<dyn ServerTransport>> =
     vec![Arc::new(web_socket.clone()), Arc::new(memory.clone())];
-let joined = JoinedServerTransport::new(transports).map_err(|error| line_of(&error))?;
+let joined = JoinedTransportServer::new(transports).map_err(|error| line_of(&error))?;
 let server = Server::new(Arc::new(joined), &ServerOptions::default())
     .map_err(|error| line_of(&error))?;
 

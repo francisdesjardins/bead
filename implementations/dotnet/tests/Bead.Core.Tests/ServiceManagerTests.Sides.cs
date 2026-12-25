@@ -12,7 +12,7 @@ public sealed partial class ServiceManagerTests
         Assert.Equal(["GetCommandResolver", "GetNotification", "GetRequest"], MakersOf(typeof(IServiceManagerClient)));
         Assert.Equal(["GetCommand", "GetNotificationResolver", "GetRequestResolver"], MakersOf(typeof(IServiceManagerServer)));
         Assert.Equal(typeof(IServiceManagerClient), typeof(IClient).GetProperty(nameof(IClient.Services))!.PropertyType);
-        Assert.Equal(typeof(IServiceManagerServer), typeof(IBeadServer<string>).GetProperty(nameof(IBeadServer<string>.Services))!.PropertyType);
+        Assert.Equal(typeof(IServiceManagerServer), typeof(IBeadServer).GetProperty(nameof(IBeadServer.Services))!.PropertyType);
         Assert.Equal(typeof(IServiceManagerServer), typeof(Server<string>).GetProperty(nameof(Server<string>.Services))!.PropertyType);
 
         // a server's services hear no notification dropped, and no assembly but Bead's implements either

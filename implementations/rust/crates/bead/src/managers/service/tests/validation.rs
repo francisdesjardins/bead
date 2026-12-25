@@ -58,7 +58,7 @@ async fn answers_payload_invalid_to_a_request_its_rules_refuse_before_its_callba
         &fixture,
         Arc::new(|request, response| {
             assert_eq!(request.payload, "hi");
-            response.result(request.payload)
+            response.answer(request.payload)
         }),
     );
     resolver.validate = Some(rules(&given));

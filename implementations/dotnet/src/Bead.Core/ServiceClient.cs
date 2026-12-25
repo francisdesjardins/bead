@@ -129,13 +129,13 @@ public sealed class ServiceClient<TService>
         }
     }
 
-    /// <summary>The requester of a request: given its request, the call. A procedure the service lacks is an <see cref="ArgumentException"/>.</summary>
-    public Func<TRequest, BoundCall<TResult>> RequesterOf<TRequest, TResult, TFailure>(RequestProcedure<TService, TRequest, TResult, TFailure> procedure)
+    /// <summary>The requester of a request: given its request, then its options, the call. A procedure the service lacks is an <see cref="ArgumentException"/>.</summary>
+    public Request<TRequest, TResult> RequesterOf<TRequest, TResult, TFailure>(RequestProcedure<TService, TRequest, TResult, TFailure> procedure)
         where TFailure : IApplicationFailure
     {
         ArgumentNullException.ThrowIfNull(procedure);
 
-        return (Func<TRequest, BoundCall<TResult>>)MadeOf((procedure, _requesters));
+        return (Request<TRequest, TResult>)MadeOf((procedure, _requesters));
     }
 
     /// <summary>
@@ -143,13 +143,13 @@ public sealed class ServiceClient<TService>
     /// its notification's registrations do. A procedure the service lacks is an
     /// <see cref="ArgumentException"/>.
     /// </summary>
-    public Func<TRequest, BoundCall<TResult>> RequesterOf<TRequest, TResult, TNotification, TFailure>(
+    public Request<TRequest, TResult> RequesterOf<TRequest, TResult, TNotification, TFailure>(
         RequestProcedure<TService, TRequest, TResult, TNotification, TFailure> procedure)
         where TFailure : IApplicationFailure
     {
         ArgumentNullException.ThrowIfNull(procedure);
 
-        return (Func<TRequest, BoundCall<TResult>>)MadeOf((procedure, _requesters));
+        return (Request<TRequest, TResult>)MadeOf((procedure, _requesters));
     }
 
     /// <summary>

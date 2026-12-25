@@ -162,7 +162,7 @@ server.Router.Error += (reason, connectionHandle) =>
 };
 server.Transport.Error += (reason, connectionHandle) =>
 {
-    Console.Error.WriteLine($"transport, {(connectionHandle.Length == 0 ? "no connection" : connectionHandle)}: {reason.Message}");
+    Console.Error.WriteLine($"transport, {connectionHandle ?? "no connection"}: {reason.Message}");
 };
 ```
 
@@ -291,8 +291,17 @@ connection closes, since the answer would go nowhere. `ProceduresWithoutResolver
 yet. A call to one of them gets `PROCEDURE_UNKNOWN`, or `SERVICE_UNKNOWN` when no procedure of the service has
 a resolver.
 
-On the client, a call is curried: the payload first, then its options, as in
-`await hello.SayHello(new SayHelloRequest { Name = "Bead" })()`. The options take a `Timeout`, 5 seconds by
+On the server, `Notify` reaches every subscriber. `To(connectionHandle)` narrows it to one connection,
+`ToEach(connectionHandles)` to each connection of a list, and `ToOthers(connectionHandle)` to every connection
+but one. Each gives a `Notify` of its own, and `Filter`, in `NotifyOptions`, narrows it further. A notification
+to a handle no connection has reaches nobody. `Outbound` holds all four as delegates, so a test can give a
+resolver one of its own.
+
+A command goes to one connection, by `To(connectionHandle).Command.<Name>`, and fails when that connection is
+closed.
+
+On the client, a call takes its payload, then its options, as in
+`await hello.SayHello(new SayHelloRequest { Name = "Bead" })`. The options take a `Timeout`, 5 seconds by
 default, a `CancellationToken` that cancels the call at the server too, a `Credential` and a `DestinationId`.
 
 A call that fails or is refused throws a `FailureException`. `HelloFailures.Is(exception, …)` recognizes one of
@@ -304,7 +313,7 @@ The server checks a message's protovalidate rules before the resolver runs, and 
 `Violations.Of(failure)` reads the violations back. With `Validates = true`, a client also checks before it
 sends.
 
-`hello.Notifications.CountDown.Register(payload, callback)()` subscribes, and the registration's
+`hello.Notifications.CountDown.Register(payload, callback)` subscribes, and the registration's
 `Unregister()` takes the callback away. With a window of 1, as in the client above, the server sends the next
 notification once your callback's task has completed. Without one, callbacks start in order and can overlap.
 [The specification, section 11](../../spec/spec.md#11-subscriptions-and-pacing) says what a paced queue keeps.
@@ -364,7 +373,7 @@ are then refused, and a command to it fails.
 Each server over WebSocket or HTTP is a Kestrel application of its own, on its own port. One port for both
 takes a proxy in front.
 
-`MemoryTransportClient` connects to a `MemoryTransportServer` of the same process. `JoinedServerTransport`
+`MemoryTransportClient` connects to a `MemoryTransportServer` of the same process. `JoinedTransportServer`
 makes one server transport of several, so one server, its sessions and its services answer on all of them.
 Start each transport yourself, at its own address. Two transports of one type are refused.
 
@@ -448,7 +457,7 @@ has a [`gateway`](../../builder/README.md#http-and-the-openapi-document).
 
 ```csharp
 await using var memory = new MemoryTransportServer();
-await using var server = new Server<string>(new JoinedServerTransport([memory, webSocket]));
+await using var server = new Server<string>(new JoinedTransportServer([memory, webSocket]));
 await using var gateway = new HttpGateway(new HttpGatewayOptions
 {
     Transport = memory,

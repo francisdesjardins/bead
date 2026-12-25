@@ -33,7 +33,7 @@ import { joinTransports } from "@francisdesjardins/bead/joined-transport-server"
 import { SERVED_PROCEDURES } from "./bead_served.ts";
 import { createMemoryTransportServer } from "@francisdesjardins/bead/memory-transport-server";
 import { HTTP_PROBLEM_TYPES, HTTP_ROUTES, OPENAPI_DOCUMENT } from "./bead_http.ts";
-import { GENERATED_CODE_SUPPORTS_VERSION_9 } from "@francisdesjardins/bead/service";
+import { GENERATED_CODE_SUPPORTS_VERSION_11 } from "@francisdesjardins/bead/service";
 
 /**
  * A key of a broker kind on the server: the name its broker serves it as.
@@ -144,7 +144,7 @@ export interface IWiringGateway {
 /**
  * What the wiring of Station is given: each service's options and resolvers, and each transport's options (decision 0058).
  */
-export interface IWiringOptions<Data> {
+export interface IWiringOptions {
   /**
    * The server's options: its credentials, its limits, its registry and its timeouts among them.
    * Its limits bound its router alone. Each socket transport's message, body, outbox and unsent bounds,
@@ -172,7 +172,7 @@ export interface IWiringOptions<Data> {
       /**
        * Its resolvers, made over its server class.
        */
-      readonly resolvers: (station: StationServer<Data>) => StationResolvers;
+      readonly resolvers: (station: StationServer) => StationResolvers;
       /**
        * Its commands' resolvers, made over each client class.
        */
@@ -328,7 +328,7 @@ export interface IWiring<Data> extends AsyncDisposable {
    * Each service offered on it, by its name.
    */
   readonly services: {
-    readonly station: StationServer<Data>;
+    readonly station: StationServer;
   };
   /**
    * The gateway, over the in-memory transport.
@@ -382,7 +382,7 @@ export interface IWiring<Data> extends AsyncDisposable {
 /**
  * Makes the wiring of Station: each transport by its kind's factory, one a broker kind, the server and each service offered with its resolvers, the gateway, and each client with its services.
  */
-export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWiring<Data> => {
+export const createWiring = <Data = unknown>(options: IWiringOptions): IWiring<Data> => {
   const { services, transports } = options;
   const webSocketTransport = createWebSocketTransportServer({
     ...transports.server.webSocket.transport,
@@ -398,7 +398,7 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
     ...transports.brokers.mqtt.server.participant,
     adapter: createMqttBrokerAdapter(transports.brokers.mqtt.server.adapter),
   });
-  const mqttBrokerTransport = mqttServerParticipant.transportServer({
+  const mqttBrokerTransport = mqttServerParticipant.server({
     ...transports.brokers.mqtt.server.transport,
     names: [transports.server.mqtt.name, transports.server.mqttReport.name],
     proceduresByName: {
@@ -410,7 +410,7 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
     ...transports.brokers.amqp.server.participant,
     adapter: createAmqpBrokerAdapter(transports.brokers.amqp.server.adapter),
   });
-  const amqpBrokerTransport = amqpServerParticipant.transportServer({
+  const amqpBrokerTransport = amqpServerParticipant.server({
     ...transports.brokers.amqp.server.transport,
     names: [transports.server.amqp.name],
     proceduresByName: {
@@ -422,7 +422,7 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
     transport: joinTransports([webSocketTransport, httpTransport, mqttBrokerTransport, amqpBrokerTransport, memory]),
   }, options.server);
 
-  const stationService = new StationServer<Data>(services.station.server);
+  const stationService = new StationServer(services.station.server);
   const stationResolvers = services.station.resolvers(stationService);
 
   // * one line a procedure: the compiler holds the record whole
@@ -459,19 +459,19 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
 
   httpStation.on('askName', httpStationCommands.askName);
 
-  const mqttClient = createClient({ transport: mqttClientParticipant.transportClient(transports.client.mqtt.transport) }, transports.client.mqtt.client);
+  const mqttClient = createClient({ transport: mqttClientParticipant.client(transports.client.mqtt.transport) }, transports.client.mqtt.client);
   const mqttStation = new StationClient(mqttClient, services.station.client);
   const mqttStationCommands = services.station.commands(mqttStation);
 
   mqttStation.on('askName', mqttStationCommands.askName);
 
-  const mqttReportClient = createClient({ transport: mqttClientParticipant.transportClient(transports.client.mqttReport.transport) }, transports.client.mqttReport.client);
+  const mqttReportClient = createClient({ transport: mqttClientParticipant.client(transports.client.mqttReport.transport) }, transports.client.mqttReport.client);
   const mqttReportStation = new StationClient(mqttReportClient, services.station.client);
   const mqttReportStationCommands = services.station.commands(mqttReportStation);
 
   mqttReportStation.on('askName', mqttReportStationCommands.askName);
 
-  const amqpClient = createClient({ transport: amqpClientParticipant.transportClient(transports.client.amqp.transport) }, transports.client.amqp.client);
+  const amqpClient = createClient({ transport: amqpClientParticipant.client(transports.client.amqp.transport) }, transports.client.amqp.client);
   const amqpStation = new StationClient(amqpClient, services.station.client);
   const amqpStationCommands = services.station.commands(amqpStation);
 
@@ -545,4 +545,4 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 // oxlint-disable-next-line typescript/no-meaningless-void-operator
-void GENERATED_CODE_SUPPORTS_VERSION_9;
+void GENERATED_CODE_SUPPORTS_VERSION_11;

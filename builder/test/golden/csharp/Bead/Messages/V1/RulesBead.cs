@@ -55,7 +55,7 @@ public sealed class RegistryAdmissions : global::Bead.IServiceAdmissions<Registr
     }
 }
 
-/// <summary>The requester of each command of <c>bead.messages.v1.RegistryService</c>, its server's, by its rpc's name.</summary>
+/// <summary>The commands of <c>bead.messages.v1.RegistryService</c> to one connection, each by its rpc's name.</summary>
 public sealed class RegistryCommands
 {
 }
@@ -63,6 +63,22 @@ public sealed class RegistryCommands
 /// <summary>What notifies the subscribers of each procedure of <c>bead.messages.v1.RegistryService</c> that notifies.</summary>
 public sealed class RegistryNotifiers
 {
+}
+
+/// <summary>What the server side of <c>bead.messages.v1.RegistryService</c> sends: to every subscriber, or to the connections a helper names.</summary>
+public sealed class RegistryOutbound
+{
+    /// <summary>Notifies each procedure's subscribers.</summary>
+    public required RegistryNotifiers Notify { get; init; }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnection<RegistryCommands, RegistryNotifiers>> To { get; init; }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public required global::System.Func<global::System.Collections.Generic.IEnumerable<string>, global::Bead.ServiceConnections<RegistryNotifiers>> ToEach { get; init; }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public required global::System.Func<string, global::Bead.ServiceConnections<RegistryNotifiers>> ToOthers { get; init; }
 }
 
 /// <summary>Each procedure's resolver the server side of <c>bead.messages.v1.RegistryService</c> answers, by its rpc's name: every one is required.</summary>
@@ -87,35 +103,82 @@ public sealed class RegistryNotifications
 }
 
 /// <summary>The server side of <c>bead.messages.v1.RegistryService</c>, offered on one Bead server: only its resolvers are written.</summary>
-/// <typeparam name="TData">What a session of its server keeps.</typeparam>
-public sealed class RegistryServer<TData>
+public sealed class RegistryServer
 {
-    private readonly global::Bead.ServiceServer<RegistryProcedures, TData> _service;
+    private readonly global::Bead.ServiceServer<RegistryProcedures> _service;
 
     /// <summary>The server side of <c>bead.messages.v1.RegistryService</c>, whose procedures name no hook.</summary>
     public RegistryServer()
-        : this(new global::Bead.ServiceServer<RegistryProcedures, TData>(RegistryProcedures.All))
+        : this(new global::Bead.ServiceServer<RegistryProcedures>(RegistryProcedures.All))
     {
     }
 
     /// <summary>The server side of <c>bead.messages.v1.RegistryService</c>, given the layer's options, which name no hook.</summary>
     public RegistryServer(global::Bead.ServiceServerOptions<RegistryProcedures> options)
-        : this(new global::Bead.ServiceServer<RegistryProcedures, TData>(RegistryProcedures.All, options))
+        : this(new global::Bead.ServiceServer<RegistryProcedures>(RegistryProcedures.All, options))
     {
     }
 
-    private RegistryServer(global::Bead.ServiceServer<RegistryProcedures, TData> service)
+    private RegistryServer(global::Bead.ServiceServer<RegistryProcedures> service)
     {
         _service = service;
-        Command = new RegistryCommands();
-        Notify = new RegistryNotifiers();
+        Outbound = new RegistryOutbound
+        {
+            Notify = NotifiersTo(global::Bead.Recipients.Every),
+            To = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnection<RegistryCommands, RegistryNotifiers>
+                {
+                    Command = new RegistryCommands(),
+                    Notify = NotifiersTo(global::Bead.Recipients.To(connectionHandle)),
+                };
+            },
+            ToEach = (connectionHandles) =>
+            {
+                return new global::Bead.ServiceConnections<RegistryNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToEach(connectionHandles)),
+                };
+            },
+            ToOthers = (connectionHandle) =>
+            {
+                return new global::Bead.ServiceConnections<RegistryNotifiers>
+                {
+                    Notify = NotifiersTo(global::Bead.Recipients.ToOthers(connectionHandle)),
+                };
+            },
+        };
     }
 
-    /// <summary>The requester of each command, made as the service is offered.</summary>
-    public RegistryCommands Command { get; }
+    /// <summary>What it sends: to every subscriber, or to the connections a helper names.</summary>
+    public RegistryOutbound Outbound { get; }
 
     /// <summary>Notifies each procedure's subscribers.</summary>
-    public RegistryNotifiers Notify { get; }
+    public RegistryNotifiers Notify
+    {
+        get
+        {
+            return Outbound.Notify;
+        }
+    }
+
+    /// <summary>Its commands and its notifications to the one connection a handle names.</summary>
+    public global::Bead.ServiceConnection<RegistryCommands, RegistryNotifiers> To(string connectionHandle)
+    {
+        return Outbound.To(connectionHandle);
+    }
+
+    /// <summary>Its notifications to each connection of a list of handles, once each.</summary>
+    public global::Bead.ServiceConnections<RegistryNotifiers> ToEach(global::System.Collections.Generic.IEnumerable<string> connectionHandles)
+    {
+        return Outbound.ToEach(connectionHandles);
+    }
+
+    /// <summary>Its notifications to every connection but the one a handle names.</summary>
+    public global::Bead.ServiceConnections<RegistryNotifiers> ToOthers(string connectionHandle)
+    {
+        return Outbound.ToOthers(connectionHandle);
+    }
 
     /// <summary>Registers a request's resolver, before or after the offer.</summary>
     public void On<TRequest, TResult, TFailure>(
@@ -136,7 +199,7 @@ public sealed class RegistryServer<TData>
     }
 
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
-    public void Offer(global::Bead.IBeadServer<TData> server)
+    public void Offer(global::Bead.IBeadServer server)
     {
         _service.Offer(server);
     }
@@ -145,6 +208,11 @@ public sealed class RegistryServer<TData>
     public global::System.Collections.Generic.IReadOnlyList<global::Bead.Procedure> ProceduresWithoutResolver()
     {
         return _service.ProceduresWithoutResolver();
+    }
+
+    private static RegistryNotifiers NotifiersTo(global::Bead.Recipients recipients)
+    {
+        return new RegistryNotifiers();
     }
 }
 
@@ -162,7 +230,7 @@ public sealed class RegistryClient
     }
 
     /// <summary>Registers a member.</summary>
-    public global::System.Func<global::Bead.Messages.V1.Member, global::Bead.BoundCall<global::Bead.Messages.V1.Member.Types.Receipt>> Register { get; }
+    public global::Bead.Request<global::Bead.Messages.V1.Member, global::Bead.Messages.V1.Member.Types.Receipt> Register { get; }
 
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public RegistryNotifications Notifications { get; }
@@ -612,5 +680,5 @@ file static class AddressRules
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion7;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
 }

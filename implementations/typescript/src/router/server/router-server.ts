@@ -734,11 +734,11 @@ export const createRouterServer = <Transport extends IRouterServerTransportLike>
   // a notification to each subscription its options keep
   const notify: IRouterServer<Transport>['notify'] = async (
     payload,
-    { filter, key, procedure: { procedureId, serviceId } }
+    { filter, key, procedure: { procedureId, serviceId }, recipients }
   ) => {
     // who gets it is settled before any is sent: a filter that throws sends it to none
     const targets = notifications
-      .candidates({ procedureId, serviceId })
+      .candidates({ procedureId, serviceId }, recipients)
       .filter(({ connectionHandle, identifier }) => {
         // * its subscriber alone, as the filter's type has it: the subscription's call stays here
         return (

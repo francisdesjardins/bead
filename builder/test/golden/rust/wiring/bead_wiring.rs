@@ -408,7 +408,7 @@ impl Wiring {
         let memory = ::bead::MemoryTransportServer::new(&::bead::MemoryTransportServerOptions::default())?;
         let joined: ::std::vec::Vec<::std::sync::Arc<dyn ::bead::ServerTransport>> = ::std::vec![::std::sync::Arc::new(web_socket_transport.clone()), ::std::sync::Arc::new(http_transport.clone()), ::std::sync::Arc::new(mqtt_broker_transport.clone()), ::std::sync::Arc::new(memory.clone())];
         let server_defaults = ::bead::ServerOptions::default();
-        let server = ::bead::Server::new(::std::sync::Arc::new(::bead::JoinedServerTransport::new(joined)?), options.server.as_ref().unwrap_or(&server_defaults))?;
+        let server = ::bead::Server::new(::std::sync::Arc::new(::bead::JoinedTransportServer::new(joined)?), options.server.as_ref().unwrap_or(&server_defaults))?;
         let station_service = super::services::StationServer::new(&options.services.station.server)?;
         let station_service_resolvers = (options.services.station.resolvers)(&station_service);
 
@@ -621,4 +621,4 @@ impl Wiring {
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_10;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bead::{
     AdmissionHook, CommandOptions, ConnectionHandle, NotifyOptions, ProgrammerError, ResolverError,
-    RouterError, Server, ServerListener, Subscriber, TransportServerRefusal,
+    RouterError, Server, ServerListener, TransportServerRefusal,
 };
 
 use crate::generated::messages::hello::v1::{
@@ -79,11 +79,11 @@ pub(crate) fn offer_hello(server: &Server) -> Result<HelloServer, ProgrammerErro
         greeted: Arc::clone(&greeted),
     }));
 
-    let ask_name = hello.command().ask_name.clone();
+    let outbound = hello.outbound();
 
     hello.on_say_hello(move |request, response| {
         let greeted = Arc::clone(&greeted);
-        let ask_name = ask_name.clone();
+        let outbound = outbound.clone();
 
         async move {
             let connection_handle = request.connection_handle;
@@ -93,8 +93,11 @@ pub(crate) fn offer_hello(server: &Server) -> Result<HelloServer, ProgrammerErro
                     ..AskNameRequest::default()
                 };
 
-                ask_name
-                    .call(asking, &CommandOptions::new(Arc::clone(&connection_handle)))
+                outbound
+                    .to(&connection_handle)
+                    .command()
+                    .ask_name
+                    .call(asking, &CommandOptions::default())
                     .map_err(ResolverError::other)?
                     .await
                     .map_err(ResolverError::other)?
@@ -105,14 +108,14 @@ pub(crate) fn offer_hello(server: &Server) -> Result<HelloServer, ProgrammerErro
 
             if name.is_empty() {
                 return response
-                    .failure(&HelloFailures::NAMELESS.of("nobody to greet"))
+                    .fail(&HelloFailures::NAMELESS.of("nobody to greet"))
                     .await;
             }
 
             locked(&greeted).insert(connection_handle);
 
             response
-                .result(SayHelloResponse {
+                .answer(SayHelloResponse {
                     greeting: format!("Hello, {name}!"),
                     ..SayHelloResponse::default()
                 })
@@ -120,37 +123,31 @@ pub(crate) fn offer_hello(server: &Server) -> Result<HelloServer, ProgrammerErro
         }
     })?;
 
-    let count_down = hello.notify().count_down.clone();
+    let outbound = hello.outbound();
 
     hello.on_count_down(move |request, response| {
-        let count_down = count_down.clone();
+        let caller = outbound.to(&request.connection_handle);
 
         async move {
-            let connection_handle = request.connection_handle;
             let from = request.payload.from;
 
             response
-                .result(CountDownResponse {
+                .answer(CountDownResponse {
                     ticks: from.saturating_add(1),
                     ..CountDownResponse::default()
                 })
                 .await?;
 
             for remaining in (0..=from).rev() {
-                let caller = Arc::clone(&connection_handle);
-                let mut options = NotifyOptions::default();
-
-                options.filter = Some(Arc::new(move |subscriber: &Subscriber| {
-                    subscriber.connection_handle == caller
-                }));
-
-                count_down
+                caller
+                    .notify()
+                    .count_down
                     .notify(
                         Tick {
                             remaining,
                             ..Tick::default()
                         },
-                        &options,
+                        &NotifyOptions::default(),
                     )
                     .await;
             }
