@@ -12,6 +12,8 @@ export interface ISlowRelay extends AsyncDisposable {
   readonly port: number;
   /** From now on, reads as fast as its server writes. */
   free(): void;
+  /** From now on, reads nothing of what its server writes. */
+  hold(): void;
 }
 
 // constants
@@ -69,6 +71,11 @@ export const createSlowRelay = async (
 
   return {
     port: (relay.address() as AddressInfo).port,
+    hold: () => {
+      for (const timer of timers) {
+        clearInterval(timer);
+      }
+    },
     free: () => {
       for (const free of freeing) {
         free();

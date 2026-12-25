@@ -2160,15 +2160,74 @@ async fn keeps_a_client_that_reads_all_along_through_a_small_answer_and_a_large_
     started.stop().await;
 }
 
-// a session of windows as wide as `window`, driven until `held` is told, its socket then read no
-// more, and kept
+// the reason a body of h2's was reset for, its bytes dropped as they come and never released
+async fn reason_of(response: h2::client::ResponseFuture) -> Option<h2::Reason> {
+    let mut body = match response.await {
+        Ok(response) => response.into_body(),
+        Err(error) => return error.reason(),
+    };
+
+    while let Some(data) = body.data().await {
+        if let Err(error) = data {
+            return error.reason();
+        }
+    }
+
+    None
+}
+
+// a request of `ask`'s connection over `session` of h2's, heard by the server
+async fn request_heard(
+    started: &Started,
+    (session, ask): (&h2::client::SendRequest<Bytes>, &Ask),
+) -> h2::client::ResponseFuture {
+    let before = started.recorder.told().messages.len();
+    let request = request_of(
+        ("POST", started.port),
+        &[
+            ("content-type", BEAD_MEDIA_TYPE),
+            (CONNECTION_TOKEN_HEADER, &ask.token),
+        ],
+    );
+    let (response, mut stream) = sent(session, (request, false)).await;
+
+    stream
+        .send_data(Bytes::from(envelope_of(REQUEST, (1, 0))), true)
+        .unwrap();
+    started.recorder.messages(before.saturating_add(1)).await;
+
+    response
+}
+
+// `envelope` sent to `ask`'s connection, its send's outcome to come
+fn send_of(started: &Started, (ask, envelope): (&Ask, Vec<u8>)) -> JoinHandle<bool> {
+    let message = TransportMessage {
+        data: Bytes::from(envelope),
+        credential: None,
+        address: None,
+        port: None,
+        may_overtake: false,
+        is_text: false,
+    };
+    let sent = started.server.send(message, &ask.handle).unwrap();
+
+    crate::testing::spawn(async move {
+        match sent {
+            Sent::Done => true,
+            Sent::Later(later) => later.await.is_ok(),
+        }
+    })
+}
+
+// a session of h2's, its streams' windows and its own as given, driven until `held` is told: its
+// socket is then read no more, and kept
 async fn session_held(
     port: u16,
-    (window, held): (u32, Arc<tokio::sync::Notify>),
+    ((of_streams, own), held): ((u32, u32), Arc<tokio::sync::Notify>),
 ) -> h2::client::SendRequest<Bytes> {
     let (session, mut connection) = h2::client::Builder::new()
-        .initial_window_size(window)
-        .initial_connection_window_size(window)
+        .initial_window_size(of_streams)
+        .initial_connection_window_size(own)
         .handshake::<_, Bytes>(secured(port, H2).await)
         .await
         .unwrap();
@@ -2183,60 +2242,224 @@ async fn session_held(
     session
 }
 
-// spec 15.7, 15.12: row `What a server ends over HTTP/2 past an answer's deadline` of
-// docs/support.md, where the other sides reset one stream
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn ends_over_http_2_the_whole_session_of_an_answer_that_waits_past_its_deadline_for_its_window_or_its_socket()
+async fn resets_over_http_2_the_stream_of_an_answer_and_of_a_listen_s_batch_that_its_client_takes_too_slowly_internal_error()
  {
-    for (window, extra, is_stuck) in [(65_535, 1_048_576, false), (134_217_728, 67_108_864, true)] {
+    for kind in ["answer", "batch"] {
         let started = started_secure(&HttpTransportServerOptions {
-            minimum_send_bytes_per_second: Some(1_000_000_000),
+            minimum_send_bytes_per_second: Some(1_000),
             send_grace_period: Some(Duration::from_millis(200)),
             ..HttpTransportServerOptions::default()
         })
         .await;
-        let held = Arc::new(tokio::sync::Notify::new());
-        let session = session_held(started.port, (window, Arc::clone(&held))).await;
-        let asks = asks_of(&started, [extra, SMALL]).await;
-        let mut streams = Vec::new();
-
-        // two connections, a request of each on one session, the second left unanswered
-        for ask in &asks {
+        // ! a window of 1: at 0, hyper holds the piece it was given and hears no body fail, a row
+        // of docs/support.md
+        let session = session_held(started.port, ((1, 65_535), Arc::default())).await;
+        let (_, fields, _) = exchanged(
+            &session,
+            (
+                request_of(
+                    ("POST", started.port),
+                    &[("content-type", BEAD_MEDIA_TYPE), (LISTEN_HEADER, "?1")],
+                ),
+                None,
+            ),
+        )
+        .await;
+        let ask = Ask {
+            handle: Arc::clone(started.recorder.told().connections.last().unwrap()),
+            token: fields[CONNECTION_TOKEN_HEADER].clone(),
+            extra: SMALL,
+        };
+        let (response, envelope) = if kind == "answer" {
+            (
+                request_heard(&started, (&session, &ask)).await,
+                envelope_of(RESULT, (1, SMALL)),
+            )
+        } else {
             let request = request_of(
-                ("POST", started.port),
+                ("GET", started.port),
                 &[
-                    ("content-type", BEAD_MEDIA_TYPE),
                     (CONNECTION_TOKEN_HEADER, &ask.token),
+                    ("bead-after", "0"),
+                    ("bead-wait", "20000"),
                 ],
             );
-            let (response, mut stream) = sent(&session, (request, false)).await;
+            let (response, _) = sent(&session, (request, true)).await;
 
-            stream
-                .send_data(Bytes::from(envelope_of(REQUEST, (1, 0))), true)
-                .unwrap();
-            streams.push((response, stream));
-        }
+            (
+                response,
+                envelope_of(EnvelopeKind::Notification.byte(), (2, 40)),
+            )
+        };
 
-        started.recorder.messages(2).await;
-        assert_eq!(gauge(&started.server, "http2Sessions"), 1, "one session");
+        let has_gone = send_of(&started, (&ask, envelope));
 
-        if is_stuck {
-            held.notify_one();
-        }
-
-        answered(&started, &asks[0]).await;
-
-        let mut closes = started.recorder.closes(2).await;
-        let mut lost: Vec<_> = asks
-            .iter()
-            .map(|ask| (false, Arc::clone(&ask.handle)))
-            .collect();
-
-        closes.sort();
-        lost.sort();
-        assert_eq!(closes, lost, "both lost, stuck: {is_stuck}");
-        assert_eq!(gauge(&started.server, "http2Sessions"), 0, "its session");
-        drop(streams);
+        assert_eq!(
+            patience(PATIENCE, reason_of(response)).await.unwrap(),
+            Some(h2::Reason::INTERNAL_ERROR),
+            "{kind}"
+        );
+        assert_eq!(
+            started.recorder.closes(1).await,
+            vec![(false, Arc::clone(&ask.handle))],
+            "{kind}: its connection"
+        );
+        assert_eq!(
+            gauge(&started.server, "http2Sessions"),
+            1,
+            "{kind}: its session kept"
+        );
+        // an answer's send fails with it, and a batch's settled as its outbox took it
+        assert_eq!(
+            patience(PATIENCE, has_gone).await.unwrap().unwrap(),
+            kind == "batch",
+            "{kind}: its send"
+        );
         started.stop().await;
     }
+}
+
+// at a window of 0 hyper holds the piece it was given and hears no body fail, a row of
+// docs/support.md
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ends_over_http_2_the_session_of_an_answer_whose_window_is_exactly_0_past_its_deadline() {
+    let started = started_secure(&HttpTransportServerOptions {
+        minimum_send_bytes_per_second: Some(1_000),
+        send_grace_period: Some(Duration::from_millis(200)),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let session = session_held(started.port, ((0, 65_535), Arc::default())).await;
+    let asks = asks_of(&started, [SMALL, SMALL]).await;
+    let response = request_heard(&started, (&session, &asks[0])).await;
+
+    let has_gone = send_of(&started, (&asks[0], envelope_of(RESULT, (1, SMALL))));
+
+    assert_ne!(
+        patience(PATIENCE, reason_of(response)).await.unwrap(),
+        Some(h2::Reason::INTERNAL_ERROR),
+        "its stream"
+    );
+    assert_eq!(
+        started.recorder.closes(1).await,
+        vec![(false, Arc::clone(&asks[0].handle))],
+        "its connection"
+    );
+    assert!(
+        !patience(PATIENCE, has_gone).await.unwrap().unwrap(),
+        "its send"
+    );
+    patience(PATIENCE, async {
+        while gauge(&started.server, "http2Sessions") != 0 {
+            rest(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    started.stop().await;
+}
+
+// spec 15.12; RFC 9113 §6.9.1
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn resets_over_http_2_the_answer_left_unread_past_its_deadline_and_keeps_one_that_waits_behind_it_for_their_session_s_window()
+ {
+    // 1 MiB takes 2.1 s at the rate, and 20,000 bytes have the grace alone
+    let started = started_secure(&HttpTransportServerOptions {
+        minimum_send_bytes_per_second: Some(500_000),
+        send_grace_period: Some(Duration::from_millis(200)),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    // ! its streams' windows are wide, so what holds an answer is its session's, 65,535 octets
+    let session = session_held(started.port, ((8_388_608, 65_535), Arc::default())).await;
+    let asks = asks_of(&started, [1_048_576, 20_000]).await;
+    let first = request_heard(&started, (&session, &asks[0])).await;
+    let first_sent = send_of(&started, (&asks[0], envelope_of(RESULT, (1, 1_048_576))));
+
+    // the first fills the session's window before the second is handed
+    rest(Duration::from_millis(300)).await;
+
+    let second = request_heard(&started, (&session, &asks[1])).await;
+    let second_sent = send_of(&started, (&asks[1], envelope_of(RESULT, (1, 20_000))));
+    // its client lets the first go at its reset, which gives the session's window back
+    let (reason, length) = tokio::join!(
+        patience(PATIENCE, reason_of(first)),
+        patience(Duration::from_secs(10), length_of(second))
+    );
+
+    assert_eq!(
+        (reason.unwrap(), length.unwrap()),
+        (Some(h2::Reason::INTERNAL_ERROR), 20_008),
+        "the first reset, the second read whole"
+    );
+    assert_eq!(
+        (first_sent.await.unwrap(), second_sent.await.unwrap()),
+        (false, true),
+        "their sends"
+    );
+    assert_eq!(
+        started.recorder.told().closes,
+        vec![(false, Arc::clone(&asks[0].handle))],
+        "the first's connection alone"
+    );
+    assert_eq!(gauge(&started.server, "http2Sessions"), 1, "its session");
+    started.stop().await;
+}
+
+// spec 15.7, 15.12; RFC 9113 §9.1
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ends_an_http_2_session_whose_socket_takes_nothing_more_within_2_seconds_of_headers_timeout_past_its_answer_s_drop_its_send_failed_at_its_deadline()
+ {
+    let started = started_secure(&HttpTransportServerOptions {
+        headers_timeout: Some(Duration::from_secs(2)),
+        minimum_send_bytes_per_second: Some(1_000_000_000),
+        send_grace_period: Some(Duration::from_millis(200)),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let held = Arc::new(tokio::sync::Notify::new());
+    let session = session_held(
+        started.port,
+        ((134_217_728, 134_217_728), Arc::clone(&held)),
+    )
+    .await;
+    let [ask, _] = asks_of(&started, [67_108_864, SMALL]).await;
+    let response = request_heard(&started, (&session, &ask)).await;
+
+    // * its client reads its socket no more
+    held.notify_one();
+    rest(Duration::from_millis(50)).await;
+
+    let begun = Instant::now();
+    let sent = send_of(&started, (&ask, envelope_of(RESULT, (1, ask.extra))));
+
+    assert!(
+        !patience(PATIENCE, sent).await.unwrap().unwrap(),
+        "its answer lost"
+    );
+    assert!(
+        begun.elapsed() < Duration::from_millis(3_200),
+        "its deadline, a second of check and the 2 s of 15.12: {:?}",
+        begun.elapsed()
+    );
+
+    let dropped = Instant::now();
+
+    patience(Duration::from_secs(10), async {
+        while gauge(&started.server, "http2Sessions") > 0 {
+            rest(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("its session ended");
+
+    let took = dropped.elapsed();
+
+    assert!(
+        took > Duration::from_millis(1_900) && took < Duration::from_millis(7_000),
+        "headers timeout, the 2 s of 15.12 and those of its close: {took:?}"
+    );
+    drop(response);
+    started.stop().await;
 }

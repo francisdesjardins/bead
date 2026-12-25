@@ -1306,7 +1306,10 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         // linger included, whether it ends, throws or is cut
         var session = _sessions.GetValueOrDefault(context.Connection.Id);
 
+        var hold = new SessionHold(session);
+
         session?.Begin();
+        context.Features.Set(hold);
 
         try
         {
@@ -1333,7 +1336,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         }
         finally
         {
-            session?.End();
+            hold.End();
         }
     }
 
@@ -1376,13 +1379,14 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
 
     // * an answer's bytes written at its pace (spec 15.12): given the longer of its grace and its
     // bytes at the rate, judged each second on its platform's clock, since what it bounds is the
-    // platform's socket; its socket still holding them past that, its exchange is aborted, and
-    // true. A rate of 0 holds none. Kestrel drops a write to a client gone without a word, before
+    // platform's socket; its socket still holding them past that, its exchange is aborted, its
+    // session's timer let go and its loss told at once, and true once the write settled, which a
+    // socket that takes nothing may hold until its session ends. A rate of 0 holds none. Kestrel drops a write to a client gone without a word, before
     // its abort is told: a flush that finds nothing reading says the answer never went out whole,
     // an IOException
-    private static async Task<bool> WritePaced(HttpContext context, (ReadOnlyMemory<byte> Bytes, (int BytesPerSecond, TimeSpan Grace, TimeProvider Platform) Pace) answer)
+    private static async Task<bool> WritePaced(HttpContext context, (ReadOnlyMemory<byte> Bytes, Action Lost, (int BytesPerSecond, TimeSpan Grace, TimeProvider Platform) Pace) answer)
     {
-        var (bytes, (bytesPerSecond, grace, platform)) = answer;
+        var (bytes, lost, (bytesPerSecond, grace, platform)) = answer;
         var isLate = false;
         long unsent = bytes.Length;
 
@@ -1390,6 +1394,8 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         {
             Volatile.Write(ref isLate, true);
             context.Abort();
+            context.Features.Get<SessionHold>()?.End();
+            lost();
         }
 
         long Unsent()
@@ -2241,10 +2247,13 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
 
                 // ! at its pace: past it, an answer that could not be written, its exchange lost, its
                 // connection dropped at both ends, reported (spec 15.7, 15.12)
-                if (await WritePaced(context, (ending.Bytes, (_options.MinimumSendBytesPerSecond, _options.SendGracePeriod, _platform))))
+                void Lost()
                 {
                     Drop((connection, ServerBounds.LateOf((_options.MinimumSendBytesPerSecond, _options.SendGracePeriod))));
+                }
 
+                if (await WritePaced(context, (ending.Bytes, Lost, (_options.MinimumSendBytesPerSecond, _options.SendGracePeriod, _platform))))
+                {
                     return;
                 }
 

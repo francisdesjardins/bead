@@ -459,7 +459,7 @@ test.describe('boundHandshakeOf', () => {
       return createPeerSocket(remotePort);
     }) as [PeerSocket, PeerSocket, PeerSocket];
 
-    boundHandshakeOf(secure, { headersTimeout: 1_000, platform });
+    const socketOf = boundHandshakeOf(secure, { headersTimeout: 1_000, platform });
     boundHandshakeOf(clear, { headersTimeout: 1_000, platform });
 
     expect(clear.eventNames()).toEqual([]);
@@ -476,7 +476,16 @@ test.describe('boundHandshakeOf', () => {
     secure.emit('connection', unnamed);
 
     // the TLS socket its handshake gives is another object, of the same peer
-    secure.emit('secureConnection', { remoteAddress: '127.0.0.1', remotePort: 2 });
+    const secured = createPeerSocket(2);
+
+    secure.emit('secureConnection', secured);
+
+    expect([socketOf('127.0.0.1|2'), socketOf('127.0.0.1|1')]).toEqual([secured, undefined]);
+
+    secured.emit('close');
+
+    expect(socketOf('127.0.0.1|2')).toBeUndefined();
+
     gone.emit('close');
 
     expect(

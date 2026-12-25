@@ -16,7 +16,7 @@ use tokio::sync::oneshot;
 
 use crate::clock::SharedClock;
 use crate::failure::byte_count_of;
-use crate::http::wire::{Flow, Sending};
+use crate::http::wire::{Flow, PIECE_BYTES, Sending};
 use crate::lock::locked;
 use crate::net::bounds::{SendPace, SendPaceHooks, SendPaceOptions};
 use crate::router::types::{BoxFuture, RouterError};
@@ -25,7 +25,7 @@ use crate::router::types::{BoxFuture, RouterError};
 mod tests;
 
 /// What a response is cut into, each slice its own deadline (transcoding 10.2).
-pub(crate) const SLICE_BYTES: usize = 65_536;
+pub(crate) const SLICE_BYTES: usize = PIECE_BYTES;
 
 /// What hears what a response's writing reports: a drop past a bound, in its words.
 pub(crate) type Report = Arc<dyn Fn(RouterError) + Send + Sync>;
@@ -399,11 +399,11 @@ impl Outlet {
         state.on_gone.push(hear);
     }
 
-    // whether its response is over: its body let go, or cut
+    // whether its body has nothing more to give: let go, cut, or its last slice taken
     fn is_over(&self) -> bool {
         let state = locked(&self.shared.state);
 
-        state.is_gone || state.is_cut
+        state.is_gone || state.is_cut || (state.is_ended && state.slices.is_empty())
     }
 
     // what waits for its reader: its slices, and on its own listener the last one its body gave
@@ -447,7 +447,7 @@ impl Outlet {
                     let outlet = late.upgrade().map(|shared| Self { shared });
 
                     // * a response its body still writes is cut, which reports it; one its body
-                    // let go, its bytes in its socket, is reported here
+                    // gave whole, its bytes on their way, is reported here
                     match outlet.filter(|outlet| !outlet.is_over()) {
                         Some(outlet) => outlet.cut(Some(why)),
                         None => report(RouterError::Other(Arc::new(std::io::Error::other(why)))),

@@ -12,7 +12,7 @@ use core::fmt;
 use core::future::{Future, poll_fn};
 use core::pin::{Pin, pin};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use core::task::{Context, Poll};
+use core::task::{Context, Poll, Waker};
 use core::time::Duration;
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -77,22 +77,123 @@ pub(crate) struct Flow {
     paces: Mutex<Vec<SendPace>>,
     // the answers it still holds, in the order it was handed them
     queue: Arc<SendQueue>,
+    // an HTTP/2 stream's: the flow of its session, and the gate its body gives its pieces through
+    session: Option<Arc<Self>>,
+    gate: Mutex<Gate>,
+}
+
+// what an HTTP/2 stream's body gives its pieces through, one at a time
+#[derive(Debug, Default)]
+struct Gate {
+    // whether a layer above the socket holds the last piece it gave
+    is_held: bool,
+    is_lost: bool,
+    // what wakes its body, while hyper waits on it
+    waker: Option<Waker>,
+}
+
+// what a stream's body does next
+enum Way {
+    Open,
+    Held,
+    Lost,
+}
+
+// a piece on its way: dropped once h2 wrote its last byte, which lets the next one through
+struct Through {
+    bytes: Bytes,
+    stream: Arc<Flow>,
+}
+
+impl AsRef<[u8]> for Through {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl Drop for Through {
+    fn drop(&mut self) {
+        let waker = {
+            let mut gate = locked(&self.stream.gate);
+
+            gate.is_held = false;
+            gate.waker.take()
+        };
+
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
 }
 
 impl Flow {
+    // a stream's flow, of the session `session` is the flow of
+    fn stream_of(session: &Arc<Self>) -> Self {
+        Self {
+            session: Some(Arc::clone(session)),
+            ..Self::default()
+        }
+    }
+
+    // whether its body may give its next piece, `waker` kept while one is held
+    fn way(&self, waker: &Waker) -> Way {
+        let mut gate = locked(&self.gate);
+        let way = match (gate.is_lost, gate.is_held) {
+            (true, _) => Way::Lost,
+            (false, true) => Way::Held,
+            (false, false) => Way::Open,
+        };
+
+        if matches!(way, Way::Held) {
+            gate.waker = Some(waker.clone());
+        }
+
+        drop(gate);
+
+        way
+    }
+
+    // hyper waits on its body, which `waker` wakes
+    fn awaits(&self, waker: &Waker) {
+        locked(&self.gate).waker = Some(waker.clone());
+    }
+
+    // `bytes` on their way through its gate, held until h2 wrote the last of them
+    fn through(self: Arc<Self>, bytes: Bytes) -> Bytes {
+        let mut gate = locked(&self.gate);
+
+        gate.is_held = true;
+        gate.waker = None;
+        drop(gate);
+
+        Bytes::from_owner(Through {
+            bytes,
+            stream: self,
+        })
+    }
+
+    // its socket's: its own, or its session's
+    fn line(&self) -> &Self {
+        self.session.as_deref().unwrap_or(self)
+    }
+
+    fn flushes(&self) -> u64 {
+        self.line().flushes.load(Ordering::SeqCst)
+    }
+
     /// Whether its socket serves an HTTP/2 session.
     pub(crate) fn is_http2(&self) -> bool {
-        self.is_http2.load(Ordering::SeqCst)
+        self.line().is_http2.load(Ordering::SeqCst)
     }
 
     /// Whether its socket held the last bytes written to it, unwritten.
     pub(crate) fn is_blocked(&self) -> bool {
-        self.blocked.load(Ordering::SeqCst)
+        self.line().blocked.load(Ordering::SeqCst)
     }
 
     /// The answers its socket still holds, which a pace takes its place among.
     pub(crate) fn queue(&self) -> Arc<SendQueue> {
-        Arc::clone(&self.queue)
+        Arc::clone(&self.line().queue)
     }
 
     /// `bytes` on their way to its socket, and what tells whether they wait for it still.
@@ -114,7 +215,7 @@ impl Flow {
     /// An answer went before its request's body was whole: its socket closes in stages once its
     /// connection ends.
     pub(crate) fn linger(&self) {
-        self.lingers.store(true, Ordering::SeqCst);
+        self.line().lingers.store(true, Ordering::SeqCst);
     }
 
     /// A request's head read, its answer under way until what it gives is dropped.
@@ -129,7 +230,7 @@ impl Flow {
 
     /// An answer begun, its head handed to hyper.
     pub(crate) fn answer_begun(&self) {
-        self.answered.fetch_add(1, Ordering::SeqCst);
+        self.line().answered.fetch_add(1, Ordering::SeqCst);
     }
 
     /// Its connection ends once what it serves ended, or at once when it serves nothing: its
@@ -138,15 +239,33 @@ impl Flow {
         self.stop.cancel();
     }
 
-    /// Its connection ends at once, its socket let go: an answer it could not write is lost.
+    /// Its connection ends at once, its socket let go: an answer it could not write is lost. A
+    /// stream's body fails, which resets it alone, `INTERNAL_ERROR`; its session ends where hyper
+    /// does not wait on that body, a piece in its hands and the window at 0.
     pub(crate) fn abort(&self) {
+        if let Some(session) = &self.session {
+            let waker = {
+                let mut gate = locked(&self.gate);
+
+                gate.is_lost = true;
+                gate.waker.take()
+            };
+
+            match waker {
+                Some(waker) => waker.wake(),
+                None => session.abort(),
+            }
+
+            return;
+        }
+
         self.abort.cancel();
         self.stop.cancel();
     }
 
     /// Holds `pace` until its connection ends, or it judges nothing waits.
     pub(crate) fn pace(&self, pace: SendPace) {
-        let mut paces = locked(&self.paces);
+        let mut paces = locked(&self.line().paces);
 
         paces.retain(SendPace::is_running);
         paces.push(pace);
@@ -212,7 +331,7 @@ impl Sending {
     pub(crate) fn is_waiting(&self) -> bool {
         let left = self.left.load(Ordering::SeqCst);
 
-        left == HELD || (self.flow.is_blocked() && self.flow.flushes.load(Ordering::SeqCst) <= left)
+        left == HELD || (self.flow.is_blocked() && self.flow.flushes() <= left)
     }
 }
 
@@ -231,8 +350,7 @@ impl AsRef<[u8]> for Owned {
 
 impl Drop for Owned {
     fn drop(&mut self) {
-        self.left
-            .store(self.flow.flushes.load(Ordering::SeqCst), Ordering::SeqCst);
+        self.left.store(self.flow.flushes(), Ordering::SeqCst);
     }
 }
 
@@ -300,8 +418,10 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
 }
 
 // ! what a body hands hyper at once: a platform's socket may take a whole answer in one write,
-// whatever its client reads, which would hide its pace
-const PIECE_BYTES: usize = 65_536;
+// whatever its client reads, which would hide its pace. A prime, so that the windows clients give,
+// 64 KiB or 6 MiB, are no whole number of pieces: at a window of 0, hyper holds the next piece and
+// hears no body fail
+pub(crate) const PIECE_BYTES: usize = 65_521;
 
 /// The next piece of `bytes`, [`PIECE_BYTES`] at most, none left once the last is taken.
 pub(crate) fn piece_of(bytes: &mut Option<Bytes>) -> Option<Bytes> {
@@ -345,6 +465,8 @@ pub(crate) struct AnswerBody {
     closed: Option<Closed>,
     // the answer it settles as hyper lets it go
     under_way: Option<UnderWay>,
+    // over HTTP/2, its stream, whose gate its pieces go through
+    stream: Option<Arc<Flow>>,
 }
 
 impl fmt::Debug for AnswerBody {
@@ -368,6 +490,7 @@ impl AnswerBody {
             is_cut: false,
             closed: None,
             under_way: None,
+            stream: None,
         }
     }
 
@@ -382,6 +505,7 @@ impl AnswerBody {
                 is_cut: false,
                 closed: None,
                 under_way: None,
+                stream: None,
             },
             sender,
         )
@@ -396,6 +520,7 @@ impl AnswerBody {
             is_cut: false,
             closed: None,
             under_way: None,
+            stream: None,
         }
     }
 
@@ -405,30 +530,8 @@ impl AnswerBody {
         self
     }
 
-    fn ended(&mut self) {
-        self.is_whole = true;
-
-        if let Some(closed) = self.closed.take() {
-            closed(true);
-        }
-    }
-}
-
-impl Drop for AnswerBody {
-    fn drop(&mut self) {
-        drop(self.under_way.take());
-
-        if let Some(closed) = self.closed.take() {
-            closed(self.is_whole);
-        }
-    }
-}
-
-impl Body for AnswerBody {
-    type Data = Bytes;
-    type Error = Cut;
-
-    fn poll_frame(
+    // what it carries, piece by piece
+    fn poll_carried(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Cut>>> {
@@ -439,7 +542,7 @@ impl Body for AnswerBody {
             Carried::Whole(bytes) => {
                 let piece = piece_of(bytes);
 
-                if bytes.is_none() {
+                if bytes.is_none() && (this.stream.is_none() || piece.is_none()) {
                     this.ended();
                 }
 
@@ -476,7 +579,65 @@ impl Body for AnswerBody {
         }
     }
 
+    fn ended(&mut self) {
+        self.is_whole = true;
+
+        if let Some(closed) = self.closed.take() {
+            closed(true);
+        }
+    }
+}
+
+impl Drop for AnswerBody {
+    fn drop(&mut self) {
+        drop(self.under_way.take());
+
+        if let Some(closed) = self.closed.take() {
+            closed(self.is_whole);
+        }
+    }
+}
+
+impl Body for AnswerBody {
+    type Data = Bytes;
+    type Error = Cut;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Cut>>> {
+        let Some(stream) = self.stream.clone() else {
+            return self.poll_carried(context);
+        };
+
+        match stream.way(context.waker()) {
+            Way::Lost => return Poll::Ready(Some(Err(Cut))),
+            Way::Held => return Poll::Pending,
+            Way::Open => {}
+        }
+
+        match self.as_mut().poll_carried(context) {
+            Poll::Ready(Some(Ok(frame))) => {
+                let bytes = frame.into_data().unwrap_or_default();
+
+                Poll::Ready(Some(Ok(Frame::data(stream.through(bytes)))))
+            }
+            Poll::Ready(ended) => Poll::Ready(ended),
+            Poll::Pending => {
+                stream.awaits(context.waker());
+
+                Poll::Pending
+            }
+        }
+    }
+
     fn is_end_stream(&self) -> bool {
+        if let Some(stream) = &self.stream
+            && locked(&stream.gate).is_held
+        {
+            return false;
+        }
+
         match &self.carried {
             Carried::Whole(bytes) => bytes.is_none(),
             Carried::Streamed(_) => false,
@@ -834,9 +995,15 @@ where
         TokioIo::new(socket),
         service_fn(move |request: Request<Incoming>| {
             let under_way = serving.head_read();
-            let answered = exchange(request, &serving);
+            let stream = Arc::new(Flow::stream_of(&serving));
+            let answered = exchange(request, &stream);
             let streamed: BoxFuture<Result<Response<AnswerBody>, Reset>> = Box::pin(async move {
-                reset_of(answered.await.map(|response| under_way.answered(response)))
+                reset_of(answered.await.map(|response| {
+                    let mut response = under_way.answered(response);
+
+                    response.body_mut().stream = Some(stream);
+                    response
+                }))
             });
 
             streamed
