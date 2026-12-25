@@ -610,6 +610,59 @@ public sealed partial class RouterClientTests
         Assert.Equal(DefaultJwt, router.Credential);
     }
 
+    // debugging 9.3, 9.6: the call started, so what refuses it ends it
+    [Theory]
+    [InlineData(CredentialScheme.None, "Carries", false)]
+    [InlineData(CredentialScheme.None, "IsSecure", false)]
+    [InlineData(CredentialScheme.Jwt, "Carries", false)]
+    [InlineData(CredentialScheme.Jwt, "IsSecure", true)]
+    [InlineData(CredentialScheme.Elsewhere, "Carries", true)]
+    [InlineData(CredentialScheme.Elsewhere, "IsSecure", true)]
+    // refused already, so asked no more
+    [InlineData(CredentialScheme.Elsewhere, "IsSecure", true, false)]
+    public async Task Fails_a_call_with_what_its_transport_throws_as_it_is_asked_what_the_call_needs_nothing_sent_and_asks_nothing_of_one_that_presents_none(
+        CredentialScheme scheme,
+        string member,
+        bool fails,
+        bool carries = true)
+    {
+        using var scripted = new ScriptedRouter(new RouterClientOptions());
+        var broken = new InvalidOperationException("the transport broke");
+
+        scripted.Transport.CarriesCredential = carries;
+        scripted.Transport.AskErrors[member] = broken;
+
+        var call = CallOf(scripted.Router, scheme switch
+        {
+            CredentialScheme.Jwt => DefaultJwt,
+            CredentialScheme.Elsewhere => Credential.Elsewhere("Interop sub=ada"),
+            _ => Credential.None,
+        });
+
+        await scripted.Settle();
+        Assert.Equal(fails ? 0 : 1, scripted.Transport.Sent.Count);
+        Assert.Empty(scripted.Errors);
+
+        if (!fails)
+        {
+            return;
+        }
+
+        var refused = await Record.ExceptionAsync(() =>
+        {
+            return call.WaitAsync(Patience, Cancelled);
+        });
+
+        if (carries)
+        {
+            Assert.Same(broken, refused);
+        }
+        else
+        {
+            Assert.Equal((ushort)ProtocolCode.DestinationUnreachable, Assert.IsType<FailureException>(refused).Code);
+        }
+    }
+
     [Fact]
     public async Task Answers_a_command_presenting_ELSEWHERE_whose_transport_carried_nothing_SESSION_REQUIRED_no_credential_came_and_resolves_one_that_carried_a_value_by_its_verifier()
     {

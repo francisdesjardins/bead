@@ -240,19 +240,29 @@ public sealed partial class RouterServerTests
         AssertCountedProcedureFailed(counted);
     }
 
-    // debugging 9.7
-    [Fact]
-    public async Task Counts_a_command_to_a_connection_not_open_as_started_and_closed_in_the_turn_it_started()
+    // debugging 9.7: whatever it presents, which its transport carries nowhere
+    [Theory]
+    [InlineData(CredentialScheme.None)]
+    [InlineData(CredentialScheme.Opaque)]
+    [InlineData(CredentialScheme.Jwt)]
+    [InlineData(CredentialScheme.Elsewhere)]
+    public async Task Counts_a_command_to_a_connection_not_open_as_started_and_closed_in_the_turn_it_started(CredentialScheme scheme)
     {
         var registry = new MetricsRegistry();
 
         Start(new RouterServerOptions { MetricsRegistry = registry });
+        _transport.Uncarrying.Add(Second);
+        _transport.InTheClear.Add(Second);
 
-        var series = Router.DeclareRequester(Echo);
+        var command = CommandOf(Second);
 
         await Assert.ThrowsAsync<DisconnectException>(() =>
         {
-            return Router.Request(BytesOf("x"), CommandOf(Second) with { Series = series }).WaitAsync(Patience, Cancelled);
+            return Router.Request(BytesOf("x"), command with
+            {
+                Options = command.Options with { Credential = PresentedAs(scheme) },
+                Series = Router.DeclareRequester(Echo),
+            }).WaitAsync(Patience, Cancelled);
         });
         Assert.Equal(
             [

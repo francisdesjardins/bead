@@ -254,8 +254,10 @@ internal sealed partial class RouterCore
                         Timeout.InfiniteTimeSpan)
                     : null;
             }
-            catch (Exception reason) when (pendingRequest.Timer is not null)
+            catch (Exception reason) when (pendingRequest.Timer is not null
+                || (pendingRequest.Receiving is { } receiving && _receivings.IsWaiting(receiving.Transfer)))
             {
+                // a result that waits for the budget bounds its call by its wait (spec 12.4)
                 _port.Report(reason, call.ConnectionHandle);
 
                 return;
@@ -288,8 +290,9 @@ internal sealed partial class RouterCore
             // its upgrade carried alone (spec 13.4)
             var carries = carried is { } bytes && _port.Carries(bytes, connectionHandle);
 
-            // asked of a bearer credential alone, since what its transport throws fails the call
-            var isSecure = presented is not { Scheme: CredentialScheme.Jwt or CredentialScheme.Elsewhere } || _port.IsSecure(connectionHandle);
+            // asked of a JWT, and of an ELSEWHERE that is carried, alone: what its transport throws
+            // fails the call
+            var isSecure = (carries || presented is { Scheme: CredentialScheme.Jwt }) && _port.IsSecure(connectionHandle);
 
             refusal ??= CallSession.UncarriedOf(presented, (carries, isSecure));
 
@@ -316,8 +319,8 @@ internal sealed partial class RouterCore
             var options = request.Options;
             var procedure = request.Procedure;
 
-            // * a refusal its router judged before the call came, then its credential's, come before the
-            // connection's state, as on the TypeScript side, whose router judges both before its core
+            // * a refusal its router judged before the call came goes first, then the connection's state,
+            // then the credential's, whose transport is asked of no connection that is gone
             if (request.Refusal is { } judged)
             {
                 throw new FailureException(judged, new FailureException.Raised(FailureOrigin.Local, _side))
@@ -327,13 +330,13 @@ internal sealed partial class RouterCore
                 };
             }
 
-            var (credential, carried) = PresentedOf(request);
-
             // a call to a connection not open fails as one whose connection closes: one race with a close
             if (!_port.IsOpen(request.ConnectionHandle))
             {
                 throw new DisconnectException($"{request.ConnectionHandle} is not an open connection");
             }
+
+            var (credential, carried) = PresentedOf(request);
 
             // ! as many calls waiting as its peer answers at once: one more would be refused, so it
             // fails before it goes, drawing no call id, as an HTTP/2 endpoint never passes the streams

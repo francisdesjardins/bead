@@ -147,6 +147,28 @@ public sealed partial class RouterServerTests
         return false;
     }
 
+    // a destination of these tests' audience, a connection or a client's router
+    private DestinationRegistration RegisterTarget(object target)
+    {
+        var options = new DestinationOptions { Audience = Audience };
+
+        return target is ConnectionTarget connection
+            ? Router.RegisterDestination(connection, options)
+            : Router.RegisterDestination((IRouterTarget)target, options);
+    }
+
+    // what a call of the router's own presents, by its scheme
+    private static Credential PresentedAs(CredentialScheme scheme)
+    {
+        return scheme switch
+        {
+            CredentialScheme.Opaque => Credential.Opaque(),
+            CredentialScheme.Jwt => Credential.Jwt("a.b.c"),
+            CredentialScheme.Elsewhere => Credential.Elsewhere("ada +61000"),
+            _ => Credential.None,
+        };
+    }
+
     // the router's gauges of `names`, as "name count"
     private async Task<List<string>> CountsOf(params string[] names)
     {
@@ -557,12 +579,14 @@ public sealed partial class RouterServerTests
         Assert.Equal(["abandonedCalls 0"], await CountsOf("abandonedCalls"));
     }
 
-    // spec 12.8: a call given no time, so no timer runs before its result's; decision 0011
+    // spec 12.8: a call given no time, so no timer runs before its result's; one given some still ends
+    // as its wait for the budget is refused; decision 0011
     [Theory]
     [InlineData("opening", 1)]
     [InlineData("waiting", 0)]
+    [InlineData("waiting", 0, 60_000)]
     [InlineData("admitted", 2)]
-    public async Task A_call_whose_timer_its_clock_refuses_as_its_result_comes_fails_with_the_clock_s_error_and_is_cancelled(string moment, int refusals)
+    public async Task A_call_whose_timer_its_clock_refuses_as_its_result_comes_fails_with_the_clock_s_error_and_is_cancelled(string moment, int refusals, int timeout = Timeout.Infinite)
     {
         var clock = StartRefusing(OneTransfer);
 
@@ -575,7 +599,7 @@ public sealed partial class RouterServerTests
             SentSince();
         }
 
-        var call = Router.Request(BytesOf("all"), CommandOf(First, Timeout.InfiniteTimeSpan));
+        var call = Router.Request(BytesOf("all"), CommandOf(First, TimeSpan.FromMilliseconds(timeout)));
 
         await Settle();
 
@@ -608,6 +632,48 @@ public sealed partial class RouterServerTests
         Assert.Equal(["pendingCalls 0", moment == "waiting" ? "receivingTransfers 1" : "receivingTransfers 0"], await CountsOf("pendingCalls", "receivingTransfers"));
     }
 
+    // spec 12.4, 12.8: its wait bounds it, half the inactivity; decision 0011
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    // the credit's, and that of the chunk it lets go
+    [InlineData(true, 2)]
+    public async Task A_call_whose_result_waits_for_the_budget_ends_with_that_wait_whether_a_credit_of_its_request_sets_a_timer_going_or_its_clock_refuses_it(bool isCredited, int refusals)
+    {
+        var clock = StartRefusing(OneTransfer);
+
+        RegisterUnreached();
+        Deliver(First, OpeningOf(1));
+        await Settle();
+
+        var call = Router.Request(new byte[RefusedTotal], CommandOf(First, TimeSpan.FromSeconds(60)));
+
+        await Settle();
+        Deliver(First, ResultOpening());
+        await Settle();
+        await AdvanceBy(10_000);
+        clock.Refuses = refusals == 0 ? Never : Always;
+
+        if (isCredited)
+        {
+            Deliver(First, CreditOfOneChunk(2, OpeningOf(2).Payload.Length));
+            await Settle();
+        }
+
+        clock.Refuses = Never;
+        Assert.Equal(Enumerable.Repeat(RefusalReported, refusals), Reported());
+        await AdvanceBy(4_999);
+        Assert.False(call.IsCompleted);
+        await AdvanceBy(1);
+        Assert.Equal(
+            (ushort)ProtocolCode.CapacityExceeded,
+            (await Assert.ThrowsAsync<FailureException>(() =>
+            {
+                return call.WaitAsync(Patience, Cancelled);
+            })).Code);
+        Assert.Equal("first cancel 2", SentSince()[^1]);
+    }
+
     // spec 12.8: whichever end of its transfers the call is, it waits on; decision 0011
     [Theory]
     // its request credited one chunk, whose hand-off sets the timer going too
@@ -615,15 +681,39 @@ public sealed partial class RouterServerTests
     // its own timeout runs still, from its start
     [InlineData("result opened", 60_000, 1)]
     [InlineData("result received", 40_000, 1)]
+    // its request credited as the result waited; the call abandoned's timer is refused too
+    [InlineData("result admitted", 40_000, 2)]
     public async Task A_call_whose_timer_its_clock_refuses_past_its_first_keeps_the_timer_it_had_the_refusal_reported(string moment, int due, int refusals)
     {
         var clock = StartRefusing(OneTransfer);
-        var isSending = moment == "request credited";
+        var isAdmitted = moment == "result admitted";
+
+        if (isAdmitted)
+        {
+            RegisterUnreached();
+            Deliver(First, OpeningOf(1));
+            await Settle();
+        }
+
+        var isSending = isAdmitted || moment == "request credited";
         var call = Router.Request(isSending ? new byte[RefusedTotal] : BytesOf("all"), CommandOf(First, TimeSpan.FromSeconds(60)));
         var elapsed = 10_000;
 
         await Settle();
+
+        if (isAdmitted)
+        {
+            Deliver(First, ResultOpening());
+            await Settle();
+        }
+
         await AdvanceBy(10_000);
+
+        if (isAdmitted)
+        {
+            Deliver(First, CreditOfOneChunk(2, OpeningOf(2).Payload.Length));
+            await Settle();
+        }
 
         if (moment == "result received")
         {
@@ -639,6 +729,7 @@ public sealed partial class RouterServerTests
         {
             "request credited" => CreditOfOneChunk(2, OpeningOf(2).Payload.Length),
             "result opened" => ResultOpening(),
+            "result admitted" => CancelOf(1),
             _ => ResultChunks()[0],
         });
         await Settle();
@@ -773,17 +864,24 @@ public sealed partial class RouterServerTests
     [InlineData(nameof(ScriptedTransport.IsTwoWay), 0, false)]
     [InlineData(nameof(ScriptedTransport.CarriesCredential), 0, true)]
     [InlineData(nameof(ScriptedTransport.IsSecure), 0, true)]
-    public async Task What_a_transport_throws_as_it_is_asked_of_a_procedure_or_of_a_relay_s_target_fails_its_call_and_is_reported(string member, ushort past, bool presents)
+    // the target a client's router
+    [InlineData(nameof(PipeClient.Carries), 0, true, true)]
+    [InlineData(nameof(PipeClient.IsSecure), 0, true, true)]
+    public async Task What_a_transport_throws_as_it_is_asked_of_a_procedure_or_of_a_relay_s_target_fails_its_call_and_is_reported(string member, ushort past, bool presents, bool isClient = false)
     {
         _transport.IsNaming = true;
         StartRefusing(null, Admitting);
         _transport.Open(Second);
         RegisterUnreached();
 
-        var registration = Router.RegisterDestination(new ConnectionTarget(Second), new DestinationOptions { Audience = Audience });
+        using var device = DeviceOf(new Setup());
+
+        device.Pipe.CarriesCredential = true;
+
+        var registration = RegisterTarget(isClient ? device.ToDevice : new ConnectionTarget(Second));
         var request = RequestOf(1, Echo with { ProcedureId = (ushort)(Echo.ProcedureId + past) });
 
-        _transport.AskErrors[member] = new InvalidOperationException("the transport broke");
+        (isClient ? device.Pipe.AskErrors : _transport.AskErrors)[member] = new InvalidOperationException("the transport broke");
 
         if (member != nameof(ScriptedTransport.TakesProcedure))
         {
@@ -810,12 +908,18 @@ public sealed partial class RouterServerTests
     [InlineData(nameof(ScriptedTransport.CarriesCredential), false)]
     [InlineData(nameof(ScriptedTransport.IsSecure), false)]
     [InlineData(nameof(ScriptedTransport.CarriesCredential), true)]
-    public async Task A_relayed_request_crosses_though_its_target_s_transport_throws_as_it_is_asked_what_that_request_does_not_need(string member, bool isToken)
+    // the target a client's router
+    [InlineData(nameof(PipeClient.Carries), false, true)]
+    [InlineData(nameof(PipeClient.IsSecure), false, true)]
+    [InlineData(nameof(PipeClient.Carries), true, true)]
+    public async Task A_relayed_request_crosses_though_its_target_s_transport_throws_as_it_is_asked_what_that_request_does_not_need(string member, bool isToken, bool isClient = false)
     {
         StartRefusing(null, Admitting);
         _transport.Open(Second);
 
-        var registration = Router.RegisterDestination(new ConnectionTarget(Second), new DestinationOptions { Audience = Audience });
+        using var device = DeviceOf(new Setup { IsSecure = true });
+
+        var registration = RegisterTarget(isClient ? device.ToDevice : new ConnectionTarget(Second));
         var request = To(registration.Destination.DestinationId, RequestOf(1));
 
         if (isToken)
@@ -823,10 +927,84 @@ public sealed partial class RouterServerTests
             request = Presenting(request, Credential.Jwt(JwtOf(_time.GetUtcNow().ToUnixTimeSeconds() + 60)));
         }
 
-        _transport.AskErrors[member] = new InvalidOperationException("the transport broke");
+        (isClient ? device.Pipe.AskErrors : _transport.AskErrors)[member] = new InvalidOperationException("the transport broke");
         _transport.Carrying(First, (EnvelopeCodec.WriteEnvelope(request), "ada +61000"));
         await Settle();
-        Assert.Equal(["second request 2 "], SentSince());
+
+        if (isClient)
+        {
+            Assert.Equal([EnvelopeKind.Request], KindsOf(device.Pipe.ClientSent));
+        }
+        else
+        {
+            Assert.Equal(["second request 2 "], SentSince());
+        }
+
         Assert.Empty(Reported());
+    }
+
+    // debugging 9.3, 9.6: the call started, so what refuses it ends it, and is counted
+    [Theory]
+    [InlineData(CredentialScheme.None, nameof(ScriptedTransport.CarriesCredential), null)]
+    [InlineData(CredentialScheme.None, nameof(ScriptedTransport.IsSecure), null)]
+    [InlineData(CredentialScheme.Jwt, nameof(ScriptedTransport.CarriesCredential), null)]
+    [InlineData(CredentialScheme.Jwt, nameof(ScriptedTransport.IsSecure), "outcome=\"error\"")]
+    [InlineData(CredentialScheme.Elsewhere, nameof(ScriptedTransport.CarriesCredential), "outcome=\"error\"")]
+    [InlineData(CredentialScheme.Elsewhere, nameof(ScriptedTransport.IsSecure), "outcome=\"error\"")]
+    // refused already, so asked no more
+    [InlineData(CredentialScheme.Elsewhere, nameof(ScriptedTransport.IsSecure), "outcome=\"failure\",code=\"DESTINATION_UNREACHABLE\"", false)]
+    public async Task A_server_s_own_call_whose_transport_throws_as_it_is_asked_what_the_call_needs_fails_with_that_throw_counted_an_error_and_reported_nowhere(
+        CredentialScheme scheme,
+        string member,
+        string? counted,
+        bool carries = true)
+    {
+        var registry = new MetricsRegistry();
+        var broken = new InvalidOperationException("the transport broke");
+
+        Start(new RouterServerOptions { MetricsRegistry = registry });
+        _transport.Open(First);
+        _transport.AskErrors[member] = broken;
+
+        if (!carries)
+        {
+            _transport.Uncarrying.Add(First);
+        }
+
+        var command = CommandOf(First, Timeout.InfiniteTimeSpan);
+        var call = Router.Request(BytesOf("x"), command with
+        {
+            Options = command.Options with { Credential = PresentedAs(scheme) },
+            Series = Router.DeclareRequester(Echo),
+        });
+
+        await Settle();
+        Assert.Equal(counted is null ? ["first request 2 x"] : [], SentSince());
+        Assert.Empty(Reported());
+        Assert.Equal(
+            counted is null ? [] : [$"bead_client_call_handled_total{{type=\"command\",{counted}}} 1"],
+            CountedOf((registry, "echo")).Where((line) =>
+            {
+                return line.StartsWith("bead_client_call_handled", StringComparison.Ordinal);
+            }));
+
+        if (counted is null)
+        {
+            return;
+        }
+
+        var refused = await Record.ExceptionAsync(() =>
+        {
+            return call.WaitAsync(Patience, Cancelled);
+        });
+
+        if (carries)
+        {
+            Assert.Same(broken, refused);
+        }
+        else
+        {
+            Assert.Equal((ushort)ProtocolCode.DestinationUnreachable, Assert.IsType<FailureException>(refused).Code);
+        }
     }
 }
