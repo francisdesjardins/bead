@@ -1216,8 +1216,9 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         // ! MQTTnet may fail what waits on a link as it goes down before its end is told, or refuse
         // what is asked once it knows itself down: a lost link all the same, failed once its end was
         // told, its Down raised before, so that its participant, which counts that Down as it is
-        // raised, judges what failed of it on a lost link (spec 15.21, 15.24)
-        catch (Exception reason) when (asked.Link.IsEnded || !asked.Link.Client.IsConnected || reason is MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException || IsFailedWrite(reason))
+        // raised, judges what failed of it on a lost link (spec 15.21, 15.24). A packet it cannot
+        // decode fails what waits with that packet's violation, before it ends the link
+        catch (Exception reason) when (asked.Link.IsEnded || !asked.Link.Client.IsConnected || reason is MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException or MqttProtocolViolationException || IsFailedWrite(reason))
         {
             // ! its reads tell the end a failed write is part of; where none does within a
             // connectTimeout, its link is lost all the same, and nothing waits on it for good. A

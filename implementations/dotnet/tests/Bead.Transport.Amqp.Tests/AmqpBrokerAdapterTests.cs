@@ -3549,7 +3549,9 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                     return IsAttachOf(frame, NameQueue);
                 });
 
-                Assert.Equal((name, isBelow), (name, attaching.Channel < connection.LinkOf(InboxQueue).Channel));
+                // ! asked of the legs below alone: its inbox takes its management's channel where the
+                // library freed it by then, and a name's session is below or above it by that race
+                Assert.True(!isBelow || attaching.Channel < connection.LinkOf(InboxQueue).Channel, name);
                 _script.Holding = (_) =>
                 {
                     return false;
@@ -3608,7 +3610,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
                     return IsAttachOf(frame, NameQueue);
                 });
 
-                Assert.Equal((name, isBelow), (name, attaching.Channel < connection.LinkOf(InboxQueue).Channel));
+                Assert.True(!isBelow || attaching.Channel < connection.LinkOf(InboxQueue).Channel, name);
                 _script.Holding = (_) =>
                 {
                     return false;

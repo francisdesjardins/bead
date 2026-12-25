@@ -195,7 +195,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   take.
 - On the C# side, a publication, a subscription or an unsubscription under way over MQTT as its broker
   ends the connection fails with the `IOException` of a lost link. It could fail with an
-  `OperationCanceledException` that its caller never asked for.
+  `OperationCanceledException` that its caller never asked for, or with MQTTnet's
+  `MqttProtocolViolationException` when the broker sent a packet it cannot decode.
 - On the C# side, a stream whose client left a gateway writes nothing more once its exchange is over. The
   failure that ends it could be written late, on the response of the next exchange when its host reuses
   its context, as Kestrel does over HTTP/2.

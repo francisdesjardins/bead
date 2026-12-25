@@ -35,9 +35,12 @@ public sealed class BrokerTransportClientTests
         var opener = await OpenerOf(heard);
 
         await scheduler.WhenIdle();
-        await continuations.RunOne();
         await peer.Publish(new BrokerPublication { Topic = Inbox, Payload = AcceptOf(opener) });
         await scheduler.WhenIdle();
+
+        // ! run once its ACCEPT was taken, never before: whichever wait its opening had reached, one
+        // continuation ends it, and the next is its connect's
+        await continuations.RunOne();
         using var released = new ManualResetEventSlim(false);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -115,9 +118,12 @@ public sealed class BrokerTransportClientTests
         var opener = await OpenerOf(heard);
 
         await scheduler.WhenIdle();
-        await continuations.RunOne();
         await peer.Publish(new BrokerPublication { Topic = Inbox, Payload = AcceptOf(opener) });
         await scheduler.WhenIdle();
+
+        // ! run once its ACCEPT was taken, never before: whichever wait its opening had reached, one
+        // continuation ends it, and the next is its connect's
+        await continuations.RunOne();
 
         using var released = new ManualResetEventSlim(false);
         var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1613,9 +1619,15 @@ public sealed class BrokerTransportClientTests
             return reconnecting.WaitAsync(BrokerPair.Patience, Cancelled);
         });
 
-        // ! a cancel made first carries the stop too, unless the reconnection resumed before it
         Assert.Equal(TransportReconnection.Cancelled, cancelled.Message);
-        Assert.Contains(cancelled.InnerException?.Message, isStopFirst ? ["the participant ada stopped"] : new[] { "the participant ada stopped", null });
+
+        // ! a cancel made first carries the stop too, unless the reconnection resumed before it: its
+        // wait's own cancel is inside then
+        if (isStopFirst || cancelled.InnerException is not TaskCanceledException)
+        {
+            Assert.Equal("the participant ada stopped", cancelled.InnerException?.Message);
+        }
+
         await Task.WhenAll(first, second).WaitAsync(BrokerPair.Patience, Cancelled);
     }
 

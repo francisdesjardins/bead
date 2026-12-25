@@ -1219,12 +1219,21 @@ const brokersUp = (plan, options) => {
 
     pulled(options.log(`pull-${String(host)}`), { kinds: each, place });
     options.up.push(host);
-    runTo(
-      options.log(`up-${String(host)}`),
-      'docker',
-      ['compose', 'up', '-d', '--wait', ...each],
-      place
-    );
+    try {
+      runTo(
+        options.log(`up-${String(host)}`),
+        'docker',
+        ['compose', 'up', '-d', '--wait', ...each],
+        place
+      );
+    } catch (error) {
+      // ! before its brokers go down, and with them what they said: compose tells an exit's code alone
+      const said = options.log(`said-${String(host)}`);
+
+      runTo(said, 'docker', ['compose', 'logs', '--no-color', '--tail', '40', ...each], place);
+
+      throw new Error(`${saidOf(error)}\nits brokers said, ${said}:\n${tailOf(said, 90)}`);
+    }
   }
 };
 

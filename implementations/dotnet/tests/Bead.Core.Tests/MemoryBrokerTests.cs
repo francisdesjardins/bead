@@ -255,14 +255,21 @@ public sealed class MemoryBrokerTests
         // retained, as a test asks; and a message whose life passed before it was handed on, deleted:
         // routed in its turn, its life past in the turn queued behind it, ahead of the one that
         // hands it on
+        // ! both queued from one turn: queued from here, the first could run before the second is
         await publisher.PublishRetained(PublicationOf(9));
 
-        var expiring = publisher.Publish(PublicationOf(10) with { ExpiresAfter = TimeSpan.FromSeconds(1) });
-
-        await broker.Turn(() =>
+        var expiring = await scheduler.Run(() =>
         {
-            clock.Advance(TimeSpan.FromSeconds(2));
+            var publishing = publisher.Publish(PublicationOf(10) with { ExpiresAfter = TimeSpan.FromSeconds(1) });
+
+            _ = broker.Turn(() =>
+            {
+                clock.Advance(TimeSpan.FromSeconds(2));
+            });
+
+            return Task.FromResult(publishing);
         });
+
         Assert.Equal(BrokerPublished.Taken, await expiring);
         await scheduler.WhenIdle();
         Assert.Equal(["retained 09"], heard);
@@ -427,10 +434,17 @@ public sealed class MemoryBrokerTests
             return bob.Publish(new BrokerPublication { Topic = inbox, Payload = "fives"u8.ToArray() });
         })).Message);
 
-        // * published, then its subscriber's link lost in the same turn: what it held goes with it
-        var published = bob.Publish(new BrokerPublication { Topic = inbox, Payload = "lost"u8.ToArray() });
+        // * published, then its subscriber's link lost, both queued from one turn: what it held goes
+        // with it
+        var published = await scheduler.Run(() =>
+        {
+            var publishing = bob.Publish(new BrokerPublication { Topic = inbox, Payload = "lost"u8.ToArray() });
 
-        ada.Lose();
+            ada.Lose();
+
+            return Task.FromResult(publishing);
+        });
+
         await scheduler.WhenIdle();
         Assert.Equal((BrokerPublished.Taken, 0, 1), (await published, heard.Count, downs));
         Assert.Equal("the link of ada is not up", (await Assert.ThrowsAsync<InvalidOperationException>(() =>

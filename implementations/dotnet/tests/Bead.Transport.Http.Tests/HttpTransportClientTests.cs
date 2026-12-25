@@ -1160,6 +1160,10 @@ public sealed partial class HttpTransportClientTests
         public async ValueTask DisposeAsync()
         {
             await _stop.CancelAsync();
+
+            // ! its accept loop first: a listener stopped between two accepts fails the next with a
+            // NullReferenceException
+            await _accepting;
             _listener.Stop();
 
             Task[] pumps;
@@ -1174,7 +1178,7 @@ public sealed partial class HttpTransportClientTests
                 pumps = [.. _pumps];
             }
 
-            await Task.WhenAll([.. pumps, _accepting]);
+            await Task.WhenAll(pumps);
             _stop.Dispose();
         }
     }
@@ -1335,6 +1339,10 @@ public sealed partial class HttpTransportClientTests
         public async ValueTask DisposeAsync()
         {
             await _stop.CancelAsync();
+
+            // ! its accept loop first: a listener stopped between two accepts fails the next with a
+            // NullReferenceException
+            await _accepting;
             _listener.Stop();
 
             Task[] serving;
@@ -1344,7 +1352,7 @@ public sealed partial class HttpTransportClientTests
                 serving = [.. _serving];
             }
 
-            await Task.WhenAll([.. serving, _accepting]);
+            await Task.WhenAll(serving);
             _stop.Dispose();
         }
     }
@@ -5333,6 +5341,12 @@ public sealed partial class HttpTransportClientTests
                     return client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = ends.Port, Timeout = call.Timeout, CancellationToken = call.Token });
                 },
                 DisposedAs = typeof(HttpRequestException),
+                Holding = ends.Server is { } server
+                    ? () =>
+                    {
+                        return new HeldServer(server);
+                    }
+                : null,
                 Server = ends.Server,
                 Reached = ends.Reached,
                 Quiet = Quiet,

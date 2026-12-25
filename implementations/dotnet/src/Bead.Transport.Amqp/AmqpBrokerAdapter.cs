@@ -1709,7 +1709,12 @@ public sealed class AmqpBrokerAdapter : IBrokerAdapter, IAsyncDisposable
             }
             finally
             {
-                await management.Close((_options.ConnectTimeout, _platform));
+                // ! its END past its bound is this queue's bound passed too: of two timers of one length
+                // either fires first, and a session begun in between would stand beside its management's
+                if (!await management.Close((_options.ConnectTimeout, _platform)))
+                {
+                    await timeout.CancelAsync();
+                }
             }
 
             return await ReceiverOf((link, topic, queue, Again: null), linked.Token);
