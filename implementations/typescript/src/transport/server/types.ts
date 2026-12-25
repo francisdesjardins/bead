@@ -827,7 +827,7 @@ export interface IHTTPResponseLike {
    * way, and stays so behind one that closes its connection.
    */
   readonly socket?: object | null | undefined;
-  /** HTTP/2's stream, which a malformed request's reset closes with its error code. */
+  /** HTTP/2's stream, which a malformed request or an answer cut partway closes with its error code. */
   readonly stream?: { close(code?: number): void } | undefined;
   /** Sets a field the head carries, which `writeHead` merges with its own. */
   setHeader(name: string, value: string): unknown;
