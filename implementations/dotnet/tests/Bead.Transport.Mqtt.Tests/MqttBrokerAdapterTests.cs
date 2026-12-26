@@ -1804,7 +1804,7 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Drains_its_MQTT_WebSocket_without_answering_a_ping_after_its_close()
+    public async Task Drains_its_MQTT_WebSocket_answering_a_ping_after_its_close()
     {
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -1817,13 +1817,11 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         Assert.Equal((8, "03E8"), await NextFrameOf(stream));
 
         await stream.WriteAsync((byte[])[0x89, 4, .. "beat"u8], Cancelled);
-        var reading = stream.ReadAsync(new byte[1], Cancelled).AsTask();
-        await Task.Delay(250, Cancelled);
-        Assert.False(reading.IsCompleted);
+        Assert.Equal((10, "62656174"), await NextFrameOf(stream));
         Assert.False(stopping.IsCompleted);
 
         await stream.WriteAsync(CloseOf((1000, "")), Cancelled);
-        Assert.Equal(0, await reading.WaitAsync(Patience, Cancelled));
+        Assert.Equal(0, await stream.ReadAsync(new byte[1], Cancelled).AsTask().WaitAsync(Patience, Cancelled));
         Assert.False(stopping.IsCompleted);
         upgraded.Peer.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
         await stopping.WaitAsync(Patience, Cancelled);
@@ -2132,10 +2130,12 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
                 return own.Close((1000, ""));
             });
 
-            // * its pong goes before its close where that frame drains first, or not at all
-            Assert.Equal((8, "03E8"), controls[^1]);
+            Assert.Contains((8, "03E8"), controls);
             Assert.InRange(controls.Count, 1, 2);
-            Assert.All(controls.SkipLast(1), (pong) =>
+            Assert.All(controls.Where((frame) =>
+            {
+                return frame.Item1 != 8;
+            }), (pong) =>
             {
                 Assert.Equal((10, "62656174"), pong);
             });
@@ -2179,9 +2179,9 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await Stepped(CloseBound);
     }
 
-    /// <summary>Answers no ping its broker sends over an MQTT WebSocket once its link is lost, its close waiting behind the frame it is writing.</summary>
+    /// <summary>Answers a ping its broker sends over an MQTT WebSocket once its link is lost, its close waiting behind the frame it is writing.</summary>
     [Fact]
-    public async Task Answers_no_ping_its_broker_sends_over_an_MQTT_WebSocket_once_its_link_is_lost_its_close_waiting_behind_the_frame_it_is_writing()
+    public async Task Answers_a_ping_its_broker_sends_over_an_MQTT_WebSocket_once_its_link_is_lost_its_close_waiting_behind_the_frame_it_is_writing()
     {
         await using var own = await WebSocketLinkOf();
         var held = await HeldOf(own, isMarked: true);
@@ -2192,10 +2192,13 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         await own.Stream.WriteAsync(Beat, Cancelled);
         await Task.Delay(Moment, Cancelled);
 
-        Assert.Equal([(8, "03E8")], await ReadOnOf(held, () =>
+        var controls = await ReadOnOf(held, () =>
         {
             return own.Close((1000, ""));
-        }));
+        });
+        Assert.Equal(2, controls.Count);
+        Assert.Contains((8, "03E8"), controls);
+        Assert.Contains((10, "62656174"), controls);
         await DownOnce(own.Downs);
     }
 
@@ -9261,13 +9264,19 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             return frame.Opcode < 8;
         }).ToList();
-        var isClosed = frames.Exists((frame) =>
+        var closeAt = frames.FindIndex((frame) =>
         {
             return frame.Opcode == 8;
         });
+        var isClosed = closeAt >= 0;
 
-        // * nothing follows its close
-        Assert.True(!isClosed || frames[^1].Opcode == 8);
+        if (isClosed)
+        {
+            Assert.All(frames.Skip(closeAt + 1), (frame) =>
+            {
+                Assert.Equal(10, frame.Opcode);
+            });
+        }
         Assert.All(data, (frame) =>
         {
             Assert.Equal(2, frame.Opcode);

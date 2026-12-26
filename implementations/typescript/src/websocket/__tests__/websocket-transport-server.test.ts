@@ -52,6 +52,7 @@ import {
   type WebSocketTransportServer,
 } from '../websocket-transport-server';
 import { WS_IMPORT } from '../ws-import';
+import { bytesOf } from '../send-queue';
 import {
   bindError,
   drawnNonEphemeral,
@@ -3148,7 +3149,7 @@ test.describe('WebSocketTransportServer, with a scripted WebSocketServer', () =>
 });
 
 test.describe('WebSocketTransportServer, heartbeat', () => {
-  test('pings each connection silent for its heartbeat with data of its own, keeps one that echoes it, and drops one that left it unanswered, or could not be sent one', async () => {
+  test('pings each connection silent for its heartbeat with data of its own, keeps one that echoes it, and drops one that left it unanswered', async () => {
     // * its heartbeat runs on its platform's clock, here a test's, stepped a heartbeat at a time
     const platform = createTestClock();
     const fake = createFakeWebSocketServer();
@@ -3160,7 +3161,6 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
     const pinged: Uint8Array[] = [];
     const answering = createFakeSocket({ onPing: 'answer' });
     const silent = createFakeSocket();
-    const closing = createFakeSocket();
     const closes: [wasClean: boolean, connectionHandle: string][] = [];
     const errors: unknown[] = [];
     const { ping } = answering;
@@ -3183,31 +3183,11 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
     fake.connect(answering, { remotePort: 40_001, server });
 
     const silentHandle = fake.connect(silent, { remotePort: 40_002, server });
-    const closingHandle = fake.connect(closing, { remotePort: 40_003, server });
-
-    // a socket in its close handshake is sent no ping, and is dropped all the same
-    (closing as { readyState: number }).readyState = 2;
-
     // a heartbeat past the ping each left unanswered, its peer dropped
     await platform.tickAsync(40);
 
-    expect(closes).toHaveLength(2);
-    expect(
-      closes.map(([, handle]) => {
-        return handle;
-      })
-    ).toEqual(expect.arrayContaining([silentHandle, closingHandle]));
-    expect(
-      closes.map(([wasClean]) => {
-        return wasClean;
-      })
-    ).toEqual([false, false]);
-    expect([silent.pings, closing.pings, silent.wasTerminated, closing.wasTerminated]).toEqual([
-      1,
-      0,
-      true,
-      true,
-    ]);
+    expect(closes).toEqual([[false, silentHandle]]);
+    expect([silent.pings, silent.wasTerminated]).toEqual([1, true]);
     // a peer the heartbeat dropped, gone without a word, is no error on its connection
     expect(errors).toEqual([]);
 
@@ -3563,8 +3543,7 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
     }
   });
 
-  // docs/support.md, "Leveled down": every side takes the echo alone, which waits behind the frame
-  test('drops a peer whose echo waits behind a frame longer than its heartbeat, the echo alone answering its ping', async () => {
+  test('keeps a peer whose echo waits behind a frame longer than its heartbeat, each read of that frame starting its wait again', async () => {
     await using started = await startDated({ heartbeat: 300 });
     const { port, server } = started;
     const connection = nextServerEvent(server, 'connection');
@@ -3572,17 +3551,17 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
       { answersPings: false, host, port },
       encoder.encode(upgradeRequest())
     );
-    const [, connectionHandle] = await connection;
-    const closed = nextServerEvent(server, 'close');
+    await connection;
+    const delivered = nextServerEvent(server, 'message');
 
     try {
       const pinged = await exchange.next(2_000);
 
       expect(pinged).toEqual({ ping: expect.any(Uint8Array) as unknown });
 
-      // a frame of 4,096 bytes in 16 parts, one every 30 ms, past its heartbeat, its echo after it
+      // The echo waits behind a frame sent over four heartbeats.
       const frame = frameOf({ fin: true, opcode: OPCODES.BINARY, payload: new Uint8Array(4_096) });
-      const part = Math.ceil(frame.length / 16);
+      const part = Math.ceil(frame.length / 40);
 
       for (let at = 0; at < frame.length; at += part) {
         exchange.write(frame.subarray(at, at + part));
@@ -3593,8 +3572,8 @@ test.describe('WebSocketTransportServer, heartbeat', () => {
         exchange.send([{ fin: true, opcode: OPCODES.PONG, payload: pinged.ping }]);
       }
 
-      expect(await exchange.next(2_000)).toEqual({ end: true });
-      expect(await closed).toEqual([false, connectionHandle]);
+      expect(bytesOf((await delivered)[0].data)).toBe(4_096);
+      expect(await exchange.next(2_000)).toEqual({ ping: expect.any(Uint8Array) as unknown });
     } finally {
       exchange.destroy();
     }
@@ -4437,6 +4416,99 @@ const upgradeOn = async (port: number, head: string) => {
 
   return { socket, status: text.split('\r\n')[0], text };
 };
+
+test("ends its answer to its peer's close at its close timeout, its peer reading nothing, the close told as the peer said", async () => {
+  await using started = await startDated({
+    heartbeat: Infinity,
+    closeTimeout: 1_000,
+    maximumUnsentBytes: 67_108_864,
+    minimumSendBytesPerSecond: 0,
+  });
+  const { port, server } = started;
+  const connection = nextServerEvent(server, 'connection');
+  const { socket, status } = await upgradeOn(port, upgradeRequest());
+  try {
+    expect(status).toContain('101');
+    const [, handle] = await connection;
+    const closed = nextServerEvent(server, 'close');
+    const errors: unknown[] = [];
+    server.on('error', (error) => {
+      errors.push(error);
+    });
+    socket.pause();
+    const data = new Uint8Array(65_536);
+    for (let index = 0; index < 480; index += 1) {
+      void server.send({ data }, handle);
+    }
+    socket.write(frameOf({ fin: true, opcode: OPCODES.CLOSE, payload: Uint8Array.of(3, 232) }));
+    await expect(closed).resolves.toEqual([true, handle]);
+    expect(errors).toEqual([]);
+  } finally {
+    socket.destroy();
+  }
+});
+
+test('drops a peer that does not answer its close at its close timeout, not at its heartbeat', async () => {
+  await using started = await startDated({ closeTimeout: 3_000, heartbeat: 300 });
+  const { port, server } = started;
+  for (const sendsPong of [false, true]) {
+    const connected = nextServerEvent(server, 'connection');
+    const exchange = openExchange(
+      { answersCloses: false, answersPings: false, host, port },
+      encoder.encode(upgradeRequest())
+    );
+    try {
+      const [, handle] = await connected;
+      const ping = await exchange.next(2_000);
+      expect(ping && 'ping' in ping).toBe(true);
+      const closed = nextServerEvent(server, 'close');
+      const began = performance.now();
+      const closing = server.close(handle);
+      expect(await exchange.next(2_000)).toEqual({ close: 1000 });
+      const send = sendsPong
+        ? setInterval(() => {
+            exchange.send([{ fin: true, opcode: OPCODES.PONG, payload: Uint8Array.of(1) }]);
+          }, 450)
+        : undefined;
+      try {
+        expect(await exchange.next(8_000)).toEqual({ end: true });
+        expect(await closed).toEqual([false, handle]);
+        const elapsed = performance.now() - began;
+        expect(elapsed).toBeGreaterThanOrEqual(2_900);
+        expect(elapsed).toBeLessThan(8_000);
+        await closing;
+      } finally {
+        clearInterval(send);
+      }
+    } finally {
+      exchange.destroy();
+    }
+  }
+});
+
+test("answers once a ping it reads between its close and its peer's", async () => {
+  await using started = await startDated({ closeTimeout: 2_000, heartbeat: Infinity });
+  const { port, server } = started;
+  const connection = nextServerEvent(server, 'connection');
+  const exchange = openExchange(
+    { answersCloses: false, host, port },
+    encoder.encode(upgradeRequest())
+  );
+  try {
+    const [, handle] = await connection;
+    const closing = server.close(handle);
+    expect(await exchange.next(2_000)).toEqual({ close: 1000 });
+    const payload = encoder.encode('bead');
+    exchange.send([{ fin: true, opcode: OPCODES.PING, payload }]);
+    const pong = await exchange.next(2_000);
+    expect(pong && 'pong' in pong ? [...pong.pong] : pong).toEqual([...payload]);
+    exchange.send([{ fin: true, opcode: OPCODES.CLOSE, payload: Uint8Array.of(3, 232) }]);
+    expect(await exchange.next(2_000)).toEqual({ end: true });
+    await closing;
+  } finally {
+    exchange.destroy();
+  }
+});
 
 test.describe('WebSocketTransportServer, its bounds', () => {
   test('bounds its connections, and those of one address, refusing an upgrade past them 503 busy before its 101, with Retry-After, and takes one once a connection closes', async () => {
@@ -6012,7 +6084,7 @@ test.describe('WebSocketTransportServer, a message partway', () => {
   });
 
   // spec 15.3; docs/support.md, "A single WebSocket frame read slower than its heartbeat"
-  test('reads a single frame trickled within each heartbeat as its platform counts its reads', async () => {
+  test('reads a single frame trickled within each heartbeat, pinging nothing', async () => {
     await using started = await startDated({ heartbeat: 200 });
     const { server } = started;
     const told = toldOf(server);

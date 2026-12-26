@@ -46,6 +46,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# and Rust sides, a broker client's connect whose broker refused its OPEN or said that
   no participant serves the name can fail by an end that arrives before the connect reads that
   answer, as on the TypeScript side.
+- A WebSocket waits for the echo of its ping from the last read of a message. The heartbeat ends
+  when the closing handshake begins, and the close timeout bounds the connection from then on. On the
+  C# side, a peer that has not read what waited by then loses it, as on the other sides.
+- The OpenAPI document beadc writes refuses a day its month does not have, such as `2026-02-30`.
+  The schema and the gateway apply the same calendar rule.
 - Over MQTT 5, every side ends its link on the same packets: one whose first byte no broker sends a
   client, an AUTH among them, its broker's DISCONNECT as it is read, and a WebSocket message of text.
   It fails its start on a packet before the CONNACK, on a CONNACK whose reserved flags are set, and on
@@ -71,6 +76,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   those ends (spec 15.15, 15.21).
 - On the TypeScript side, a connect cancelled as it opens fails cancelled over every transport.
 - A reconnection over a broker names its participant's stop as its cause when the stop comes first.
+- A WebSocket and an MQTT 5 WebSocket answer a ping read between their own close and their peer's
+  close, as RFC 6455 asks.
+- The Rust WebSocket sends its own close when its peer closes with messages waiting. The close follows
+  the messages its socket took.
 - Over MQTT 5, on the TypeScript side, an adapter's link taken over while its application holds a
   message unsettled is told taken over, where it was told lost.
 - On the C# side, an MQTT 5 link whose broker has stopped reading ends at once on a DISCONNECT behind

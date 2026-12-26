@@ -994,7 +994,7 @@ const holdOf = async ({
 /**
  * What its broker read of `hold` once it read again, to its connection's end: whole publications in
  * their order, each taken among them, then at most the leading pieces of one more, never its payload
- * nor what waited behind; `pongs` of its ping, and no frame after its close. A last frame may be cut
+ * nor what waited behind; `pongs` of its ping. Only a pong may follow its close. A last frame may be cut
  * short where `isCut` alone.
  */
 const expectReadPastHold = (
@@ -1046,7 +1046,14 @@ const expectReadPastHold = (
   );
 
   if (link.closes.length > 0) {
-    expect(link.frames.at(-1)?.opcode).toBe(0x8);
+    const closeAt = link.frames.findIndex(({ opcode }) => {
+      return opcode === 0x8;
+    });
+    expect(
+      link.frames.slice(closeAt + 1).every(({ opcode }) => {
+        return opcode === 0xa;
+      })
+    ).toBe(true);
   }
 
   if (!isCut) {
@@ -1465,7 +1472,7 @@ test.describe('createMqttBrokerAdapter', () => {
 
   // * a raw broker after its 101 from here on: `ws`'s own server answers a close by itself
 
-  test('drains its MQTT WebSocket without answering a ping after its close', async () => {
+  test('drains its MQTT WebSocket, answering a ping after its close', async () => {
     await using broker = await rawWsBrokerOf();
     const adapter = createMqttBrokerAdapter({ id: ID, password: PASSWORD, url: broker.url });
     await adapter.start();
@@ -1482,9 +1489,11 @@ test.describe('createMqttBrokerAdapter', () => {
     expect(link.closes).toEqual([{ code: 1000, reason: '' }]);
     const frames = link.frames.length;
 
-    link.socket.write(frameOf(0x9, [...Buffer.from('beat')]));
-    await sleep(BOUND_WAIT);
-    expect(link.frames).toHaveLength(frames);
+    link.socket.write(frameOf(0x9, BEAT));
+    await until(() => {
+      return link.frames.length > frames;
+    });
+    expect(link.frames.slice(frames)).toEqual([{ opcode: 0xa, payload: Buffer.from(BEAT) }]);
     expect(link.end).toEqual({ isFin: false, isReset: false });
     expect(stop.isSettled).toBe(false);
 
@@ -1493,7 +1502,7 @@ test.describe('createMqttBrokerAdapter', () => {
       return link.end.isFin || link.end.isReset;
     });
     expect(link.end).toEqual({ isFin: true, isReset: false });
-    expect(link.frames).toHaveLength(frames);
+    expect(link.frames).toHaveLength(frames + 1);
     expect(stop.isSettled).toBe(false);
     link.socket.end();
     await stopping;
@@ -7530,8 +7539,8 @@ test.describe('createMqttBrokerAdapter', () => {
     }
   });
 
-  test('answers no ping its broker sends over an MQTT WebSocket once its link is lost, its close waiting behind the frame it is writing', async () => {
-    await pingsBehindAFrame({ isLost: true, pongs: 0 });
+  test('answers a ping its broker sends over an MQTT WebSocket once its link is lost, its close waiting behind the frame it is writing', async () => {
+    await pingsBehindAFrame({ isLost: true, pongs: 1 });
   });
 
   test('ends its stop at once over an MQTT WebSocket where its link is lost before its DISCONNECT is written, its close behind the frame it is writing', async () => {

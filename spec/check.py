@@ -918,6 +918,9 @@ for group, entries in (('transports', named['transports']), ('transcoding: excha
             expectation = step.get('expect') if isinstance(step.get('expect'), dict) else {}
             sent = step.get('send') if isinstance(step.get('send'), dict) else {}
 
+            if 'pong' in expectation and entry.get('transport') != 'websocket':
+                problems.append(f'{where} expects a pong away from a WebSocket')
+
             if 'body' in sent and 'head' not in sent:
                 octets = octets_of(sent['body'])
 

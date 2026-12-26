@@ -315,10 +315,10 @@ Windows leg runs every scripted twin; the fixture's twins and the cases skip the
 - **Three serve `interop-both`**, the TypeScript, C# and Rust servers.
 - **The Rust side keeps to every leveled row the MQTT 5 binding holds**: no DISCONNECT of 0x95, 0x81
   or 0x82 on a packet it refuses, and none at its stop after one, a close of 1000 on a text WebSocket
-  message, each WebSocket message one frame, a
-  Password as text. The first is
+  message, each WebSocket message one frame, a Password as text. The first two are
   [0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md)'s,
-  its reason Mosquitto's will handling. It parts from the other sides in the rows of Differences
+  their reasons Mosquitto's will handling and, on the C# side, MQTTnet's
+  channel. It parts from the other sides in the rows of Differences
   `What dates an MQTT 5 link's Keep Alive, and what answers its PINGREQ`,
   `An MQTT 5 WebSocket message, read as its frames come or once whole` and
   `An MQTT 5 WebSocket message of text that is not UTF-8`.

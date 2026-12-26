@@ -19,14 +19,14 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use bytes::Bytes;
+use bytes::{Buf, Bytes};
 use futures_util::{Sink, Stream};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::WebSocketStream;
 use tungstenite::error::{CapacityError, Error as WsError, ProtocolError};
 use tungstenite::protocol::frame::CloseFrame;
-use tungstenite::protocol::frame::coding::CloseCode;
+use tungstenite::protocol::frame::coding::{CloseCode, Control, OpCode};
 use tungstenite::protocol::{Message, Role, WebSocketConfig};
 
 use crate::failures::failure::byte_count_of;
@@ -185,6 +185,7 @@ enum Command {
 struct Shared {
     unsent: AtomicU64,
     paused: AtomicBool,
+    is_closing: AtomicBool,
     is_ended: AtomicBool,
     dropped: Mutex<Option<String>>,
     // its message partway's clock, a server's, which its router's pause stops
@@ -300,6 +301,12 @@ impl Commands {
         self.sender.send(Command::Drop).ok();
     }
 
+    /// Whether the connection can ping or be dropped for an unanswered ping.
+    pub(crate) fn is_open(&self) -> bool {
+        !self.shared.is_closing.load(Ordering::SeqCst)
+            && !self.shared.is_ended.load(Ordering::SeqCst)
+    }
+
     /// Reads no message more, its router behind (spec 15.12): what its socket holds stays there,
     /// until a resume. Nothing once it closes, which reads on. It takes no lock.
     pub(crate) fn pause(&self) {
@@ -359,6 +366,15 @@ enum Writing {
     Broken,
 }
 
+// A pong tungstenite leaves to Bead after handing it our close.
+struct ClosingPong {
+    close_handed: bool,
+    masks: bool,
+    owed: Option<Bytes>,
+    writing: Bytes,
+    flushing: bool,
+}
+
 /// One connection, owned by the task that runs it.
 pub(crate) struct Connection<S: Wire> {
     socket: WebSocketStream<Meter<S>>,
@@ -372,6 +388,7 @@ pub(crate) struct Connection<S: Wire> {
     in_flight: u64,
     writing: Writing,
     closing: Closing,
+    pong: ClosingPong,
     // the status its peer's close carried, once it came, and whether its socket gave its last
     peer_code: Option<u16>,
     is_done: bool,
@@ -431,6 +448,7 @@ impl<S: Wire> Connection<S> {
         let shared = Arc::new(Shared {
             unsent: AtomicU64::new(0),
             paused: AtomicBool::new(false),
+            is_closing: AtomicBool::new(false),
             is_ended: AtomicBool::new(false),
             dropped: Mutex::new(None),
             partway: socket.get_ref().partway(),
@@ -492,6 +510,7 @@ impl<S: Wire> Connection<S> {
             pace: pace.clone(),
             ended: watched,
         };
+        let masks = !socket.get_ref().peer_masks();
         let connection = Self {
             socket,
             receiver,
@@ -503,6 +522,13 @@ impl<S: Wire> Connection<S> {
             in_flight: 0,
             writing: Writing::Idle,
             closing: Closing::No,
+            pong: ClosingPong {
+                close_handed: false,
+                masks,
+                owed: None,
+                writing: Bytes::new(),
+                flushing: false,
+            },
             peer_code: None,
             is_done: false,
             is_unheard: false,
@@ -585,10 +611,80 @@ impl<S: Wire> Connection<S> {
                     .poll_ended(context)
                     .map(|()| Step::Read(None))
             }
-            Closing::No | Closing::ByUs => Pin::new(&mut self.socket)
-                .poll_next(context)
-                .map(Step::Read),
+            Closing::No | Closing::ByUs => self.poll_read(context),
         }
+    }
+
+    fn poll_read(&mut self, context: &mut Context<'_>) -> Poll<Step> {
+        // ! tungstenite's read after the peer's close can end the connection with writes pending
+        if self.peer_code.is_some() && self.writing == Writing::Flushing {
+            return Poll::Pending;
+        }
+
+        if (self.peer_code.is_some() || !self.pong.writing.is_empty() || self.pong.flushing)
+            && self.poll_pong(context).is_pending()
+        {
+            return Poll::Pending;
+        }
+
+        self.socket.get_mut().hold_close(!self.queue.is_empty());
+        let read = Pin::new(&mut self.socket).poll_next(context);
+        if self.socket.get_ref().is_close_waiting() && self.closing == Closing::No {
+            self.closing = Closing::ByUs;
+            self.arm_close_timeout();
+            // The timer has not been polled by this turn's poll_step.
+            context.waker().wake_by_ref();
+        }
+
+        if read.is_pending() && self.poll_pong(context).is_pending() {
+            return Poll::Pending;
+        }
+
+        read.map(Step::Read)
+    }
+
+    // A pong goes once the peer has no more to read, or once we read its close. The socket must
+    // finish that frame before tungstenite can write to it or end it on its next read.
+    fn poll_pong(&mut self, context: &mut Context<'_>) -> Poll<()> {
+        if self.closing != Closing::ByUs || self.writing != Writing::Idle {
+            return Poll::Ready(());
+        }
+
+        if self.pong.writing.is_empty()
+            && !self.pong.flushing
+            && let Some(owed) = self.pong.owed.take()
+            && let Ok(frame) = crate::websocket::frame::frame_of(
+                OpCode::Control(Control::Pong),
+                (owed, self.pong.masks),
+            )
+        {
+            self.pong.writing = Bytes::from(frame);
+        }
+
+        while !self.pong.writing.is_empty() {
+            match Pin::new(self.socket.get_mut()).poll_write(context, &self.pong.writing) {
+                Poll::Ready(Ok(taken)) if taken > 0 => {
+                    self.pong.writing.advance(taken);
+                    self.pong.flushing = true;
+                }
+                Poll::Ready(Ok(_) | Err(_)) => {
+                    self.pong.writing = Bytes::new();
+                    self.pong.flushing = false;
+                }
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+
+        if self.pong.flushing
+            && Pin::new(self.socket.get_mut())
+                .poll_flush(context)
+                .is_pending()
+        {
+            return Poll::Pending;
+        }
+
+        self.pong.flushing = false;
+        Poll::Ready(())
     }
 
     // hands what waits to the socket, one message after another, and flushes it: what it flushed
@@ -608,9 +704,11 @@ impl<S: Wire> Connection<S> {
             self.in_flight = self.in_flight.saturating_add(length);
             self.writing = Writing::Flushing;
 
+            let is_close = matches!(message, Message::Close(_));
             if let Err(error) = Pin::new(&mut self.socket).start_send(message) {
                 return Poll::Ready(Err(error));
             }
+            self.pong.close_handed |= is_close;
         }
 
         if self.writing != Writing::Flushing {
@@ -667,7 +765,10 @@ impl<S: Wire> Connection<S> {
             Step::Drained(false) => self.is_done = true,
             Step::TimedOut => {
                 // ! marked before it ends: this side's own drop, no error
-                self.is_ended_here = true;
+                self.is_ended_here |= self.peer_code.is_none();
+                if !self.is_ended_here {
+                    self.socket.get_ref().abort();
+                }
                 self.is_done = true;
             }
         }
@@ -753,6 +854,8 @@ impl<S: Wire> Connection<S> {
     // its close timeout armed on the platform's clock, which bounds the platform's own close
     // against a peer that does not answer; never, none
     fn arm_close_timeout(&mut self) {
+        self.shared.is_closing.store(true, Ordering::SeqCst);
+
         if self.bounds.close_timeout == NEVER || self.timer.is_some() {
             return;
         }
@@ -787,12 +890,18 @@ impl<S: Wire> Connection<S> {
                 }
             }
             Some(Ok(Message::Pong(data))) => (hooks.answered)(data),
-            // tungstenite answers it, and its close, of its own, flushed as it reads on
-            Some(Ok(Message::Ping(_) | Message::Frame(_))) => {}
+            Some(Ok(Message::Ping(data))) => {
+                // tungstenite answers by itself until it takes this side's close
+                if self.pong.close_handed && self.peer_code.is_none() {
+                    self.pong.owed = Some(data);
+                }
+            }
+            Some(Ok(Message::Frame(_))) => {}
             // * its answer flushed by its next read, which ends it
             Some(Ok(Message::Close(frame))) => {
                 if self.closing == Closing::No {
                     self.closing = Closing::ByUs;
+                    self.arm_close_timeout();
                 }
 
                 // ! tungstenite reads a status no end sends, 1005 or 1006 say, as its own 1002 of a

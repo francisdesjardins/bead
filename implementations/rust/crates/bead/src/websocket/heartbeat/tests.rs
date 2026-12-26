@@ -21,6 +21,50 @@ fn waits_out_a_heartbeat_when_its_timer_fires_before_the_ping_deadline() {
     heartbeat.stop();
 }
 
+#[test]
+fn waits_for_a_ping_s_echo_from_the_last_read_of_a_message_and_from_no_other_read() {
+    let clock = SteppingClock::new(SystemTime::UNIX_EPOCH);
+    let (heartbeat, reads, heard) = beating(&clock, Duration::from_millis(100));
+    clock.tick(Duration::from_millis(100));
+    clock.tick(Duration::from_millis(90));
+    reads.stamp();
+    reads.stamp_message();
+    clock.tick(Duration::from_millis(90));
+    assert_eq!(*locked(&heard), vec![Some(count_of(1))]);
+    reads.stamp();
+    clock.tick(Duration::from_millis(10));
+    assert_eq!(*locked(&heard), vec![Some(count_of(1)), None]);
+    heartbeat.stop();
+}
+
+#[test]
+fn beats_no_more_once_its_connection_is_no_longer_open() {
+    for is_ping_out in [false, true] {
+        let clock = SteppingClock::new(SystemTime::UNIX_EPOCH);
+        let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
+        let reads = Reads::new(shared);
+        let open = Arc::new(core::sync::atomic::AtomicBool::new(true));
+        let is_open = Arc::clone(&open);
+        let heard = Heard::default();
+        let (pinged, dropped) = (Arc::clone(&heard), Arc::clone(&heard));
+        let heartbeat = Heartbeat::new(
+            HeartbeatHooks {
+                is_open: Box::new(move || is_open.load(Ordering::SeqCst)),
+                ping: Box::new(move |data: Bytes| locked(&pinged).push(Some(data.to_vec()))),
+                drop: Box::new(move || locked(&dropped).push(None)),
+            },
+            (Duration::from_millis(100), &reads),
+        );
+        if is_ping_out {
+            clock.tick(Duration::from_millis(100));
+        }
+        open.store(false, Ordering::SeqCst);
+        clock.tick(Duration::from_millis(300));
+        assert_eq!(locked(&heard).len(), usize::from(is_ping_out));
+        heartbeat.stop();
+    }
+}
+
 // what a heartbeat did, in order: a ping and its data, or a drop
 type Heard = Arc<Held<Vec<Option<Vec<u8>>>>>;
 
@@ -31,6 +75,7 @@ fn beating(clock: &Arc<SteppingClock>, heartbeat: Duration) -> (Heartbeat, Arc<R
     let (pinged, dropped) = (Arc::clone(&heard), Arc::clone(&heard));
     let heartbeat = Heartbeat::new(
         HeartbeatHooks {
+            is_open: Box::new(|| true),
             ping: Box::new(move |data: Bytes| locked(&pinged).push(Some(data.to_vec()))),
             drop: Box::new(move || locked(&dropped).push(None)),
         },

@@ -648,6 +648,8 @@ pub struct ExchangeOptions {
     pub address: SocketAddr,
     /// Whether it answers each ping with its pong: `true` when none.
     pub answers_pings: Option<bool>,
+    /// Whether it answers a peer's close when it has not closed itself: true when none.
+    pub answers_closes: Option<bool>,
 }
 
 impl ExchangeOptions {
@@ -657,6 +659,7 @@ impl ExchangeOptions {
         Self {
             address,
             answers_pings: None,
+            answers_closes: None,
         }
     }
 }
@@ -720,7 +723,7 @@ struct Shared {
     read: Mutex<Read>,
     changed: Notify,
     writer: tokio::sync::Mutex<Option<OwnedWriteHalf>>,
-    answers_pings: bool,
+    replies: Replies,
 }
 
 impl Shared {
@@ -743,10 +746,10 @@ impl Shared {
                 let rest = read.responses.take_rest();
 
                 read.frames = Some(FrameReader::new());
-                answers = hear(&mut read, (&rest, self.answers_pings));
+                answers = hear(&mut read, (&rest, self.replies));
             }
         } else {
-            answers = hear(&mut read, (bytes, self.answers_pings));
+            answers = hear(&mut read, (bytes, self.replies));
         }
 
         drop(read);
@@ -784,9 +787,15 @@ impl Shared {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Replies {
+    pings: bool,
+    closes: bool,
+}
+
 // what a frame reader makes of `bytes`, heard in order; a ping answered with its pong unless told
 // not to, a close answered with its own code unless the peer closed first (RFC 6455 §5.5.1)
-fn hear(read: &mut Read, (bytes, answers_pings): (&[u8], bool)) -> Vec<Frame> {
+fn hear(read: &mut Read, (bytes, replies): (&[u8], Replies)) -> Vec<Frame> {
     let mut answers = Vec::new();
     let Some(frames) = read.frames.as_mut() else {
         return answers;
@@ -796,10 +805,10 @@ fn hear(read: &mut Read, (bytes, answers_pings): (&[u8], bool)) -> Vec<Frame> {
         Ok(heard) => {
             for (each, frame) in heard {
                 match (&each, frame) {
-                    (Heard::Ping(payload), Some(_)) if answers_pings => {
+                    (Heard::Ping(payload), Some(_)) if replies.pings => {
                         answers.push(Frame::whole(PONG, payload.clone()));
                     }
-                    (Heard::Close(_), Some(frame)) if !read.has_closed => {
+                    (Heard::Close(_), Some(frame)) if replies.closes && !read.has_closed => {
                         read.has_closed = true;
                         answers.push(frame);
                     }
@@ -881,7 +890,10 @@ impl Exchange {
             read: Mutex::new(Read::default()),
             changed: Notify::new(),
             writer: tokio::sync::Mutex::new(Some(writing)),
-            answers_pings: options.answers_pings.unwrap_or(true),
+            replies: Replies {
+                pings: options.answers_pings.unwrap_or(true),
+                closes: options.answers_closes.unwrap_or(true),
+            },
         });
         let reading = spawn(read_on(Arc::clone(&shared), reading));
 

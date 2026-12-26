@@ -1867,7 +1867,8 @@
   </p>
   <p>
     Là où sa plateforme le permet, chaque bout d'un WebSocket envoie un ping sur une connexion
-    restée silencieuse 30 s, et la coupe si aucun pong ne lui fait écho. Un pair parti
+    restée silencieuse 30 s, et la coupe si ni un pong qui lui fait écho ni un message n'arrive à
+    temps. Un pair parti
     sans un mot est ainsi coupé. Le <code>WebSocket</code> global, celui d'une
     page ou de Node, n'en envoie aucun, et les pings du serveur en tiennent lieu. Un client qui utilise le <code>WebSocket</code> de sa plateforme, dans une page ou par défaut
     dans Node, suit les limites de messages et de trames de cette plateforme.

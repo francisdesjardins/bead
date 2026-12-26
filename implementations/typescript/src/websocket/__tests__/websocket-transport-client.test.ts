@@ -3561,6 +3561,43 @@ const startRaw = async () => {
   };
 };
 
+test("answers once a ping it reads between its close and its peer's", async () => {
+  await using raw = await startRaw();
+  await using client = createWebSocketTransportClient({ heartbeat: Infinity, WebSocket: WsClient });
+  const upgraded = raw.next();
+  await client.connect({ host, port: raw.port });
+  const socket = await upgraded;
+  const closed = Promise.withResolvers<number>();
+  const chunks: Buffer[] = [];
+  let closeRead = false;
+  socket.on('data', (chunk: Buffer) => {
+    chunks.push(chunk);
+    if (!closeRead) {
+      const code = closeCodeOfMasked(Buffer.concat(chunks));
+      if (code !== undefined) {
+        closeRead = true;
+        closed.resolve(code);
+      }
+    }
+  });
+  const ended = once(socket, 'end');
+  const closing = client.disconnect();
+
+  expect(await closed.promise).toBe(1000);
+  const payload = Uint8Array.of(0x62, 0x65, 0x61, 0x74);
+  socket.end(Buffer.concat([frameOf(0x9, payload), frameOf(0x8, Uint8Array.of(3, 232))]));
+  await ended;
+  await closing;
+
+  const pong = Buffer.concat(chunks).subarray(8);
+  expect([...pong.subarray(0, 2)]).toEqual([0x8a, 0x80 | payload.length]);
+  expect(pong).toHaveLength(6 + payload.length);
+  const decoded = pong.subarray(6).map((byte, index) => {
+    return byte ^ (pong[2 + index] ?? 0);
+  });
+  expect(decoded).toEqual(Buffer.from(payload));
+});
+
 // what a client tells once open, in order: each error's message, then its close
 const toldBy = (client: WebSocketTransportClient): unknown[][] => {
   const told: unknown[][] = [];
@@ -3603,6 +3640,42 @@ for (const [label, WebSocket] of IMPLEMENTATIONS) {
     });
   });
 }
+
+test('counts the messages and pongs of a socket that shows none of its reads', async () => {
+  const platform = createTestClock();
+  const { FakeWebSocket, sockets: made } = createFakeWebSocket({ canPing: true });
+  await using client = createWebSocketTransportClient({
+    [PLATFORM]: platform,
+    heartbeat: 20,
+    WebSocket: FakeWebSocket,
+  });
+  const connecting = client.connect({ host, port: 80 });
+  const socket = made[0];
+  socket?.fireOpen();
+  await connecting;
+
+  await platform.tickAsync(10);
+  socket?.onmessage?.({ data: Uint8Array.of(1).buffer });
+  await platform.tickAsync(15);
+  expect(socket?.pings).toBe(0);
+
+  socket?.firePong(Uint8Array.of(2));
+  await platform.tickAsync(19);
+  expect(socket?.pings).toBe(0);
+  await platform.tickAsync(1);
+  expect(socket?.pings).toBe(1);
+
+  await platform.tickAsync(10);
+  socket?.onmessage?.({ data: Uint8Array.of(3).buffer });
+  await platform.tickAsync(10);
+  expect(socket?.wasTerminated).toBe(false);
+
+  socket?.firePong(Uint8Array.of(4));
+  const closed = nextEvent(client, 'close');
+  await platform.tickAsync(10);
+  expect(await closed).toEqual([false, false]);
+  expect(socket?.wasTerminated).toBe(true);
+});
 
 test('pings once silent for 30 seconds, waits 30 seconds and asks for the root over ws when told nothing', async () => {
   const platform = createTestClock();
@@ -4340,6 +4413,98 @@ test.describe('WebSocketTransportClient, its close timeout', () => {
     expect(client.isClosed()).toBe(true);
   });
 
+  test('waits for its server to end TCP once both closes went, to its close timeout, or for a second on .NET', async () => {
+    for (const byServer of [false, true]) {
+      await using raw = await startRaw();
+      await using client = createWebSocketTransportClient({
+        closeTimeout: 3_000,
+        WebSocket: TrackedWs,
+      });
+      const upgraded = raw.next();
+      await client.connect({ host, port: raw.port });
+      const socket = await upgraded;
+      const close = Promise.withResolvers<number>();
+      const framer: Buffer[] = [];
+      socket.on('data', (frame: Buffer) => {
+        framer.push(frame);
+        const code = closeCodeOfMasked(Buffer.concat(framer));
+        if (code !== undefined) {
+          close.resolve(code);
+        }
+      });
+      const closed = nextEvent(client, 'close');
+      const peerClose = frameOf(0x8, Uint8Array.of(3, 232));
+      const began = performance.now();
+
+      if (byServer) {
+        socket.write(peerClose);
+        expect(await close.promise).toBe(1000);
+        await closed;
+      } else {
+        const closing = client.disconnect();
+        expect(await close.promise).toBe(1000);
+        socket.write(peerClose);
+        await closing;
+      }
+
+      const elapsed = performance.now() - began;
+      expect(elapsed).toBeGreaterThanOrEqual(2_900);
+      expect(elapsed).toBeLessThan(8_000);
+      expect(client.isClosed()).toBe(true);
+    }
+  });
+
+  test('drops a peer that does not answer its close at its close timeout, not at its heartbeat', async () => {
+    for (const sendsPong of [false, true]) {
+      await using raw = await startRaw();
+      await using client = createWebSocketTransportClient({
+        heartbeat: 300,
+        closeTimeout: 3_000,
+        WebSocket: TrackedWs,
+      });
+      const upgraded = raw.next();
+      await client.connect({ host, port: raw.port });
+      const socket = await upgraded;
+      const ping = Promise.withResolvers<void>();
+      const close = Promise.withResolvers<void>();
+      const chunks: Buffer[] = [];
+      socket.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+        const bytes = Buffer.concat(chunks);
+        if (bytes.length >= 14) {
+          ping.resolve();
+        }
+        if (bytes.length >= 22) {
+          close.resolve();
+        }
+      });
+
+      await ping.promise;
+      expect([...Buffer.concat(chunks).subarray(0, 2)]).toEqual([0x89, 0x88]);
+      const closed = nextEvent(client, 'close');
+      const began = performance.now();
+      const closing = client.disconnect();
+      await close.promise;
+      const send = sendsPong
+        ? setInterval(() => {
+            socket.write(frameOf(0xa, Uint8Array.of(1)));
+          }, 450)
+        : undefined;
+      try {
+        expect(await closed).toEqual([true, false]);
+        const elapsed = performance.now() - began;
+        expect(elapsed).toBeGreaterThanOrEqual(2_900);
+        expect(elapsed).toBeLessThan(8_000);
+        const bytes = Buffer.concat(chunks);
+        expect(bytes).toHaveLength(22);
+        expect(closeCodeOfMasked(bytes.subarray(14))).toBe(1000);
+        await closing;
+      } finally {
+        clearInterval(send);
+      }
+    }
+  });
+
   test('waits on its server without end for a close timeout of Infinity, closing once it answers', async () => {
     await using raw = await startRaw();
     // ! `ws` is handed the longest a timer holds, 2³¹ − 1 ms, which it arms on every close
@@ -4540,7 +4705,7 @@ test.describe('WebSocketTransportClient, heartbeat', () => {
     drop(dropped);
     made[3]?.fireClose({ code: 1001, reason: '' });
 
-    // the server started its close handshake: no ping goes on it, and it is dropped all the same
+    // The server's close ends the heartbeat.
     (made[2] as { readyState: number }).readyState = 2;
 
     // those that closed beat no more, their timers gone
@@ -4557,10 +4722,11 @@ test.describe('WebSocketTransportClient, heartbeat', () => {
     ).toEqual([
       [0, false],
       [0, false],
-      [0, true],
+      [0, false],
       [0, false],
     ]);
     expect(platform.countTimers()).toBe(0);
+    made[2]?.fireClose({ code: 1000, reason: '' });
   });
 
   test("runs on its platform's clock when given none, and on a test's once one replaces it", () => {

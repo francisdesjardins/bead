@@ -17,13 +17,13 @@ use bytes::{Buf, Bytes, BytesMut};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tungstenite::handshake::client::generate_key;
 use tungstenite::handshake::derive_accept_key;
+use tungstenite::protocol::frame::FrameHeader;
 use tungstenite::protocol::frame::coding::{Control, Data, OpCode};
-use tungstenite::protocol::frame::{Frame, FrameHeader};
 
 use crate::mqtt::link::{Address, READ_BYTES};
 use crate::net::dial::ClientSocket;
 use crate::screening::head::{MAXIMUM_HEAD_BYTES, MAXIMUM_HEAD_FIELDS};
-use crate::websocket::frame::{LONGEST_CONTROL_PAYLOAD, OPCODE_MASK};
+use crate::websocket::frame::{LONGEST_CONTROL_PAYLOAD, OPCODE_MASK, frame_of};
 
 // the subprotocol MQTT names over a WebSocket (MQTT 5.0 §6)
 const SUBPROTOCOL: &str = "mqtt";
@@ -421,42 +421,18 @@ fn judge(response: &httparse::Response<'_, '_>, accept: &str) -> io::Result<()> 
 
 // ── Its frames, written ──────────────────────────────────────────────────────────────────────
 
-/// `payload` as one final frame of `opcode`, masked by a fresh key (RFC 6455 §5.3).
-fn frame_of(opcode: OpCode, payload: Bytes) -> io::Result<Vec<u8>> {
-    let mut mask = [0; 4];
-
-    getrandom::fill(&mut mask).map_err(io::Error::other)?;
-
-    let header = FrameHeader {
-        is_final: true,
-        rsv1: false,
-        rsv2: false,
-        rsv3: false,
-        opcode,
-        mask: Some(mask),
-    };
-    let length = u64::try_from(payload.len()).unwrap_or(u64::MAX);
-    let mut written = Vec::with_capacity(header.len(length).saturating_add(payload.len()));
-
-    Frame::from_payload(header, payload)
-        .format(&mut written)
-        .map_err(io::Error::other)?;
-
-    Ok(written)
-}
-
 /// `packet` as one binary message, one frame.
 pub(crate) fn binary_of(packet: Vec<u8>) -> io::Result<Vec<u8>> {
-    frame_of(OpCode::Data(Data::Binary), Bytes::from(packet))
+    frame_of(OpCode::Data(Data::Binary), (Bytes::from(packet), true))
 }
 
 pub(crate) fn pong_of(payload: Bytes) -> io::Result<Vec<u8>> {
-    frame_of(OpCode::Control(Control::Pong), payload)
+    frame_of(OpCode::Control(Control::Pong), (payload, true))
 }
 
 /// The close of `body`: a status code and its reason, or none (RFC 6455 §5.5.1).
 pub(crate) fn close_of(body: Bytes) -> io::Result<Vec<u8>> {
-    frame_of(OpCode::Control(Control::Close), body)
+    frame_of(OpCode::Control(Control::Close), (body, true))
 }
 
 // the body of a close of 1000, a normal closure, its reason empty (RFC 6455 §7.4.1)

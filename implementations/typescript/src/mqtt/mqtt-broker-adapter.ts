@@ -83,6 +83,7 @@ import type {
   ITlsOptions,
 } from '../transport/types';
 import { writtenOf } from '../runtime/written-of';
+import { closingPongOf, type IClosingPongSocket } from '../websocket/closing-pong';
 
 export { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_MQTT } from '../transport/constants';
 export { MAXIMUM_PACKET_SIZE } from './packets';
@@ -276,6 +277,8 @@ interface IClosingSocket {
   ): void;
   /** Node's `ws` alone: each message, whole, and whether it is binary. */
   on?(type: 'message', listener: (...message: [data: unknown, isBinary: boolean]) => void): void;
+  /** Node's `ws` alone: a ping read, and the data it carries. */
+  on?(type: 'ping', listener: (data: Uint8Array) => void): void;
   /** Node's `ws` alone: its reads stopped, which its stream does on each message it refuses. */
   pause?: (() => void) | undefined;
   /** Node's `ws` alone: its reads taken up again. */
@@ -285,8 +288,8 @@ interface IClosingSocket {
 }
 
 /** The socket a WebSocket's upgrade came by, whose `end` is its broker's end of the connection. */
-interface IEndingSocket {
-  once(type: 'end', listener: () => void): void;
+interface IEndingSocket extends IClosingPongSocket {
+  once(type: 'end' | 'drain', listener: () => void): void;
 }
 
 /** A WebSocket's close held to RFC 6455's closing handshake, which its stop's timer ends. */
@@ -519,6 +522,7 @@ const holdClose = (
   // ! `ws` tells its broker's end with no close once its own writes went, which that broker may
   // never read
   socket.on?.('upgrade', ({ socket: connection }) => {
+    socket.on?.('ping', closingPongOf(socket, { raw: connection, masks: true }));
     connection.once('end', () => {
       first('its broker ended its connection');
     });

@@ -45,15 +45,18 @@ async fn opened(
     capacity: usize,
 ) -> (Connection<DuplexStream>, Commands, DuplexStream) {
     let (server, peer) = tokio::io::duplex(capacity);
-    let (connection, commands) =
-        Connection::open(metered(server, &bounds), (Role::Server, bounds)).await;
+    let (connection, commands) = Connection::open(
+        metered(server, (&bounds, Role::Server)),
+        (Role::Server, bounds),
+    )
+    .await;
 
     (connection, commands, peer)
 }
 
-// `socket` metered as a server's, within `bounds`, holding no budget
-fn metered(socket: DuplexStream, bounds: &ConnectionBounds) -> Meter<DuplexStream> {
-    let mut frames = crate::websocket::frame_meter::FrameMeterOptions::new(true);
+// `socket` metered for its role, within `bounds`, holding no budget
+fn metered(socket: DuplexStream, (bounds, role): (&ConnectionBounds, Role)) -> Meter<DuplexStream> {
+    let mut frames = crate::websocket::frame_meter::FrameMeterOptions::new(role == Role::Server);
 
     frames.maximum_message_bytes = Some(bounds.maximum_message_bytes);
 
@@ -275,6 +278,166 @@ async fn drops_a_connection_that_never_answers_its_close_once_close_timeout_has_
 }
 
 #[tokio::test]
+async fn answers_once_a_ping_it_reads_between_its_close_and_its_peer_s() {
+    let (connection, commands, mut peer) =
+        opened(bounds_of(None, Duration::from_secs(2)), 32).await;
+    let running = spawn(connection.run(hooks_of(&Delivered::default())));
+    commands.close(NORMAL_CLOSURE);
+    let mut close = [0; 4];
+    patience(PATIENCE, peer.read_exact(&mut close))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(close, [0x88, 2, 3, 232]);
+
+    peer.write_all(&masked_frame(0x9, (b"bead", true)))
+        .await
+        .unwrap();
+    let mut pong = [0; 6];
+    patience(PATIENCE, peer.read_exact(&mut pong))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&pong, b"\x8a\x04bead");
+    peer.write_all(&masked_frame(0x8, (&NORMAL_CLOSURE.to_be_bytes(), true)))
+        .await
+        .unwrap();
+    assert!(read_all(&mut peer).await.is_empty(), "no second pong");
+    assert!(
+        patience(PATIENCE, running)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_clean()
+    );
+}
+
+#[tokio::test]
+async fn a_client_answers_once_a_ping_it_reads_between_its_close_and_its_peer_s() {
+    let bounds = bounds_of(None, Duration::from_secs(2));
+    let (client, mut peer) = tokio::io::duplex(32);
+    let client = metered(client, (&bounds, Role::Client));
+    let (connection, commands) = Connection::open(client, (Role::Client, bounds)).await;
+    let running = spawn(connection.run(hooks_of(&Delivered::default())));
+    commands.close(NORMAL_CLOSURE);
+    let mut close = [0; 8];
+    patience(PATIENCE, peer.read_exact(&mut close))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&close[..2], b"\x88\x82");
+    assert_eq!(
+        [close[6] ^ close[2], close[7] ^ close[3]],
+        NORMAL_CLOSURE.to_be_bytes()
+    );
+
+    peer.write_all(b"\x89\x04bead\x88\x02\x03\xe8")
+        .await
+        .unwrap();
+    peer.shutdown().await.unwrap();
+    let pong = read_all(&mut peer).await;
+    assert_eq!(pong.len(), 10, "exactly one pong");
+    assert_eq!(&pong[..2], b"\x8a\x84");
+    let payload = [
+        pong[6] ^ pong[2],
+        pong[7] ^ pong[3],
+        pong[8] ^ pong[4],
+        pong[9] ^ pong[5],
+    ];
+    assert_eq!(&payload, b"bead");
+    assert!(
+        patience(PATIENCE, running)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_clean()
+    );
+}
+
+#[tokio::test]
+async fn answers_only_the_latest_waiting_ping_and_none_behind_its_peer_s_close() {
+    let (connection, commands, mut peer) =
+        opened(bounds_of(None, Duration::from_secs(2)), 64).await;
+    let running = spawn(connection.run(hooks_of(&Delivered::default())));
+    commands.close(NORMAL_CLOSURE);
+    let mut close = [0; 4];
+    patience(PATIENCE, peer.read_exact(&mut close))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(close, [0x88, 2, 3, 232]);
+
+    let mut frames = masked_frame(0x9, (b"earlier", true));
+    frames.extend(masked_frame(0x9, (b"latest", true)));
+    frames.extend(masked_frame(0x8, (&NORMAL_CLOSURE.to_be_bytes(), true)));
+    frames.extend(masked_frame(0x9, (b"after", true)));
+    peer.write_all(&frames).await.unwrap();
+
+    assert_eq!(read_all(&mut peer).await, b"\x8a\x06latest");
+    assert!(
+        patience(PATIENCE, running)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_clean()
+    );
+}
+
+#[tokio::test]
+async fn answers_its_peer_s_close_that_comes_while_messages_wait_with_its_own() {
+    for timeout in [NEVER, Duration::from_secs(2)] {
+        let (mut connection, commands, mut peer) = opened(bounds_of(None, timeout), 32).await;
+        let message = Bytes::from(vec![1; 65_536]);
+        for _ in 0..4 {
+            commands.send(message.clone());
+        }
+        peer.write_all(&masked_frame(0x8, (&NORMAL_CLOSURE.to_be_bytes(), true)))
+            .await
+            .unwrap();
+
+        let mut hooks = hooks_of(&Delivered::default());
+        poll_fn(|context| {
+            while let Poll::Ready(step) = connection.poll_step(context) {
+                connection.take(step, &mut hooks);
+            }
+            Poll::Ready(())
+        })
+        .await;
+        assert!(connection.socket.get_ref().is_close_waiting());
+        assert_eq!(connection.timed_out.is_some(), timeout != NEVER);
+        commands.pause();
+
+        let running = spawn(connection.run(hooks));
+        let read = read_all(&mut peer).await;
+        let ended = patience(PATIENCE, running).await.unwrap().unwrap();
+        assert!(
+            read.ends_with(&[0x88, 2, 3, 232]),
+            "answers its peer's close of 1000"
+        );
+        assert!(ended.is_clean());
+    }
+}
+
+#[tokio::test]
+async fn ends_its_answer_to_its_peer_s_close_at_its_close_timeout_its_peer_reading_nothing_the_close_told_as_the_peer_said()
+ {
+    let (connection, commands, mut peer) =
+        opened(bounds_of(None, Duration::from_millis(50)), 16).await;
+    commands.send(Bytes::from_static(&[1; 64]));
+    peer.write_all(&masked_frame(0x8, (&NORMAL_CLOSURE.to_be_bytes(), true)))
+        .await
+        .unwrap();
+
+    let ended = patience(PATIENCE, connection.run(hooks_of(&Delivered::default())))
+        .await
+        .unwrap();
+
+    assert!(ended.is_clean(), "its peer's normal close was read");
+    assert_eq!(ended.failure, None, "no failure");
+    assert_eq!(commands.unsent_bytes(), 0, "nothing held");
+}
+
+#[tokio::test]
 async fn drops_a_server_s_connection_whose_peer_reads_nothing_but_pings_once_its_pongs_fill_what_waits_for_its_socket()
  {
     let bounds = ConnectionBounds {
@@ -335,6 +498,7 @@ fn shared() -> Shared {
         unsent: AtomicU64::new(0),
         paused: AtomicBool::new(false),
         is_ended: AtomicBool::new(false),
+        is_closing: AtomicBool::new(false),
         dropped: Mutex::new(None),
         partway: None,
     }

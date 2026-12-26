@@ -3147,8 +3147,12 @@ src/transport/client-types.ts IMessageEventLike
   interface IMessageEventLike
     data: unknown
 src/transport/client-types.ts IRawSocketLike
-  interface IRawSocketLike
-    on?(event: 'data', listener: () => void): unknown
+  interface IRawSocketLike extends IClosingPongSocket
+    on?(event: 'data', listener: (chunk: Uint8Array) => void): unknown
+    readonly writable?: boolean | undefined
+    readonly writableNeedDrain?: boolean | undefined
+    once?(event: 'drain', listener: () => void): unknown
+    write?(frame: Uint8Array): unknown
 src/transport/client-types.ts ITransportClient
   interface ITransportClient<Socket extends object = object, ConnectOptions extends ITransportClientConnectOptions = ITransportClientAddressOptions> extends IReadyStateMethods
     readonly clock: IClock
@@ -3217,7 +3221,7 @@ src/transport/client-types.ts IWebSocketLike
     onmessage: Handler<IMessageEventLike> | null
     onopen: Handler<unknown> | null
     close(code?: number, reason?: string): void
-    on?(event: 'pong', listener: (data: Uint8Array) => void): unknown
+    on?(event: 'pong' | 'ping', listener: (data: Uint8Array) => void): unknown
     on?(event: 'upgrade', listener: (response: IUpgradeResponseLike) => void): unknown
     on?(event: 'unexpected-response', listener: (request: unknown, response: IUpgradeResponseLike) => void): unknown
     pause?(): void
@@ -3505,7 +3509,7 @@ src/transport/server-types.ts IIncomingMessageLike
     readonly httpVersion: string
     readonly method?: string | undefined
     readonly rawHeaders: readonly string[]
-    readonly socket: {readonly remoteAddress?: string | undefined; readonly remotePort?: number | undefined; readonly writableLength?: number | undefined; end?(): unknown; listeners?(event: 'data'): unknown[]; on?(event: 'data', listener: (chunk: Uint8Array) => void): unknown; removeListener?(event: 'data', listener: (chunk: Uint8Array) => void): unknown; resume?(): unknown}
+    readonly socket: IClosingPongSocket & {readonly remoteAddress?: string | undefined; readonly remotePort?: number | undefined; readonly writableLength?: number | undefined; end?(): unknown; listeners?(event: 'data'): unknown[]; on?(event: 'data', listener: (chunk: Uint8Array) => void): unknown; removeListener?(event: 'data', listener: (chunk: Uint8Array) => void): unknown; resume?(): unknown}
     readonly url?: string | undefined
 src/transport/server-types.ts IJoinableTransportServer
   interface IJoinableTransportServer
@@ -3553,7 +3557,7 @@ src/transport/server-types.ts IServerSocketLike
     on(event: 'close', listener: (code: number) => void): unknown
     on(event: 'error', listener: (error: Error) => void): unknown
     on(event: 'message', listener: (data: unknown, isBinary: boolean) => void): unknown
-    on(event: 'pong', listener: (data: Uint8Array) => void): unknown
+    on(event: 'ping' | 'pong', listener: (data: Uint8Array) => void): unknown
     once(event: 'close', listener: () => void): unknown
     pause?(): void
     ping(data: Uint8Array): void

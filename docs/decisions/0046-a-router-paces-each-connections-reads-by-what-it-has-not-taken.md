@@ -222,7 +222,7 @@ transport states what it pauses, and one to come cannot skip the bound in silenc
   passes the same gate, so a `ReceiveAsync` already waiting as the pause comes reads nothing more
   of the socket: its server wraps the stream ahead of ASP.NET Core's WebSocket middleware, its
   client the content of the answer to its upgrade, which `ClientWebSocket` reads. The stream's
-  dispose, as .NET's keep-alive drops it, lets every wait at the gate go; on a server, so does its
+  dispose, as its heartbeat drops it, lets every wait at the gate go; on a server, so does its
   request's abort. So a paused connection its heartbeat drops ends at once, and on a server so does
   one whose peer ends it. What it held is dropped with it.
   The TypeScript side keeps `ws`'s synchronous events: `pause` calls `ws`'s `pause()`, which stops
