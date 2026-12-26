@@ -811,12 +811,14 @@ require, by number, each once, since section 5.2 refuses a message that leaves o
 vocabulary states them, from the same blueprint.
 
 11.8. A form whose `format` or `contentEncoding` the base dialect only annotates carries a
-`pattern` beside it, of exactly what section 5 reads, in ECMA-262's dialect with no lookaround: a
-`Timestamp`'s, a `Duration`'s, a `FieldMask`'s paths' and base64's of one alphabet.
+`pattern` beside it, in ECMA-262's dialect with no lookaround, of what section 5 reads but for what
+11.9 leaves out: a `Timestamp`'s, each month its own days, a `Duration`'s, a `FieldMask`'s paths'
+and base64's of one alphabet.
 
-11.9. What no schema carries is said in its `description`: a day past its month's end, a 64-bit
-integer's range past its digits and a `Duration`'s range; and what section 5 reads beside the form
-a schema states: a field's proto name, an enum's number and a 64-bit integer as a number.
+11.9. What a schema leaves out is said in its `description`: a 64-bit integer's range past its
+digits, a `Duration`'s range, and a `Timestamp`'s instant that its offset carries out of its range;
+and what section 5 reads beside the form a schema states: a field's proto name, an enum's number
+and a 64-bit integer as a number.
 
 ## 12. The generated client
 

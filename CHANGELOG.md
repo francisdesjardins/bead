@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The OpenAPI document beadc writes refuses a day its month does not have, such as `2026-02-30`.
+  The schema and the gateway apply the same calendar rule.
 - On the C# side, `HttpCaller` refuses a null value with an `ArgumentNullException` that names it,
   whatever its payload's encoding. A `json` or a `raw` one threw a `NullReferenceException`.
 - **Breaking:** the TypeScript side's optional peers start at the version its tests run: `ws`
