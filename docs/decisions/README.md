@@ -191,7 +191,11 @@ that meets the Tenth Man:
   bytes of the calls a connection has answered, as HTTP/2's connection window; a raise of
   `maximumAnsweringCalls` for one trusted connection; a requester's queue past it; a budget of
   what waits for every socket together, as `bodyBytesBudget` is for bodies; a bound of its own for
-  an HTTP socket's idle span, apart from `headersTimeout`, on every side at once; and a probe of a
+  an HTTP socket's idle span, apart from `headersTimeout`, on every side at once; an HTTP/2 session
+  ended sooner, once its socket took nothing for `headersTimeout` past a dropped answer, on every
+  side; the connection of an answer lost another way, as its client goes or with its session, closed
+  as spec 15.7 asks, on every side; the end of an HTTP/2 answer told on the TypeScript side to a
+  client that keeps a window full, as the C# and Rust sides tell it; and a probe of a
   timer of the C# transport's own that watches a head's first byte, to learn whether it closes an
   idle HTTP/1.1 socket within 15.12's 2 seconds;
 - what
@@ -213,7 +217,7 @@ that meets the Tenth Man:
   `broker-parcel`'s is ([0006](0006-a-rule-has-its-gate.md));
 - what [0030](0030-a-server-believes-x-forwarded-for-from-the-proxies-it-names-and-counts.md)
   names: `Forwarded`, an IPv6 client keyed by its prefix, and a per-address value fit for a NAT,
-  for an HTTP server and a WebSocket server at once;
+  for an HTTP server and a WebSocket server at once; and a gauge of a gateway's bounds per address;
 - a hook that verifies a WebSocket's credential at its upgrade, refusing before the 101, and a
   credential replaced in place on a live connection
   ([0032](0032-a-websocket-upgrade-from-no-page-carries-its-credential-beside-every-envelope.md));
@@ -228,6 +232,10 @@ that meets the Tenth Man:
   tells `Lagged`, for the TypeScript and C# sides at once with an iterator on the C# side, the Rust
   side's events being callbacks
   ([0023](0023-a-transport-goes-on-through-its-listeners-throw-and-takes-nothing-new-as-it-stops.md));
+- what [0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)
+  keeps ahead of a service manager typed by its side: on the TypeScript and C# sides, a wrapper per
+  side that proves its router's side, refused at construction over a router of the other side, by a
+  round of its own;
 - what [0047](0047-every-side-shows-one-public-surface.md) keeps ahead of the public surface: the
   C# side's twins of the declared defaults the TypeScript and Rust sides export, and the twins of
   the TypeScript defaults that `tools/names.tsv` marks `alone`, additions that break nothing; and
@@ -368,6 +376,7 @@ table.
 | [0053](0053-a-client-presents-the-tls-certificate-and-trusts-the-authorities-its-application-names-in-one-shape-on-every-side.md) | A client presents the TLS certificate and trusts the authorities its application names, in one shape on every side                                                 | accepted |
 | [0054](0054-a-client-connects-the-loopbacks-names-to-the-loopback-itself-through-no-resolver-and-no-proxy.md)                     | A client connects the loopback's names to the loopback itself, through no resolver and no proxy                                                                    | accepted |
 | [0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)                                         | A client's dispose lets its router finish, then ends its transport for good                                                                                        | accepted |
+| [0063](0063-a-transport-client-behaves-alike-whatever-its-transport.md)                                                           | A transport client behaves alike, whatever its transport: its reconnection, the end its connect fails by, a clock that refuses it a timer, and what its send takes | accepted |
 
 ### Over a broker
 
@@ -419,7 +428,6 @@ table.
 | [0007](0007-csharp-interfaces-blocks-two-parameters-no-warning.md)                           | The C# side composes interfaces, writes every body as a block, takes two parameters and an options record, and builds without a warning                                                                 | accepted |
 | [0008](0008-three-version-axes-and-names-qualified-by-their-owner.md)                        | Versions run on three axes, and names are qualified by their owner                                                                                                                                      | accepted |
 | [0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)         | The Rust side owns each router's state in one task, starts each operation as it is made, composes traits, forbids unsafe code, takes two parameters and an options struct, and builds without a warning | accepted |
-| [0063](0063-a-transport-client-behaves-alike-whatever-its-transport.md)                      | A transport client behaves alike, whatever its transport: its reconnection, the end its connect fails by, a clock that refuses it a timer, and what its send takes                                      | accepted |
 
 ### How the repository decides
 

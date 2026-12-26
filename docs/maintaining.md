@@ -214,7 +214,8 @@ comparison refused or a measure that failed turns the job red.
 | Large echo    | `transfer.echo`, `transfer.throughput`                     | ms per 20 MiB echo and MiB/s, counting both directions                                                                                                 |
 
 The sizes are 0 B, 1 KiB and 64 KiB. TypeScript and C# measure all of it. Rust measures the envelope, the
-transcoding, and the calls and exchanges in memory. Its loopback layers and its memory are ahead.
+transcoding, and the calls and exchanges in memory, without `call.memory` or `exchange.memory`. Its
+loopback layers are ahead.
 
 Calls run twice: `local`, with client and server in one process, and `interop`, against the other
 language's server in a child process. TypeScript calls C# there, and C# calls TypeScript. A few points
@@ -464,10 +465,10 @@ By hand:
 
 ### bead-builder-design
 
-The workflow designed `beadc`: three angles (the front end on descriptors, the intermediate model
-and its conformance, the developer's experience), one synthesis, a Tenth Man, and a design document
-with every objection answered, the decisions left open and what is out of scope. The document is
-kept outside the repository; its round of objections lives in
+The workflow designs the builder by three angles (the front end on descriptors, the intermediate
+model and its conformance, the developer's experience), one synthesis and a Tenth Man. It then writes
+a design document with every objection answered, the decisions left open and what is out of scope.
+The document is kept outside the repository, and its round of objections is in
 [0022](decisions/0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md).
 A redesign of the builder by hand is a full Tenth Man round, with three drafts in place of one.
 

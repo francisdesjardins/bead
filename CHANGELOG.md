@@ -32,6 +32,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   language's install and the checks of a release's archives, [Building Bead](docs/building.md) how each
   part builds and tests, and [`spec/README.md`](spec/README.md) the conformance files and how to change
   one. The guides, each language's README and beadc's are shorter. The `BEADC-TODO.md` that `beadc init` writes names the new install guide.
+- The documents are brought to 0.20.0: the records, their index, the matrix and the READMEs state what
+  0.20.0 carries as what holds, and the index keeps ahead what this release leaves.
 - **Breaking:** on the Rust side, `SessionManager`'s `touch`, its two `update_*_inactivity_timeout`
   and its two `reset_*_inactivity_timeout` give a `CallError::Refused` when the clock refuses their
   timer, and the timer before it runs on. An update gave `None`, as for a connection with no session,

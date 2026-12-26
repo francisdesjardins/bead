@@ -267,9 +267,10 @@ in six rounds, each with one dissenting agent at xhigh effort. Each objection wa
 the code or a probe before it was answered.
 
 The first two rounds met a client's dispose, against develop at `014536e8`. The first met the
-proposal and raised ten objections; the second met the revised draft and raised six. One point went
-to the user, and was taken. Two rounds met a client transport's state once its dispose settles,
-and two the close of a disconnect a dispose finds still waiting on its server.
+proposal and raised ten objections; the second met the revised draft and raised six. A
+probe answered one point, [a server's order](#a-servers-order). Two rounds met a client transport's
+state once its dispose settles, and two the close of a disconnect a dispose finds still waiting on
+its server.
 
 ### The first round
 
@@ -302,23 +303,27 @@ Five objections were accepted and one in part.
 | **T-5.** Renaming does not avoid `#[expect(clippy::same_name_method)]`, which fires on any shared name. Inherent `dispose` and `reconnect` beside the trait's add eight exceptions.                                                                                                                                                                        | **Accepted.** `disconnect`, `dispose` and `reconnect` live on the traits alone, reached by importing them, as `send`, `pause` and `resume` are. No exception is added, and the four on `disconnect` go.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | **T-6.** Only the Rust wiring needs the contract 10: the TypeScript and C# wirings need nothing new, and naming 10 there would make a runtime of contract 9 refuse them for nothing.                                                                                                                                                                       | **Accepted.** The rule's text supports it (`generated_code.rs:1-8`, `generated-code.ts:15`). The counter is one number, so every runtime holds `…_10`. Only the Rust target's `bead_wiring.rs` names it; the TypeScript and C# targets keep naming 9.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
-### The point put to the user: a server's order
+### A server's order
 
-The TypeScript side's `createServer` disposes its router and stops its transport in one turn, where
-the C# and Rust servers wait for their router's job before they stop their transport. Only reading
-suggested that a command made just before a TypeScript server's dispose, within a telling, is lost.
-The user took it on spec 9.1: a probe first, and a red one would bring the server the client's fix.
+Spec 9.1 holds on every side: a server sends each command made before its dispose. The C# and Rust
+servers await their router's dispose before they dispose their transport. The TypeScript side's
+`createServer` disposes its router and asks its transport for its dispose in one turn
+(`src/server.ts`).
 
-The probe, over the real in-memory transports, made a command just before the server's dispose,
+Two reasons keep the command ahead of the close on the TypeScript side, and each alone is enough over
+the in-memory transport:
+
+- a server transport's dispose is its stop, which starts from a settled promise. Each of that side's
+  server transports takes this from the life it is built on (`src/transport/server-life.ts`), and a
+  joined one from its members;
+- the in-memory transport ends its connections in a later turn of its own
+  (`src/memory/memory-transport-server.ts`).
+
+A probe over that side's real in-memory transports made a command just before the server's dispose,
 outside a telling and within two: a report of bytes that are no envelope, and a resolver's throw.
 Within each telling the command sent nothing at the call, so it was deferred. In every case the
 client heard the command, then the close, and the command rejected "the router was disposed before
-the answer". The order holds because a TypeScript server transport's stop starts in a later turn:
-the transport life each of its server transports is built on, a joined one's members among them,
-enters its stop from a settled promise, and the in-memory transport ends its connections in a later
-turn of its own. Each alone keeps the
-command ahead of the close; with both taken away, the probe heard the close alone. The server
-keeps 9.1 on every side, and nothing of it changes.
+the answer". With both reasons taken away, the client heard the close alone.
 
 ### A client transport's state once its dispose settles
 
