@@ -2533,6 +2533,43 @@ async fn ends_an_http_2_session_whose_client_never_gives_its_window_back_within_
     started.stop().await;
 }
 
+// RFC 9113 §6.9.1; a row of docs/support.md
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tells_the_end_of_an_http_2_answer_that_fills_its_session_s_window_or_its_stream_s_that_window_never_given_back()
+ {
+    let started = started_secure(&HttpTransportServerOptions::default()).await;
+    let asks = asks_of(&started, [65_527, 65_527]).await;
+
+    // the window its answer fills, at 65,535 octets, the other wide: h2 gives back what is released
+    // alone
+    for (ask, windows) in asks.iter().zip([(1_048_576, 65_535), (65_535, 1_048_576)]) {
+        let session = session_held(started.port, (windows, Arc::default())).await;
+        let response = request_heard(&started, (&session, ask)).await;
+
+        assert!(
+            patience(
+                PATIENCE,
+                send_of(&started, (ask, envelope_of(RESULT, (1, ask.extra))))
+            )
+            .await
+            .unwrap()
+            .unwrap(),
+            "its send, {windows:?}"
+        );
+
+        let mut body = response.await.unwrap().into_body();
+        let mut octets = 0;
+
+        while let Some(data) = patience(PATIENCE, body.data()).await.expect("its end told") {
+            octets += data.unwrap().len();
+        }
+
+        assert_eq!(octets, 65_535, "read whole, {windows:?}");
+    }
+
+    started.stop().await;
+}
+
 // spec 15.7, 15.12; RFC 9113 §9.1
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ends_an_http_2_session_whose_socket_takes_nothing_more_within_2_seconds_of_headers_timeout_past_its_last_answer_s_drop_each_send_failed_at_its_deadline()

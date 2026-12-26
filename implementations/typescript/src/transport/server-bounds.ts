@@ -329,10 +329,9 @@ export const boundHeadOf = (server: IHeadBoundServerLike, headersTimeout: number
  * Holds an HTTP/2 session with no answer under way to `headersTimeout` (spec 15.12): its time runs
  * from the call, stops at each stream it opens, and runs again in full once its last stream has
  * written its answer whole or closed, a stream reset among them; a PING or a SETTINGS moves
- * nothing. Past its time, the
- * session closes, its GOAWAY Node's own, and is destroyed {@link LINGER_MILLISECONDS} later unless
- * it closed by then, the socket `socketOf` finds with it. Its timers run on `platform` and keep no
- * process alive.
+ * nothing. Past its time, the session closes, its GOAWAY Node's own, and is destroyed
+ * {@link LINGER_MILLISECONDS} later unless it closed by then, the socket `socketOf` finds with it.
+ * Its timers run on `platform` and keep no process alive.
  */
 export const boundSessionOf = (
   session: ISessionLike,
@@ -380,8 +379,8 @@ export const boundSessionOf = (
 
     overs.set(stream, over);
     stream.once('close', over);
-    // ! Node sends no END_STREAM while its session's window is 0, so an answer written whole may
-    // never close its stream: it is over once written
+    // ! Node's compatibility response ends by an empty frame of its own, which waits for a window
+    // that is full, so an answer written whole may never close its stream: it is over once written
     stream.once('finish', over);
   });
   session.once('close', () => {
@@ -408,8 +407,8 @@ export const streamOver = (response: object): void => {
 
 /**
  * Tells `written` once `response` was written whole: its own `finish`, and over HTTP/2 its stream's
- * too, since Node emits the response's from the stream's `close`, which a session's window at 0
- * holds back. Told twice there, it is judged by the response's `writableFinished`.
+ * too, since Node emits the response's from the stream's `close`, which a full window holds back.
+ * Told twice there, it is judged by the response's `writableFinished`.
  */
 export const onWritten = (response: IWrittenResponseLike, written: () => void): void => {
   const { stream } = response as { readonly stream?: Partial<IBoundStreamLike> };

@@ -3276,6 +3276,44 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         Assert.Equal([(false, _connections.Last())], _closes);
     }
 
+    // RFC 9113 §6.9.1; a row of docs/support.md
+    [Fact]
+    public async Task Tells_the_end_of_an_HTTP_2_answer_that_fills_its_session_s_window_or_its_stream_s_that_window_never_given_back()
+    {
+        await Start(new HttpTransportServerOptions { Certificate = Certificate.Value });
+
+        using var http = SecureClient();
+        var asked = 0;
+
+        // the window its answer fills, at 65,535 octets, the other wide
+        foreach (var isSession in new[] { true, false })
+        {
+            using var drew = await Fetch(http, Over(PostOf(SecureUrl, (null, null)), HttpVersion.Version20));
+            await using var tls = await TlsWire.Open(_port, (Certificate.Value, SslApplicationProtocol.Http2));
+
+            tls.InitialWindow = isSession ? 1_048_576u : null;
+
+            var stream = await tls.Post([(":authority", $"{Host}:{_port}"), ("content-type", HttpTransport.MediaType), (HttpTransport.ConnectionTokenHeader, HeaderOf(drew, HttpTransport.ConnectionTokenHeader)!)], EnvelopeOf(EnvelopeKind.Request, 1));
+
+            if (!isSession)
+            {
+                await tls.Widen(0, 1_048_576);
+            }
+
+            asked++;
+            await Until(() =>
+            {
+                return _messages.Count == asked;
+            });
+            await _server.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Result, (1, 65_527)), false), _connections.Last()).WaitAsync(Patience, Cancelled);
+
+            Assert.Equal(new TlsStream(stream, 65_535, true, null), await tls.Taken((taken) =>
+            {
+                return taken.IsWhole || taken.Reset is not null;
+            }, Patience));
+        }
+    }
+
     // spec 15.7, 15.12; RFC 9113 §9.1
     [Fact]
     public async Task Ends_an_HTTP_2_session_whose_socket_takes_nothing_more_within_2_seconds_of_headers_timeout_past_its_last_answer_s_drop_each_send_failed_at_its_deadline()

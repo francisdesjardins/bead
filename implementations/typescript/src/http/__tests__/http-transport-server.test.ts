@@ -2332,6 +2332,61 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     expect(bodyOctetsOf(raw.frames, 1)).toBe(1_008);
   });
 
+  // RFC 9113 §6.9.1; a row of docs/support.md
+  test("holds the end of an HTTP/2 answer that fills its session's window or its stream's, read whole and its send settled, until its client gives that window back", async () => {
+    await using started = await startSecure();
+    const { port, server, session } = started;
+
+    // the window its answer fills, at 65,535 octets, the other wide
+    for (const full of ['session', 'stream']) {
+      const isSession = full === 'session';
+      await using raw = await rawSessionOverHTTP2(port, {
+        initialWindowSize: isSession ? 1_048_576 : 65_535,
+      });
+
+      if (!isSession) {
+        raw.widen(0, 1_048_576);
+      }
+
+      const token = await drawnOverHTTP2(session);
+      const heard = new Promise((resolve) => {
+        server.once('message', resolve);
+      });
+
+      raw.request(1, {
+        body: envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 }),
+        fields: [
+          ['content-type', BEAD_MEDIA_TYPE],
+          [CONNECTION_TOKEN_HEADER, token],
+        ],
+        path: '/bead',
+      });
+      await heard;
+      await server.send(
+        { data: envelopeOf(ENVELOPE_KINDS.RESULT, { callId: 1, extra: 65_527 }) },
+        handleOfLast(server)
+      );
+      await raw.until((frames) => {
+        return bodyOctetsOf(frames, 1) === 65_535;
+      }, 5_000);
+
+      // past the 2 seconds of 15.12 and a check
+      await sleep(3_000);
+      expect(streamEndOf(raw.frames, 1), full).toEqual({
+        isAfterReset: false,
+        isWhole: false,
+        reset: undefined,
+        status: 200,
+      });
+
+      raw.widen(isSession ? 0 : 1, 1);
+      await raw.until((frames) => {
+        return streamEndOf(frames, 1).isWhole;
+      }, 5_000);
+      expect(bodyOctetsOf(raw.frames, 1)).toBe(65_535);
+    }
+  });
+
   // spec 15.7, 15.12; RFC 9113 §9.1
   test("ends an HTTP/2 session whose socket takes nothing more within 2 seconds of headers timeout past its last answer's drop, each send failed at its deadline", async () => {
     test.skip(process.platform === 'win32', 'Windows takes the one write of any answer whole');
