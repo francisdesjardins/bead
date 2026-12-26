@@ -374,7 +374,8 @@ message whose generator left a repeated or map field of a closed enum closed, wh
 `Client` and `Server` take any transport. `WebSocketClient`, `HttpClient` and their servers wrap those two.
 
 Both ends of a WebSocket ping a connection that has been silent for `heartbeat`, 30 seconds by default, and
-drop it when no answer comes within another. HTTP is for the networks that let no WebSocket through. Each
+drop it when neither a pong that echoes the ping nor a message comes within another. HTTP is for the networks
+that let no WebSocket through. Each
 envelope goes in a request of its own, and the client keeps one more open, a listen, through which the server
 sends its notifications and commands. `Some(false)` as `is_listening` turns that off: the client's
 subscriptions are then refused, and a command to it fails.

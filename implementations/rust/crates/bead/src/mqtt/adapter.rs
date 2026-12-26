@@ -812,9 +812,9 @@ async fn writing(writing: Writing, tasked: Tasked) {
 
         match next {
             // ! judged as each write begins: a packet its link queued before it retired never goes,
-            // nor anything after its close (RFC 6455 §5.5.1); a pong queued before then goes, owed for
-            // a ping read before its broker's close (§5.5.2); a write begun may go whole
-            Outgoing::Packet { .. } | Outgoing::Pong(_) | Outgoing::Close(_) if is_closed => {}
+            // nor after its close (RFC 6455 §5.5.1). A ping before its broker's close is owed a
+            // pong (§5.5.2); a write begun may go whole
+            Outgoing::Packet { .. } | Outgoing::Close(_) if is_closed => {}
             Outgoing::Packet { .. } if closing.is_cancelled() => {}
             Outgoing::Packet { packet, written } => {
                 match unless_ended(writer.send(packet), &aborted).await {
@@ -3072,9 +3072,11 @@ impl State {
         }
     }
 
-    // over a WebSocket, a ping answered with its pong, until its close is handed to its writer
+    // over a WebSocket, a ping read before the broker's close is owed its pong
     fn pinged(&mut self, (serial, payload): (u64, Bytes)) {
-        if let Some(link) = self.link_of(serial).filter(|link| !link.is_closing()) {
+        if let Some(closing) = self.closing.get(&serial) {
+            closing.outgoing.send(Outgoing::Pong(payload)).ok();
+        } else if let Some(link) = self.link_of(serial) {
             link.outgoing.send(Outgoing::Pong(payload)).ok();
         }
     }

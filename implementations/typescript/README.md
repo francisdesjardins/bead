@@ -525,7 +525,8 @@ any other gets the answer of a procedure that does not exist. beadc writes that 
 ### WebSocket
 
 Each end that can ping sends a ping once a connection has been silent for `heartbeat`, 30 seconds by
-default, and drops it when no answer comes within another. A page cannot ping but answers the server's. The
+default, and drops it when neither a pong that echoes the ping nor a message comes within another. A page
+cannot ping but answers the server's. The
 server, and a client with `ws`, take messages of 16,778,240 bytes in 16,384 frames at most, by default.
 
 ### HTTP

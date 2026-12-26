@@ -101,9 +101,9 @@ protobuf-es's strict decoder is `new TextDecoder("utf-8", { fatal: true, ignoreB
 **Where a stock library reads on.** Each side reads a payload's records against its message before
 its library does, and refuses what protobuf refuses, where a stock library reads on
 ([0028](0028-a-proto-payloads-records-are-read-against-its-message-before-its-library-reads-them.md)).
-That check also holds the two levelings, where the libraries read apart and protobuf states no rule:
-a field the message declares at a wire type its type does not take, and a map's entry with a field
-other than its key and its value, each refused on every side (17.9.5, 17.9.6).
+That check holds 17.9.5's leveling, a declared field at a wire type its type does not take.
+It also refuses a map's entry with an undeclared field so every side acts on the same map
+(17.9.6).
 
 **A string no string holds, given to a writer.** Where Bead has no reason of its own, it states no
 rule, and the matrix holds what each library does, each side's test pinning its own: a surrogate
@@ -152,17 +152,18 @@ keeps, a known field at a wire type its type does not take among them, a row of 
 >    its message, so every side refuses it. A repeated scalar of a numeric type takes its own wire
 >    type and the length-delimited, packed or not
 >    ([Encoding](https://protobuf.dev/programming-guides/encoding/), "Packed Repeated Fields").
-> 6. A map's entry with a field other than its key and its value does not read (section 17.2), where
->    protobuf's reference parsers skip it: one stock library reads such an entry apart, so every side
->    refuses it.
+> 6. A map's entry with a field other than its key and its value does not read (section 17.2).
+>    protobuf's own parsers part on one: C++, Java and Go skip the field and keep the entry, and upb, by
+>    which Python, Ruby and PHP read, keeps the whole entry out of the map, among the message's unknown
+>    fields. So every side refuses it, and no two readers act on different maps.
 >
 > Where the stock libraries part on what protobuf states no rule of, the support matrix says what
 > each does. The `proto` rows of `spec/codecs.json` read and write `Probe`, the message of
 > `spec/codecs.proto`.
 
 Its items 1 to 4 are this record's; 3's count of a group and a map's entry, and items 5 and 6, the
-levelings of a field at a wire type its type does not take and of a map's entry with a field it
-does not declare, are
+leveling of a field at a wire type its type does not take and the refusal of a map's entry with
+an undeclared field, are
 [0028](0028-a-proto-payloads-records-are-read-against-its-message-before-its-library-reads-them.md)'s;
 items 7 and 8, a message that leaves a required field unset and a closed enum's undeclared number,
 are [0042](0042-a-proto-message-that-leaves-a-required-field-unset-neither-reads-nor-writes-and-a-gateway-refuses-it-where-its-server-would.md)'s.

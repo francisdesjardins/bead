@@ -1791,7 +1791,8 @@
   </p>
   <p>
     Where its platform lets it, each end of a WebSocket sends a ping on a connection silent for
-    30 s, and drops it if no pong echoes the ping. So a peer gone without a word is dropped.
+    30 s, and drops it if neither a pong that echoes the ping nor a message comes in time. So a peer
+    gone without a word is dropped.
     The global <code>WebSocket</code>, a page's or Node's, sends none, and the
     server's pings stand for it. A client over its platform's <code>WebSocket</code>, in a page or by default in Node, keeps to
     that platform's limits on messages and frames.

@@ -2145,6 +2145,58 @@ async fn drops_a_connection_that_never_answers_its_close_once_the_timeout_passed
 }
 
 #[tokio::test]
+async fn drops_a_peer_that_does_not_answer_its_close_at_its_close_timeout_not_at_its_heartbeat() {
+    let (server, recorder, port) = started(&WebSocketTransportServerOptions {
+        heartbeat: Some(Duration::from_millis(300)),
+        close_timeout: Some(Duration::from_secs(3)),
+        ..WebSocketTransportServerOptions::default()
+    })
+    .await;
+    for (index, sends_pong) in [false, true].into_iter().enumerate() {
+        let count = index.saturating_add(1);
+        let (mut socket, _) = upgraded(port).await;
+        let handle = recorder.connections(count).await.pop().unwrap();
+        let mut ping = [0; 10];
+        patience(PATIENCE, socket.read_exact(&mut ping))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&ping[..2], b"\x89\x08");
+        let began = Instant::now();
+        let closing = server.close(&handle);
+        let mut close = [0; 4];
+        patience(PATIENCE, socket.read_exact(&mut close))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(close, [0x88, 2, 3, 232]);
+        if sends_pong {
+            rest(Duration::from_millis(450)).await;
+            socket.write_all(&pong_of(&[1])).await.unwrap();
+        }
+
+        assert!(patience(PATIENCE, closing).await.unwrap(), "closed");
+        let elapsed = began.elapsed();
+        assert!(elapsed >= Duration::from_millis(2_900));
+        assert!(elapsed < Duration::from_secs(8));
+        assert_eq!(
+            recorder.closes(count).await.pop(),
+            Some((false, handle)),
+            "unclean"
+        );
+        let mut tail = Vec::new();
+        let ending = patience(PATIENCE, socket.read_to_end(&mut tail))
+            .await
+            .unwrap();
+        if let Err(error) = ending {
+            assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
+        }
+        assert!(tail.is_empty(), "no ping after the close");
+    }
+    stopped(&server).await;
+}
+
+#[tokio::test]
 async fn waits_on_its_peer_without_end_for_a_close_timeout_of_infinity_arming_no_timer() {
     let (server, recorder, port) = started(&WebSocketTransportServerOptions {
         close_timeout: Some(NEVER),
@@ -3475,7 +3527,7 @@ async fn a_websocket_server_transport_takes_the_procedures_it_is_given() {
 }
 
 #[tokio::test]
-async fn pings_each_connection_silent_for_its_heartbeat_with_data_of_its_own_keeps_one_that_echoes_it_and_drops_one_that_left_it_unanswered_or_could_not_be_sent_one()
+async fn pings_each_connection_silent_for_its_heartbeat_with_data_of_its_own_keeps_one_that_echoes_it_and_drops_one_that_left_it_unanswered()
  {
     let stepping = SteppingClock::new(SystemTime::UNIX_EPOCH);
     let (server, recorder, port) = started_on(
@@ -3857,9 +3909,8 @@ async fn pings_ahead_of_what_it_holds_unsent_so_a_silent_reader_behind_a_backlog
     stopped(&server).await;
 }
 
-// docs/support.md, "Leveled down": every side takes the echo alone, which waits behind the frame
 #[tokio::test]
-async fn drops_a_peer_whose_echo_waits_behind_a_frame_longer_than_its_heartbeat_the_echo_alone_answering_its_ping()
+async fn keeps_a_peer_whose_echo_waits_behind_a_frame_longer_than_its_heartbeat_each_read_of_that_frame_starting_its_wait_again()
  {
     let (server, recorder, port) = started(&WebSocketTransportServerOptions {
         heartbeat: Some(Duration::from_millis(300)),
@@ -3867,32 +3918,29 @@ async fn drops_a_peer_whose_echo_waits_behind_a_frame_longer_than_its_heartbeat_
     })
     .await;
     let mut peer = peer_of(port).await;
-    let handle = recorder.connections(1).await.remove(0);
+    recorder.connections(1).await;
     let Some(crate::testing::wire::Heard::Ping(data)) =
         heard_on(&mut peer, Duration::from_secs(2)).await
     else {
         panic!("a ping");
     };
 
-    // a frame of 4,096 bytes in 16 parts, one every 30 ms, past its heartbeat, its echo after it
+    // The echo waits behind a frame sent over four heartbeats.
     let frame = crate::testing::wire::Frame::whole(0x2, vec![0; 4_096]).masked();
 
-    for part in frame.chunks(frame.len().div_ceil(16)) {
-        if peer.socket.write_all(part).await.is_err() {
-            break;
-        }
+    for part in frame.chunks(frame.len().div_ceil(40)) {
+        peer.socket.write_all(part).await.unwrap();
 
         rest(Duration::from_millis(30)).await;
     }
 
-    peer.socket.write_all(&pong_of(&data)).await.ok();
-
-    assert_eq!(
+    peer.socket.write_all(&pong_of(&data)).await.unwrap();
+    assert_eq!(recorder.messages(1).await[0].0.data.len(), 4_096);
+    assert!(matches!(
         heard_on(&mut peer, Duration::from_secs(2)).await,
-        Some(crate::testing::wire::Heard::End),
-        "dropped"
-    );
-    assert_eq!(recorder.closes(1).await, vec![(false, handle)], "unclean");
+        Some(crate::testing::wire::Heard::Ping(_))
+    ));
+    assert_eq!(recorder.count(|told| told.closes.len()), 0);
     stopped(&server).await;
 }
 
@@ -5944,7 +5992,7 @@ async fn sends_its_close_ends_its_writing_and_drops_what_still_comes_unparsed_un
 
 // spec 15.3
 #[tokio::test]
-async fn reads_a_single_frame_trickled_within_each_heartbeat_as_its_platform_counts_its_reads() {
+async fn reads_a_single_frame_trickled_within_each_heartbeat_pinging_nothing() {
     let stepping = SteppingClock::new(dated_at());
     let (server, recorder, port) = started(&WebSocketTransportServerOptions {
         heartbeat: Some(Duration::from_millis(300)),

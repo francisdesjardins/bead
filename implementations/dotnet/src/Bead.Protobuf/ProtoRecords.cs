@@ -539,8 +539,7 @@ public static class ProtoRecords
 
                 var field = shape.FieldOf(number);
 
-                // * spec 17.9.6: where protobuf's reference parsers skip it, one stock library reads it
-                // as records
+                // * spec 17.9.6: protobuf parsers differ on whether an undeclared field removes the entry
                 if (field is null && shape.IsMapEntry)
                 {
                     throw Refused("a map's entry with a field other than its key and its value");

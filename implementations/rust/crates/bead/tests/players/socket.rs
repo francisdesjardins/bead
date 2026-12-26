@@ -93,7 +93,7 @@ const HTTP_OPTION_KEYS: [&str; 19] = [
 const RESPONSE_KEYS: [&str; 7] = [
     "status", "fields", "body", "envelope", "batch", "told", "orLost",
 ];
-const HEARD_KEYS: [&str; 5] = ["envelope", "binary", "close", "ping", "end"];
+const HEARD_KEYS: [&str; 6] = ["envelope", "binary", "close", "ping", "pong", "end"];
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -585,7 +585,9 @@ struct Played {
     values: HashMap<String, String>,
     port: u16,
     answers_pings: bool,
+    answers_closes: bool,
     is_stopped: bool,
+    stopping: Option<BoxFuture<Result<(), RouterError>>>,
 }
 
 impl Played {
@@ -639,59 +641,6 @@ impl Played {
                     .insert(on.clone(), Arc::clone(&client.connection_handle));
             }
         }
-    }
-
-    // the next error the transport reported of its own, of the connection of the exchange `on`
-    // names, the first one queued with its handle, or of any where the step names none
-    async fn reported(
-        &self,
-        words: &[Value],
-        (on, at): (Option<&str>, &str),
-    ) -> Result<(), String> {
-        let handle = match on {
-            Some(on) => Some(match self.handles.get(on) {
-                Some(handle) => Arc::clone(handle),
-                None => self.handle_of((on, at))?,
-            }),
-            None => None,
-        };
-        let is_theirs = |reported: &Option<ConnectionHandle>| {
-            handle.is_none() || reported.as_ref() == handle.as_ref()
-        };
-        poll_within(|| {
-            locked(&self.told.errors)
-                .iter()
-                .any(|(_, of)| is_theirs(of))
-        })
-        .await;
-
-        let message = {
-            let mut errors = locked(&self.told.errors);
-
-            errors
-                .iter()
-                .position(|(_, of)| is_theirs(of))
-                .and_then(|found| errors.remove(found))
-                .map(|(message, _)| message)
-        };
-        let message = message.ok_or_else(|| {
-            let errors: Vec<(String, Option<ConnectionHandle>)> =
-                locked(&self.told.errors).iter().cloned().collect();
-
-            format!("{at}: nothing reported of {handle:?}, among {errors:?}")
-        })?;
-
-        for word in words {
-            let word = word
-                .as_str()
-                .ok_or_else(|| format!("{at}: a word is a string"))?;
-
-            hold(message.contains(word), || {
-                format!("{at}: the report {message:?} names no {word}")
-            })?;
-        }
-
-        Ok(())
     }
 
     // the handle the exchange `on`'s connection has on the server: the one it holds from the port
@@ -761,6 +710,7 @@ impl Played {
             let mut options = ExchangeOptions::new(SocketAddr::from((HOST, self.port)));
 
             options.answers_pings = Some(self.answers_pings);
+            options.answers_closes = Some(self.answers_closes);
 
             let exchange = Exchange::open(&request, &options)
                 .await
@@ -1062,8 +1012,7 @@ async fn expect_response(
     }
 }
 
-// what the server sent on a WebSocket, in the terms `expected` names it by: a pong, which no case
-// expects, as itself, so that it fails the step it comes in
+// what the server sent on a WebSocket, in the terms the expectation names it by
 fn heard_of(heard: &Heard, expected: &Map<String, Value>) -> Result<Value, String> {
     Ok(match heard {
         Heard::Binary(bytes) => expected.get("envelope").map_or_else(
@@ -1079,19 +1028,57 @@ fn heard_of(heard: &Heard, expected: &Map<String, Value>) -> Result<Value, Strin
         Heard::Text(text) => json!({ "text": text }),
         Heard::Close(code) => json!({ "close": code }),
         Heard::Ping(_) => json!({ "ping": true }),
-        Heard::Pong(_) => json!({ "pong": true }),
+        Heard::Pong(bytes) => json!({ "pong": hexadecimal::text_of(bytes) }),
         Heard::End => json!({ "end": true }),
         Heard::Failed(error) => return Err(error.clone()),
         other => json!({ "unknown": format!("{other:?}") }),
     })
 }
 
+// The next transport error for this connection, or the next transport error if none was named.
+async fn reported(
+    (told, handle): (&Told, Option<ConnectionHandle>),
+    (words, at): (&[Value], &str),
+) -> Result<(), String> {
+    let is_theirs = |reported: &Option<ConnectionHandle>| {
+        handle.is_none() || reported.as_ref() == handle.as_ref()
+    };
+    poll_within(|| locked(&told.errors).iter().any(|(_, of)| is_theirs(of))).await;
+
+    let message = {
+        let mut errors = locked(&told.errors);
+
+        errors
+            .iter()
+            .position(|(_, of)| is_theirs(of))
+            .and_then(|found| errors.remove(found))
+            .map(|(message, _)| message)
+    };
+    let message = message.ok_or_else(|| {
+        let errors: Vec<(String, Option<ConnectionHandle>)> =
+            locked(&told.errors).iter().cloned().collect();
+
+        format!("{at}: nothing reported of {handle:?}, among {errors:?}")
+    })?;
+
+    for word in words {
+        let word = word
+            .as_str()
+            .ok_or_else(|| format!("{at}: a word is a string"))?;
+
+        hold(message.contains(word), || {
+            format!("{at}: the report {message:?} names no {word}")
+        })?;
+    }
+
+    Ok(())
+}
+
 async fn expect_heard(
-    played: &Played,
+    exchange: &Exchange,
     (expected, act): (&Map<String, Value>, &Act<'_>),
 ) -> Result<(), String> {
-    let Act { on, at, timing } = *act;
-    let exchange = played.exchange((on, at))?;
+    let Act { at, timing, .. } = *act;
     let heard = exchange.next(timing.wait()).await;
     let came = Instant::now();
     let Some(heard) = heard else {
@@ -1121,8 +1108,10 @@ async fn expect_heard(
 
     let mut wanted = expected.clone();
 
-    if let Some(Value::String(binary)) = expected.get("binary") {
-        wanted.insert("binary".to_owned(), json!(canonical_of(binary)?));
+    for key in ["binary", "pong"] {
+        if let Some(Value::String(payload)) = expected.get(key) {
+            wanted.insert(key.to_owned(), json!(canonical_of(payload)?));
+        }
     }
 
     let wanted = Value::Object(wanted);
@@ -1225,7 +1214,7 @@ async fn play_steps(played: &mut Played, steps: &[Value]) -> Result<(), String> 
                     format!("{at}: what this player does not read of a WebSocket: {unread:?}")
                 })?;
                 expect_heard(
-                    played,
+                    played.exchange((on, &at))?,
                     (
                         expected,
                         &Act {
@@ -1312,16 +1301,27 @@ async fn play_steps(played: &mut Played, steps: &[Value]) -> Result<(), String> 
             let words = words.as_array().ok_or("a reported is an array")?;
             let on = step.get("on").and_then(Value::as_str);
 
-            played.reported(words, (on, &at)).await?;
+            let handle = on
+                .map(|on| {
+                    played.handles.get(on).map_or_else(
+                        || played.handle_of((on, &at)),
+                        |handle| Ok(Arc::clone(handle)),
+                    )
+                })
+                .transpose()?;
+            reported((&played.told, handle), (words, &at)).await?;
         }
 
         if step.get("stop") == Some(&Value::Bool(true)) {
             played.is_stopped = true;
-            played
-                .server
-                .dispose()
-                .await
-                .map_err(|error| format!("{at}: its stop: {error}"))?;
+            let stopping = played.server.dispose();
+            if played.answers_closes {
+                stopping
+                    .await
+                    .map_err(|error| format!("{at}: its stop: {error}"))?;
+            } else {
+                played.stopping = Some(stopping);
+            }
         }
     }
 
@@ -1359,7 +1359,9 @@ pub(crate) async fn play(case: &Value, wall: SystemTime) -> Result<(), String> {
         values: HashMap::from([("host".to_owned(), format!("{HOST}:{}", started.port))]),
         port: started.port,
         answers_pings: case.get("answersPings") != Some(&Value::Bool(false)),
+        answers_closes: case.get("answersCloses") != Some(&Value::Bool(false)),
         is_stopped: false,
+        stopping: None,
     };
     let outcome = play_steps(&mut played, steps).await;
 
@@ -1367,7 +1369,9 @@ pub(crate) async fn play(case: &Value, wall: SystemTime) -> Result<(), String> {
         exchange.destroy();
     }
 
-    let stopped = if played.is_stopped {
+    let stopped = if let Some(stopping) = played.stopping.take() {
+        stopping.await.map_err(|error| format!("its stop: {error}"))
+    } else if played.is_stopped {
         Ok(())
     } else {
         played

@@ -457,7 +457,7 @@ public sealed class TransportsTests
             Closing when heard.Bytes.Length >= 2 => $"close {BinaryPrimitives.ReadUInt16BigEndian(heard.Bytes)}",
             Closing => "close with no code",
             Ping => "ping",
-            Pong => "pong",
+            Pong => $"pong {Convert.ToHexString(heard.Bytes)}",
             _ when heard.Bytes.Length > 0 => $"{heard.Bytes.Length} octets past its responses, then its end: {Encoding.Latin1.GetString(heard.Bytes[..Math.Min(heard.Bytes.Length, 120)])}",
             _ => "end",
         };
@@ -733,7 +733,7 @@ public sealed class TransportsTests
         // * the keys of a case, as the schema defines them: one this harness does not know fails its case
         Assert.Empty(entry.EnumerateObject().Where((property) =>
         {
-            return property.Name is not ("answersPings" or "clauses" or "differs" or "limits" or "name" or "options" or "realTime" or "steps" or "transport");
+            return property.Name is not ("answersCloses" or "answersPings" or "clauses" or "differs" or "limits" or "name" or "options" or "realTime" or "steps" or "transport");
         }).Select((property) =>
         {
             return property.Name;
@@ -742,7 +742,11 @@ public sealed class TransportsTests
         await using var served = ServedOf(entry);
 
         // dropped before the server stops: the sockets its exchanges went on
-        using var peer = new Peer(served, !entry.TryGetProperty("answersPings", out var answersPings) || answersPings.GetBoolean());
+        using var peer = new Peer(served, new PeerReplies
+        {
+            Pings = !entry.TryGetProperty("answersPings", out var answersPings) || answersPings.GetBoolean(),
+            Closes = !entry.TryGetProperty("answersCloses", out var answersCloses) || answersCloses.GetBoolean(),
+        });
 
         await peer.Start();
 
@@ -758,6 +762,7 @@ public sealed class TransportsTests
             }
         }
 
+        await peer.WaitForStop();
         peer.NothingMore();
     }
 
@@ -914,10 +919,18 @@ public sealed class TransportsTests
     // the values it captured, and what the server reported, the refusals its transport told and
     // the errors it reported of its own, that no step took yet, each report with the connection it
     // came with
+    private sealed record PeerReplies
+    {
+        public bool Pings { get; init; }
+
+        public bool Closes { get; init; }
+    }
+
     private sealed class Peer : IDisposable
     {
         private readonly Served _served;
-        private readonly bool _isAnsweringPings;
+        private readonly PeerReplies _replies;
+        private Task? _stopping;
         private readonly Dictionary<string, Exchange> _exchanges = [];
         private readonly Dictionary<string, string> _captured = [];
         private readonly ConcurrentQueue<(string Report, string? ConnectionHandle)> _reports = new();
@@ -931,10 +944,10 @@ public sealed class TransportsTests
         private int _port;
         private int _taken;
 
-        public Peer(Served served, bool isAnsweringPings)
+        public Peer(Served served, PeerReplies replies)
         {
             _served = served;
-            _isAnsweringPings = isAnsweringPings;
+            _replies = replies;
 
             // what the server reports: a failure's code, or an exception, which carries none
             served.Router.Error += (reason, connectionHandle) =>
@@ -1098,7 +1111,11 @@ public sealed class TransportsTests
             }
             else if (step.TryGetProperty("stop", out _))
             {
-                await _served.Stop().WaitAsync(Patience, Cancelled);
+                _stopping = _served.Stop();
+                if (_replies.Closes)
+                {
+                    await WaitForStop();
+                }
             }
             else
             {
@@ -1108,6 +1125,15 @@ public sealed class TransportsTests
 
         // the server reported nothing, and told no refusal, that no step took; over WebSocket, its
         // transport reported nothing of its own either
+        public async Task WaitForStop()
+        {
+            if (_stopping is { } stopping)
+            {
+                await stopping.WaitAsync(Patience, Cancelled);
+                _stopping = null;
+            }
+        }
+
         public void NothingMore()
         {
             Stamp();
@@ -1226,7 +1252,7 @@ public sealed class TransportsTests
             }
 
             _handles.Remove(step.On);
-            _exchanges[step.On] = await Exchange.Send((_port, octets, _isAnsweringPings));
+            _exchanges[step.On] = await Exchange.Send((_port, octets), _replies);
         }
 
         // requests on the socket an exchange's send opened, behind what it carried: in their order,
@@ -1484,6 +1510,7 @@ public sealed class TransportsTests
             {
                 "envelope" => $"envelope {ExpectedOf(expected.Value)}",
                 "binary" => $"binary {Convert.ToHexString(BytesOf(expected.Value.GetString()!))}",
+                "pong" => $"pong {Convert.ToHexString(BytesOf(expected.Value.GetString()!))}",
                 "close" => $"close {expected.Value.GetInt32()}",
                 _ => expected.Name,
             };
@@ -1723,7 +1750,7 @@ public sealed class TransportsTests
         private readonly TcpClient _tcp;
         private readonly NetworkStream _stream;
         private readonly Reader _reader;
-        private readonly bool _isAnsweringPings;
+        private readonly PeerReplies _replies;
 
         // its first response's head, which says whether it became a WebSocket
         private readonly Task<Head> _head;
@@ -1752,12 +1779,12 @@ public sealed class TransportsTests
         // the last write behind, after which the next one goes
         private Task _written = Task.CompletedTask;
 
-        private Exchange((TcpClient Tcp, bool IsAnsweringPings) socket)
+        private Exchange(TcpClient tcp, PeerReplies replies)
         {
-            _tcp = socket.Tcp;
-            _stream = socket.Tcp.GetStream();
-            _isAnsweringPings = socket.IsAnsweringPings;
-            Port = ((IPEndPoint)socket.Tcp.Client.LocalEndPoint!).Port;
+            _tcp = tcp;
+            _stream = tcp.GetStream();
+            _replies = replies;
+            Port = ((IPEndPoint)tcp.Client.LocalEndPoint!).Port;
 
             var reader = new Reader((buffer) =>
             {
@@ -1788,7 +1815,7 @@ public sealed class TransportsTests
 
         // the request's octets written whole, its response read from before they go: a refusal on
         // the head alone comes before the server lets go of the socket
-        public static async Task<Exchange> Send((int Port, byte[] Octets, bool IsAnsweringPings) request)
+        public static async Task<Exchange> Send((int Port, byte[] Octets) request, PeerReplies replies)
         {
             var tcp = new TcpClient();
 
@@ -1796,7 +1823,7 @@ public sealed class TransportsTests
             {
                 await tcp.ConnectAsync(IPAddress.Loopback, request.Port, Cancelled);
 
-                var exchange = new Exchange((tcp, request.IsAnsweringPings));
+                var exchange = new Exchange(tcp, replies);
 
                 await tcp.GetStream().WriteAsync(request.Octets, Cancelled);
 
@@ -2027,11 +2054,11 @@ public sealed class TransportsTests
                         _heard.Writer.TryWrite(new Heard(opcode, payload));
                     }
 
-                    if (opcode == Ping && _isAnsweringPings)
+                    if (opcode == Ping && _replies.Pings)
                     {
                         await Write([new PeerFrame(Pong, true, payload, null)]);
                     }
-                    else if (opcode == Closing && !_isClosing)
+                    else if (opcode == Closing && _replies.Closes && !_isClosing)
                     {
                         await Write([new PeerFrame(Closing, true, payload.Length >= 2 ? payload[..2] : [], null)]);
                     }

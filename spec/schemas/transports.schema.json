@@ -284,6 +284,10 @@
         "clauses": { "$ref": "common.schema.json#/$defs/clauses" },
         "transport": { "enum": ["http", "websocket", "broker", "mqtt", "amqp"] },
         "limits": { "$ref": "conversations.schema.json#/$defs/limits" },
+        "answersCloses": {
+          "description": "false for a peer whose close the steps send, after it has read the server's close.",
+          "const": false
+        },
         "answersPings": {
           "description": "false for a peer that leaves the server's pings unanswered; its pings are answered otherwise.",
           "const": false
@@ -504,7 +508,7 @@
       }
     },
     "heard": {
-      "description": "What the server sends next on a WebSocket: a binary message holding an envelope, or its bytes, a close and its code, a ping, or the socket's end; on an HTTP exchange, past its responses, the socket's end alone, nothing past them come.",
+      "description": "What the server sends next on a WebSocket: a binary message holding an envelope, or its bytes, a close and its code, a ping, a pong and its bytes, or the socket's end; on an HTTP exchange, past its responses, the socket's end alone, nothing past them come.",
       "type": "object",
       "minProperties": 1,
       "maxProperties": 1,
@@ -514,6 +518,7 @@
         "binary": { "$ref": "common.schema.json#/$defs/bytes" },
         "close": { "$ref": "#/$defs/closeCode" },
         "ping": { "const": true },
+        "pong": { "$ref": "common.schema.json#/$defs/bytes", "maxLength": 250 },
         "end": { "const": true }
       }
     },

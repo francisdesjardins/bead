@@ -537,10 +537,16 @@ const createFrameReader = ({
  */
 export const openExchange = (
   {
+    answersCloses = true,
     answersPings = true,
     host,
     port,
-  }: { answersPings?: boolean | undefined; host: string; port: number },
+  }: {
+    answersCloses?: boolean | undefined;
+    answersPings?: boolean | undefined;
+    host: string;
+    port: number;
+  },
   request: Uint8Array
 ): IExchange => {
   const socket = connect({ host, port });
@@ -576,7 +582,7 @@ export const openExchange = (
       send([{ fin: true, opcode: OPCODES.PONG, payload }]);
     }
 
-    if (opcode === OPCODES.CLOSE && !hasClosed && !socket.destroyed) {
+    if (opcode === OPCODES.CLOSE && answersCloses && !hasClosed && !socket.destroyed) {
       send([{ fin: true, opcode: OPCODES.CLOSE, payload }]);
     }
   };

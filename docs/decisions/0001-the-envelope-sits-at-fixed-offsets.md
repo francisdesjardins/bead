@@ -129,8 +129,9 @@ router copies what it reads, so a transport may use its buffers again. Whether a
 is the transport's to know, not Bead's, which has no ping. Over WebSocket, an end pings a
 connection once nothing of it has been read for its heartbeat, with WebSocket's own PING control
 frame. It drops the connection once the pong that echoes that ping has not come within another
-heartbeat (RFC 6455 §5.5.2, §5.5.3; spec 15.3), so a peer gone without a word ends in a close, as
-every loss does. A page's `WebSocket` sends no ping: its browser answers the server's.
+heartbeat, counted from the ping or from the last message read after it (RFC 6455 §5.5.2, §5.5.3;
+spec 15.3), so a peer gone without a word ends in a close, as every loss does. A page's `WebSocket`
+sends no ping: its browser answers the server's.
 
 **A transport carries each envelope whole, and once.** Order is what its connection gives, a
 WebSocket's and HTTP's outbox's, and not HTTP's exchanges, and the router needs none: a chunk and a

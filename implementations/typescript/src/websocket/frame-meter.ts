@@ -60,6 +60,8 @@ export interface IMessageShare {
 
 /** What the meter made of one read. */
 export interface IMeteredRead {
+  /** Whether this read brought bytes of a data frame, its head included. */
+  readonly hasMessage: boolean;
   /**
    * The bytes of the read, from its start, the platform's reader is handed: before the frame that
    * drew a verdict, through the peer's close, or all of them.
@@ -122,6 +124,7 @@ const DEFINED_OPCODES: ReadonlySet<number> = new Set([
 // what a read past the meter's end brings: nothing
 const NOTHING: IMeteredRead = Object.freeze({
   handed: 0,
+  hasMessage: false,
   shares: Object.freeze([]),
   verdict: undefined,
 });
@@ -282,10 +285,17 @@ export const createFrameMeter = ({
       return share;
     };
 
+    let hasMessage = false;
+
     const fail = (verdict: IFrameVerdict): IMeteredRead => {
       isDone = true;
 
-      return { handed: Math.max(frameAt, 0), shares: shares.slice(0, sharesBefore), verdict };
+      return {
+        handed: Math.max(frameAt, 0),
+        hasMessage,
+        shares: shares.slice(0, sharesBefore),
+        verdict,
+      };
     };
 
     // the frame's payload came whole: the peer's close ends the read, a final data frame its message
@@ -295,7 +305,7 @@ export const createFrameMeter = ({
       if (opcode === CLOSE) {
         isDone = true;
 
-        return { handed: at, shares, verdict: undefined };
+        return { handed: at, hasMessage, shares, verdict: undefined };
       }
 
       if ((opcode & CONTROL_BIT) === 0 && isFinal) {
@@ -310,6 +320,7 @@ export const createFrameMeter = ({
     while (at < chunk.length) {
       if (isInPayload) {
         const taken = Math.min(remaining, chunk.length - at);
+        hasMessage ||= taken > 0 && (opcode & CONTROL_BIT) === 0;
 
         if (isPartway) {
           const charged = shareAt(at);
@@ -340,6 +351,8 @@ export const createFrameMeter = ({
       head[headLength] = byte;
       headLength += 1;
       at += 1;
+
+      hasMessage ||= ((head[0] ?? 0) & CONTROL_BIT) === 0;
 
       if (headLength === 1) {
         const verdict = judgeFirst(byte);
@@ -413,7 +426,7 @@ export const createFrameMeter = ({
       }
     }
 
-    return { handed: chunk.length, shares, verdict: undefined };
+    return { handed: chunk.length, hasMessage, shares, verdict: undefined };
   };
 
   return {

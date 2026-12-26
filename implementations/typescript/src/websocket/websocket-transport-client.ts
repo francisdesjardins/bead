@@ -37,6 +37,8 @@ import {
 } from '../transport/heartbeat';
 import { bytesOf, createSendQueue, type ISendQueue } from './send-queue';
 import { createHold } from '../transport/hold';
+import { closingPongOf } from './closing-pong';
+import { createFrameMeter } from './frame-meter';
 import { noop } from '../runtime/noop';
 import { connectWordsOf } from '../net/connect-failure';
 import { connectTargetOf, type IConnectTarget } from '../net/connect-target';
@@ -354,19 +356,27 @@ export const createWebSocketTransportClient = (
                 thrown(reason);
               }
             },
+            isOpen: () => {
+              return socket.readyState === WebSocket.OPEN;
+            },
             // at once, ahead of what the queue holds
             ping: (data) => {
-              if (socket.readyState === WebSocket.OPEN) {
-                socket.ping?.(data);
-              }
+              socket.ping?.(data);
             },
           },
           { clock: platform }
         );
 
-        raw?.on?.('data', () => {
-          beats.heard();
-        });
+        if (raw?.on !== undefined) {
+          const meter = createFrameMeter({
+            maximumMessageBytes: Infinity,
+            maximumMessageFrames: Infinity,
+            side: 'client',
+          });
+          raw.on('data', (chunk) => {
+            beats.heard(meter.read(chunk).hasMessage);
+          });
+        }
         socket.on('pong', (data) => {
           beats.answer(data);
         });
@@ -689,7 +699,9 @@ export const createWebSocketTransportClient = (
                         return undefined;
                       }
 
-                      beating?.heard();
+                      if (raw?.on === undefined) {
+                        beating?.heard(true);
+                      }
 
                       return (hold.offer({ credential: undefined, data: data as Data }), undefined);
                     };
@@ -736,6 +748,16 @@ export const createWebSocketTransportClient = (
                     };
 
                     socket.onclose = closed;
+                    socket.on?.(
+                      'ping',
+                      closingPongOf(socket, {
+                        raw,
+                        masks: true,
+                        hasFailed: () => {
+                          return failure !== undefined;
+                        },
+                      })
+                    );
                     // ! a heartbeat's drop that throws is the connection's error, and its end is
                     // told here, since that socket may never close: what it does after goes unheard
                     beating = beatOf({ raw, socket }, (reason) => {

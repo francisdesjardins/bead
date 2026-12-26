@@ -32,19 +32,23 @@ public sealed record WebSocketTransportClientOptions
 
     /// <summary>
     /// How long the connection may stay silent before it is pinged, and how long its pong may take:
-    /// a server gone without a word ends in a close rather than never (spec 15.3). From 1 to 2³¹ − 1 milliseconds, rounded to the
-    /// nearest whole one, or <see cref="Timeout.InfiniteTimeSpan"/> for none; the transport refuses
+    /// a server gone without a word ends in a close rather than never (spec 15.3). From 1 to
+    /// 2³¹ − 1 milliseconds, rounded to the nearest whole one, or <see cref="Timeout.InfiniteTimeSpan"/> for none; the transport refuses
     /// any other, zero among them, with an <see cref="ArgumentOutOfRangeException"/> as it is built.
-    /// The platform's, on the real clock.
+    /// The wait for the pong starts again at each read of a message: a server that sends nothing while it
+    /// takes longer than two heartbeats to read one message is dropped, since the ping waits behind
+    /// it. It runs on the platform's clock.
     /// </summary>
     public TimeSpan Heartbeat { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// How long a close handshake may take: a server that never answers is dropped after it. From 1
+    /// How long a close may last from the moment it begins, whichever end begins it. The heartbeat
+    /// ends there, and what still waits for the server as it passes is lost with the connection. From 1
     /// to 2³¹ − 1 milliseconds, rounded to the nearest whole one, or
     /// <see cref="Timeout.InfiniteTimeSpan"/> to wait without end; the transport refuses any other,
-    /// zero among them, with an <see cref="ArgumentOutOfRangeException"/> as it is built. It bounds
-    /// the platform's close, on its platform's clock.
+    /// zero among them, with an <see cref="ArgumentOutOfRangeException"/> as it is built. Without
+    /// end, a server that answers nothing, or one gone behind a proxy, keeps a disconnect or a dispose waiting. It runs on the platform's
+    /// clock.
     /// </summary>
     public TimeSpan CloseTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
@@ -1075,8 +1079,8 @@ public sealed class WebSocketTransportClient : IClientTransport<WebSocketTranspo
 
         try
         {
-            socket.Options.KeepAliveInterval = _options.Heartbeat;
-            socket.Options.KeepAliveTimeout = _options.Heartbeat;
+            socket.Options.KeepAliveInterval = Timeout.InfiniteTimeSpan;
+            socket.Options.KeepAliveTimeout = Timeout.InfiniteTimeSpan;
 
             // a refused upgrade's status and fields, read before the socket goes
             socket.Options.CollectHttpResponseDetails = true;
@@ -1157,6 +1161,7 @@ public sealed class WebSocketTransportClient : IClientTransport<WebSocketTranspo
                     MaximumMessageBytes = MaximumMessageBytes,
                     CloseTimeout = CloseTimeout,
                     Platform = _platform,
+                    Heartbeat = _options.Heartbeat,
                     Gate = gate,
                 });
 

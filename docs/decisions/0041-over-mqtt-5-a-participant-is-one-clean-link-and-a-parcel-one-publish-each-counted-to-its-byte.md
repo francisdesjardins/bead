@@ -160,8 +160,10 @@ overtake a CLOSE that does; one a filter, since an UNSUBSCRIBE of every filter p
 Maximum Packet Size, a Protocol Error that ends the link with 0x95 and publishes the will
 ([MQTT-3.2.2-15], §4.13). Over a WebSocket, the link sends one close once its 101 was read: 1000 at
 its stop, after its DISCONNECT, and at every other end it makes, and the echo of a close its broker
-sends first, which loses the link as it is read. It then awaits its broker's close and the TCP end
-within 5 seconds, a bound no option changes, and only its stop waits for them (spec 15.26). The
+sends first, which loses the link as it is read. It answers each ping read before its broker's
+close, including one read after its own close, as spec 15.3 says. It then awaits its broker's close
+and the TCP end within 5 seconds, a bound no option changes, and only its stop waits for them (spec
+15.26). The
 frame it is writing goes whole before its close or its answer, within the same 5 seconds, which run
 from its link's loss or its start's failure, or, at its stop, from the moment its DISCONNECT is
 written. A close its broker sends once its stop asked its DISCONNECT is answered with that
@@ -345,9 +347,9 @@ is dropped (spec 15.29). A broker that answers each SUBSCRIBE so never keeps a l
 participant's reconnection bounding the attempts.
 
 **At its adapter's stop, a packet its client cannot read, or one past its bound, ends the link with
-no DISCONNECT while that stop's is unwritten**, its will going: MQTTnet closes its channel on a
-packet it cannot decode before the stop's DISCONNECT could go, and every side keeps to it, a row of
-"Leveled down".
+no DISCONNECT while that stop's is unwritten**, its will going. A DISCONNECT of 0x00 would withdraw
+the will and say a normal end. One of the error's reason costs the will on Mosquitto. On the C# side
+MQTTnet closes its channel before either could go. A row of "Leveled down".
 
 **A participant can end another's link through Mosquitto's undercount**, publishing a packet of
 its own past the other's bound: a deployment's access control lets only its participants publish
@@ -1100,3 +1102,29 @@ form, with their differences; `spec/spec.md` (15.26); this record; `docs/support
 `MqttChannelAdapter.cs`; RFC 9293 §3.6.1; probes of the three sides on Windows and Linux over TCP,
 TLS and a WebSocket, of bare sockets, and the MQTT suites with Mosquitto 2.1.2 on Windows. The
 dissent was `claude-opus-5-6` at xhigh effort.
+
+### On an MQTT 5 stop's DISCONNECT after a packet its client cannot read
+
+A lift of the leveled row was weighed. The behaviour stays, and the two rows on such a packet become one. One
+objection, verified before it was answered, accepted.
+
+| Objection                                                                                                                                                                                                                                                                                                     | Answer                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The lever "a Mosquitto that keeps the will, every side then sending it" is false for the C# side, and folding the row on the stop erases the only one that says why: MQTTnet closes its channel on a packet it cannot decode, and a DISCONNECT asked of it then never goes, the call returning with no error. | **Accepted.** Verified on MQTTnet 5.2.0: 10 runs of 10. The row keeps both reasons, Mosquitto's will and MQTTnet's channel. Its lever names both halves, the C# one being Bead's own adapter, which would hold the failed read until the DISCONNECT went. The behaviour stays. |
+
+Judged: `docs/support.md`, records 0041 and 0050, spec 15.26 and 15.29, `mqtt-broker-adapter.ts`,
+`MqttBrokerAdapter.cs`, `MqttPacketGuard.cs`, `mqtt/adapter.rs`; the dissent on Opus 5.6, xhigh.
+
+### On a ping between a WebSocket's two closes
+
+| Objection                                                                                                                                | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "Never after the peer's close" is false on TypeScript with a frame held: the pong goes once that close was read, held or written at once | **Accepted.** The rule is that a ping read before the peer's close is owed its pong, and one behind it gets none (RFC 6455 §5.5.2). The pong may go once that close is read. This revises round 3 of "On an MQTT 5 WebSocket's close with a frame under way", which left a ping read once the side asked its close unanswered. The held frame, never run by the draft, is a twin on each side                                                                                                                              |
+| Rust drops the pong it holds as it reads the close, so one script has two answers; Rust should keep it                                   | **Accepted in part.** The sides do part, and Rust keeps the pong. Refused: that keeping it is the remedy. Verified: keeping it changed nothing in 5 runs of 5, because Rust ended its connection with neither the messages it held nor its close. That breaks §5.5.1 on `develop`, and is fixed in a commit of its own: the peer's close is held back while messages wait, and the end is read only once what was handed went. The pong is Rust's own only once tungstenite took the close, or one ping was answered twice |
+| A page in Chromium answers no such ping, and no row says it                                                                              | **Accepted.** A platform row for both WebSockets says that Chromium 161 answers none, and that Firefox and WebKit are not tested                                                                                                                                                                                                                                                                                                                                                                                           |
+
+Judged: the draft; `spec/spec.md` (15.3, 15.26), record 0041, `docs/support.md`; the WebSocket transports and
+the MQTT 5 adapters of the three sides; `ws` 8.23.4, tungstenite 0.30.0, tokio-tungstenite 0.30.0 and .NET 10.0.16's
+`ManagedWebSocket`; probes of each side's server with and without a frame held, of the clients, of peers that
+drop their connection, and of a page in Chromium 161, at `8a6a48640`. The dissent was Claude Opus 5.6
+(`claude-opus-5-6`) at xhigh effort.

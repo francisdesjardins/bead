@@ -61,6 +61,37 @@ test("each well-known form's pattern takes exactly what Bead's mapping reads of 
   ]);
 });
 
+test("a Timestamp's pattern takes each month's own days, a leap year's among them, and no other", () => {
+  const schema = typeSchemaOf({ message: 'google.protobuf.Timestamp' });
+  expect(schema).toMatchObject({ pattern: TIMESTAMP_PATTERN });
+
+  const pattern = new RegExp(TIMESTAMP_PATTERN, 'u');
+  for (let year = 0; year <= 9999; year += 1) {
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const limits = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    const yearText = String(year).padStart(4, '0');
+
+    for (const [index, limit] of limits.entries()) {
+      const monthText = String(index + 1).padStart(2, '0');
+
+      for (let day = 0; day <= 32; day += 1) {
+        const timestamp = `${yearText}-${monthText}-${String(day).padStart(2, '0')}T00:00:00Z`;
+        if (pattern.test(timestamp) !== (year > 0 && day > 0 && day <= limit)) {
+          throw new Error(`unexpected date verdict for ${timestamp}`);
+        }
+      }
+    }
+  }
+
+  expect(
+    takes(TIMESTAMP_PATTERN, [
+      '2025-02-29T00:00:00Z',
+      '2026-02-30T00:00:00Z',
+      '1900-02-29T00:00:00Z',
+    ])
+  ).toEqual([false, false, false]);
+});
+
 test('a scalar its form: a 32-bit integer of its range, a 64-bit one its digits, a float a number or a word, bytes base64', () => {
   expect(scalarSchemaOf('uint32')).toEqual({ type: 'integer', minimum: 0, maximum: 4_294_967_295 });
   expect(scalarSchemaOf('uint64')).toMatchObject({

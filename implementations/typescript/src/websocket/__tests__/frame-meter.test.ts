@@ -22,6 +22,20 @@ const { Receiver } = ws as unknown as { Receiver: ReceiverConstructor };
 // the largest message a side takes by default, an envelope's (spec 15.3)
 const MAXIMUM_MESSAGE_BYTES = 16_778_240;
 
+test("tells whether a read brought any of a message, a head's first byte included, and never for control frames alone", () => {
+  const meter = createFrameMeter({
+    maximumMessageBytes: MAXIMUM_MESSAGE_BYTES,
+    maximumMessageFrames: 16_384,
+    side: 'server',
+  });
+  const message = frameOf({ fin: true, opcode: OPCODES.BINARY, payload: Uint8Array.of(1, 2) });
+  expect(meter.read(message.subarray(0, 1)).hasMessage).toBe(true);
+  expect(meter.read(message.subarray(1)).hasMessage).toBe(true);
+
+  const ping = frameOf({ fin: true, opcode: OPCODES.PING, payload: Uint8Array.of(3, 4) });
+  expect(meter.read(ping).hasMessage).toBe(false);
+});
+
 // what a head of `frame` takes, masked, by the length it announces (RFC 6455 §5.2)
 const headBytesOf = ({ payload }: IFrame): number => {
   return 6 + (payload.length < 126 ? 0 : payload.length < 65_536 ? 2 : 8);

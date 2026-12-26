@@ -505,6 +505,11 @@ side's `fetchInOrder` and the C# side's `InOrder` keep theirs; the transport ord
 13.4's TLS server name; the fuzz targets
 `http-fields` and `ws-handshake`; the interop both ways; the core's lib linted under each feature.
 
+A queued close follows what the socket took. The frame meter holds a peer's close while the queue
+still holds messages. The close timeout starts when the meter reads that head. A pong owed after
+tungstenite takes this side's close goes after tungstenite flushes its buffer. Tungstenite answers
+pings before that point (spec 15.3).
+
 ## The Tenth Man
 
 The decision met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)) in

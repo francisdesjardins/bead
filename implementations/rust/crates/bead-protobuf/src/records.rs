@@ -721,7 +721,7 @@ impl<'a> Reader<'a> {
 
             let field = self.field_of(within, number);
 
-            // * spec 17.9.6: where protobuf's reference parsers skip it, a stock library reads it
+            // * spec 17.9.6: protobuf parsers differ on whether an undeclared field removes the entry
             if field.is_none() && matches!(within, Some(Holds::Entry { .. })) {
                 return Err(refused(
                     "a map's entry with a field other than its key and its value",

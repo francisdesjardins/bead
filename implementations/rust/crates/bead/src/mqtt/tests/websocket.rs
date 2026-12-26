@@ -1064,15 +1064,18 @@ impl Raw {
     }
 
     /// What it reads to its connection's end, a close answered with `NORMAL` and its own writing
-    /// ended where the client closed first: what came up to that close, and nothing after it.
+    /// ended where the client closed first. A pong owed before our close may follow its close.
     async fn read_to_its_end(&mut self) -> FramesRead {
-        let read = self.read_on().await;
+        let mut read = self.read_on().await;
 
         if read.end.is_none() {
             // * refused where its own side is ended already
             self.socket.write_all(&close_frame_of(NORMAL)).await.ok();
             self.socket.shutdown().await.ok();
-            assert!(self.ended().await, "no frame after its close, then its end");
+            while let Some((opcode, payload)) = self.next().await {
+                assert_eq!(opcode, 0xA, "only pongs follow its close");
+                read.frames.push((opcode, payload));
+            }
         }
 
         read
@@ -1163,14 +1166,14 @@ async fn holds_its_stop_over_an_mqtt_websocket_until_its_broker_s_close_and_the_
 }
 
 #[tokio::test]
-async fn drains_its_mqtt_websocket_without_answering_a_ping_after_its_close() {
+async fn drains_its_mqtt_websocket_answering_a_ping_after_its_close() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let adapter = closing_adapter_of(&listener, (None, None));
     let mut broker = linked_over(&adapter, &listener).await;
     let stopping = stopped_over(&adapter, &mut broker).await;
 
     broker.write(b"\x89\x04beat").await;
-    assert!(broker.is_quiet().await, "no frame or end after the Ping");
+    assert_eq!(broker.next().await, Some((0xA, b"beat".to_vec())));
     assert!(!stopping.is_finished());
 
     broker.write(&close_frame_of(&[0x03, 0xE8])).await;
@@ -1824,7 +1827,7 @@ async fn ends_its_mqtt_websocket_with_no_close_where_the_frame_it_is_writing_is_
 }
 
 #[tokio::test]
-async fn answers_no_ping_its_broker_sends_over_an_mqtt_websocket_once_its_link_is_lost_its_close_waiting_behind_the_frame_it_is_writing()
+async fn answers_a_ping_its_broker_sends_over_an_mqtt_websocket_once_its_link_is_lost_its_close_waiting_behind_the_frame_it_is_writing()
  {
     let mut held = Held::of(BrokerDelivery::AtLeastOnce).await;
     let (signal, marker) = held.marker().await;
@@ -1840,11 +1843,9 @@ async fn answers_no_ping_its_broker_sends_over_an_mqtt_websocket_once_its_link_i
 
     let read = held.broker.read_to_its_end().await;
 
-    assert_eq!(
-        read.controls(),
-        vec![(0x8, NORMAL)],
-        "no pong, its close of 1000"
-    );
+    let mut controls = read.controls();
+    controls.sort_unstable();
+    assert_eq!(controls, vec![(0x8, NORMAL), (0xA, b"beat".as_slice())]);
     held.ended(&read).await;
 }
 
