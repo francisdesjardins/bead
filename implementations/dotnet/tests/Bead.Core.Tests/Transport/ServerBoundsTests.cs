@@ -167,6 +167,41 @@ public sealed class ServerBoundsTests
     }
 
     [Fact]
+    public void Judges_what_is_handed_as_a_tick_of_its_timer_finds_nothing_waiting()
+    {
+        var unsent = 0L;
+        var lates = 0;
+        SendPace? handing = null;
+
+        long Unsent()
+        {
+            var read = unsent;
+
+            // * a WebSocket's next message, handed as this one was read
+            if (handing is { } next)
+            {
+                handing = null;
+                unsent = 10;
+                next.Hand(10);
+            }
+
+            return read;
+        }
+
+        var (pace, clock) = PaceOf((TimeSpan.FromMilliseconds(1_500), () =>
+        {
+            lates++;
+        }, Unsent));
+
+        pace.Hand(10);
+        handing = pace;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        clock.Advance(TimeSpan.FromSeconds(4));
+
+        Assert.Equal(1, lates);
+    }
+
+    [Fact]
     public void Gives_every_answer_of_a_connection_its_one_queue_those_that_ask_at_once_among_them_and_another_connection_another()
     {
         var connection = new object();

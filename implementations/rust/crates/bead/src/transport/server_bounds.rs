@@ -149,6 +149,8 @@ pub(crate) struct SendPaceHooks {
 }
 
 struct PaceState {
+    // the envelopes handed so far: one handed as a tick read that nothing waits keeps its check
+    handed: u64,
     deadline: Option<Duration>,
     // when it was last judged, or began to be, and whether it then waited behind another
     judged: Duration,
@@ -169,8 +171,9 @@ struct PaceInner {
 /// later of now plus the longer of the grace and _S_ at the rate, and the deadline before plus that
 /// time. While what it is told waits is more than none, it is judged each second, and it hears,
 /// once, that what waits is past its deadline; nothing waiting, no deadline runs. The time it waits
-/// behind another of its queue moves its deadline as much. A rate of 0 holds none. Its clock is the platform's, whatever clock the server is given, since it bounds what the
-/// platform's socket does, as the heartbeat does (decision 0011).
+/// behind another of its queue moves its deadline as much. A rate of 0 holds none. Its clock is the
+/// platform's, whatever clock the server is given, since it bounds what the platform's socket does,
+/// as the heartbeat does (decision 0011).
 #[derive(Clone)]
 pub(crate) struct SendPace {
     inner: Arc<PaceInner>,
@@ -197,6 +200,7 @@ impl SendPace {
                 options,
                 clock,
                 state: Mutex::new(PaceState {
+                    handed: 0,
                     deadline: None,
                     judged: Duration::ZERO,
                     was_behind: false,
@@ -223,6 +227,7 @@ impl SendPace {
         let earliest = now.saturating_add(takes.max(inner.options.send_grace_period));
         let mut state = locked(&inner.state);
 
+        state.handed = state.handed.wrapping_add(1);
         state.deadline = Some(state.deadline.map_or(earliest, |before| {
             earliest.max(before.saturating_add(takes))
         }));
@@ -255,8 +260,17 @@ impl SendPace {
 
     /// Nothing more is judged: the socket is gone, or done.
     pub(crate) fn stop(&self) {
+        self.stop_unless_handed_since(None);
+    }
+
+    // stops it, unless an envelope was handed since `handed` of them were, where given
+    fn stop_unless_handed_since(&self, handed: Option<u64>) {
         let timer = {
             let mut state = locked(&self.inner.state);
+
+            if handed.is_some_and(|handed| handed != state.handed) {
+                return;
+            }
 
             state.deadline = None;
             state.place = None;
@@ -271,9 +285,11 @@ impl SendPace {
     // each second while it runs: nothing waiting, it stops; what waits past its deadline is late
     fn judge(&self) {
         let inner = &self.inner;
+        let handed = locked(&inner.state).handed;
 
+        // ! never read under its lock: a gateway's response takes one of its own to tell
         if (inner.hooks.unsent)() == 0 {
-            self.stop();
+            self.stop_unless_handed_since(Some(handed));
 
             return;
         }

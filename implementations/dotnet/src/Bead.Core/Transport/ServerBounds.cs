@@ -205,6 +205,8 @@ internal sealed class SendPace
     private readonly (Action Late, Func<long> Unsent) _hooks;
     private readonly SendPaceOptions _options;
     private readonly Lock _gate = new();
+    // the envelopes handed so far: one handed as a tick read that nothing waits keeps its check
+    private long _handed;
     private long? _deadline;
     private long _judged;
     private long? _place;
@@ -237,6 +239,7 @@ internal sealed class SendPace
 
         lock (_gate)
         {
+            _handed += 1;
             _deadline = _deadline is { } before ? Math.Max(earliest, Later(before, takes)) : earliest;
 
             if (_timer is null)
@@ -303,9 +306,23 @@ internal sealed class SendPace
     // each second while it runs: nothing waiting, it stops; what waits past its deadline is late
     private void Judge()
     {
+        long handed;
+
+        lock (_gate)
+        {
+            handed = _handed;
+        }
+
+        // ! never read under its lock: a WebSocket's connection takes one of its own to tell
         if (_hooks.Unsent() == 0)
         {
-            Stop();
+            lock (_gate)
+            {
+                if (_handed == handed)
+                {
+                    Stop();
+                }
+            }
 
             return;
         }

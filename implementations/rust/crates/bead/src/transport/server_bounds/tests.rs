@@ -155,6 +155,53 @@ fn holds_what_waits_to_its_pace_a_deadline_the_longer_of_its_grace_and_its_bytes
 }
 
 #[test]
+fn judges_what_is_handed_as_a_tick_of_its_timer_finds_nothing_waiting() {
+    let clock = Arc::new(HandClock::default());
+    let shared: SharedClock = Arc::<HandClock>::clone(&clock);
+    let waits = Arc::new(AtomicU64::new(0));
+    let lates = Arc::new(AtomicU64::new(0));
+    let handing: Arc<Mutex<Option<SendPace>>> = Arc::default();
+    let pace = SendPace::new(
+        SendPaceHooks {
+            queue: None,
+            unsent: {
+                let (waits, handing) = (Arc::clone(&waits), Arc::clone(&handing));
+
+                Box::new(move || {
+                    let read = waits.load(Ordering::SeqCst);
+                    let next = handing.lock().unwrap().take();
+
+                    // * a WebSocket's next message, handed as this one was read
+                    if let Some(pace) = next {
+                        waits.store(10, Ordering::SeqCst);
+                        pace.hand(10);
+                    }
+
+                    read
+                })
+            },
+            late: {
+                let lates = Arc::clone(&lates);
+
+                Box::new(move || {
+                    lates.fetch_add(1, Ordering::SeqCst);
+                })
+            },
+        },
+        (options_of(1_000, 40), shared),
+    );
+
+    pace.hand(10);
+    *handing.lock().unwrap() = Some(pace.clone());
+    clock.beat(0);
+    clock.pass(60);
+    clock.beat(clock.schedules().len() - 1);
+
+    assert_eq!(lates.load(Ordering::SeqCst), 1, "late once");
+    pace.stop();
+}
+
+#[test]
 fn moves_its_deadline_by_the_time_each_envelope_takes_the_later_of_now_and_the_deadline_before_and_runs_none_while_nothing_waits()
  {
     let clock = Arc::new(HandClock::default());
