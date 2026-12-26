@@ -24,9 +24,12 @@ export const meta = {
 // standard settles taken without the user.
 //
 // args: { slug, subject, branch?, record?, draft?, draftEffort?, small?, earlier?, dimensions?,
-//   split?, repo?, scratch?, venv?, toolchain?, dissentModel? }
+//   split?, tree?, repo?, scratch?, venv?, toolchain?, dissentModel? }
 // - repo, scratch, venv, toolchain: the clone, a folder outside it, the Python of `spec/check.py`
 //   and what goes first on PATH, this machine's by default;
+// - tree: the clone every stage probes in, one after another, `<scratch>/<slug>/tree` by default; a
+//   repeat round gives the earlier round's, whose builds are done. The session removes it, by
+//   `node tools/probe-tree.mjs <tree> --remove`, once no round is left on the change;
 // - dissentModel: the model the dissenters run on, when it is not the session's ('fable', say);
 //   never set by default;
 // - subject: the change in full: what differs or what changes, the files and sections it touches,
@@ -58,6 +61,7 @@ const TOOLCHAIN =
 const SLUG = required('slug');
 const SUBJECT = required('subject');
 const OUT = `${SCRATCH}/${SLUG}`;
+const TREE = args.tree || `${OUT}/tree`;
 const SMALL = Boolean(args.small);
 if (SMALL && args.draft) {
   throw new Error('args.small and args.draft exclude each other: a small round has no draft');
@@ -73,13 +77,15 @@ const MODEL = args.dissentModel
 
 const COMMON = `
 You work on Bead, at ${REPO}${WHERE}. CLAUDE.md's rules are injected; these are the ones a stage most often misses:
-- **Do not stage, commit, branch or push.** Change nothing in the repository: write only under ${OUT}/.
+- **Do not stage, commit, branch or push.** Change nothing in the repository: write only under ${OUT}/ and in ${TREE}.
+- Whatever builds, tests or writes runs in ${TREE}, a clone the stages of this round share, one after another. Begin with \`node ${REPO}/tools/probe-tree.mjs ${TREE} --repo ${REPO}\`: it puts the files back as the repository has them and keeps the builds, so that yours compiles only what changed. ! That call drops what the last stage left in the clone. A patch, a probe or an output worth keeping is a file under ${OUT}/, a patch taken there by \`git diff --binary\`, the new files added first by \`git add -N\`. Make another copy of the tree only for two builds that must stand side by side, and remove it.
 - Temporary files go under ${OUT}/ and nowhere else; run builds and tests with \`TMP=${SCRATCH}/tmp TEMP=${SCRATCH}/tmp CARGO_INCREMENTAL=0\`. \`${VENV}\` runs \`spec/check.py\` and the generators; the toolchain: ${TOOLCHAIN}.
 - Run \`node .claude/local/check.mjs <file>\` from ${REPO} over every file you write, and never write a protected word.
-- Stop every process and watcher you started before you answer: a server, a broker's container, a browser, a Monitor; \`dotnet build-server shutdown\` after a C# build.
+- Stop every process and watcher you started before you answer: a server, a broker's container, a browser, a Monitor. Stop nothing else.
 - Run a gate in the foreground, with a timeout that fits it (up to ten minutes); a run in the background only beside another you run at once, then one Monitor until-loop that waits on both, never sleeping and reading their output again and again.
 - Before 1.0.0, a decision record or a released behaviour yields to a standard, an industry practice, a cleaner split, stability or clarity: name it and recommend the revision outright.
 - ! A hook's refusal ends that command: say so in your answer, and never run it again from a script file or reshape it to get past the hook.
+- Read ${REPO}/.claude/workflows/every-agent.md whole before your first command: its rules are yours.
 - Every command you run carries a short plain description in French, waits included (what is awaited, and why): it is all the user sees of your work.
 - ! A command, a probe or a test that starts processes in a loop is bounded: at most 20 alive at once and 200 in all, each waited for by its parent, the whole under a minute. Without a bound, a few minutes exhaust Windows and end the session.
 - Start no agent of your own.
@@ -184,7 +190,7 @@ const brief = (focus, at) => {
 # You are the Tenth Man (effort xhigh)
 The others agree with ${PROPOSAL}. You are bound to disagree: argue that the consensus is wrong, wherever it is. Look at the reading of a standard, a peer or a deployment the change breaks, what each platform lets a side control at all, where the sides would still differ, a case it misses, a name, an order, a cost it leaves out, and a simpler design it passed over. What the others say they verified, and why they set alternatives aside, are claims to test, not settled facts. This brief overrides any role, format or required output your agent type gives you.${focus}${REPEAT}
 First record the tree you judge in \`tree\`: \`git -C ${REPO} rev-parse HEAD\` and the sha256 of \`git -C ${REPO} diff HEAD\`.
-Read the code and the sources yourself. Change nothing in the repository. A probe that builds, tests or writes runs on copies under ${OUT}/${at}/, never in the repository; keep each probe and its output there, so the next stage can run it again.
+Read the code and the sources yourself. Change nothing in the repository. A probe that builds, tests or writes runs in ${TREE}, never in the repository; keep each probe, its patch and its output under ${OUT}/${at}/, so the next stage can run it again.
 Return every objection the proposal earns, strongest first, with no quota and no cap: an id, the claim attacked, the proof (path:line, a query, a document, a probe's output) and what it would change in the proposal. An objection you could not prove is \`verified: false\`, neither dropped nor padded. Zero objections is a valid answer when the proposal holds; say in \`tried\` what you tried either way, and in \`not_examined\` what you did not reach. Write your reply whole, as you return it, to ${OUT}/dissent-${at}.md.${SUMMARY}`;
 };
 
@@ -234,7 +240,7 @@ phase('Verify');
 const verified = await agent(
   `${COMMON}
 # Verify (effort high)
-A dissenter argued against ${PROPOSAL}; its objections are below, and its replies whole in ${OUT}/dissent-*.md. An agent's confident tone is not evidence. For each objection, read its proof where it points, and run its probe again from ${OUT}/ (a copy, never the repository); reading the code or a standard counts as a check. Give each a verdict: confirmed, partly (say which part), refuted (say what shows it), or not checked (it cannot be checked here: say why, and what would settle it). First compare the tree each dissenter recorded with the tree now (\`git rev-parse HEAD\`, the sha256 of \`git diff HEAD\`), and say in \`moved\` what moved since and which objections it touches, or "nothing". Write your verdicts to ${OUT}/verified.md.
+A dissenter argued against ${PROPOSAL}; its objections are below, and its replies whole in ${OUT}/dissent-*.md. An agent's confident tone is not evidence. For each objection, read its proof where it points, and run its probe again in ${TREE}, never in the repository; reading the code or a standard counts as a check. Give each a verdict: confirmed, partly (say which part), refuted (say what shows it), or not checked (it cannot be checked here: say why, and what would settle it). First compare the tree each dissenter recorded with the tree now (\`git rev-parse HEAD\`, the sha256 of \`git diff HEAD\`), and say in \`moved\` what moved since and which objections it touches, or "nothing". Write your verdicts to ${OUT}/verified.md.
 The objections:
 ${JSON.stringify(objections, null, 1)}
 The trees the dissenters recorded: ${reported
