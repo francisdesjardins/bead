@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A first guide, `docs/guides/first-service.md`: what `beadc init` writes for a TypeScript server and
+  client, run as it is, then a call of the reader's own. The READMEs and the page link it first, then the
+  getting-started guide.
 - A client connects by itself on every side: `client.Connect(options)` in C# and
   `client.connect(&options)` in Rust, as `client.connect(options)` in TypeScript. Each transport
   supplies the type of its own connect options.
