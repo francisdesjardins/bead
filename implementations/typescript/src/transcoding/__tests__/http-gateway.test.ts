@@ -5109,6 +5109,78 @@ test("resets over HTTP/2 the response left unread past its deadline, and keeps o
   ]);
 });
 
+// spec 15.12; transcoding 10.2; RFC 9113 §9.1
+test("ends an HTTP/2 session at its own listener whose socket takes nothing more within 2 seconds of headers timeout past its last response's drop, each reported at its deadline", async () => {
+  test.skip(process.platform === 'win32', 'Windows takes the one write of any response whole');
+  const sockets = new Set<Socket>();
+  await using fixture = await startTranscoding({
+    createServer: (listener) => {
+      const server = createSecureServer(TLS_FIXTURE, (request, response) => {
+        listener(request, response);
+      });
+
+      server.on('connection', (socket: Socket) => {
+        sockets.add(socket);
+        socket.once('close', () => {
+          sockets.delete(socket);
+        });
+      });
+
+      return server;
+    },
+    document: ' '.repeat(33_554_432),
+    headersTimeout: 2_000,
+    minimumSendBytesPerSecond: 1_000_000_000,
+    sendGracePeriod: 200,
+  });
+  const reported = reportedBy(fixture.gateway);
+  await using relay = await createSlowRelay(fixture.port, { bytesPerSecond: 100_000_000 });
+  const session = connectHTTP2(`https://127.0.0.1:${String(relay.port)}`, {
+    ca: TLS_FIXTURE.cert,
+    settings: { initialWindowSize: 134_217_728 },
+  });
+
+  session.on('error', () => {});
+
+  try {
+    await once(session, 'remoteSettings');
+    session.setLocalWindowSize(134_217_728);
+
+    // * its client reads its socket no more, and asks on
+    relay.hold();
+
+    // * both asked in one turn: Node reads no more of a session whose write its socket holds
+    for (const stream of [1, 2].map(() => {
+      return session.request({ ':path': '/openapi.json' });
+    })) {
+      stream.on('error', () => {});
+    }
+
+    // each at its deadline, a second of check and the 2 s of 15.12 past the one ahead of it
+    for (const count of [1, 2]) {
+      await until(() => {
+        return reported.length === count;
+      }, 3_200);
+      expect(sockets.size).toBe(1);
+    }
+
+    const dropped = performance.now();
+
+    // headers timeout, the 2 s of 15.12 and those of its close
+    await until(() => {
+      return sockets.size === 0;
+    }, 7_000);
+    expect(performance.now() - dropped).toBeGreaterThan(1_900);
+    expect(reported).toEqual(
+      Array.from({ length: 2 }, () => {
+        return 'the response is dropped: minimumSendBytesPerSecond 1000000000 after sendGracePeriod 200ms';
+      })
+    );
+  } finally {
+    session.destroy();
+  }
+});
+
 // spec 15.12; transcoding 10.2
 test('keeps a client that reads all along through a small response then a large one on one socket', async () => {
   test.setTimeout(60_000);

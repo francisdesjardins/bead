@@ -268,8 +268,9 @@ impl Responder {
             self.send_head(response_of(200, (&fields, body)));
         } else if let Some(body) = self.body.take() {
             let mut rest = Some(answer);
+            let is_http2 = self.flow.is_http2();
 
-            while let Some(piece) = piece_of(&mut rest) {
+            while let Some(piece) = piece_of((&mut rest, is_http2)) {
                 body.send(Piece::Data(piece)).ok();
             }
 

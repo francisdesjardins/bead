@@ -244,16 +244,19 @@ impl Flow {
     /// does not wait on that body, a piece in its hands and the window at 0.
     pub(crate) fn abort(&self) {
         if let Some(session) = &self.session {
-            let waker = {
+            let (waker, is_held) = {
                 let mut gate = locked(&self.gate);
 
                 gate.is_lost = true;
-                gate.waker.take()
+                (gate.waker.take(), gate.is_held)
             };
 
+            // * none waits and no piece is held: hyper is about to ask its body, which fails then,
+            // or let it go, its bytes in the socket and nothing left to reset
             match waker {
                 Some(waker) => waker.wake(),
-                None => session.abort(),
+                None if is_held => session.abort(),
+                None => {}
             }
 
             return;
@@ -417,14 +420,19 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
     }
 }
 
-// ! what a body hands hyper at once: a platform's socket may take a whole answer in one write,
-// whatever its client reads, which would hide its pace. A prime, so that the windows clients give,
-// 64 KiB or 6 MiB, are no whole number of pieces: at a window of 0, hyper holds the next piece and
-// hears no body fail
+// ! what a body hands hyper at once over HTTP/1.1, and a gateway's slice: a platform's socket may
+// take a whole answer in one write, whatever its client reads, which would hide its pace. A prime,
+// so that the windows clients give, 64 KiB or 6 MiB, are no whole number of slices: at a window of
+// 0, hyper holds the next one and hears no body fail
 pub(crate) const PIECE_BYTES: usize = 65_521;
 
-/// The next piece of `bytes`, [`PIECE_BYTES`] at most, none left once the last is taken.
-pub(crate) fn piece_of(bytes: &mut Option<Bytes>) -> Option<Bytes> {
+/// The next piece of `bytes`, none left once the last is taken: [`PIECE_BYTES`] at most, or over
+/// HTTP/2 all of them, which h2 cuts to its windows while hyper waits on the body.
+pub(crate) fn piece_of((bytes, is_http2): (&mut Option<Bytes>, bool)) -> Option<Bytes> {
+    if is_http2 {
+        return bytes.take();
+    }
+
     match bytes {
         // ! split within what is left, past a piece: Bytes has no checked split
         Some(rest) if rest.len() > PIECE_BYTES => Some(rest.split_to(PIECE_BYTES)),
@@ -540,7 +548,7 @@ impl AnswerBody {
             // * a whole body is taken whole as hyper takes its last piece, which it may never poll
             // past
             Carried::Whole(bytes) => {
-                let piece = piece_of(bytes);
+                let piece = piece_of((bytes, this.stream.is_some()));
 
                 if bytes.is_none() && (this.stream.is_none() || piece.is_none()) {
                     this.ended();

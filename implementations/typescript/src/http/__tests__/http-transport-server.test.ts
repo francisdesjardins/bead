@@ -2257,7 +2257,7 @@ test.describe('createHTTPTransportServer, over TLS', () => {
   });
 
   // spec 15.7, 15.12; RFC 9113 §9.1
-  test("ends an HTTP/2 session whose socket takes nothing more within 2 seconds of headers timeout past its answer's drop, its send failed at its deadline", async () => {
+  test("ends an HTTP/2 session whose socket takes nothing more within 2 seconds of headers timeout past its last answer's drop, each send failed at its deadline", async () => {
     test.skip(process.platform === 'win32', 'Windows takes the one write of any answer whole');
     await using started = await startSecure({
       headersTimeout: 2_000,
@@ -2279,21 +2279,32 @@ test.describe('createHTTPTransportServer, over TLS', () => {
     });
 
     try {
-      const token = await drawnOverHTTP2(session);
-      const heard = new Promise((resolve) => {
-        server.on('message', resolve);
-      });
-      const asking = session.request({
-        ':method': 'POST',
-        ':path': '/bead',
-        'content-type': BEAD_MEDIA_TYPE,
-        'content-length': '8',
-        [CONNECTION_TOKEN_HEADER]: token,
+      const answers: { extra: number; handle: TransportServerConnectionHandle }[] = [];
+      const closes: unknown[] = [];
+
+      server.on('close', (...close) => {
+        closes.push(close);
       });
 
-      asking.on('error', () => {});
-      asking.end(envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 }));
-      await heard;
+      for (const extra of [67_108_864, 16_777_216]) {
+        const token = await drawnOverHTTP2(session);
+        const heard = new Promise((resolve) => {
+          server.once('message', resolve);
+        });
+        const asking = session.request({
+          ':method': 'POST',
+          ':path': '/bead',
+          'content-type': BEAD_MEDIA_TYPE,
+          'content-length': '8',
+          [CONNECTION_TOKEN_HEADER]: token,
+        });
+
+        asking.on('error', () => {});
+        asking.end(envelopeOf(ENVELOPE_KINDS.REQUEST, { callId: 1 }));
+        await heard;
+        answers.push({ extra, handle: handleOfLast(server) });
+      }
+
       await expect
         .poll(() => {
           return server.gauges().counts['http2Sessions'];
@@ -2303,26 +2314,35 @@ test.describe('createHTTPTransportServer, over TLS', () => {
       // * its client reads its socket no more
       relay.hold();
 
-      const begun = performance.now();
-      const sent = await server
-        .send(
-          { data: envelopeOf(ENVELOPE_KINDS.RESULT, { callId: 1, extra: 67_108_864 }) },
-          handleOfLast(server)
-        )
-        .then(
-          () => {
-            return 'settled';
-          },
-          (reason: unknown) => {
-            return (reason as Error).message;
-          }
-        );
+      const sends = answers.map(({ extra, handle }) => {
+        return server
+          .send({ data: envelopeOf(ENVELOPE_KINDS.RESULT, { callId: 1, extra }) }, handle)
+          .then(
+            () => {
+              return 'settled';
+            },
+            (reason: unknown) => {
+              return (reason as Error).message;
+            }
+          );
+      });
+      let dropped = performance.now();
 
-      // its deadline, a second of check and the 2 s of 15.12
-      expect(sent).toBe('the exchange closed before its answer went out');
-      expect(performance.now() - begun).toBeLessThan(3_200);
+      for (const [index, sent] of sends.entries()) {
+        expect(await sent).toBe('the exchange closed before its answer went out');
 
-      const dropped = performance.now();
+        // its deadline, a second of check and the 2 s of 15.12 past the one ahead of it
+        expect(performance.now() - dropped).toBeLessThan(3_200);
+        dropped = performance.now();
+
+        // its connection alone, its session kept
+        expect([closes, server.gauges().counts['http2Sessions']]).toEqual([
+          answers.slice(0, index + 1).map(({ handle }) => {
+            return [false, handle];
+          }),
+          1,
+        ]);
+      }
 
       await expect
         .poll(

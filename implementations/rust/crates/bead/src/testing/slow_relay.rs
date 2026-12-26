@@ -1,5 +1,5 @@
 //! A relay on the loopback to a server, which reads what it writes at a rate until it is freed: the
-//! socket of a client that reads all along, and slowly.
+//! socket of a client that reads all along, and slowly, or no more once it holds.
 //!
 //! As the C# side's `SlowRelay` and the TypeScript side's `slow-relay` are.
 
@@ -19,11 +19,18 @@ use crate::testing::{rest, spawn};
 const READ: Duration = Duration::from_millis(50);
 const SHARES: usize = 20;
 
+// how it reads what its server writes: freely, or no more
+#[derive(Debug, Default)]
+struct Reading {
+    is_free: AtomicBool,
+    is_held: AtomicBool,
+}
+
 /// The relay: where a client connects, and what lets it read freely.
 #[derive(Debug)]
 pub struct SlowRelay {
     port: u16,
-    is_free: Arc<AtomicBool>,
+    reading: Arc<Reading>,
     accepting: JoinHandle<()>,
     links: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
@@ -33,15 +40,16 @@ async fn pass_on((mut from, mut to): (OwnedReadHalf, OwnedWriteHalf)) {
     tokio::io::copy(&mut from, &mut to).await.ok();
 }
 
-// what comes on `from`, read a share at a time until it is freed, written to `to`
+// what comes on `from`, read a share at a time until it is freed, none once it is held, written to
+// `to`
 async fn read_slowly(
     (mut from, mut to): (OwnedReadHalf, OwnedWriteHalf),
-    (share, is_free): (usize, Arc<AtomicBool>),
+    (share, reading): (usize, Arc<Reading>),
 ) {
     let mut buffer = vec![0_u8; 65_536];
 
     loop {
-        let is_slow = !is_free.load(Ordering::SeqCst);
+        let is_slow = !reading.is_free.load(Ordering::SeqCst);
         let most = if is_slow { share } else { buffer.len() };
         let room = buffer.get_mut(..most).unwrap_or_default();
         let read = from.read(room).await.unwrap_or_default();
@@ -49,6 +57,10 @@ async fn read_slowly(
 
         if taken.is_empty() || to.write_all(taken).await.is_err() {
             return;
+        }
+
+        if reading.is_held.load(Ordering::SeqCst) {
+            core::future::pending::<()>().await;
         }
 
         if is_slow {
@@ -66,8 +78,8 @@ impl SlowRelay {
     pub async fn to(port: u16, bytes_per_second: usize) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let local = listener.local_addr()?.port();
-        let is_free = Arc::new(AtomicBool::new(false));
-        let freed = Arc::clone(&is_free);
+        let reading: Arc<Reading> = Arc::default();
+        let read = Arc::clone(&reading);
         let share = bytes_per_second
             .checked_div(SHARES)
             .unwrap_or_default()
@@ -86,7 +98,7 @@ impl SlowRelay {
                     spawn(pass_on((near_reading, far_writing))),
                     spawn(read_slowly(
                         (far_reading, near_writing),
-                        (share, Arc::clone(&freed)),
+                        (share, Arc::clone(&read)),
                     )),
                 ]);
             }
@@ -94,7 +106,7 @@ impl SlowRelay {
 
         Ok(Self {
             port: local,
-            is_free,
+            reading,
             accepting,
             links,
         })
@@ -108,7 +120,12 @@ impl SlowRelay {
 
     /// From now on, reads as fast as its server writes.
     pub fn free(&self) {
-        self.is_free.store(true, Ordering::SeqCst);
+        self.reading.is_free.store(true, Ordering::SeqCst);
+    }
+
+    /// From now on, reads nothing of what its server writes, but the read under way.
+    pub fn hold(&self) {
+        self.reading.is_held.store(true, Ordering::SeqCst);
     }
 }
 

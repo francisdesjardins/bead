@@ -1381,9 +1381,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     // bytes at the rate, judged each second on its platform's clock, since what it bounds is the
     // platform's socket; its socket still holding them past that, its exchange is aborted, its
     // session's timer let go and its loss told at once, and true once the write settled, which a
-    // socket that takes nothing may hold until its session ends. A rate of 0 holds none. Kestrel drops a write to a client gone without a word, before
-    // its abort is told: a flush that finds nothing reading says the answer never went out whole,
-    // an IOException
+    // socket that takes nothing may hold until its session ends. A rate of 0 holds none. Kestrel
+    // drops a write to a client gone without a word, before its abort is told: a flush that finds
+    // nothing reading says the answer never went out whole, an IOException
     private static async Task<bool> WritePaced(HttpContext context, (ReadOnlyMemory<byte> Bytes, Action Lost, (int BytesPerSecond, TimeSpan Grace, TimeProvider Platform) Pace) answer)
     {
         var (bytes, lost, (bytesPerSecond, grace, platform)) = answer;

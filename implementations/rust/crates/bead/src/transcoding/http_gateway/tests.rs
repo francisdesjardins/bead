@@ -23,6 +23,7 @@ use crate::service::{
 };
 use crate::testing::closed_port::drawn_non_ephemeral;
 use crate::testing::patience;
+use crate::testing::slow_relay::SlowRelay;
 use crate::testing::wire::ResponseReader;
 use crate::transcoding::routes::{HttpRouteInit, route_of};
 
@@ -1330,5 +1331,105 @@ async fn drops_on_its_own_listener_a_response_its_reader_stalls_past_its_deadlin
         "its pace named"
     );
     assert!(socket.ended(PATIENCE).await, "its socket dropped");
+    fixture.stop().await;
+}
+
+// spec 15.12; transcoding 10.2; RFC 9113 §9.1
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ends_an_http_2_session_at_its_own_listener_whose_socket_takes_nothing_more_within_2_seconds_of_headers_timeout_past_its_last_response_s_drop_each_reported_at_its_deadline()
+ {
+    let fixture = Fixture::new(
+        |options| {
+            options.tls =
+                Some(crate::testing::tls::server_config().expect("the server's TLS config"));
+            options.document = Some(Bytes::from(vec![b' '; 33_554_432]));
+            options.headers_timeout = Some(Duration::from_secs(2));
+            options.minimum_send_bytes_per_second = Some(1_000_000_000);
+            options.send_grace_period = Some(Duration::from_millis(200));
+        },
+        true,
+    )
+    .await;
+    let relay = SlowRelay::to(fixture.port, 1_000_000)
+        .await
+        .expect("a relay");
+    let mut config = rustls::ClientConfig::clone(
+        &crate::testing::tls::client_config().expect("the client's TLS config"),
+    );
+
+    config.alpn_protocols = vec![b"h2".to_vec()];
+
+    let socket = TcpStream::connect((HOST, relay.port()))
+        .await
+        .expect("a socket to the relay");
+    let secured = tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(HOST.try_into().expect("its name"), socket)
+        .await
+        .expect("its handshake");
+    let (mut session, connection) = h2::client::Builder::new()
+        .initial_window_size(134_217_728)
+        .initial_connection_window_size(134_217_728)
+        .handshake::<_, Bytes>(secured)
+        .await
+        .expect("its session");
+
+    drop(crate::testing::spawn(async move {
+        connection.await.ok();
+    }));
+
+    let sockets = || locked(&fixture.gateway.inner.state).flows.len();
+    let until = async |holds: &(dyn Fn() -> bool + Send + Sync), within: Duration| {
+        let begun = crate::testing::Instant::now();
+
+        patience(within, async {
+            while !holds() {
+                crate::testing::rest(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("it held in time");
+
+        begun.elapsed()
+    };
+
+    // * its client reads its socket no more, and asks on
+    relay.hold();
+
+    let mut responses = Vec::new();
+
+    for _ in 0..2 {
+        let request = ::http::Request::builder()
+            .uri(format!("https://{HOST}/openapi.json"))
+            .body(())
+            .expect("a request");
+        let mut ready = session.ready().await.expect("a session");
+        let (response, _) = ready.send_request(request, true).expect("its request sent");
+
+        responses.push(response);
+        session = ready;
+    }
+
+    // each at its deadline, a second of check and the 2 s of 15.12 past the one ahead of it
+    for count in 1..=2 {
+        until(
+            &|| fixture.reported().len() == count,
+            Duration::from_millis(3_200),
+        )
+        .await;
+        assert_eq!(sockets(), 1, "its session kept past response {count}");
+    }
+
+    // headers timeout, the 2 s of 15.12 and those of its close
+    let took = until(&|| sockets() == 0, Duration::from_secs(7)).await;
+
+    assert!(took > Duration::from_millis(1_900), "{took:?}");
+    assert_eq!(
+        fixture.reported(),
+        vec![
+            "the response is dropped: minimumSendBytesPerSecond 1000000000 after sendGracePeriod 200ms";
+            2
+        ]
+    );
+    drop((responses, session, relay));
     fixture.stop().await;
 }

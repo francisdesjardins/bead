@@ -1996,16 +1996,17 @@ A socket an HTTP server reads heads on — its transport's, a gateway's, a WebSo
 its upgrade — with no answer under way reads a request's head whole within `headersTimeout`, or its
 server closes it ([RFC 9112 §9.5](https://www.rfc-editor.org/rfc/rfc9112#section-9.5)). The time
 counts from its open, under TLS from its handshake's end, and again in full from the end of its last
-answer, or from its drop past its deadline; a head read whole stops it. Over HTTP/2 the same holds of a session: a PING
+answer, or from its drop past its deadline; a head read whole stops it. Over HTTP/2 the same holds
+of a session: a PING
 ([RFC 9113 §6.7](https://www.rfc-editor.org/rfc/rfc9113#section-6.7)) or a SETTINGS stops nothing,
-and a session with an answer under way is kept. An answer dropped past its deadline is no longer under
-way, though its reset still waits for a socket that takes nothing. It closes past its time, and within 2 seconds of
-it, on the platform's clock: over HTTP/1.1 without another response, or with HTTP's 408 where the
-socket sent nothing, as its platform writes it; over HTTP/2 by a GOAWAY of `NO_ERROR` where its
-platform writes one ([RFC 9113 §6.8](https://www.rfc-editor.org/rfc/rfc9113#section-6.8)), its
-socket closed within 2 seconds more, a GOAWAY written or not. A TLS handshake not done within
-`headersTimeout` is closed without a word. A head's own time counts from its first byte at the
-latest; a platform that counts it from the start of the time above is a row of
+and a session with an answer under way is kept. An answer dropped past its deadline is no longer
+under way, though its reset still waits for a socket that takes nothing. It closes past its time,
+and within 2 seconds of it, on the platform's clock: over HTTP/1.1 without another response, or with
+HTTP's 408 where the socket sent nothing, as its platform writes it; over HTTP/2 by a GOAWAY of
+`NO_ERROR` where its platform writes one
+([RFC 9113 §6.8](https://www.rfc-editor.org/rfc/rfc9113#section-6.8)), its socket closed
+within 2 seconds more, a GOAWAY written or not. A TLS handshake not done within `headersTimeout` is
+closed without a word. A head's own time counts from its first byte at the latest; a platform that counts it from the start of the time above is a row of
 [`docs/support.md`](../docs/support.md). So is a platform that answers a head, or closes such a
 socket, before its time or later than 2 seconds past it. The close of such a socket closes no Bead connection.
 

@@ -3225,7 +3225,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
     // spec 15.7, 15.12; RFC 9113 §9.1
     [Fact]
-    public async Task Ends_an_HTTP_2_session_whose_socket_takes_nothing_more_within_2_seconds_of_headers_timeout_past_its_answer_s_drop_its_send_failed_at_its_deadline()
+    public async Task Ends_an_HTTP_2_session_whose_socket_takes_nothing_more_within_2_seconds_of_headers_timeout_past_its_last_answer_s_drop_each_send_failed_at_its_deadline()
     {
         await Start(new HttpTransportServerOptions { Certificate = Certificate.Value, HeadersTimeout = TimeSpan.FromSeconds(2), MinimumSendBytesPerSecond = 1_000_000_000, SendGracePeriod = TimeSpan.FromMilliseconds(200) });
 
@@ -3255,28 +3255,54 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
         await using var relay = new SlowRelay((_port, 100_000_000));
         using var http = SecureClient(initialWindow: 16 * 1_048_576);
         var url = new Uri($"https://{Host}:{relay.Port}/bead");
-        using var drew = await Fetch(http, Over(PostOf(url, (null, null)), HttpVersion.Version20));
-        var asking = Fetch(http, Over(PostOf(url, (HeaderOf(drew, HttpTransport.ConnectionTokenHeader), EnvelopeOf(EnvelopeKind.Request, 1))), HttpVersion.Version20));
+        var asking = new List<Task>();
 
-        await Until(() =>
+        for (var count = 1; count <= 2; count++)
         {
-            return !_messages.IsEmpty && Interlocked.Read(ref sockets) == 1;
-        });
+            using var drew = await Fetch(http, Over(PostOf(url, (null, null)), HttpVersion.Version20));
+
+            asking.Add(Fetch(http, Over(PostOf(url, (HeaderOf(drew, HttpTransport.ConnectionTokenHeader), EnvelopeOf(EnvelopeKind.Request, 1))), HttpVersion.Version20)));
+            await Until(() =>
+            {
+                return _connections.Count == count && _messages.Count == count && Interlocked.Read(ref sockets) == 1;
+            });
+        }
 
         // * its client reads its socket no more
         relay.Hold();
 
         var elapsed = Stopwatch.StartNew();
-        var sending = _server.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Result, (1, 67_108_864)), false), _connections.Last());
+        var handles = _connections.ToArray();
+        var sends = new List<Task>();
 
-        await Assert.ThrowsAnyAsync<IOException>(() =>
+        foreach (var extra in new[] { 67_108_864, 16_777_216 })
         {
-            return sending.WaitAsync(Patience, Cancelled);
-        });
+            sends.Add(_server.Send(new TransportMessage(EnvelopeOf(EnvelopeKind.Result, (1, extra)), false), handles[sends.Count]));
+        }
 
-        // its deadline, a second of check and the 2 s of 15.12
-        Assert.InRange(elapsed.Elapsed, TimeSpan.Zero, TimeSpan.FromMilliseconds(3_200));
-        elapsed.Restart();
+        for (var index = 0; index < sends.Count; index++)
+        {
+            await Assert.ThrowsAnyAsync<IOException>(() =>
+            {
+                return sends[index].WaitAsync(Patience, Cancelled);
+            });
+
+            // its deadline, a second of check and the 2 s of 15.12 past the one ahead of it
+            Assert.InRange(elapsed.Elapsed, TimeSpan.Zero, TimeSpan.FromMilliseconds(3_200));
+            elapsed.Restart();
+
+            // its connection alone, its session kept
+            await Until(() =>
+            {
+                return _closes.Count > index;
+            });
+            Assert.Equal(handles[..(index + 1)].Select((handle) =>
+            {
+                return (false, handle);
+            }), _closes);
+            Assert.Equal(1, Interlocked.Read(ref sockets));
+        }
+
         await Until(() =>
         {
             return Interlocked.Read(ref sockets) == 0;
@@ -3287,7 +3313,7 @@ public sealed partial class HttpTransportServerTests : IAsyncLifetime
 
         // its client may hold the head already, or wait for it still
         http.CancelPendingRequests();
-        await ((Task)asking).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        await Task.WhenAll(asking).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
     }
 
     // spec 15.12

@@ -278,3 +278,69 @@ fn http_wire_diagnostics_name_the_cut_reset_reason_and_body_completion_without_i
         "AnswerBody { is_whole: false, .. }"
     );
 }
+
+// spec 15.12: a late answer whose bytes h2 wrote whole waits in its socket, which its session ends
+#[test]
+fn keeps_the_session_of_a_late_answer_whose_body_hyper_let_go() {
+    let session = Arc::new(Flow::default());
+    let stream = Arc::new(Flow::stream_of(&session));
+    let mut body = AnswerBody::whole(Some(Bytes::from_static(b"answer")));
+    let mut context = Context::from_waker(Waker::noop());
+
+    body.stream = Some(Arc::clone(&stream));
+
+    let piece = Pin::new(&mut body).poll_frame(&mut context);
+
+    assert!(matches!(&piece, Poll::Ready(Some(Ok(_)))), "its bytes");
+    assert!(
+        Pin::new(&mut body).poll_frame(&mut context).is_pending(),
+        "held until h2 wrote them"
+    );
+    drop(piece);
+    assert!(
+        matches!(
+            Pin::new(&mut body).poll_frame(&mut context),
+            Poll::Ready(None)
+        ),
+        "whole"
+    );
+    drop(body);
+    stream.abort();
+    assert!(!session.abort.is_cancelled(), "its session kept");
+}
+
+// an answer told as taken whole while its socket holds it still, a row of docs/support.md
+#[test]
+fn tells_an_answer_taken_whole_once_h2_wrote_it_while_its_blocked_socket_holds_it() {
+    let session = Arc::new(Flow::default());
+    let stream = Arc::new(Flow::stream_of(&session));
+    let (bytes, sending) = stream.sending(Bytes::from_static(b"answer"));
+    let taken = Arc::new(Mutex::new(None));
+    let telling = Arc::clone(&taken);
+    let mut body = AnswerBody::whole(Some(bytes)).telling(Box::new(move |is_whole| {
+        *locked(&telling) = Some(is_whole);
+    }));
+    let mut context = Context::from_waker(Waker::noop());
+
+    body.stream = Some(Arc::clone(&stream));
+    session.blocked.store(true, Ordering::SeqCst);
+
+    // h2 writes its bytes, and hyper lets its body go
+    let piece = Pin::new(&mut body).poll_frame(&mut context);
+
+    assert!(matches!(&piece, Poll::Ready(Some(Ok(_)))), "its bytes");
+    drop(piece);
+    assert!(
+        matches!(
+            Pin::new(&mut body).poll_frame(&mut context),
+            Poll::Ready(None)
+        ),
+        "whole"
+    );
+    drop(body);
+    assert_eq!(
+        (*locked(&taken), sending.is_waiting()),
+        (Some(true), true),
+        "taken, and waiting still"
+    );
+}

@@ -382,12 +382,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   small answer that a client leaves unread over HTTP/2 is held to the pace too, where it was never
   judged.
 - On the Rust side, an answer that waits past its deadline over HTTP/2 has its stream reset with
-  `INTERNAL_ERROR`, as on the other sides, and its `send` fails, a small one's too. Its session was
-  closed, with every other client on it.
-- An HTTP/2 session whose client reads nothing more from its socket ends past `headersTimeout` once its
-  last answer was dropped. On the TypeScript and C# sides it stayed until its client went, and on the
-  C# side the `send` of an answer caught partway failed only then: it fails at its deadline. The Rust
-  side closed such a session at the deadline, and now leaves it that time.
+  `INTERNAL_ERROR`, as on the other sides, and its `send` fails unless its bytes had reached the
+  socket. Its session was closed, with every other client on it.
+- An HTTP/2 session whose client reads nothing more from its socket ends past `headersTimeout` once
+  its last answer was dropped, each at its own deadline, one after another. On the TypeScript and C#
+  sides it stayed until its client went, and on the C# side the `send` of an answer caught partway
+  failed only then: it fails at its deadline. The Rust side closed such a session at the first
+  deadline, and now leaves it that time.
 - On the TypeScript side, a TLS connection stays open past `headersTimeout` when another came from the
   same address and port to another address of the server. The two were taken for one, and the first
   could be closed though its handshake had ended. The defect was in 0.19.0.
@@ -397,8 +398,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the TypeScript side, `send` fails for an answer dropped past its deadline over HTTP/2. It
   succeeded, though the client never had the answer whole.
 - On the TypeScript side, an answer cut partway over HTTP/2 resets its stream with `INTERNAL_ERROR`: a
-  connection that closes before its answer, a client that reads too slowly, a write that fails. The stream ended with `NO_ERROR`, and a browser took the part it had for the whole
-  answer.
+  connection that closes before its answer, a client that reads too slowly, a write that fails. The
+  stream ended with `NO_ERROR`, and a browser took the part it had for the whole answer.
 - On the Rust side, a disposed server or client lets go of its resolvers, its services' admission hooks
   and what they hold, a resolver still running as it ends. The dispose does not wait for them to drop.
   A destructor that panics there is reported on `error`, maybe after the dispose settled: close what

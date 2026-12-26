@@ -2409,7 +2409,7 @@ async fn resets_over_http_2_the_answer_left_unread_past_its_deadline_and_keeps_o
 
 // spec 15.7, 15.12; RFC 9113 §9.1
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn ends_an_http_2_session_whose_socket_takes_nothing_more_within_2_seconds_of_headers_timeout_past_its_answer_s_drop_its_send_failed_at_its_deadline()
+async fn ends_an_http_2_session_whose_socket_takes_nothing_more_within_2_seconds_of_headers_timeout_past_its_last_answer_s_drop_each_send_failed_at_its_deadline()
  {
     let started = started_secure(&HttpTransportServerOptions {
         headers_timeout: Some(Duration::from_secs(2)),
@@ -2424,25 +2424,42 @@ async fn ends_an_http_2_session_whose_socket_takes_nothing_more_within_2_seconds
         ((134_217_728, 134_217_728), Arc::clone(&held)),
     )
     .await;
-    let [ask, _] = asks_of(&started, [67_108_864, SMALL]).await;
-    let response = request_heard(&started, (&session, &ask)).await;
+    let asks = asks_of(&started, [67_108_864, 16_777_216]).await;
+    let responses = [
+        request_heard(&started, (&session, &asks[0])).await,
+        request_heard(&started, (&session, &asks[1])).await,
+    ];
 
     // * its client reads its socket no more
     held.notify_one();
     rest(Duration::from_millis(50)).await;
 
-    let begun = Instant::now();
-    let sent = send_of(&started, (&ask, envelope_of(RESULT, (1, ask.extra))));
+    let sends = asks
+        .each_ref()
+        .map(|ask| send_of(&started, (ask, envelope_of(RESULT, (1, ask.extra)))));
 
-    assert!(
-        !patience(PATIENCE, sent).await.unwrap().unwrap(),
-        "its answer lost"
-    );
-    assert!(
-        begun.elapsed() < Duration::from_millis(3_200),
-        "its deadline, a second of check and the 2 s of 15.12: {:?}",
-        begun.elapsed()
-    );
+    // each at its deadline, a second of check and the 2 s of 15.12 past the one ahead of it: its
+    // connection alone, its session kept
+    for count in 1..=asks.len() {
+        let begun = Instant::now();
+        let closes = started.recorder.closes(count).await;
+
+        assert!(
+            begun.elapsed() < Duration::from_millis(3_200),
+            "answer {count}: {:?}",
+            begun.elapsed()
+        );
+        assert_eq!(
+            (closes, gauge(&started.server, "http2Sessions")),
+            (
+                asks.iter()
+                    .take(count)
+                    .map(|ask| (false, Arc::clone(&ask.handle)))
+                    .collect(),
+                1
+            )
+        );
+    }
 
     let dropped = Instant::now();
 
@@ -2460,6 +2477,14 @@ async fn ends_an_http_2_session_whose_socket_takes_nothing_more_within_2_seconds
         took > Duration::from_millis(1_900) && took < Duration::from_millis(7_000),
         "headers timeout, the 2 s of 15.12 and those of its close: {took:?}"
     );
-    drop(response);
+
+    for (index, sent) in sends.into_iter().enumerate() {
+        assert!(
+            !patience(PATIENCE, sent).await.unwrap().unwrap(),
+            "answer {index} lost"
+        );
+    }
+
+    drop(responses);
     started.stop().await;
 }
