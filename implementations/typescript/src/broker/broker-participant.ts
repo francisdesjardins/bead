@@ -171,7 +171,7 @@ export interface IBrokerParticipantOptions {
    * default; `signal` read before each attempt and during each wait, an attempt under way not cut
    * short; `tap` told each wait. A delay of 0 waits a later task of the platform, which fake timers
    * on the globals hold, as they hold its timers. A stop ends it at once, in a wait or during an
-   * attempt, the stop its cause. Once it ends it is reported on `error`, what ended it the `cause`,
+   * attempt, the stop its cause unless its signal ended first. Once it ends it is reported on `error`, what ended it the `cause`,
    * and the next start or connect links it anew.
    */
   reconnect?: ITransportClientReconnectOptions | undefined;
@@ -1030,7 +1030,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     /** Its peer's id and incarnation, which a GONE names. */
     readonly peer: IBrokerPeer;
     /** Closed with a CLOSE of `code`, as its connection's `close`: whether its broker took it. */
-    closeWith(code: number): Promise<boolean>;
+    closeWith(code: number, why?: ConnectError): Promise<boolean>;
     /**
      * Dropped as its link went down, its peer gone or its participant stopped: unclean, unreported,
      * nothing sent; `why` handed to its owner, what a connect under way fails with.
@@ -1154,14 +1154,14 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     };
 
     // closed with a CLOSE of `code`: whether its broker took it, or none went
-    const closeWith = (code: number): Promise<boolean> => {
+    const closeWith = (code: number, why?: ConnectError): Promise<boolean> => {
       if (isEnded) {
         return Promise.resolve(true);
       }
 
       const sent = published({ code, kind: ParcelKind.CLOSE });
 
-      end(code === CloseCode.NORMAL_CLOSURE);
+      end(code === CloseCode.NORMAL_CLOSURE, why);
 
       return (
         sent?.then((outcome) => {
@@ -2356,7 +2356,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         const { connection, peer } = each;
         const pair = { acceptor: connection.acceptor, opener: connection.opener, peer: peer.id };
 
-        return each.closeWith(CloseCode.GOING_AWAY).then((isTaken) => {
+        return each.closeWith(CloseCode.GOING_AWAY, stoppedAsItConnected()).then((isTaken) => {
           return isTaken ? undefined : pair;
         });
       });

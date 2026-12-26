@@ -58,6 +58,7 @@ import {
   countsOf,
   createRefusingClock,
   type IPlayed,
+  playCancelledAsItOpens,
   playCrossing,
   playFirstEnd,
   playReconnectDisposed,
@@ -4947,41 +4948,47 @@ test('loses its connection when its clock arms none of its waits, what the clock
   );
 });
 
-test('a dispose as its connect opens leaves no connection open behind it', async () => {
-  await playCrossing(() => {
-    const answered = Promise.withResolvers<void>();
-    const asked: string[] = [];
-    const client = createHTTPTransportClient({
-      // its DELETE answered as it is asked, its POST as the test says
-      fetch: async (_url, { method }) => {
-        asked.push(method);
+const crossing = () => {
+  const answered = Promise.withResolvers<void>();
+  const asked: string[] = [];
+  const client = createHTTPTransportClient({
+    // its DELETE answered as it is asked, its POST as the test says
+    fetch: async (_url, { method }) => {
+      asked.push(method);
 
-        if (method === 'POST') {
-          await answered.promise;
-        }
+      if (method === 'POST') {
+        await answered.promise;
+      }
 
-        return responseOf({
-          headers: { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) },
-          status: method === 'POST' ? 201 : 204,
-        });
-      },
-      isListening: false,
-    });
-
-    return Promise.resolve({
-      answer: () => {
-        answered.resolve();
-      },
-      clean: ['POST', 'DELETE'],
-      client,
-      connect: () => {
-        return client.connect({ host, port: 8_080 });
-      },
-      heard: () => {
-        return asked;
-      },
-    });
+      return responseOf({
+        headers: { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) },
+        status: method === 'POST' ? 201 : 204,
+      });
+    },
+    isListening: false,
   });
+
+  return Promise.resolve({
+    answer: () => {
+      answered.resolve();
+    },
+    clean: ['POST', 'DELETE'],
+    client,
+    connect: (signal?: AbortSignal) => {
+      return client.connect({ host, port: 8_080, signal });
+    },
+    heard: () => {
+      return asked;
+    },
+  });
+};
+
+test('a dispose as its connect opens leaves no connection open behind it', async () => {
+  await playCrossing(crossing);
+});
+
+test('fails a connect cancelled as it opens, its client closed, and never opens past its cancel', async () => {
+  await playCancelledAsItOpens(crossing);
 });
 
 test('refuses a text message before it goes, its connection kept (spec 15.2)', async () => {

@@ -26,9 +26,11 @@ export interface ICrossed {
   readonly client: PlayedClient;
   /** What its server hears of a connection closed cleanly. */
   readonly clean: unknown;
+  readonly cancelled?: unknown;
+  readonly isDrawn?: () => boolean;
   /** Has its server answer the connect under way. */
   readonly answer: () => void;
-  readonly connect: () => Promise<void>;
+  readonly connect: (signal?: AbortSignal) => Promise<void>;
   readonly heard: () => unknown;
 }
 
@@ -447,4 +449,57 @@ export const playCrossing = async (cross: () => Promise<ICrossed>): Promise<void
   }
 
   expect(outcomes).toEqual(new Set(['disposed', 'opened']));
+};
+
+/** A cancel made 0 to 16 microtasks after the transport answers, before or after the client opens. */
+export const playCancelledAsItOpens = async (cross: () => Promise<ICrossed>): Promise<void> => {
+  const outcomes = new Set<boolean>();
+
+  for (let depth = 0; depth <= 16; depth += 1) {
+    const { answer, client, cancelled, clean, connect, heard, isDrawn } = await cross();
+    const closes = closesOf(client);
+    const giving = new AbortController();
+    const reason = new Error('let go');
+    const connecting = connect(giving.signal).then(
+      () => {
+        return undefined;
+      },
+      (failed: unknown) => {
+        return failed;
+      }
+    );
+
+    answer();
+    for (let hop = 0; hop < depth; hop += 1) {
+      await Promise.resolve();
+    }
+
+    const isConnecting = client.isConnecting();
+
+    giving.abort(reason);
+    const failed = await connecting;
+
+    outcomes.add(isConnecting);
+    await twoTurns();
+    expect(closes).toEqual([]);
+    if (isConnecting) {
+      expect(failed).toMatchObject({
+        name: 'CancelError',
+        message: 'the connect was cancelled',
+        cause: reason,
+      });
+      expect(client.isClosed()).toBe(true);
+      expect(client.socket).toBeNull();
+      if (isDrawn?.() !== false) {
+        expect(heard()).toEqual(cancelled ?? clean);
+      }
+    } else {
+      expect(failed).toBeUndefined();
+      expect(client.isOpen()).toBe(true);
+    }
+
+    await client[Symbol.asyncDispose]();
+  }
+
+  expect(outcomes).toEqual(new Set([true, false]));
 };

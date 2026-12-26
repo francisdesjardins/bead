@@ -30,6 +30,7 @@ import {
   ConnectError,
   credentialRefusal,
   firstEndOf,
+  toCancelError,
   GenericError,
   notOpenOf,
   ProgrammerError,
@@ -999,6 +1000,10 @@ export const createHTTPTransportClient = (
               },
               { clock: client.clock, signal, timeout }
             );
+
+            if (signal?.aborted === true) {
+              attempt.endedBy ??= toCancelError(signal);
+            }
 
             if (attempt.endedBy !== undefined) {
               throw attempt.endedBy;

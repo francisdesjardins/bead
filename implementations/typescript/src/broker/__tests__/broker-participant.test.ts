@@ -3634,6 +3634,63 @@ test.describe('broker participant', () => {
     await participant.stop();
   });
 
+  test('ends its reconnection by the first to come of its signal and its stop, the stop its cause only where it came first', async () => {
+    for (const isStopFirst of [true, false]) {
+      const clock = createTestClock();
+      const broker = createMemoryBroker({ clock });
+      const adapter = broker.adapter({ id: 'ada' });
+      const tapped: number[] = [];
+      const giving = new AbortController();
+      const cause = new Error('let go');
+      const participant = createBrokerParticipant({
+        adapter,
+        clock,
+        reconnect: {
+          delay: 10_000,
+          signal: giving.signal,
+          tap: (delay) => {
+            tapped.push(delay);
+          },
+        },
+      });
+      const reported = hearing(participant);
+
+      await participant.start();
+      adapter.lose();
+      await adapter.start();
+      await until(() => {
+        return tapped.length === 1;
+      }, 'its first wait told');
+
+      let stopping: Promise<void>;
+
+      if (isStopFirst) {
+        stopping = participant.stop();
+        giving.abort(cause);
+      } else {
+        giving.abort(cause);
+        stopping = participant.stop();
+      }
+
+      await stopping;
+      await until(() => {
+        return reported.length === 1;
+      }, 'its reconnection ended');
+      expect(wordsOf(reported)).toEqual([
+        'the link of ada went down, and its reconnection ended: the reconnection was cancelled',
+      ]);
+
+      const failure = reported[0]?.cause;
+
+      expect(failure).toBeInstanceOf(CancelError);
+      if (isStopFirst) {
+        expect((failure as Error).cause).toMatchObject({ message: 'the participant ada stopped' });
+      } else {
+        expect((failure as Error).cause).toBe(cause);
+      }
+    }
+  });
+
   // spec 15.21
   test('ends its reconnection at once as it is stopped, in a wait or in an attempt, told so, the stop its cause', async () => {
     // in a wait: on the test's clock, a delay of 10 s never advanced, its first attempt refused
