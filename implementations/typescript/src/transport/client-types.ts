@@ -586,7 +586,7 @@ export interface IHTTPClientConnection {
 
 /** What this transport hands `fetch`. */
 export interface IFetchInit {
-  body?: BodyInit | undefined;
+  body?: Uint8Array<ArrayBuffer> | undefined;
   headers: Record<string, string>;
   /** Set on a DELETE, so it outlives a page that is closing. */
   keepalive?: boolean | undefined;

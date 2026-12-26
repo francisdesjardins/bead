@@ -1155,7 +1155,7 @@ export const createHTTPTransportClient = (
           return createPromise((resolve, reject) => {
             const attempt = (): void => {
               execute(connection.url, {
-                body: data as BodyInit,
+                body: data as Uint8Array<ArrayBuffer>,
                 headers: {
                   // an empty credential is none: no field is written for it (spec 15.1)
                   ...(credential === undefined || credential === ''
