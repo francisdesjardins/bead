@@ -298,8 +298,8 @@ export const RULES = Object.freeze([
     areas: ['commits', 'examples'],
   },
   {
-    why: "hello's external halves, prepared, built and played",
-    patterns: tool('hello-external'),
+    why: "hello's external halves, prepared and built, and the pairs that play them with hello's own",
+    patterns: [...tool('hello-external', 'hello-pairs'), 'tools/hello-transcript.txt'],
     areas: ['commits', 'examples'],
   },
   {

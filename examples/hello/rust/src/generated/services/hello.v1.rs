@@ -390,6 +390,18 @@ impl HelloServer {
         self.outbound.to_others(connection_handle)
     }
 
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: HelloResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.say_hello, resolvers.say_hello)?;
+        self.service.on_notifying(&self.procedures.count_down, resolvers.count_down)?;
+
+        Ok(())
+    }
+
     /// Registers the resolver of `sayHello`, before or after the offer.
     ///
     /// # Errors
@@ -507,6 +519,17 @@ impl HelloClient {
     #[must_use]
     pub const fn notifications(&self) -> &HelloNotifications {
         &self.notifications
+    }
+
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: HelloCommandResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.ask_name, resolvers.ask_name)?;
+
+        Ok(())
     }
 
     /// Registers the resolver of the command `askName`, which it answers.

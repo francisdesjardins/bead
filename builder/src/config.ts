@@ -971,19 +971,13 @@ export const parseConfig = (
       ...(sides.wiring === true ? { wiring: true } : {}),
     };
   };
-  // * the wiring: one output of a file; each of its transports a kind, one join taking one
+  // * the wiring, on each output that asks one: each of its transports a kind, one join taking one
   // transport that listens of a type (spec 15.14); what a target wires is generate's to hold
   // (WIRING_UNGENERATED)
   const wiringOf = (outputs: readonly Output[]): void => {
     const wired = outputs.flatMap((output, at) => {
       return output.wiring === true ? [at] : [];
     });
-
-    if (wired.length > 1) {
-      refuse(
-        `outputs[${String(wired[1])}].wiring: the wiring is written for one output of a file, and outputs[${String(wired[0])}] holds it (WIRING_TWICE): several services in one folder are ahead`
-      );
-    }
 
     for (const at of wired) {
       const output = outputs[at] as Output;

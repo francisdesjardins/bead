@@ -15,14 +15,14 @@ import {
   type ShopCommandResolvers,
   type ShopOutbound,
   type ShopResolvers,
-  shopResolvers,
+  shopDefiners,
 } from '../golden/typescript/subsets/shop_bead.ts';
 import {
   type StationClient,
   type StationCommandResolvers,
   type StationOutbound,
   type StationResolvers,
-  stationResolvers,
+  stationDefiners,
   type StationServer,
 } from '../golden/typescript/wiring/station_bead.ts';
 
@@ -36,7 +36,7 @@ export interface IDependencies {
 
 // definition
 
-const resolver = stationResolvers<IDependencies>();
+const resolver = stationDefiners<IDependencies>();
 
 /** A request's resolver, no type written: its dependencies read, its answer its request's payload. */
 export const report = resolver.report(({ heard, weather }) => {
@@ -57,14 +57,12 @@ export const watch = resolver.watch((_dependencies, { notify, to, toOthers }) =>
 });
 
 /** A command's resolver, given its client, and dependencies of its own. */
-export const askName = stationResolvers<{ readonly name: string }>().askName(
-  ({ name }, station) => {
-    return async (_request, response) => {
-      void station.report;
-      await response(name);
-    };
-  }
-);
+export const askName = stationDefiners<{ readonly name: string }>().askName(({ name }, station) => {
+  return async (_request, response) => {
+    void station.report;
+    await response(name);
+  };
+});
 
 /** The station's resolvers, whole. */
 export const stationResolversOf = (
@@ -124,7 +122,7 @@ export const offers = resolver.report((_dependencies, station) => {
 
 // ── The split output ──────────────────────────────────────────────────────────
 
-const shop = shopResolvers<IDependencies>();
+const shop = shopDefiners<IDependencies>();
 const placeOrder = shop.placeOrder((_dependencies, { to }) => {
   return async ({ connectionHandle, payload }, response) => {
     await to(connectionHandle).command.refreshCatalogue(payload);

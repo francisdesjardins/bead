@@ -16,7 +16,7 @@ test.describe('samplesModule', () => {
   });
 
   test('offers each role in TypeScript, C# and Rust, a file of its language each', () => {
-    expect(Object.keys(SAMPLES)).toEqual(['resolvers', 'serving', 'calling']);
+    expect(Object.keys(SAMPLES)).toEqual(['resolvers', 'calls', 'main']);
 
     for (const { csharp, rust, typescript } of Object.values(SAMPLES)) {
       expect(csharp.file).toMatch(

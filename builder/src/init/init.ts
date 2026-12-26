@@ -48,6 +48,7 @@ import {
   INIT_NAME,
   isInside,
   parseConfig,
+  type Output,
 } from '../config.ts';
 import { checkContract } from '../config-files.ts';
 import { hasError, InputError } from '../diagnostics.ts';
@@ -441,6 +442,22 @@ const shownOf = (folder: string, path: string): string => {
   return relative(folder, path).split(nodePath.sep).join('/');
 };
 
+// the output that holds the wiring; ! refused where several do, before anything is written: init
+// would add its choices to the first and leave the others as they are
+const wiredOf = (config: IConfig): Output | undefined => {
+  const wired = (config.outputs ?? []).filter((each) => {
+    return each.wiring === true;
+  });
+
+  if (wired.length > 1) {
+    throw new InputError(
+      "this folder holds several wirings: init adds to a service's folder that holds one"
+    );
+  }
+
+  return wired[0];
+};
+
 // the differences between the choices given and those `config` holds, each said as init says it;
 // whether the given are more than the held besides
 const differencesOf = (
@@ -455,9 +472,7 @@ const differencesOf = (
     contrary.push(`init.name is ${held.name}; ${name} differs`);
   }
 
-  const output = config.outputs?.find((each) => {
-    return each.wiring === true;
-  });
+  const output = wiredOf(config);
 
   if (output === undefined) {
     // * a contract's folder: a service is added to it, its contract the folder's own
@@ -765,9 +780,7 @@ export const initProject = async (
 
   // * a service's folder that takes one more choice: what it held, and the choices merged, whose
   // files alone it writes
-  const heldOutput = held?.outputs?.find((output) => {
-    return output.wiring === true;
-  });
+  const heldOutput = held === undefined ? undefined : wiredOf(held);
   const before =
     heldOutput === undefined
       ? undefined
@@ -954,9 +967,7 @@ export const initProject = async (
         return [file.name, file] as const;
       })
     );
-    const firstOutput = config.outputs?.find((each) => {
-      return each.wiring === true;
-    });
+    const firstOutput = wiredOf(config);
 
     if (firstOutput === undefined) {
       throw new Error('a service init plans one output');

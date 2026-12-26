@@ -111,7 +111,7 @@ to one meaning of `advance`. The why of each rule is in the decisions:
   a client's dispose, which lets its router finish, then ends its transport for good, section
   15.15;
 - [0060](../docs/decisions/0060-a-failures-detail-goes-into-its-errors-message-escaped-as-a-json-string-holds-it.md):
-  a failure's detail in its error's message, section 7.7;
+  a failure's detail in its error's message, sections 7.7 and 7.8;
 - [0062](../docs/decisions/0062-a-server-takes-several-transports-through-one.md): the joined
   transport, and a list's refusals judged rule by rule, section 15.14.
 
@@ -348,14 +348,39 @@ apart from its problem's `detail`, in its `errors` (`transcoding.md` section 7.4
 Where it gives none, the words are the side's own, and every side writes those its conformance
 files give.
 
-7.7. A side writes a failure's detail, escaped, into the message of the error that is that
-failure, so that whoever logs or prints that message writes one line, and no terminal acts on a
-peer's control sequence ([CWE-117](https://cwe.mitre.org/data/definitions/117.html),
-[CWE-150](https://cwe.mitre.org/data/definitions/150.html)). It escapes the detail as section
-17.7 writes a string between its quotation marks, and writes U+007F to U+009F, U+2028, U+2029,
-U+202A to U+202E and U+2066 to U+2069 as `\u` and four lower-case hexadecimal digits too, so
-that a JSON reader reads the detail back between quotation marks. The error keeps the detail as
-it is.
+7.7. A side writes a failure's detail into the message of the error that is that failure, so that
+whoever logs or prints that message writes one line, and no terminal acts on a peer's control
+sequence ([CWE-117](https://cwe.mitre.org/data/definitions/117.html),
+[CWE-150](https://cwe.mitre.org/data/definitions/150.html)). A `PAYLOAD_INVALID`'s detail that gives
+a violation or a closing line (section 18.7) is written as section 7.8 has it, unless a text other
+than one U+000A follows its closing line. That detail and any other are written escaped, whole: as
+section 17.7 writes a string between its quotation marks, with U+007F to U+009F, U+2028, U+2029,
+U+202A to U+202E and U+2066 to U+2069 as `\u` and four lower-case hexadecimal digits too, so that a
+JSON reader reads the detail back between quotation marks. The error keeps the detail as it is. The
+message is for a person: a program reads the failure's code, and `PAYLOAD_INVALID`'s violations as
+section 18.7 reads them.
+
+7.8. The violations a detail gives are written on one line, in ABNF
+([RFC 5234](https://www.rfc-editor.org/rfc/rfc5234)) with its case-sensitive strings
+([RFC 7405](https://www.rfc-editor.org/rfc/rfc7405)):
+
+```abnf
+line       = violations [ ending ] / none
+violations = violation *( "; " violation )
+violation  = said [ " (" rule ")" ] / "(" [ rule ] ")"
+said       = field [ ": " words ] / words
+field      = path / %s"key" [ %s" of " path ]
+ending     = %s", and " count %s" more" / %s", then stopped" / %s", the count not given"
+none       = %s"no violation written" [ ", " count %s" left out" / %s", stopped at the first" ]
+count      = %x31-39 *DIGIT
+```
+
+`path` is the violation's `fieldPath`, `words` its `message`, given by its rule where it goes
+without (section 18.7), and `rule` its `ruleId`. Each is escaped as section 7.7 escapes a detail,
+and left out where it is absent or empty. `key` opens the field of a violation of a map's key. A
+closing line that counts N violations left out ends the line with N, and one of 0 with nothing; one
+that says its side stopped ends it so; and a detail with no closing line ends with
+`, the count not given`. `none` is the line of a closing line alone.
 
 ## 8. The protocol's codes
 

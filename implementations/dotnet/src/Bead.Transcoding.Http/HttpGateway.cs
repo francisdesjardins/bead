@@ -228,6 +228,9 @@ public sealed class HttpGateway : IAsyncDisposable
     /// </summary>
     public event Action<Exception>? Error;
 
+    /// <summary>Each application a start builds, as it is built: the tests' way to read what it set on its host.</summary>
+    internal event Action<WebApplication>? Built;
+
     // how long a call waits for its answer, as its options' duration is held (spec 1.4), which the
     // durations' harness reads back
     internal TimeSpan Timeout { get; }
@@ -2118,6 +2121,7 @@ public sealed class HttpGateway : IAsyncDisposable
         {
             var builder = WebApplication.CreateSlimBuilder();
 
+            builder.Services.AddSingleton<IHostLifetime, QuietHostLifetime>();
             builder.Logging.ClearProviders();
             builder.Services.Configure<HostOptions>((host) =>
             {
@@ -2146,6 +2150,7 @@ public sealed class HttpGateway : IAsyncDisposable
                 }
             });
             application = builder.Build();
+            Built?.Invoke(application);
             application.Run(AnswerOwn);
             await application.StartAsync(cancellationToken);
 

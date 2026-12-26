@@ -430,10 +430,12 @@ one name in the three languages, since Rust's edition 2024 reserves `gen`. Its `
 the choices, `init`, the contract's `contract.version` and, for a contract in a folder under it,
 `source.contract`, the version it takes, which every command holds
 ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
-`examples/hello` stays the example CI holds, one output a language at the path init writes in the
-language's folder, `typescript/generated`, `dotnet/generated` and `rust/src/generated`, its messages
-beadc's. The other mode, `messages: external`, is held by a project under each side's `tools/`,
-which `tools/hello-external.mjs` builds from hello's own `.proto` and sources, copied at run time. A
+`examples/hello` stays the example CI holds: one `beadc.yaml` with an output a language, each with
+its wiring, at the path init writes in the language's folder, `typescript/generated`,
+`dotnet/generated` and `rust/src/generated`, its messages beadc's. Each half is one program over that
+wiring, which serves, calls a server and prints what each call gave. The other mode,
+`messages: external`, is held by a project under each side's `tools/`, which
+`tools/hello-external.mjs` builds from hello's own `.proto` and sources, copied at run time. A
 generated file resolves what it imports from where it sits, so a `package.json` at the project's
 root or in its language's folder serves it, and the .NET SDK's default items compile it from a
 project in either place.
@@ -522,8 +524,8 @@ wrapper; each side's job holds its generated code to its gates and the interop b
 `BEAD0001`'s; the
 `examples` job holds every example's copies and wrappers, holds `examples/hello` to what beadc
 generates and its `.proto` to buf's lint and layout, builds each half, builds it again with its
-messages external by `tools/hello-external.mjs`, and plays each client against each server, both
-modes; the `builder` job holds the interop's
+messages external by `tools/hello-external.mjs`, and plays each half as a client of each half as a
+server, both modes, by `tools/hello-pairs.mjs`; the `builder` job holds the interop's
 blueprint and `examples/hello` to the last release, the newest whose commit is not HEAD's, by
 `beadc breaking`, every warning failing; the `commits` job holds
 `tools/release.mjs`'s move of its version, through the root's

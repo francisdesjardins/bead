@@ -32,7 +32,7 @@ and the gateway bring ASP.NET Core's framework with them, since each serves on K
 
 ## A client
 
-From [`examples/hello`](../../examples/hello/README.md), with the `HelloClient` that beadc generates:
+With the `HelloClient` that beadc generates for [`examples/hello`](../../examples/hello/README.md):
 
 ```csharp
 await using var client = new WebSocketClient();
@@ -153,17 +153,39 @@ await server.Transport.Start(new TransportServerStartOptions { Port = port });
 what a session keeps. `HttpServer<TData>` is the same server over HTTP. `Port` is 80 unless you give one, and
 `FindOpenPort = true` takes any free port. `Start` returns the address.
 
+A server leaves the process's signals to your program. Hear them yourself, and call `Stop` before you exit. With
+no handler, SIGINT or SIGTERM ends the process at once and cuts its connections:
+
+```csharp
+var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+void Hear(PosixSignalContext context)
+{
+    context.Cancel = true;
+    stopping.TrySetResult();
+}
+
+using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Hear);
+using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Hear);
+
+await stopping.Task;
+// each connection closed with 1001, going away
+await server.Transport.Stop();
+```
+
+Register them before `Start`, so a signal amid the start is heard too. `beadc init` writes a `main` that does.
+
 The router's `Error` tells what went wrong in a call, an exception your resolver throws included, of which the
 client learns only `PROCEDURE_FAILED`. The transport's tells what went wrong on a connection:
 
 ```csharp
 server.Router.Error += (reason, connectionHandle) =>
 {
-    Console.Error.WriteLine($"router, {connectionHandle ?? "no connection"}: {reason.Message}");
+    Console.Error.WriteLine($"router, {connectionHandle ?? "no connection"}: {ErrorLine.Of(reason)}");
 };
 server.Transport.Error += (reason, connectionHandle) =>
 {
-    Console.Error.WriteLine($"transport, {connectionHandle ?? "no connection"}: {reason.Message}");
+    Console.Error.WriteLine($"transport, {connectionHandle ?? "no connection"}: {ErrorLine.Of(reason)}");
 };
 ```
 
@@ -285,7 +307,9 @@ beadc generates a descriptor for each procedure of a `.proto` service, and a cla
 [The builder's README](../../builder/README.md#the-generated-code) names what it writes, and
 [Getting started](../../docs/guides/getting-started.md#the-resolvers) writes a server's resolvers.
 
-`On` gives a procedure its resolver, and `Offer` binds the service to one server. A resolver answers with a
+`On` gives a procedure its resolver, and `Offer` binds the service to one server. `On` also takes a service's
+resolvers at once, the `HelloResolvers` beadc generates, which has a required member for each procedure. A
+client takes its commands' resolvers the same way, as `HelloCommandResolvers`. A resolver answers with a
 result, a failure its procedure lists, or a refusal of admission. It runs on the thread pool, so two calls can
 run at once, and what they share needs a lock. `request.Signal` is cancelled when the client cancels or its
 connection closes, since the answer would go nowhere. `ProceduresWithoutResolver()` lists what nobody answers
@@ -350,6 +374,14 @@ connection closed a `DisconnectException`. A peer writes its detail, so print it
 The server checks a message's protovalidate rules before the resolver runs, and answers `PAYLOAD_INVALID`.
 `Violations.Of(failure)` reads the violations back. With `Validates = true`, a client also checks before it
 sends.
+
+A `FailureException`'s `Message` is for a person. It names the code, then gives the detail, escaped, on one
+line, which for a `PAYLOAD_INVALID` is its violations. A program reads the code and the violations, never the
+message.
+
+`ErrorLine.Of(exception)` gives any exception's message as one line, with nothing in it that acts on a terminal.
+A log that puts the line in a quoted or a JSON field encodes it as it does any text, since a `"` in it is left as
+it is.
 
 `hello.Notifications.CountDown.Register(payload, callback)` subscribes, and the registration's
 `Unregister()` takes the callback away. With a window of 1, as in the client above, the server sends the next

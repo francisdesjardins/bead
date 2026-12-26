@@ -606,6 +606,32 @@ export const printService = (model: IServiceModel, options: IRustTemplateOptions
     ];
   };
 
+  // the registration of every resolver of a record over `held`, each through the layer
+  const setOf = (held: readonly IProcedureEntry[], record: string): string[] => {
+    return held.length === 0
+      ? []
+      : [
+          '',
+          ...docOf(
+            {
+              summary: 'Registers every resolver of a set, each as its own registration would.',
+              sections: [errorsOf('for a resolver registered already, or one refused')],
+            },
+            INDENT
+          ),
+          `${INDENT}pub fn on(&self, resolvers: ${name}${record}) -> Result<(), ${ERROR}> {`,
+          ...held.map((procedure) => {
+            const field = fieldOf(procedure);
+            const through = procedure.procedureKind === 'notifies' ? 'on_notifying' : 'on';
+
+            return `${INDENT}${INDENT}self.service.${through}(&self.procedures.${field}, resolvers.${field})?;`;
+          }),
+          '',
+          `${INDENT}${INDENT}Ok(())`,
+          `${INDENT}}`,
+        ];
+  };
+
   // * a record of resolvers over `held`, a field a procedure, every one required: the struct literal
   // that builds it names each (E0063), and its `Debug` names no callback
   const resolversOf = (details: {
@@ -1121,6 +1147,7 @@ export const printService = (model: IServiceModel, options: IRustTemplateOptions
       ...HELPERS.flatMap((helper) => {
         return helperOf(helper, [`${at}self.outbound.${helper.name}(${helper.argument})`]);
       }),
+      ...setOf(servedSide.answered, 'Resolvers'),
       ...servedSide.answered.flatMap((procedure) => {
         return registrationOf(procedure, {
           summary:
@@ -1259,6 +1286,7 @@ export const printService = (model: IServiceModel, options: IRustTemplateOptions
       `${INDENT}pub const fn notifications(&self) -> &${name}Notifications {`,
       `${INDENT}${INDENT}&self.notifications`,
       `${INDENT}}`,
+      ...setOf(calledSide.commands, 'CommandResolvers'),
       ...calledSide.commands.flatMap((procedure) => {
         return registrationOf(procedure, {
           summary: `Registers the resolver of the command \`${procedure.procedureName}\`, which it answers.`,

@@ -67,6 +67,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   beadc. `messages: external` is built and played over hello's own sources by
   `tools/hello-external.mjs`, from a project under each side's `tools/`, and beadc's README says what a
   project's own build writes in each language.
+- `examples/hello` runs over the wiring beadc writes. Each half is one program that serves, calls itself
+  and prints what each call gave, where it took `serve` or `call`. Its pairs and their transcript are
+  `tools/hello-pairs.mjs` and `tools/hello-transcript.txt`.
+- The demo's Code view shows `examples/hello`'s resolver, its calls and its `main`, in place of its server
+  and its client.
 - **Breaking:** on the TypeScript and C# sides, a call takes its payload and its options together:
   `hello.sayHello(payload, options?)`, `hello.notifications.countDown(payload, callback, options?)`. A
   second pair of parentheses no longer compiles. In JavaScript, one still sends the call, or
@@ -168,13 +173,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A transport that panics as it is asked about a connection or a procedure has its call refused
   `PROCEDURE_FAILED`, where it was `SUBSCRIPTION_UNSUPPORTED`, `SERVICE_UNKNOWN`,
   `PROCEDURE_UNKNOWN` or, for a relay's target, `DESTINATION_UNREACHABLE`.
+- **Breaking:** the message of a `PAYLOAD_INVALID` failure gives its violations,
+  `from: must be less than or equal to 10 (int32.lte)`, each piece escaped once, where it gave the
+  detail's JSON escaped (spec 7.7, 7.8). A detail with no closing line says `the count not given`. A
+  program reads the violations from the detail, as before.
+- `errorLineOf`, `ErrorLine.Of` and `error_line_of` give any error's message as one line a terminal can
+  take. The projects `beadc init` writes use them in place of a function of their own.
+- `on` takes a service's whole set of resolvers, on the server and on a client that answers commands,
+  for an application that wires itself: `hello.on(resolvers)`. The wirings beadc writes call it too.
+- A `beadc.yaml` may hold a `wiring` on each of its outputs. 0.19.0 refused such a file as
+  `WIRING_TWICE`; it is taken now, and the code is gone. `beadc init` refuses to add to a folder that holds several.
+- `beadc init` writes a TypeScript resolver's definer in the resolver's own file, and no
+  `<service>.resolver.ts`.
 
 ### Added
 
 - `to`, `toEach` and `toOthers`, on a service's server and a resolver's second parameter: one
   connection, those of a list, every one but one. `filter` combines with each.
-- A generated `helloResolvers<Dependencies>()`, by which a TypeScript resolver writes no type, and
-  `resolversOf<Dependencies>()(procedures)` for a service written by hand. `beadc init` writes each
+- A generated `helloDefiners<Dependencies>()`, by which a TypeScript resolver writes no type, and
+  `definersOf<Dependencies>()(procedures)` for a service written by hand. `beadc init` writes each
   resolver over the application's dependencies, on every side.
 - On the Rust side, `RequestOptions`, `CommandOptions`, `RegistrationOptions` and `NotifyOptions` have
   a setter beside each field: `&RequestOptions::default().timeout(two_seconds)`.
@@ -413,6 +430,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and what they hold, a resolver still running as it ends. The dispose does not wait for them to drop.
   A destructor that panics there is reported on `error`, maybe after the dispose settled: close what
   may fail or wait by a method of its own, before you dispose.
+- A project `beadc init` writes stops on SIGINT or SIGTERM while it connects or while a call waits,
+  where it waited for its calls to end. One whose start fails closes its connections before it exits 1.
+  Its ports are digits alone. A Rust project no longer takes a broker's password that is no Unicode text
+  for absent.
+- In a TypeScript project `beadc init` writes, a second Ctrl-C no longer cuts the first one's stop
+  short, as in C# and Rust. The stop takes 5 s at most for a silent peer, and 10 s where the server and
+  the client each have one. A host name still being looked up then holds the process until its resolver
+  answers, and a second Ctrl-C ends it.
+- A connect that fails says its cause, a host not found and a certificate not trusted among them: in
+  TypeScript and in C#, over WebSocket and HTTP. Rust says it already. Node's global `WebSocket`, the
+  TypeScript default for a host off the machine, tells no cause: give the client `ws` to read one.
+- The error of a connect no longer names the user and the password of a URL. In C#, over HTTP to an
+  `https` server, a proxy that refused was named with both.
+- A C# program that starts a Bead server or gateway hears its own signals. Each server's host took
+  SIGINT, SIGQUIT and SIGTERM, so a program with no handler outlived them, and one stopped amid its
+  start could exit 1. A program with no handler now ends at once on these signals, its connections cut
+  and `ProcessExit` not raised. To close them first, hear the signal by `PosixSignalRegistration` and
+  call `Stop`. A server inside an application's own ASP.NET host behaves as before.
+- On the TypeScript side, a resolver that is no function is refused by its procedure's name.
 
 ### Security
 

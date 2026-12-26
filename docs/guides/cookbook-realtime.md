@@ -60,8 +60,8 @@ for is refused `CREDENTIAL_UNSUPPORTED`.
 ```
 
 beadc writes a member for each hook into the service's `<Name>Admissions`, and the generated
-server class requires every hook its procedures name. hello's C# server gives its hook in the options
-of its class, `new HelloServer(HelloResolversOf.ServerOptions(dependencies))`:
+server class requires every hook its procedures name. hello's C# half gives its hook in the server options
+its wiring takes, `Options = HelloResolversOf.ServerOptions(dependencies)`:
 
 ```csharp
     public static ServiceServerOptions<HelloProcedures> ServerOptions(Dependencies dependencies)
@@ -311,10 +311,10 @@ answers, so its answer tells the client that the session ended
 
 ```ts
 // src/resolvers/office/sign-in.ts
-import { OfficeFailures } from '../../../generated/office/v1/office_bead.ts';
-import { resolver } from '../office.resolver.ts';
+import { officeDefiners, OfficeFailures } from '../../../generated/office/v1/office_bead.ts';
+import type { IDependencies } from '../../dependencies.ts';
 
-export const signIn = resolver.signIn(({ accounts, sessions }) => {
+export const signIn = officeDefiners<IDependencies>().signIn(({ accounts, sessions }) => {
   return async ({ connectionHandle, payload }, response) => {
     const account = await accounts.find(payload.name, payload.password);
 
@@ -335,9 +335,10 @@ export const signIn = resolver.signIn(({ accounts, sessions }) => {
 
 ```ts
 // src/resolvers/office/sign-out.ts
-import { resolver } from '../office.resolver.ts';
+import { officeDefiners } from '../../../generated/office/v1/office_bead.ts';
+import type { IDependencies } from '../../dependencies.ts';
 
-export const signOut = resolver.signOut(({ sessions }) => {
+export const signOut = officeDefiners<IDependencies>().signOut(({ sessions }) => {
   return async ({ connectionHandle }, response) => {
     // * ended before the answer, which then tells the client so
     sessions.delete(connectionHandle);
@@ -818,7 +819,7 @@ subscribed again, and answered the server's command on the new connection:
 // The cookbook's reconnection recipe, run against the getting-started server while it is killed and
 // started again. `node src/reconnect.ts <port>`.
 
-import { escapedOf, FailureError } from '@francisdesjardins/bead/client';
+import { errorLineOf, escapedOf } from '@francisdesjardins/bead/client';
 import { createWebSocketClient } from '@francisdesjardins/bead/websocket-client';
 import type { INotificationRegistration } from '@francisdesjardins/bead/service';
 import { StationClient } from '../generated/station/v1/station_bead.ts';
@@ -827,78 +828,78 @@ const say = (line: string): void => {
   process.stdout.write(`${line}\n`);
 };
 
-// an error's line: a failure's message as the library wrote it, escaped already; any other escaped
-const lineOf = (error: unknown): string => {
-  return error instanceof FailureError
-    ? error.message
-    : escapedOf(error instanceof Error ? error.message : String(error));
-};
+// * the run: its last error a line, then exit 1 once it is out
+try {
+  const port = Number(process.argv[2]);
 
-const port = Number(process.argv[2]);
+  await using client = createWebSocketClient();
+  const station = new StationClient(client, { windows: { watchTelemetry: 1 } });
 
-await using client = createWebSocketClient();
-const station = new StationClient(client, { windows: { watchTelemetry: 1 } });
+  station.on('promptOperator', async (request, response) => {
+    say(`client: promptOperator asked "${escapedOf(request.payload.question)}"`);
+    await response({ acknowledged: true, note: 'after a reconnection' });
+  });
 
-station.on('promptOperator', async (request, response) => {
-  say(`client: promptOperator asked "${escapedOf(request.payload.question)}"`);
-  await response({ acknowledged: true, note: 'after a reconnection' });
-});
+  let registration: INotificationRegistration | undefined;
+  let received = 0;
+  const second = Promise.withResolvers<void>();
 
-let registration: INotificationRegistration | undefined;
-let received = 0;
-const second = Promise.withResolvers<void>();
+  const watch = async (): Promise<void> => {
+    registration = await station.notifications.watchTelemetry(
+      { stationId: 'ST-001', samples: 20 },
+      (sample) => {
+        received += 1;
 
-const watch = async (): Promise<void> => {
-  registration = await station.notifications.watchTelemetry(
-    { stationId: 'ST-001', samples: 20 },
-    (sample) => {
-      received += 1;
-
-      if (sample.sequence === 20) {
-        say(`client: watchTelemetry reached #20 (${received} received so far)`);
+        if (sample.sequence === 20) {
+          say(`client: watchTelemetry reached #20 (${received} received so far)`);
+        }
       }
+    );
+  };
+
+  // * a subscription does not outlive its connection: the client drops it, and says so
+  client.services.on('dropped', (procedure, failure) => {
+    say(
+      `client: dropped ${procedure.procedureName}, ${failure === undefined ? 'with its connection' : 'by the server'}`
+    );
+    registration = undefined;
+  });
+
+  // ! no reconnection is automatic: the application asks for it, then subscribes again
+  client.transport.on('close', (clean) => {
+    if (!clean) {
+      say('client: connection lost, reconnecting');
+      client
+        .reconnect({ maximumAttempts: 10, signal: AbortSignal.timeout(30_000) })
+        .then(async () => {
+          say('client: reconnected');
+          await watch();
+          say('client: subscribed again');
+
+          const status = await station.getStationStatus({ stationId: 'ST-002' });
+
+          say(
+            `client: getStationStatus ST-002 answered operatorAnswer="${escapedOf(status.operatorAnswer)}"`
+          );
+          second.resolve();
+        })
+        .catch(second.reject);
     }
-  );
-};
+  });
 
-// * a subscription does not outlive its connection: the client drops it, and says so
-client.services.on('dropped', (procedure, failure) => {
-  say(
-    `client: dropped ${procedure.procedureName}, ${failure === undefined ? 'with its connection' : 'by the server'}`
-  );
-  registration = undefined;
-});
+  await client.connect({ host: '127.0.0.1', port });
+  await watch();
+  say('client: subscribed');
 
-// ! no reconnection is automatic: the application asks for it, then subscribes again
-client.transport.on('close', (clean) => {
-  if (!clean) {
-    say('client: connection lost, reconnecting');
-    client
-      .reconnect({ maximumAttempts: 10, signal: AbortSignal.timeout(30_000) })
-      .then(async () => {
-        say('client: reconnected');
-        await watch();
-        say('client: subscribed again');
+  await second.promise;
+} catch (error) {
+  // where the disconnect failed too, why the run did
+  const reason: unknown = error instanceof SuppressedError ? error.suppressed : error;
 
-        const status = await station.getStationStatus({ stationId: 'ST-002' });
-
-        say(
-          `client: getStationStatus ST-002 answered operatorAnswer="${escapedOf(status.operatorAnswer)}"`
-        );
-        second.resolve();
-      })
-      .catch((reason: unknown) => {
-        say(`client: reconnection failed: ${lineOf(reason)}`);
-        second.reject(reason);
-      });
-  }
-});
-
-await client.connect({ host: '127.0.0.1', port });
-await watch();
-say('client: subscribed');
-
-await second.promise;
+  process.stderr.write(`client: ${errorLineOf(reason)}\n`, () => {
+    process.exit(1);
+  });
+}
 ```
 
 ```text
@@ -921,14 +922,14 @@ goes with its connection.
 1 MiB waiting, the server's pacing limits), it ends `CAPACITY_EXCEEDED`, and the client subscribes
 again and reads the state anew.
 
-On the server, a connection's end is its transport's `Close` event, which hello's C# server uses to
-forget what it kept for that connection:
+On the server, a connection's end is its transport's `Close` event. hello's C# half listens to it where its
+wiring gives it the server, to forget what it kept for that connection:
 
 ```csharp
-        server.Transport.Close += (_, connectionHandle) =>
-        {
-            dependencies.Greeted.TryRemove(connectionHandle, out _);
-        };
+server.Transport.Close += (_, connectionHandle) =>
+{
+    dependencies.Greeted.TryRemove(connectionHandle, out var _);
+};
 ```
 
 A server keeps a subscriber's connection and its session, never the request that subscribed it: a
@@ -1041,11 +1042,10 @@ use bead::{
     RequestOptions, Server, ServerOptions,
 };
 
-use crate::dependencies::Dependencies;
+use crate::dependencies::{Dependencies, locked};
 use crate::generated::messages::hello::v1::{AskNameResponse, SayHelloRequest};
 use crate::generated::services::hello::v1::{HelloClient, HelloClientOptions, HelloServer};
 use crate::resolvers::hello::{resolvers, server_options};
-use crate::run::locked;
 
 #[tokio::test]
 async fn asks_the_name_it_is_not_given() -> Result<(), Box<dyn Error>> {
@@ -1053,9 +1053,8 @@ async fn asks_the_name_it_is_not_given() -> Result<(), Box<dyn Error>> {
     let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())?;
     let server = Server::new(Arc::new(memory.clone()), &ServerOptions::default())?;
     let hello = HelloServer::new(&server_options(&dependencies))?;
-    let answering = resolvers(&dependencies, &hello.outbound());
 
-    hello.on_say_hello(move |request, response| (answering.say_hello)(request, response))?;
+    hello.on(resolvers(&dependencies, &hello.outbound()))?;
     hello.offer(&server)?;
     memory.start().await?;
 
@@ -1174,7 +1173,7 @@ application serves the text where it likes. The getting-started host gives the s
 ```csharp
 var metrics = new MetricsRegistry();
 
-await using var server = new WebSocketServer<string>(new WebSocketServerOptions
+var server = new WebSocketServer<string>(new WebSocketServerOptions
 {
     Server = new ServerOptions { MetricsRegistry = metrics },
     Transport = new WebSocketTransportServerOptions
@@ -1193,8 +1192,9 @@ var builder = WebApplication.CreateSlimBuilder();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 // its first line on the standard output is the ports', not the host's log
 builder.Logging.ClearProviders();
+builder.Services.AddSingleton<IHostLifetime, QuietLifetime>();
 
-await using var application = builder.Build();
+var application = builder.Build();
 
 application.MapGet("/metrics", () =>
 {
@@ -1202,13 +1202,17 @@ application.MapGet("/metrics", () =>
 
     return Results.Text(exposition.Text, exposition.ContentType);
 });
-await application.StartAsync();
 ```
+
+It starts that application by `await application.StartAsync()`, once Bead's server listens. `QuietLifetime` is
+[that project's own class](getting-started.md#the-host): ASP.NET Core's host takes SIGINT and SIGTERM for
+itself, and the project hears them in its `main`. An ASP.NET Core application you already have maps `/metrics`
+on itself and needs none of this.
 
 ASP.NET Core comes with the `FrancisDesjardins.Bead.Transport.WebSockets` package, which references
 its framework, so a `Microsoft.NET.Sdk` project needs no package for it; it writes its `using` lines
-itself: `Microsoft.AspNetCore.Builder`, `.Hosting`, `.Http`, and `Microsoft.Extensions.Logging` for
-`ClearProviders`.
+itself: `Microsoft.AspNetCore.Builder`, `.Hosting`, `.Http`, `Microsoft.Extensions.Logging` for
+`ClearProviders`, and `Microsoft.Extensions.DependencyInjection` and `.Hosting` for the lifetime.
 
 `Exposition()` gives the text in Prometheus's text format 0.0.4 with its content type,
 `text/plain; version=0.0.4; charset=utf-8`, which a Prometheus 3 scrape requires. The walkthrough's
@@ -1241,7 +1245,7 @@ the application serves at a `/health` of its own; the library opens no endpoint 
 The WebSocket transport's own gauges are among them: `connections`, `largestAddressConnections`,
 `unsentBytes`, `largestUnsentBytes`, and `messageBytes`, the bytes of the messages still arriving,
 whose ceiling is `MessageBytesBudget`. They are gauges, not Prometheus families. A host can read
-them from its transport too, here as it stops, after its standard input closes:
+them from its transport too, here once a signal has come, before it stops:
 
 ```csharp
 // the transport's gauges, beside the metrics: messageBytes is what messages partway hold, under

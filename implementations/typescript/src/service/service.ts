@@ -4,7 +4,7 @@
 // definers, the failure catalogue, the payload codecs, a request's violations and the contract with
 // generated code (decisions 0018, 0035).
 
-export { resolversOf } from './definers';
+export { definersOf } from './definers';
 export type { ServiceDefiners } from './definers';
 export { commandOf, requestOf } from './descriptors';
 export type {
@@ -56,7 +56,9 @@ export type {
 } from '../failures/violations';
 export type { IPayloadCodec, JsonValue } from '../envelope/payloads';
 export { ProcedureKind } from '../envelope/constants';
-export { escapedOf, FailureError } from '../failures/errors';
+export { FailureError } from '../failures/errors';
+export { errorLineOf } from '../failures/error-line';
+export { escapedOf } from '../failures/escaped';
 export { ProgrammerError } from '../transport/errors';
 export type {
   AdmissionFailure,

@@ -15,6 +15,7 @@ Bead.CredentialSource.CredentialSource(string! value) -> void
 Bead.CredentialSource.Equals(Bead.CredentialSource? other) -> bool
 Bead.CredentialSource.Provider.get -> System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string!>>?
 Bead.CredentialSource.Value.get -> string?
+Bead.ErrorLine
 Bead.IBeadServer
 Bead.IBeadServer.Gauges() -> System.Threading.Tasks.Task<Bead.ServerGauges!>!
 Bead.IBeadServer.Health() -> System.Threading.Tasks.Task<Bead.Health!>!
@@ -149,6 +150,7 @@ override Bead.CredentialSource.ToString() -> string!
 static Bead.CredentialSource.implicit operator Bead.CredentialSource?(string? value) -> Bead.CredentialSource?
 static Bead.CredentialSource.operator !=(Bead.CredentialSource? left, Bead.CredentialSource? right) -> bool
 static Bead.CredentialSource.operator ==(Bead.CredentialSource? left, Bead.CredentialSource? right) -> bool
+static Bead.ErrorLine.Of(System.Exception! reason) -> string!
 static Bead.Recipients.Every.get -> Bead.Recipients!
 static Bead.Recipients.To(string! connectionHandle) -> Bead.Recipients!
 static Bead.Recipients.ToEach(System.Collections.Generic.IEnumerable<string!>! connectionHandles) -> Bead.Recipients!

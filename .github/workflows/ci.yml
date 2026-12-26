@@ -1194,7 +1194,7 @@ jobs:
   # .proto; each half's gates and its build; then tools/hello-external.mjs builds the three halves
   # again from hello's sources, their messages written by their platform's own generator; then each
   # client against each server, both modes of each half, each server's gateway asked after its
-  # client, every one writing transcript.txt, every server ending clean.
+  # clients, every half printing tools/hello-transcript.txt and stopped by SIGTERM, exit 0.
   # On the current line and on the floor the TypeScript half's engines.node declares. The Rust half
   # on the current line's leg alone, on the toolchain its rust-toolchain.toml pins, the Rust side's,
   # its two binaries over one target folder: its pairs played there, Node's floor no part of it.

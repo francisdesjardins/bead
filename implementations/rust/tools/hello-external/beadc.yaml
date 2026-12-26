@@ -9,6 +9,13 @@ outputs:
     # init's place for a Rust output, which hello's main.rs mounts
     out: .work/src/generated
     messages: external
+    server:
+      transports:
+        webSocket: { kind: websocket }
+    client:
+      transports:
+        webSocket: { kind: websocket }
     gateway: {}
+    wiring: {}
 openapi:
   out: .work/openapi.json

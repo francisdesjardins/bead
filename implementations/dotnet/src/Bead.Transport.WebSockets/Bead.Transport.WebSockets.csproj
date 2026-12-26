@@ -9,6 +9,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- each server that builds a host leaves the process's signals to its application -->
+    <Compile Include="../QuietHostLifetime.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../Bead.Core/Bead.Core.csproj" />
   </ItemGroup>
 

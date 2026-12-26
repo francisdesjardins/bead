@@ -5203,10 +5203,13 @@ public sealed partial class HttpTransportClientTests
             await using var front = TlsFront.Start(started.Port, new TlsFrontOptions { Serving = serving });
             await using var client = new HttpTransportClient(NotListening with { Tls = tls });
 
-            await Assert.ThrowsAnyAsync<Exception>(() =>
+            var refused = await Assert.ThrowsAnyAsync<Exception>(() =>
             {
                 return client.Connect(new HttpTransportClientConnectOptions { Host = Host, Port = front.Port, Secured = true, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
             });
+
+            // * and says it, where the platform's own words send to the inner exception
+            Assert.Equal(refused.GetBaseException().Message, refused.Message);
             Assert.Equal(ReadyState.Closed, client.ReadyState);
         }
     }
