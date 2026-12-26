@@ -45,39 +45,29 @@ gives.
 
 ## A client
 
-From [`examples/hello`](../../examples/hello/README.md), with the `HelloClient` that beadc generates and a
+With the `HelloClient` that beadc generates for [`examples/hello`](../../examples/hello/README.md), and a
 `WebSocketClient` as `client`:
 
 ```rust
-// at a window of 1: each tick comes once the callback before it settled
 let options = HelloClientOptions {
+    // at a window of 1: each tick comes once the callback before it settled
     windows: Some(HelloWindows {
         count_down: Some(1),
     }),
     ..HelloClientOptions::default()
 };
-let hello = HelloClient::new(client.client(), &options).map_err(|error| line_of(&error))?;
-let asked = AtomicU32::new(0);
+let hello = HelloClient::new(client.client(), &options)?;
 
-hello
-    .on_ask_name(move |_request, response| {
-        let is_first = asked.fetch_add(1, Ordering::SeqCst) == 0;
-
-        async move {
-            response
-                .answer(AskNameResponse {
-                    name: if is_first { NAME } else { "" }.to_owned(),
-                    ..AskNameResponse::default()
-                })
-                .await
-        }
+hello.on_ask_name(|_request, response| {
+    response.answer(AskNameResponse {
+        name: "Ada".to_owned(),
+        ..AskNameResponse::default()
     })
-    .map_err(|error| line_of(&error))?;
+})?;
 
 client
-    .connect(&WebSocketTransportClientConnectOptions::new(HOST, port))
-    .await
-    .map_err(|error| line_of(&error))?;
+    .connect(&WebSocketTransportClientConnectOptions::new("127.0.0.1", port))
+    .await?;
 ```
 
 Options are structs you fill by assignment, over `default()` or over the `new` that takes the required ones,
@@ -148,15 +138,11 @@ start its transport:
 ```rust
 let mut start = TransportServerStartOptions::default();
 
-start.address = Some(HOST.to_owned());
+start.address = Some("127.0.0.1".to_owned());
 start.port = Some(port);
 start.find_open_port = Some(port == 0);
 
-let address = server
-    .transport()
-    .start(&start)
-    .await
-    .map_err(|error| error.to_string())?;
+let address = server.transport().start(&start).await?;
 ```
 
 `port` is 80 unless you give one, and `find_open_port` takes any free port. `start` gives the address. Dispose
@@ -166,7 +152,8 @@ of a server as you do a client.
 client learns only `PROCEDURE_FAILED`. A `ServerListener`, given to `server.transport().listen`, hears what
 went wrong on a connection in `on_error`, and each request the transport refused by a rule of Bead's in
 `on_refusal`, with its status and its reason. A listener that panics is reported, and the next one is still
-called. Pass text that comes from a client through `bead::escaped_of` before you print it.
+called. Pass text that comes from a client through `bead::escaped_of` before you print it, and an error through
+`bead::error_line_of`.
 
 ### Where it listens
 
@@ -245,10 +232,12 @@ builder's README](../../builder/README.md#rust) names what it writes, and
 [`resolvers/hello.rs`](../../examples/hello/rust/src/resolvers/hello.rs) in `examples/hello` shows a whole
 service's resolvers and its admission hook.
 
-A generated server has an `on_…` for each procedure, and `offer` binds the service to one server. A resolver
-is a closure that takes the request and what answers it, and returns a future. It answers with
-`response.answer(…)`, or with `response.fail(…)` for a failure its procedure lists. Resolvers run as tasks
-of your runtime, so two calls can run at once. `request.signal` is cancelled when the client cancels or its
+A generated server has an `on_…` for each procedure, and `offer` binds the service to one server. Its `on`
+takes the service's resolvers at once, the `HelloResolvers` beadc generates, which has a field for each
+procedure. A client's `on` takes its commands' the same way, as `HelloCommandResolvers`. A resolver is a
+closure that takes the request and what answers it, and returns a future. It answers with
+`response.answer(…)`, or with `response.fail(…)` for a failure its procedure lists. Resolvers run as tasks of
+your runtime, so two calls can run at once. `request.signal` is cancelled when the client cancels or its
 connection closes. `procedures_without_resolver()` lists what nobody answers yet. A call to one of them gets
 `PROCEDURE_UNKNOWN`, or `SERVICE_UNKNOWN` when no procedure of the service has a resolver.
 
@@ -287,7 +276,7 @@ hello.on_say_hello(move |request, response| say_hello(request, response))?;
 ```
 
 `Dependencies` is a type of yours. A command's resolver is written the same way, with the service's client in
-place of its `HelloOutbound`. The wiring beadc writes takes what `resolver_of` returns as it is.
+place of its `HelloOutbound`. A `HelloResolvers` takes what `resolver_of` returns as it is.
 
 A server and a client let go of their resolvers when you dispose them, so a resolver can hold the server
 itself. What a resolver holds is dropped on a thread that may block, and the dispose does not wait for it.
@@ -351,6 +340,12 @@ sends the next notification once your callback's future has completed. Without o
 
 The server checks a message's protovalidate rules before the resolver runs, and answers `PAYLOAD_INVALID`.
 `violations_of(&failure)` reads the violations back.
+
+A failure's `Display` is for a person. It names the code, then gives the detail, escaped, on one line, which
+for a `PAYLOAD_INVALID` is its violations. A program reads the code and the violations, never that line.
+
+`error_line_of(&error)` gives any error as one line, with nothing in it that acts on a terminal. A log that puts
+the line in a quoted or a JSON field encodes it as it does any text, since a `"` in it is left as it is.
 
 A payload whose envelope would pass 1 MiB goes as a transfer, in chunks, except over HTTP. `limits` sets the
 bounds of a router, listed in [the specification, 12.2](../../spec/spec.md#12-transfers), and both ends must
@@ -417,38 +412,33 @@ no TLS: it says that something the adapter cannot see protects the link. The set
 
 A gateway answers a service's procedures as plain HTTP and JSON, for callers that do not speak Bead. beadc
 writes its routes, its OpenAPI document and an HTTP client into `bead_http.rs` when an output of `beadc.yaml`
-has a [`gateway`](../../builder/README.md#http-and-the-openapi-document). This is the server of
-`examples/hello`, over WebSocket and the gateway's memory transport at once:
+has a [`gateway`](../../builder/README.md#http-and-the-openapi-document). In `examples/hello` the generated
+wiring builds the server and its gateway. By hand, over WebSocket and the gateway's memory transport at once:
 
 ```rust
-// its bounds by default, a WebSocket server's under the router's default limits
-let web_socket = WebSocketTransportServer::new(&WebSocketTransportServerOptions::default())
-    .map_err(|error| line_of(&error))?;
-let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())
-    .map_err(|error| line_of(&error))?;
+let web_socket = WebSocketTransportServer::new(&WebSocketTransportServerOptions::default())?;
+let memory = MemoryTransportServer::new(&MemoryTransportServerOptions::default())?;
 let transports: Vec<Arc<dyn ServerTransport>> =
     vec![Arc::new(web_socket.clone()), Arc::new(memory.clone())];
-let joined = JoinedTransportServer::new(transports).map_err(|error| line_of(&error))?;
-let server = Server::new(Arc::new(joined), &ServerOptions::default())
-    .map_err(|error| line_of(&error))?;
-
-server.router().on_error(Arc::new(report));
-offer_hello(&server).map_err(|error| line_of(&error))?;
+let server = Server::new(
+    Arc::new(JoinedTransportServer::new(transports)?),
+    &ServerOptions::default(),
+)?;
 
 // * the gateway answers each procedure's routes as one more client of this server, one
 // connection an exchange, over the in-memory transport the server takes beside WebSocket
-let routes = HttpRoutes::get().map_err(|error| line_of(&error))?;
+let routes = HttpRoutes::get()?;
 let mut options = HttpGatewayOptions::new(memory.clone(), routes.all.clone());
 
 options.document = Some(OPENAPI_DOCUMENT.as_bytes().into());
 options.problem_types = HTTP_PROBLEM_TYPES.map(str::to_owned);
 
-let gateway = HttpGateway::new(&options).map_err(|error| line_of(&error))?;
+let gateway = HttpGateway::new(&options)?;
 ```
 
-Then start `memory`, `web_socket` and `gateway`, each on its own. The gateway is one more client of your
-server, over memory, so each call meets the same admission and the same payload rules. Each request gets its
-own connection, so a session a procedure opens ends with the request.
+Offer your services on `server`, then start `memory`, `web_socket` and `gateway`, each on its own. The gateway
+is one more client of your server, over memory, so each call meets the same admission and the same payload
+rules. Each request gets its own connection, so a session a procedure opens ends with the request.
 
 Every procedure a client calls answers `POST /api/<Service>/<procedure>`, whatever other routes
 `google.api.http` gives it, and the document is at `/openapi.json`. `http.prefix` in `beadc.yaml` changes
