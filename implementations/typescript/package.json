@@ -230,7 +230,7 @@
     "@types/ws": "^8.18.2",
     "c8": "12.0.0",
     "esbuild": "0.28.2",
-    "mqtt": "5.18.0",
+    "mqtt": "5.18.1",
     "mqtt-packet": "10.0.0",
     "oxfmt": "0.83.0",
     "oxlint": "^1.98.0",
@@ -251,7 +251,7 @@
   },
   "peerDependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "mqtt": "^5.18.0",
+    "mqtt": "^5.18.1",
     "rhea": "^3.0.5",
     "undici": "^8.14.1",
     "ws": "^8.23.4"

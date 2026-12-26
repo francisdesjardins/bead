@@ -344,7 +344,7 @@ __metadata:
     "@types/ws": "npm:^8.18.2"
     c8: "npm:12.0.0"
     esbuild: "npm:0.28.2"
-    mqtt: "npm:5.18.0"
+    mqtt: "npm:5.18.1"
     mqtt-packet: "npm:10.0.0"
     oxfmt: "npm:0.83.0"
     oxlint: "npm:^1.98.0"
@@ -356,7 +356,7 @@ __metadata:
     yaml: "npm:2.9.1"
   peerDependencies:
     "@bufbuild/protobuf": ^2.17.0
-    mqtt: ^5.18.0
+    mqtt: ^5.18.1
     rhea: ^3.0.5
     undici: ^8.14.1
     ws: ^8.23.4
@@ -1466,9 +1466,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mqtt@npm:5.18.0":
-  version: 5.18.0
-  resolution: "mqtt@npm:5.18.0"
+"mqtt@npm:5.18.1":
+  version: 5.18.1
+  resolution: "mqtt@npm:5.18.1"
   dependencies:
     "@types/readable-stream": "npm:^4.0.21"
     "@types/ws": "npm:^8.18.1"
@@ -1489,7 +1489,7 @@ __metadata:
     mqtt: build/bin/mqtt.js
     mqtt_pub: build/bin/pub.js
     mqtt_sub: build/bin/sub.js
-  checksum: 10c0/34edf9f38168e5e39290db82f90289f308f70d73302599674e2d5afdb32fac6552666dbea358c970ab74313a4e90f73982bc6a6af2699bf26cedcfe74110f43c
+  checksum: 10c0/07d4c2552109b11cb6634b2792e2cf1d6b4de83ca5db209e2345d8d69195b1318941ef9c6a1d3b5ca456c5215091077d64a12a1cd56c114f5674652ee4416c9c
   languageName: node
   linkType: hard
 
