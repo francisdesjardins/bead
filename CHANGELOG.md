@@ -395,6 +395,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   TypeScript default for a host off the machine, tells no cause: give the client `ws` to read one.
 - The error of a connect no longer names the user and the password of a URL. In C#, over HTTP to an
   `https` server, a proxy that refused was named with both.
+- A C# program that starts a Bead server or gateway hears its own signals. Each server's host took
+  SIGINT, SIGQUIT and SIGTERM, so a program with no handler outlived them, and one stopped amid its
+  start could exit 1. A program with no handler now ends at once on these signals, its connections cut
+  and `ProcessExit` not raised. To close them first, hear the signal by `PosixSignalRegistration` and
+  call `Stop`. A server inside an application's own ASP.NET host behaves as before.
 
 ### Security
 
