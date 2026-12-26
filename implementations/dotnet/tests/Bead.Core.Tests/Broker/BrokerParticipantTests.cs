@@ -3774,7 +3774,7 @@ public sealed class BrokerParticipantTests
     private static async Task LetGoSettled((LettingPair Pair, Exception? Failure) settled)
     {
         Assert.True(settled.Pair.Calling.SettleUnsubscribe(settled.Failure));
-        await BrokerPair.Delivered(settled.Pair.Calling.LetGoAnswers.Last(), settled.Pair.Scheduler);
+        await BrokerPair.Delivered(settled.Pair.Calling.LetGoAnswered, settled.Pair.Scheduler);
     }
 
     // its participant disposed once nothing it asks is held any longer
@@ -4193,13 +4193,13 @@ public sealed class BrokerParticipantTests
             {
                 // * granted: held as a let-go it could not make leaves it, told once
                 Assert.True(pair.Calling.GrantName());
-                await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(pair.Calling.NameAnswered, pair.Scheduler);
                 Assert.Equal([("interop", true)], names);
             }
             else
             {
                 Assert.True(pair.Calling.RefuseName(new IOException("its broker refused bead/s/interop: 0x80")));
-                await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(pair.Calling.NameAnswered, pair.Scheduler);
                 Assert.Empty(names);
             }
 
@@ -4212,7 +4212,7 @@ public sealed class BrokerParticipantTests
                 "its name asked of its broker again");
             Assert.True(pair.Calling.GrantName());
             await starting.WaitAsync(BrokerPair.Patience, Cancelled);
-            await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+            await BrokerPair.Delivered(pair.Calling.NameAnswered, pair.Scheduler);
             Assert.Equal(asked + 2, CallsOf(pair.Calling, NameSubscribed));
             Assert.Equal([("interop", true)], names);
             Assert.Equal(["interop"], pair.Participant.Names);
@@ -4267,7 +4267,7 @@ public sealed class BrokerParticipantTests
                 Assert.True(pair.Calling.RefuseName(new IOException("its broker refused bead/s/interop: 0x80")));
             }
 
-            await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+            await BrokerPair.Delivered(pair.Calling.NameAnswered, pair.Scheduler);
             await BrokerPair.Until(
                 () =>
                 {
@@ -4406,7 +4406,7 @@ public sealed class BrokerParticipantTests
 
         // * the lost link's answer, once it comes, lets nothing go and tells nothing
         Assert.True(pair.Calling.SettleUnsubscribe());
-        await BrokerPair.Delivered(pair.Calling.LetGoAnswers.Last(), pair.Scheduler);
+        await BrokerPair.Delivered(pair.Calling.LetGoAnswered, pair.Scheduler);
         Assert.Equal(["down", "up", "held"], pair.Steps.Skip(mark));
         Assert.Equal(["interop"], pair.Participant.Names);
         Assert.Empty(pair.Reported);
@@ -4444,7 +4444,7 @@ public sealed class BrokerParticipantTests
             Assert.Equal(["interop"], pair.Participant.Names);
             await pair.Server.Stop().WaitAsync(BrokerPair.Patience, Cancelled);
             Assert.True(pair.Calling.GrantName());
-            await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+            await BrokerPair.Delivered(pair.Calling.NameAnswered, pair.Scheduler);
             Assert.Equal(["down", "held", "up", "let-go"], pair.Steps.Skip(mark));
             Assert.Empty(pair.Participant.Names);
             Assert.Empty(pair.Reported);
@@ -4478,7 +4478,7 @@ public sealed class BrokerParticipantTests
                 "its link heard lost");
             Assert.True(pair.Calling.RefuseName(new IOException("the link of server went down")));
             await starting.WaitAsync(BrokerPair.Patience, Cancelled);
-            await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+            await BrokerPair.Delivered(pair.Calling.NameAnswered, pair.Scheduler);
             await BrokerPair.Until(
                 () =>
                 {
@@ -4555,7 +4555,7 @@ public sealed class BrokerParticipantTests
 
         // * that answer, once it comes, tells nothing
         Assert.True(pair.Calling.SettleUnsubscribe());
-        await BrokerPair.Delivered(pair.Calling.LetGoAnswers.Last(), pair.Scheduler);
+        await BrokerPair.Delivered(pair.Calling.LetGoAnswered, pair.Scheduler);
         Assert.Equal(["stopped"], pair.Steps.Skip(mark));
         Assert.Empty(pair.Participant.Names);
         Assert.Empty(pair.Reported);
@@ -4590,7 +4590,7 @@ public sealed class BrokerParticipantTests
 
         // * that answer, once it comes, holds nothing and tells nothing
         Assert.True(pair.Calling.GrantName());
-        await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+        await BrokerPair.Delivered(pair.Calling.NameAnswered, pair.Scheduler);
         Assert.Equal(["stopped"], pair.Steps.Skip(mark));
         Assert.Empty(pair.Participant.Names);
         Assert.Empty(pair.Reported);
@@ -5578,7 +5578,7 @@ public sealed class BrokerParticipantTests
         var told = ToldSince(pair, mark);
 
         Assert.True(pair.Calling.GrantName());
-        await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+        await BrokerPair.Delivered(pair.Calling.NameAnswered, pair.Scheduler);
         Assert.Equal(told, ToldSince(pair, mark));
         Assert.Empty(pair.Participant.Names);
     }
@@ -5857,7 +5857,7 @@ public sealed class BrokerParticipantTests
         Assert.True(pair.Calling.GrantName());
         await BrokerPair.Delivered(pair.Calling.NameAnswers.ElementAt(2), pair.Scheduler);
         Assert.True(pair.Calling.GrantName());
-        await BrokerPair.Delivered(pair.Calling.NameAnswers.Last(), pair.Scheduler);
+        await BrokerPair.Delivered(pair.Calling.NameAnswered, pair.Scheduler);
         await BrokerPair.Until(
             () =>
             {

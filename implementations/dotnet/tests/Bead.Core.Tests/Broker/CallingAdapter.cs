@@ -44,7 +44,7 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     private readonly Lock _naming = new();
 
     // the unsubscriptions of a server's name it holds, unsettled, the first asked first
-    private readonly ConcurrentQueue<TaskCompletionSource> _unsubscribing = new();
+    private readonly ConcurrentQueue<(TaskCompletionSource Settle, Task Answer)> _unsubscribing = new();
 
     // the CLOSEs it holds, unsettled, the first asked first
     private readonly ConcurrentQueue<TaskCompletionSource<BrokerPublished>> _closes = new();
@@ -297,14 +297,18 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     /// <summary>Each call its participant made of it, in order.</summary>
     public ConcurrentQueue<string> Calls { get; } = new();
 
-    /// <summary>
-    /// What it gave its participant for each subscription to a server's name it held, in order: what
-    /// a test awaits to know that answer is on its participant's scheduler.
-    /// </summary>
+    /// <summary>What it gave its participant for each subscription to a server's name it held, in the order asked.</summary>
     public ConcurrentQueue<Task> NameAnswers { get; } = new();
 
-    /// <summary>What it gave its participant for each unsubscription of a server's name it held, in order.</summary>
-    public ConcurrentQueue<Task> LetGoAnswers { get; } = new();
+    // ! not the last asked: a participant may ask again before the test reads which one it answered
+    /// <summary>
+    /// What it gave its participant for the subscription to a server's name the test answered last:
+    /// what a test awaits to know that answer is on its participant's scheduler.
+    /// </summary>
+    public Task NameAnswered { get; private set; } = Task.CompletedTask;
+
+    /// <summary>What it gave its participant for the unsubscription of a server's name the test answered last.</summary>
+    public Task LetGoAnswered { get; private set; } = Task.CompletedTask;
 
     public string Type
     {
@@ -440,6 +444,7 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
             var held = _names[index];
 
             _names.RemoveAt(index);
+            NameAnswered = held.Answer.Task;
 
             return held;
         }
@@ -475,10 +480,14 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     /// </summary>
     public bool SettleUnsubscribe(Exception? failure = null)
     {
-        if (!_unsubscribing.TryDequeue(out var settle))
+        if (!_unsubscribing.TryDequeue(out var held))
         {
             return false;
         }
+
+        var (settle, answer) = held;
+
+        LetGoAnswered = answer;
 
         return failure is null ? settle.TrySetResult() : settle.TrySetException(failure);
     }
@@ -597,8 +606,7 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
 
             var answer = Unsubscribed((settle.Task, topic), Volatile.Read(ref _generation));
 
-            LetGoAnswers.Enqueue(answer);
-            _unsubscribing.Enqueue(settle);
+            _unsubscribing.Enqueue((settle, answer));
 
             return answer;
         }
