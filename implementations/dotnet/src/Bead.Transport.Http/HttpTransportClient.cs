@@ -1112,7 +1112,7 @@ public sealed class HttpTransportClient : IClientTransport
                 _readyState = ReadyState.Connecting;
             }
 
-            connecting = _connecting = new ConnectEnd(token);
+            connecting = _connecting = new ConnectEnd(static (words) => { return new HttpRequestException(words); }, token);
         }
 
         Drawn connection;
@@ -1158,7 +1158,7 @@ public sealed class HttpTransportClient : IClientTransport
             }
             catch (Exception reason) when (connecting.HasCome && reason is OperationCanceledException or ObjectDisposedException)
             {
-                throw connecting.Failure(static (words) => { return new HttpRequestException(words); });
+                throw connecting.Failure;
             }
 
             using (response)
@@ -1198,7 +1198,7 @@ public sealed class HttpTransportClient : IClientTransport
                 {
                     Release(connection);
 
-                    throw connecting.Failure(static (words) => { return new HttpRequestException(words); });
+                    throw connecting.Failure;
                 }
 
                 _connecting = null;

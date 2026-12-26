@@ -1549,43 +1549,294 @@ public sealed class BrokerTransportClientTests
     }
 
     // spec 15.15
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Names_one_of_two_ends_its_own_and_its_participant_s_stop_for_a_connect_or_a_reconnection_spec_15_15(bool isStopFirst)
+    private enum BrokerWait
     {
-        const string Stopped = "the participant ada stopped as it connected";
-        const string Disposed = "the transport client was disposed as it connected";
+        Link,
+        Answer,
+        Publication,
+        Opening,
+    }
 
-        // a connect awaiting its participant's link, ended twice in a row
-        var holding = new CallingAdapter(new MemoryBroker().Adapter(new MemoryBrokerAdapterOptions { Id = "ada" })) { HoldsStart = 0 };
-        await using var participant = new BrokerParticipant(holding);
-        await using var connected = participant.Client();
-        var connecting = connected.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+    private enum BrokerEnd
+    {
+        Cancel,
+        CancelAsync,
+        Dispose,
+        Timeout,
+        Stop,
+        Refuse,
+        Reset,
+        NoSubscriber,
+        BrokerRefusal,
+    }
 
-        await BrokerPair.Until(
-            () =>
+    private sealed record BrokerEnding(BrokerWait Wait, BrokerEnd First)
+    {
+        public BrokerEnd? Second { get; init; }
+    }
+
+    [Fact]
+    public async Task Fails_a_connect_by_the_first_end_to_come_its_participant_s_stop_and_what_its_server_answered_among_them_whatever_it_awaits()
+    {
+        BrokerEnd[] ends = [BrokerEnd.Cancel, BrokerEnd.CancelAsync, BrokerEnd.Dispose, BrokerEnd.Timeout];
+        foreach (var wait in new[] { BrokerWait.Link, BrokerWait.Answer, BrokerWait.Opening })
+        {
+            foreach (var end in ends)
             {
-                return holding.Holding == 1;
-            },
-            "its link's start held");
+                await PlayBrokerEnding(new BrokerEnding(wait, end) { Second = BrokerEnd.Stop });
+                await PlayBrokerEnding(new BrokerEnding(wait, BrokerEnd.Stop) { Second = end });
+            }
+        }
 
-        var early = isStopFirst ? participant.Stop() : connected.DisposeAsync().AsTask();
-        var late = isStopFirst ? connected.DisposeAsync().AsTask() : participant.Stop();
-        var failed = await Assert.ThrowsAsync<ConnectException>(() =>
+        await PlayBrokerEnding(new BrokerEnding(BrokerWait.Opening, BrokerEnd.Cancel));
+        await PlayBrokerEnding(new BrokerEnding(BrokerWait.Opening, BrokerEnd.CancelAsync));
+        foreach (var end in ends.Append(BrokerEnd.Stop))
+        {
+            await PlayBrokerEnding(new BrokerEnding(BrokerWait.Answer, BrokerEnd.Refuse) { Second = end });
+            foreach (var broker in new[] { BrokerEnd.NoSubscriber, BrokerEnd.BrokerRefusal })
+            {
+                await PlayBrokerEnding(new BrokerEnding(BrokerWait.Publication, broker) { Second = end });
+                await PlayBrokerEnding(new BrokerEnding(BrokerWait.Publication, end) { Second = broker });
+            }
+            if (end != BrokerEnd.Timeout)
+            {
+                await PlayBrokerEnding(new BrokerEnding(BrokerWait.Opening, BrokerEnd.Reset) { Second = end });
+                await PlayBrokerEnding(new BrokerEnding(BrokerWait.Opening, end) { Second = BrokerEnd.Reset });
+            }
+        }
+    }
+
+    private static async Task PlayBrokerEnding(BrokerEnding ending)
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var scheduler = new SerialScheduler();
+        var broker = new MemoryBroker();
+        var (peer, heard) = await PeerOf(broker);
+        Action? atPing = null;
+        var adapter = new CallingAdapter(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }))
+        {
+            AtPing = () => { atPing?.Invoke(); },
+            HoldsStart = ending.Wait == BrokerWait.Link ? 0 : null,
+            HoldsKinds = ending.Wait == BrokerWait.Publication ? new HashSet<byte> { BrokerParcelKinds.Open } : new HashSet<byte>(),
+        };
+        await using var participant = new BrokerParticipant(adapter, new BrokerParticipantOptions { Clock = clock, Scheduler = scheduler });
+        await using var client = participant.Client();
+        using var giving = new CancellationTokenSource();
+        var continuations = new HeldContinuations((BrokerPair.Patience, Cancelled));
+        var made = new List<Task>();
+        var ordered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closes = new ConcurrentQueue<bool>();
+        ulong opener = 0;
+
+        client.Close += (clean, _) =>
+        {
+            closes.Enqueue(clean);
+        };
+
+        void Make(BrokerEnd? end)
+        {
+            switch (end)
+            {
+                case BrokerEnd.Cancel:
+                    CancelSynchronously(giving);
+                    break;
+                case BrokerEnd.CancelAsync:
+                    made.Add(giving.CancelAsync());
+                    break;
+                case BrokerEnd.Dispose:
+                    made.Add(client.DisposeAsync().AsTask());
+                    break;
+                case BrokerEnd.Timeout:
+                    made.Add(clock.Advance(TimeSpan.FromSeconds(1)));
+                    break;
+                case BrokerEnd.Stop:
+                    made.Add(participant.Stop());
+                    break;
+                case BrokerEnd.Reset:
+                    made.Add(peer.Publish(new BrokerPublication
+                    {
+                        Topic = Inbox,
+                        Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Reset, Opener = opener, Acceptor = Half }),
+                    }));
+                    break;
+                case BrokerEnd.NoSubscriber:
+                    Assert.True(adapter.SettleParcel());
+                    break;
+                case BrokerEnd.BrokerRefusal:
+                    Assert.True(adapter.SettleParcel(new IOException("the broker refused")));
+                    break;
+            }
+        }
+
+        void MakeBoth()
+        {
+            Make(ending.First);
+            Make(ending.Second);
+            ordered.TrySetResult();
+        }
+
+        if (ending.Wait != BrokerWait.Link)
+        {
+            await participant.Start();
+        }
+
+        var usesHeldContinuations = ending is { Wait: BrokerWait.Publication } or { First: BrokerEnd.Refuse } or { First: BrokerEnd.Reset };
+        var options = new BrokerTransportClientConnectOptions
+        {
+            Server = "interop",
+            Timeout = TimeSpan.FromSeconds(1),
+            CancellationToken = giving.Token,
+        };
+        var connecting = usesHeldContinuations ? continuations.Begin(() =>
+        {
+            return client.Connect(options);
+        }) : client.Connect(options);
+
+        if (ending.Wait == BrokerWait.Link)
+        {
+            await BrokerPair.Until(() =>
+            {
+                return adapter.Holding == 1;
+            }, "its link's start held");
+            MakeBoth();
+            Assert.True(adapter.Release());
+        }
+        else if (ending.Wait == BrokerWait.Publication)
+        {
+            await BrokerPair.Until(() =>
+            {
+                return !adapter.HeldKinds.IsEmpty;
+            }, "its OPEN publication is held");
+            MakeBoth();
+        }
+        else
+        {
+            opener = await OpenerOf(heard);
+            if (ending.Wait == BrokerWait.Answer)
+            {
+                if (ending.First == BrokerEnd.Refuse)
+                {
+                    participant.Debug += (trace) =>
+                    {
+                        if (trace is { Direction: "rx", Kind: "REFUSE" })
+                        {
+                            scheduler.Post(() =>
+                            {
+                                Make(ending.Second);
+                                ordered.TrySetResult();
+                            });
+                        }
+                    };
+                    await peer.Publish(new BrokerPublication
+                    {
+                        Topic = Inbox,
+                        Payload = BrokerParcels.Write(new BrokerParcel { Kind = BrokerParcelKinds.Refuse, Opener = opener, Sequence = 1, Status = 503 }),
+                    });
+                }
+                else
+                {
+                    MakeBoth();
+                }
+            }
+            else if (ending.First == BrokerEnd.Reset)
+            {
+                participant.Debug += (trace) =>
+                {
+                    if (trace is { Direction: "rx", Kind: "RESET" })
+                    {
+                        scheduler.Post(() =>
+                        {
+                            Make(ending.Second);
+                            ordered.TrySetResult();
+                        });
+                    }
+                };
+                await broker.Turn(() =>
+                {
+                    _ = peer.Publish(new BrokerPublication { Topic = Inbox, Payload = AcceptOf(opener) });
+                    Make(BrokerEnd.Reset);
+                });
+            }
+            else
+            {
+                atPing = () =>
+                {
+                    scheduler.Post(() =>
+                    {
+                        if (SpinWait.SpinUntil(() =>
+                        {
+                            return scheduler.Queued > 0;
+                        }, BrokerPair.Patience))
+                        {
+                            MakeBoth();
+                        }
+                        else
+                        {
+                            ordered.TrySetException(new InvalidOperationException("its opening turn was not queued"));
+                        }
+                    });
+                };
+                await peer.Publish(new BrokerPublication { Topic = Inbox, Payload = AcceptOf(opener) });
+            }
+        }
+
+        await ordered.Task.WaitAsync(BrokerPair.Patience, Cancelled);
+        if (usesHeldContinuations)
+        {
+            await continuations.Until(connecting);
+        }
+
+        var failure = await Record.ExceptionAsync(() =>
         {
             return connecting.WaitAsync(BrokerPair.Patience, Cancelled);
         });
+        var first = ending.First is BrokerEnd.NoSubscriber or BrokerEnd.BrokerRefusal ? ending.Second : ending.First;
 
-        // ! a dispose made first is named only where the connect resumed before the stop came
-        Assert.Contains(failed.Message, isStopFirst ? [Stopped] : new[] { Stopped, Disposed });
-        Assert.True(holding.Release());
-        await Task.WhenAll(early, late).WaitAsync(BrokerPair.Patience, Cancelled);
+        switch (first)
+        {
+            case BrokerEnd.Cancel or BrokerEnd.CancelAsync:
+                var cancelled = Assert.IsType<OperationCanceledException>(failure);
+                Assert.Equal("the connect was cancelled", cancelled.Message);
+                Assert.Equal(giving.Token, cancelled.CancellationToken);
+                break;
+            case BrokerEnd.Timeout:
+                Assert.Equal("timed out after 1000ms", Assert.IsType<TimeoutException>(failure).Message);
+                break;
+            case BrokerEnd.Refuse:
+                Assert.IsType<BrokerRefusedException>(Assert.IsType<ConnectException>(failure).InnerException);
+                break;
+            default:
+                var refused = Assert.IsType<ConnectException>(failure);
+                Assert.Null(refused.InnerException);
+                Assert.Equal(first switch
+                {
+                    BrokerEnd.Stop => "the participant ada stopped as it connected",
+                    BrokerEnd.Reset => "the server closed the connection as it opened",
+                    _ => "the transport client was disposed as it connected",
+                }, refused.Message);
+                break;
+        }
 
-        // a reconnection in its wait, cancelled and its participant stopped, in a row
+        Assert.Equal(ReadyState.Closed, client.ReadyState);
+        await Task.WhenAll(made).WaitAsync(BrokerPair.Patience, Cancelled);
+        await participant.Stop();
+        await scheduler.WhenIdle();
+        Assert.Empty(closes);
+        await peer.Stop();
+    }
+
+    [Theory]
+    [InlineData(true, "cancel")]
+    [InlineData(false, "cancel")]
+    [InlineData(true, "cancelAsync")]
+    [InlineData(false, "cancelAsync")]
+    [InlineData(true, "dispose")]
+    [InlineData(false, "dispose")]
+    public async Task Ends_a_reconnection_by_the_first_to_come_of_its_signal_and_its_participant_s_stop_the_stop_its_cause_only_where_it_came_first(bool isStopFirst, string otherEnd)
+    {
         var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
         var broker = new MemoryBroker(new MemoryBrokerOptions { Clock = clock });
-        await using var serving = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }), new BrokerParticipantOptions { Clock = clock });
+        await using var serving = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
         await using var server = serving.Server(new BrokerTransportServerOptions { Names = ["interop"] });
         await using var ada = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }), new BrokerParticipantOptions { Clock = clock });
         await using var client = ada.Client();
@@ -1593,42 +1844,165 @@ public sealed class BrokerTransportClientTests
         await server.Start();
         await client.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
         await server.Stop();
-        await BrokerPair.Until(
-            () =>
-            {
-                return client.ReadyState == ReadyState.Closed;
-            },
-            "closed as its server stops");
+        await BrokerPair.Until(() =>
+        {
+            return client.ReadyState == ReadyState.Closed;
+        }, "closed as its server stops");
 
         using var giving = new CancellationTokenSource();
         var (tapped, waiting) = Tapping(TimeSpan.FromSeconds(60));
         var reconnecting = client.Reconnect(waiting with { CancellationToken = giving.Token });
+        await BrokerPair.Until(() =>
+        {
+            return tapped.Count == 1;
+        }, "its wait told");
 
-        await BrokerPair.Until(
-            () =>
+        Task End()
+        {
+            if (otherEnd == "dispose")
             {
-                return tapped.Count == 1;
-            },
-            "its wait told");
+                return client.DisposeAsync().AsTask();
+            }
+            if (otherEnd == "cancelAsync")
+            {
+                return giving.CancelAsync();
+            }
 
-        var first = isStopFirst ? ada.Stop() : giving.CancelAsync();
-        var second = isStopFirst ? giving.CancelAsync() : ada.Stop();
+            CancelSynchronously(giving);
+            return Task.CompletedTask;
+        }
 
+        var first = isStopFirst ? ada.Stop() : End();
+        var second = isStopFirst ? End() : ada.Stop();
         var cancelled = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
         {
             return reconnecting.WaitAsync(BrokerPair.Patience, Cancelled);
         });
 
         Assert.Equal(TransportReconnection.Cancelled, cancelled.Message);
-
-        // ! a cancel made first carries the stop too, unless the reconnection resumed before it: its
-        // wait's own cancel is inside then
-        if (isStopFirst || cancelled.InnerException is not TaskCanceledException)
+        if (isStopFirst)
         {
+            Assert.IsType<IOException>(cancelled.InnerException);
             Assert.Equal("the participant ada stopped", cancelled.InnerException?.Message);
         }
-
+        else if (otherEnd == "dispose")
+        {
+            Assert.DoesNotContain("the participant ada stopped", cancelled.ToString(), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal(giving.Token, cancelled.CancellationToken);
+            Assert.DoesNotContain("the participant ada stopped", cancelled.ToString(), StringComparison.Ordinal);
+        }
         await Task.WhenAll(first, second).WaitAsync(BrokerPair.Patience, Cancelled);
+    }
+
+    private static void CancelSynchronously(CancellationTokenSource source)
+    {
+        source.Cancel();
+    }
+
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("cancelAsync")]
+    [InlineData("timeout")]
+    public async Task Opens_a_connect_made_as_the_one_before_it_is_given_up_on_that_one_s_ACCEPT_waiting_its_turn(string end)
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var scheduler = new SerialScheduler();
+        var broker = new MemoryBroker();
+        var (peer, heard) = await PeerOf(broker);
+        await using var participant = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" }), new BrokerParticipantOptions { Clock = clock, Scheduler = scheduler });
+        await using var client = participant.Client();
+        using var giving = new CancellationTokenSource();
+        using var busy = new ManualResetEventSlim();
+        var closes = 0;
+        client.Close += (_, _) =>
+        {
+            Interlocked.Increment(ref closes);
+        };
+
+        var options = new BrokerTransportClientConnectOptions { Server = "interop", Timeout = TimeSpan.FromSeconds(1) };
+        var first = client.Connect(options with { CancellationToken = giving.Token });
+        var opener = await OpenerOf(heard);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        scheduler.Post(() =>
+        {
+            held.TrySetResult();
+            busy.Wait(BrokerPair.Patience, Cancelled);
+        });
+
+        Task second;
+        var ending = Task.CompletedTask;
+        try
+        {
+            await held.Task.WaitAsync(BrokerPair.Patience, Cancelled);
+            await peer.Publish(new BrokerPublication { Topic = Inbox, Payload = AcceptOf(opener) });
+            await BrokerPair.Until(() =>
+            {
+                return scheduler.Queued >= 1;
+            }, "its ACCEPT queued");
+
+            if (end == "timeout")
+            {
+                ending = clock.Advance(TimeSpan.FromSeconds(1));
+                await Assert.ThrowsAsync<TimeoutException>(() =>
+                {
+                    return first.WaitAsync(BrokerPair.Patience, Cancelled);
+                });
+            }
+            else
+            {
+                if (end == "cancelAsync")
+                {
+                    await giving.CancelAsync();
+                }
+                else
+                {
+                    CancelSynchronously(giving);
+                }
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                {
+                    return first.WaitAsync(BrokerPair.Patience, Cancelled);
+                });
+            }
+            second = client.Connect(options);
+        }
+        finally
+        {
+            busy.Set();
+        }
+
+        await BrokerPair.Until(() =>
+        {
+            return heard.Count((parcel) =>
+            {
+                return parcel.Kind == BrokerParcelKinds.Open;
+            }) == 2;
+        }, "its second OPEN");
+        var next = heard.Last((parcel) =>
+        {
+            return parcel.Kind == BrokerParcelKinds.Open;
+        });
+        var accepted = BrokerParcels.Read(AcceptOf(next.Opener)).Parcel;
+        Assert.NotNull(accepted);
+        await peer.Publish(new BrokerPublication
+        {
+            Topic = Inbox,
+            Payload = BrokerParcels.Write(accepted with { Acceptor = accepted.Acceptor + 1 }),
+        });
+
+        await second.WaitAsync(BrokerPair.Patience, Cancelled);
+        await ending;
+        await scheduler.WhenIdle();
+        Assert.Equal(ReadyState.Open, client.ReadyState);
+        Assert.Equal(0, closes);
+        var reset = Assert.Single(heard, (parcel) =>
+        {
+            return parcel.Kind == BrokerParcelKinds.Reset;
+        });
+        Assert.Equal(opener, reset.Opener);
     }
 
     // spec 15.15

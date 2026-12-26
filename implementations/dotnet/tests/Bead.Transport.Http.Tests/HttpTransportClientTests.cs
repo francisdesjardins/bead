@@ -5409,6 +5409,12 @@ public sealed partial class HttpTransportClientTests
 
     // spec 15.15
     [Fact]
+    public Task Fails_a_connect_cancelled_as_it_opens_its_client_closed_and_never_opens_past_its_cancel()
+    {
+        return ClientContract.CancelledAsItOpens(new Benches(), 0);
+    }
+
+    [Fact]
     public Task A_dispose_as_its_connect_opens_leaves_no_connection_open_behind_it()
     {
         return ClientContract.DisposedAsItOpens(new Benches(), 0);

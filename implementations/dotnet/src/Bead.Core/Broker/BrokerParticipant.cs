@@ -742,9 +742,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
     /// which sends those CLOSEs, then has its broker let go of each subscription of its link, before
     /// it ends the link, so its broker publishes no will of a link it held and hands it nothing once
     /// it settled. A name its broker refuses to let go is reported, unless its link was lost
-    /// meanwhile, and stays held until it stopped. A connect awaiting its link or its answer fails,
-    /// stopped as it connected, and a reconnection, its own or a client's, ends at once, the stop
-    /// its cause.
+    /// meanwhile, and stays held until it stopped. A connect awaiting its link, answer or opening
+    /// fails at once, stopped as it connected unless another end came first. A reconnection ends
+    /// at once, the stop its cause only where it came first.
     /// Once it settled, its start, a server's start over it, or a client's connect or reconnection
     /// over it links it anew as another incarnation, its transports kept, and resets each peer whose
     /// CLOSE its broker did not take. A stop called again before its next link's start settles with
@@ -886,7 +886,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
             foreach (var pending in _connects.Values.ToList())
             {
-                pending.Down(StoppedAsItConnected().Message);
+                pending.Fail(StoppedAsItConnected());
             }
 
             _connects.Clear();
@@ -1040,11 +1040,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
     /// </summary>
     internal async Task WhenLinked(BrokerStopRecord captured, CancellationToken cancellationToken)
     {
-        // ! the stop first: a connect it overtook fails as one, never the takeover's words
-        if (captured.IsMarked)
-        {
-            throw StoppedAsItConnected();
-        }
+        // ! its ends first, its stop among them: a connect it overtook never fails in the takeover's words
+        cancellationToken.ThrowIfCancellationRequested();
 
         lock (_gate)
         {
@@ -1054,12 +1051,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
             }
         }
 
-        // * its stop at once, its link's own end awaited by the stop alone (spec 15.21)
-        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, captured.Ending);
-
         try
         {
-            await Starting(captured).WaitAsync(waiting.Token);
+            await Starting(captured).WaitAsync(cancellationToken);
 
             Task live;
 
@@ -1068,14 +1062,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 live = _live.Task;
             }
 
-            await live.WaitAsync(waiting.Token);
-        }
-        catch (Exception reason) when (captured.IsMarked)
-        {
-            // * its stop met as it linked, the stop's own refusal racing this check among it: a
-            // connect it overtook, what its link failed with inside, but none for the stop's own
-            // cancellation, as on the other sides
-            throw StoppedAsItConnected(reason is OperationCanceledException ? null : reason);
+            await live.WaitAsync(cancellationToken);
         }
         catch (Exception reason) when (reason is not (ConnectException or OperationCanceledException) && IsFenced)
         {
@@ -2208,7 +2195,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
         foreach (var pending in _connects.Values.ToList())
         {
-            pending.Down(words);
+            pending.Fail(new ConnectException(words));
         }
 
         _connects.Clear();
@@ -2310,10 +2297,14 @@ public sealed class BrokerParticipant : IAsyncDisposable
         var (peers, record) = relinked;
         var reconnect = _options.Reconnect ?? new TransportClientReconnectOptions();
         using var fenced = new CancellationTokenSource();
-        // cancelled by an attempt that failed with its stop come, so that none follows it
-        using var stopping = new CancellationTokenSource();
-        // * ended by its application's token, by a takeover, or at once by its stop
-        using var relinking = CancellationTokenSource.CreateLinkedTokenSource([reconnect.CancellationToken, fenced.Token, stopping.Token, record.Ending]);
+        // * the first of its application's token and its stop, which its cause names
+        using var end = new ConnectEnd(static (words) => { return new ConnectException(words); }, reconnect.CancellationToken);
+        var stopped = BrokerStopRecord.CauseOf(Id);
+
+        record.Tell(end, stopped);
+
+        // * ended by either, or by a takeover
+        using var relinking = CancellationTokenSource.CreateLinkedTokenSource(end.Token, fenced.Token);
         // the attempts made, which its end's words count
         var attempts = 0;
 
@@ -2336,13 +2327,13 @@ public sealed class BrokerParticipant : IAsyncDisposable
                             return Link(record);
                         });
                     }
-                    catch (Exception reason) when (record.IsMarked)
+                    catch (Exception) when (end.HasCome)
                     {
-                        // ! its stop is marked before its signal is cancelled: an attempt that failed
-                        // with its stop come ends it itself, so no wait is told after it
-                        await stopping.CancelAsync();
+                        // ! recorded before what joins it is cancelled, by a callback that runs apart:
+                        // cancelled here, so no wait is told after it
+                        await relinking.CancelAsync();
 
-                        throw new OperationCanceledException(TransportReconnection.Cancelled, reason, stopping.Token);
+                        throw;
                     }
                     catch (ArgumentException reason)
                     {
@@ -2354,11 +2345,11 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
         catch (Exception) when (record.IsMarked)
         {
-            // * ended by its stop, which let go of its start already: the stop its cause, in the
-            // other sides' words (spec 15.21)
+            // * ended as its stop came, which let go of its start already: the stop its cause, unless
+            // its application's token was cancelled first (spec 15.21)
             Report(new IOException(
                 $"the link of {Id} went down, and its reconnection ended: {TransportReconnection.Cancelled}",
-                new OperationCanceledException(TransportReconnection.Cancelled, BrokerStopRecord.CauseOf(Id))));
+                new OperationCanceledException(TransportReconnection.Cancelled, end.Failure == stopped ? stopped : null)));
 
             return;
         }
@@ -2382,6 +2373,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
         finally
         {
+            record.Forget(end);
+
             lock (_gate)
             {
                 // * its own still, so that a stop awaits no reconnection that ended
@@ -2666,6 +2659,9 @@ internal sealed class BrokerPendingConnect
 
     public required ulong Opener { get; init; }
 
+    /// <summary>Its connect's first end, which a failure of it is recorded in, in the turn that met it.</summary>
+    public required ConnectEnd End { get; init; }
+
     /// <summary>Takes an ACCEPT naming its half: its connection made, held and opened, in that turn.</summary>
     public required Func<BrokerHandshake, BrokerConnection> Accept { get; init; }
 
@@ -2692,7 +2688,7 @@ internal sealed class BrokerPendingConnect
             _ => "busy",
         };
 
-        _settled.TrySetException(BrokerRefusedException.ConnectOf(new BrokerRefusal
+        Fail(BrokerRefusedException.ConnectOf(new BrokerRefusal
         {
             Reason = reason,
             Status = refuse.Status,
@@ -2703,9 +2699,10 @@ internal sealed class BrokerPendingConnect
         }));
     }
 
-    /// <summary>Fails it, saying why: what it opened toward is the former link's.</summary>
-    public void Down(string why)
+    /// <summary>Fails it with <paramref name="reason"/>, unless an end of its connect came before it.</summary>
+    public void Fail(Exception reason)
     {
-        _settled.TrySetException(new ConnectException(why));
+        End.Come(reason);
+        _settled.TrySetCanceled();
     }
 }

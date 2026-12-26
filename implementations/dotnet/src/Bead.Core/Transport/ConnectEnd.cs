@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 
 namespace Bead;
@@ -12,24 +13,22 @@ internal sealed class ConnectEnd : IDisposable
     /// <summary>What a connect its token ended says, before it goes out or during it.</summary>
     public const string CancelledWords = "the connect was cancelled";
 
-    private const int Cancelled = 1;
-    private const int Dropped = 2;
-    private const int TimedOut = 3;
-
     private readonly CancellationToken _given;
+    private readonly Func<string, Exception> _worded;
     // holds no timer and no wait handle, so it needs no dispose: its callbacks may run after the connect
     private readonly CancellationTokenSource _ending = new();
     private readonly CancellationTokenRegistration _registration;
     private ITimer? _timer;
     private TimeSpan _timeout;
-    // what came first; 0, none yet
-    private int _first;
+    // what the connect throws for what came first; none yet
+    private Exception? _first;
 
-    /// <summary>A connect's, whose caller gave <paramref name="given"/>.</summary>
-    public ConnectEnd(CancellationToken given)
+    /// <summary>A connect's, its dispose worded by <paramref name="worded"/>, whose caller gave <paramref name="given"/>.</summary>
+    public ConnectEnd(Func<string, Exception> worded, CancellationToken given)
     {
         _given = given;
-        _registration = given.UnsafeRegister(static (end) => { (end as ConnectEnd)?.Come(Cancelled); }, this);
+        _worded = worded;
+        _registration = given.UnsafeRegister(static (end) => { (end as ConnectEnd)?.Cancelled(); }, this);
     }
 
     /// <summary>Cancelled once one of its ends came: what the connect awaits, it awaits under it.</summary>
@@ -41,7 +40,8 @@ internal sealed class ConnectEnd : IDisposable
     /// <summary>Whether one of its ends came.</summary>
     public bool HasCome
     {
-        get { return Volatile.Read(ref _first) != 0; }
+        // * a cancel is read on its token, whatever its callback has done yet
+        get { return Volatile.Read(ref _first) is not null || _given.IsCancellationRequested; }
     }
 
     /// <summary>Arms its timeout on <paramref name="clock"/>, none when it is infinite.</summary>
@@ -56,7 +56,7 @@ internal sealed class ConnectEnd : IDisposable
 
         try
         {
-            _timer = clock.CreateTimer(static (end) => { (end as ConnectEnd)?.Come(TimedOut); }, this, timeout, Timeout.InfiniteTimeSpan);
+            _timer = clock.CreateTimer(static (end) => { (end as ConnectEnd)?.TimedOut(); }, this, timeout, Timeout.InfiniteTimeSpan);
         }
         catch (Exception reason)
         {
@@ -67,18 +67,33 @@ internal sealed class ConnectEnd : IDisposable
     /// <summary>Its client's dispose, or its drop, came.</summary>
     public void Disposed()
     {
-        Come(Dropped);
+        Come(_worded("the transport client was disposed as it connected"));
     }
 
-    /// <summary>What the connect throws for the end that came first, a dispose worded by <paramref name="disposed"/>.</summary>
-    public Exception Failure(Func<string, Exception> disposed)
+    /// <summary>What the connect throws: for the end that came first, its client's dispose where none is recorded yet.</summary>
+    public Exception Failure
     {
-        return Volatile.Read(ref _first) switch
+        get
         {
-            Cancelled => new OperationCanceledException(CancelledWords, _given),
-            TimedOut => new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"timed out after {_timeout.TotalMilliseconds}ms")),
-            _ => disposed("the transport client was disposed as it connected"),
-        };
+            Disposed();
+
+            return Volatile.Read(ref _first) ?? throw new UnreachableException();
+        }
+    }
+
+    /// <summary>An end came, which the connect throws <paramref name="end"/> for unless another came before it.</summary>
+    public void Come(Exception end)
+    {
+        var first = _given.IsCancellationRequested ? new OperationCanceledException(CancelledWords, _given) : end;
+
+        if (Interlocked.CompareExchange(ref _first, first, null) is not null)
+        {
+            return;
+        }
+
+        // ! never awaited, its failure observed: a callback of the application's on this token, a
+        // handler's, holds neither the dispose nor the cancel, and throws into neither
+        LateFailures.Observe(_ending.CancelAsync());
     }
 
     /// <inheritdoc/>
@@ -88,16 +103,14 @@ internal sealed class ConnectEnd : IDisposable
         _timer?.Dispose();
     }
 
-    private void Come(int end)
+    private void Cancelled()
     {
-        if (Interlocked.CompareExchange(ref _first, _given.IsCancellationRequested ? Cancelled : end, 0) != 0)
-        {
-            return;
-        }
+        Come(new OperationCanceledException(CancelledWords, _given));
+    }
 
-        // ! never awaited, its failure observed: a callback of the application's on this token, a
-        // handler's, holds neither the dispose nor the cancel, and throws into neither
-        LateFailures.Observe(_ending.CancelAsync());
+    private void TimedOut()
+    {
+        Come(new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"timed out after {_timeout.TotalMilliseconds}ms")));
     }
 }
 

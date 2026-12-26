@@ -2588,6 +2588,73 @@ public sealed class MemoryTransportClientTests
 
     // spec 15.15
     [Fact]
+    public async Task Fails_a_connect_cancelled_as_it_opens_its_client_closed_and_never_opens_past_its_cancel()
+    {
+        await ClientContract.CancelledAsItOpens(new Benches(), 1);
+
+        foreach (var end in new[] { "cancel", "dispose", "server" })
+        {
+            var scheduler = new SerialScheduler();
+            await using var server = new MemoryTransportServer(new MemoryTransportServerOptions { Scheduler = scheduler });
+            await using var client = new MemoryTransportClient(new MemoryTransportClientOptions { Scheduler = scheduler });
+            using var giving = new CancellationTokenSource();
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var closes = new List<bool>();
+            Task? disposing = null;
+
+            client.Close += (clean, _) =>
+            {
+                closes.Add(clean);
+            };
+            server.Connection += (handle) =>
+            {
+                _ = server.CloseConnection(handle);
+            };
+            server.Close += (_, _) =>
+            {
+                if (end == "cancel")
+                {
+                    _ = giving.CancelAsync();
+                }
+                else if (end == "dispose")
+                {
+                    disposing = client.DisposeAsync().AsTask();
+                }
+                ended.TrySetResult();
+            };
+            await server.Start();
+            var failed = await Record.ExceptionAsync(() =>
+            {
+                return client.Connect(new MemoryTransportClientConnectOptions { Server = server, CancellationToken = giving.Token });
+            });
+
+            await ended.Task.WaitAsync(Patience, Cancelled);
+            if (disposing is not null)
+            {
+                await disposing;
+            }
+            await scheduler.WhenIdle();
+            Assert.Equal(ReadyState.Closed, client.ReadyState);
+            Assert.Empty(server.ConnectionHandles);
+            Assert.Empty(closes);
+            if (end == "cancel")
+            {
+                var cancelled = Assert.IsType<OperationCanceledException>(failed);
+
+                Assert.Equal(giving.Token, cancelled.CancellationToken);
+                Assert.Equal("the connect was cancelled", cancelled.Message);
+            }
+            else
+            {
+                Assert.Equal(end == "dispose"
+                    ? "the transport client was disposed as it connected"
+                    : "the in-memory transport server closed the connection as it opened",
+                    Assert.IsType<ConnectException>(failed).Message);
+            }
+        }
+    }
+
+    [Fact]
     public Task A_dispose_as_its_connect_opens_leaves_no_connection_open_behind_it()
     {
         return ClientContract.DisposedAsItOpens(new Benches(), 1);

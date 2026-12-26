@@ -2110,6 +2110,61 @@ public sealed class BrokerParticipantTests
     }
 
     // spec 15.21
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Ends_its_reconnection_by_the_first_to_come_of_its_signal_and_its_stop_the_stop_its_cause_only_where_it_came_first(bool isStopFirst)
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var broker = new MemoryBroker();
+        var adapter = broker.Adapter(new MemoryBrokerAdapterOptions { Id = "ada" });
+        var recording = new CallingAdapter(adapter);
+        var tapped = new ConcurrentQueue<TimeSpan>();
+        using var giving = new CancellationTokenSource();
+        await using var participant = new BrokerParticipant(recording, new BrokerParticipantOptions
+        {
+            Clock = clock,
+            Reconnect = new TransportClientReconnectOptions
+            {
+                CancellationToken = giving.Token,
+                Delay = new TransportClientReconnectDelay(TimeSpan.FromSeconds(10)),
+                Tap = (delay, _) =>
+                {
+                    tapped.Enqueue(delay);
+                },
+            },
+        });
+        var reported = Hearing(participant);
+
+        await participant.Start();
+        recording.Refusing = true;
+        adapter.Lose();
+        await BrokerPair.Until(() =>
+        {
+            return tapped.Count == 1;
+        }, "its first wait told");
+        var first = isStopFirst ? participant.Stop() : giving.CancelAsync();
+        var second = isStopFirst ? giving.CancelAsync() : participant.Stop();
+
+        await Task.WhenAll(first, second).WaitAsync(BrokerPair.Patience, Cancelled);
+        await participant.Scheduler.WhenIdle();
+        var ended = Assert.Single(reported);
+
+        Assert.Equal("the link of ada went down, and its reconnection ended: the reconnection was cancelled", ended.Message);
+        var cancelled = Assert.IsType<OperationCanceledException>(ended.InnerException);
+
+        if (isStopFirst)
+        {
+            Assert.IsType<IOException>(cancelled.InnerException);
+            Assert.Equal("the participant ada stopped", cancelled.InnerException?.Message);
+        }
+        else
+        {
+            Assert.DoesNotContain("the participant ada stopped", cancelled.ToString(), StringComparison.Ordinal);
+        }
+        Assert.Equal([TimeSpan.FromSeconds(10)], tapped);
+    }
+
     [Fact]
     public async Task Ends_its_reconnection_at_once_as_it_is_stopped_in_a_wait_or_in_an_attempt_told_so_the_stop_its_cause()
     {

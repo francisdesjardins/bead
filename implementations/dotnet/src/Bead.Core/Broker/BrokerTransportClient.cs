@@ -124,9 +124,6 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     // what came on it before its connect returned, told once it has, in order; touched in its
     // participant's turn alone
     private List<TransportMessage>? _early;
-    // what ended its connection while its connect was under way, the connect's failure built
-    // already; touched in its participant's turn alone
-    private ConnectException? _endedAsItOpened;
     private Action? _reconnect;
     // * paused whole by its router, a pause outlasting its connection: its participant holds what
     // comes on the connection, never its link (spec 15.12, 15.23)
@@ -261,9 +258,9 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     /// or its broker's refusal of its OPEN, its cause, or what ended its connection as it opened, in
     /// its own words, its cause where it is a refusal or a loss of its own (spec 15.21), or a dispose
     /// that gave up on it, or, at once, its participant's stop before it settled, stopped as it
-    /// connected, whether it awaits its answer or its participant's link; a
+    /// connected, whether it awaits its answer, its participant's link or its opening; a
     /// <see cref="TimeoutException"/> past its timeout; an <see cref="OperationCanceledException"/>
-    /// once its token is cancelled; each ending Closed.
+    /// once its token is cancelled. The first end determines the error and leaves the client Closed.
     /// </summary>
     public Task Connect(BrokerTransportClientConnectOptions options)
     {
@@ -418,18 +415,24 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     /// the state as it was. A reconnection under way, or called, as its participant stops ends at
     /// once, in a wait or once its attempt under way failed, no wait told after it, an
     /// <see cref="OperationCanceledException"/> as any cancel, an <see cref="IOException"/> naming
-    /// the stop inside (spec 15.15, 15.21); one called once that stop settled links its participant
-    /// anew. Refused with an <see cref="ObjectDisposedException"/> once this client is disposed,
+    /// the stop inside where it came first (spec 15.15, 15.21). One called after that stop
+    /// settles links its participant anew. Refused with an <see cref="ObjectDisposedException"/>
+    /// once this client is disposed,
     /// before anything else, no reconnect raised; its dispose cancels it, as its token does (spec
     /// 15.15).
     /// </summary>
     public Task Reconnect(TransportClientReconnectOptions? options = null)
     {
-        return _life.Reconnect(options, Reconnecting);
+        var given = options?.CancellationToken ?? CancellationToken.None;
+
+        return _life.Reconnect(options, (reconnect) =>
+        {
+            return Reconnecting(reconnect, given);
+        });
     }
 
-    // a reconnection, its token joined to its dispose
-    private async Task Reconnecting(TransportClientReconnectOptions reconnect)
+    // a reconnection, its token its caller's, `given`, joined to its dispose
+    private async Task Reconnecting(TransportClientReconnectOptions reconnect, CancellationToken given)
     {
         var token = reconnect.CancellationToken;
         BrokerTransportClientConnectOptions target;
@@ -459,8 +462,13 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         // it at once, and one called once it is let through stops what it links
         var record = _participant.Linking();
 
-        // * its own token joined to its participant's stop: a stop ends it as a cancel does (spec 15.15)
-        using var reconnecting = CancellationTokenSource.CreateLinkedTokenSource(token, record.Ending);
+        // * the first of its own token and its participant's stop, which its cause names (spec 15.15, 15.21)
+        // ! its caller's own token read: a CancelAsync reaches the joined one later than a stop made after it
+        using var reconnecting = new ConnectEnd(Worded, given);
+        await using var disposing = token.UnsafeRegister(static (end) => { (end as ConnectEnd)?.Disposed(); }, reconnecting);
+        var stopped = BrokerStopRecord.CauseOf(_participant.Id);
+
+        record.Tell(reconnecting, stopped);
 
         try
         {
@@ -482,31 +490,16 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             try
             {
                 await TransportReconnection.Attempting(
-                    async (attempting) =>
+                    (attempting) =>
                     {
-                        try
-                        {
-                            await Connecting(target, (attempting, record));
-                        }
-                        catch (Exception) when (record.IsMarked)
-                        {
-                            // ! its stop marked before its token is cancelled: cancelled here, so no
-                            // wait is told after it
-                            await reconnecting.CancelAsync();
-
-                            throw;
-                        }
+                        return Connecting(target, (attempting, record));
                     },
                     (reconnect with { CancellationToken = reconnecting.Token }, _participant.Clock));
             }
-            catch (OperationCanceledException) when (record.IsMarked)
+            catch (OperationCanceledException cancelled) when (reconnecting.HasCome)
             {
                 // * ended by its participant's stop: that stop inside, where the wait's own cancel was
-                throw new OperationCanceledException(TransportReconnection.Cancelled, BrokerStopRecord.CauseOf(_participant.Id), Told());
-            }
-            catch (OperationCanceledException cancelled) when (cancelled.CancellationToken == reconnecting.Token && token.IsCancellationRequested)
-            {
-                throw new OperationCanceledException(cancelled.Message, cancelled.InnerException, token);
+                throw new OperationCanceledException(cancelled.Message, reconnecting.Failure == stopped ? stopped : cancelled.InnerException, Told());
             }
         }
         catch
@@ -518,9 +511,13 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
             throw;
         }
+        finally
+        {
+            record.Forget(reconnecting);
+        }
 
         // ! an attempt opened: the state is its connection's from here on, never this reconnection's
-        if (reconnecting.IsCancellationRequested)
+        if (reconnecting.HasCome)
         {
             try
             {
@@ -531,7 +528,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 // its client let go of it already
             }
 
-            throw new OperationCanceledException(TransportReconnection.Cancelled, record.IsMarked ? BrokerStopRecord.CauseOf(_participant.Id) : null, Told());
+            throw new OperationCanceledException(TransportReconnection.Cancelled, reconnecting.Failure == stopped ? stopped : null, Told());
         }
 
         return;
@@ -539,7 +536,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         // its caller's, which the life gives back as its own, when that is what ended it
         CancellationToken Told()
         {
-            return token.IsCancellationRequested ? token : reconnecting.Token;
+            return given.IsCancellationRequested ? given : token.IsCancellationRequested ? token : reconnecting.Token;
         }
     }
 
@@ -657,11 +654,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             // what ended it as it is, or in the words of what it is reported for, its cause
             if (_readyState != ReadyState.Open)
             {
-                // ! nothing where an end of the connect came before it: that end is what it fails by
-                if (_connecting is { HasCome: false })
-                {
-                    _endedAsItOpened = end.Why ?? (end.Reported is { } failed ? new ConnectException(failed.Message, failed) : new ConnectException("the server closed the connection as it opened"));
-                }
+                _connecting?.Come(end.Why ?? (end.Reported is { } failed ? new ConnectException(failed.Message, failed) : new ConnectException("the server closed the connection as it opened")));
 
                 return false;
             }
@@ -679,6 +672,11 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         _listeners.Tell(Close, (end.IsClean, false));
 
         return end.Reported is not null;
+    }
+
+    private static ConnectException Worded(string words)
+    {
+        return new ConnectException(words);
     }
 
     // what is left of a connect's time since its start, a millisecond at least; none without end
@@ -731,7 +729,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             throw _participant.DisposedRefusal();
         }
 
-        var connecting = new ConnectEnd(token);
+        var connecting = new ConnectEnd(Worded, token);
 
         lock (_gate)
         {
@@ -766,15 +764,14 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
         try
         {
+            // * its stop recorded within the stop's own call, as its other ends are
+            record.Tell(connecting, _participant.StoppedAsItConnected());
             connecting.Arm(options.Timeout, clock);
-
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(connecting.Token, record.Ending);
 
             try
             {
-                var connection = await Opening((options, started, record), linked.Token);
+                var connection = await Opening((options, started), (connecting, record));
                 var isOpen = false;
-                ConnectException? endedAsItOpened = null;
 
                 // ! settled in a turn of its participant's, after every parcel taken before it: a
                 // CLOSE that came with its ACCEPT is the connection's end as it opened, on every
@@ -783,8 +780,8 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 {
                     lock (_gate)
                     {
-                        // ! its participant's stop under way: no connection opens, stopped as it connected
-                        if (_connecting == connecting && connection.State == BrokerConnectionState.Open && !record.IsMarked && !connecting.HasCome)
+                        // ! an end come, its participant's stop among them: no connection opens
+                        if (_connecting == connecting && connection.State == BrokerConnectionState.Open && !connecting.HasCome)
                         {
                             _connecting = null;
                             _connection = connection;
@@ -799,9 +796,6 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                             _connection = null;
                         }
                     }
-
-                    endedAsItOpened = _endedAsItOpened;
-                    _endedAsItOpened = null;
 
                     if (!isOpen)
                     {
@@ -832,35 +826,27 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                     return;
                 }
 
-                if (record.IsMarked)
+                // * its participant's stop closes it itself, with a CLOSE of 1001; one its server ended is closed
+                if (!record.IsMarked)
                 {
-                    throw _participant.StoppedAsItConnected();
+                    _participant.Scheduler.Post(() =>
+                    {
+                        connection.Reset();
+                    });
                 }
 
-                // * what ended it as it opened names the connect's failure: a refusal or a loss of its
-                // own, its cause; its link's loss or its takeover as a connect awaiting its answer; or
-                // its server's close (spec 15.21)
-                if (endedAsItOpened is not null)
+                throw connecting.Failure;
+            }
+            catch (Exception reason) when (reason is not OperationCanceledException || connecting.HasCome)
+            {
+                // * a failure read here is an end too, and whatever leg failed it, the connect fails by
+                // the first to come (spec 15.15)
+                if (reason is not OperationCanceledException)
                 {
-                    throw endedAsItOpened;
+                    connecting.Come(reason);
                 }
 
-                _participant.Scheduler.Post(() =>
-                {
-                    connection.Reset();
-                });
-
-                throw connecting.Failure(static (words) => { return new ConnectException(words); });
-            }
-            catch (Exception reason) when (record.IsMarked && reason is not ConnectException)
-            {
-                // * its participant's stop before it settled, whatever it awaited: stopped as it
-                // connected, at once, in its words alone, whichever of its signals came first (spec 15.21)
-                throw _participant.StoppedAsItConnected();
-            }
-            catch (OperationCanceledException) when (connecting.HasCome)
-            {
-                throw connecting.Failure(static (words) => { return new ConnectException(words); });
+                throw connecting.Failure;
             }
         }
         catch
@@ -885,6 +871,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
         }
         finally
         {
+            record.Forget(connecting);
             connecting.Dispose();
         }
     }
@@ -893,26 +880,27 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
     // left, none when it is without end (spec 15.18); its connection once the first ACCEPT naming its
     // half came, failed as its link goes down before its answer; settled by the first of its answer
     // and its OPEN's word
-    private async Task<BrokerConnection> Opening((BrokerTransportClientConnectOptions Options, long Started, BrokerStopRecord Record) connect, CancellationToken cancellationToken)
+    private async Task<BrokerConnection> Opening((BrokerTransportClientConnectOptions Options, long Started) connect, (ConnectEnd End, BrokerStopRecord Record) ends)
     {
-        var (options, started, record) = connect;
+        var (options, started) = connect;
+        var (end, record) = ends;
+        var cancellationToken = end.Token;
 
         await _participant.WhenLinked(record, cancellationToken);
 
         var opening = await _participant.Scheduler.Run(() =>
         {
-            // ! given up, or its participant's stop come, as its link came up: no OPEN goes
-            if (record.IsMarked)
-            {
-                throw _participant.StoppedAsItConnected();
-            }
-
+            // ! an end come as its link came up, its participant's stop among them: no OPEN goes
             cancellationToken.ThrowIfCancellationRequested();
 
             var pending = new BrokerPendingConnect
             {
                 Opener = _participant.DrawHalf(),
-                Accept = Accepted,
+                End = end,
+                Accept = (accept) =>
+                {
+                    return Accepted(accept, end);
+                },
             };
             _participant.Await(pending);
             var open = new BrokerParcel
@@ -981,7 +969,6 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 {
                     opening.Pending.Settled.Result.Reset();
                     _early = null;
-                    _endedAsItOpened = null;
                 }
             });
 
@@ -1010,7 +997,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
                 }
                 else
                 {
-                    failed = record.IsMarked ? _participant.StoppedAsItConnected() : new ConnectException($"the link of {_participant.Id} went down as it connected");
+                    failed = new ConnectException($"the link of {_participant.Id} went down as it connected");
                 }
 
                 return Task.CompletedTask;
@@ -1022,7 +1009,7 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
 
     // in its participant's turn: the first ACCEPT naming its half taken, its connection held and
     // opened, its third leg sent at once
-    private BrokerConnection Accepted(BrokerHandshake accept)
+    private BrokerConnection Accepted(BrokerHandshake accept, ConnectEnd connecting)
     {
         var connection = new BrokerConnection(_participant, new BrokerConnectionSetup
         {
@@ -1039,11 +1026,14 @@ public sealed class BrokerTransportClient : IClientTransport, IBrokerConnectionO
             IsHalfOpen = false,
         });
 
-        _early = [];
-        _endedAsItOpened = null;
         lock (_gate)
         {
-            _connection = connection;
+            // ! one drawn for a connect given up on is none of the next one's
+            if (_connecting == connecting)
+            {
+                _connection = connection;
+                _early = [];
+            }
         }
 
         // a pause outlasts the connection it was made on

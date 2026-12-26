@@ -1055,7 +1055,7 @@ public sealed class WebSocketTransportClient : IClientTransport
             }
 
             socket = _connecting = new ClientWebSocket();
-            end = _connectEnd = new ConnectEnd(token);
+            end = _connectEnd = new ConnectEnd(static (words) => { return new WebSocketException(WebSocketError.InvalidState, words); }, token);
         }
 
         WebSocketConnection connection;
@@ -1109,7 +1109,7 @@ public sealed class WebSocketTransportClient : IClientTransport
             }
             catch (Exception reason) when (end.HasCome && IsOfItsEnd(reason, socket))
             {
-                throw end.Failure(static (words) => { return new WebSocketException(WebSocketError.InvalidState, words); });
+                throw end.Failure;
             }
             catch (WebSocketException reason) when (socket.HttpStatusCode is not (0 or HttpStatusCode.SwitchingProtocols))
             {
@@ -1147,7 +1147,7 @@ public sealed class WebSocketTransportClient : IClientTransport
                 // a dispose as it opened took its socket: there is nothing to keep
                 if (_connecting != socket || end.HasCome)
                 {
-                    throw end.Failure(static (words) => { return new WebSocketException(WebSocketError.InvalidState, words); });
+                    throw end.Failure;
                 }
 
                 _connecting = null;
