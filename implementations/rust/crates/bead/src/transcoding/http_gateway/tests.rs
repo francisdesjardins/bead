@@ -1433,3 +1433,68 @@ async fn ends_an_http_2_session_at_its_own_listener_whose_socket_takes_nothing_m
     drop((responses, session, relay));
     fixture.stop().await;
 }
+
+// spec 15.12; transcoding 10.2; RFC 9113 §6.9.1, §9.1
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ends_an_http_2_session_at_its_own_listener_whose_client_never_gives_its_window_back_within_2_seconds_of_headers_timeout_past_a_response_it_read_whole()
+ {
+    // ! the response fills its session's window, 65,535 octets, which its client never gives back
+    let fixture = Fixture::new(
+        |options| {
+            options.tls =
+                Some(crate::testing::tls::server_config().expect("the server's TLS config"));
+            options.document = Some(Bytes::from(vec![b' '; 65_535]));
+            options.headers_timeout = Some(Duration::from_secs(2));
+        },
+        true,
+    )
+    .await;
+    let mut config = rustls::ClientConfig::clone(
+        &crate::testing::tls::client_config().expect("the client's TLS config"),
+    );
+
+    config.alpn_protocols = vec![b"h2".to_vec()];
+
+    let socket = TcpStream::connect((HOST, fixture.port))
+        .await
+        .expect("a socket");
+    let secured = tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(HOST.try_into().expect("its name"), socket)
+        .await
+        .expect("its handshake");
+    let (session, connection) = h2::client::handshake(secured).await.expect("its session");
+    let ended = crate::testing::spawn(async move {
+        connection.await.ok();
+    });
+    let request = ::http::Request::builder()
+        .uri(format!("https://{HOST}/openapi.json"))
+        .body(())
+        .expect("a request");
+    let mut ready = session.ready().await.expect("a session");
+    let (response, _) = ready.send_request(request, true).expect("its request sent");
+    let mut body = response.await.expect("its head").into_body();
+    let mut octets = 0;
+
+    while octets < 65_535 {
+        octets += body
+            .data()
+            .await
+            .expect("its body")
+            .expect("its bytes")
+            .len();
+    }
+
+    let read = crate::testing::Instant::now();
+
+    patience(Duration::from_secs(7), ended)
+        .await
+        .expect("its session ended in time")
+        .expect("its session");
+
+    let took = read.elapsed();
+
+    assert!(took > Duration::from_millis(1_900), "{took:?}");
+    assert_eq!(fixture.reported(), Vec::<String>::new());
+    drop((body, ready));
+    fixture.stop().await;
+}

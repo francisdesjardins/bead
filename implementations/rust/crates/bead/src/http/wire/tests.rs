@@ -10,6 +10,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsConnector;
 
 use super::*;
+use crate::http::request_exchange::Responder;
 use crate::net::tls::serving_config_of;
 use crate::runtime::platform::{JoinHandle, runtime_of};
 use crate::testing::{patience, platform_clock, rest};
@@ -343,4 +344,124 @@ fn tells_an_answer_taken_whole_once_h2_wrote_it_while_its_blocked_socket_holds_i
         (Some(true), true),
         "taken, and waiting still"
     );
+}
+
+// the length of the frame `body` gives, none when it gives none
+fn given_by(body: &mut AnswerBody) -> Option<usize> {
+    let mut context = Context::from_waker(Waker::noop());
+
+    if let Poll::Ready(Some(Ok(frame))) = Pin::new(body).poll_frame(&mut context) {
+        frame.data_ref().map(Bytes::len)
+    } else {
+        None
+    }
+}
+
+// RFC 9113 §6.9.1: h2 cuts an answer to its windows, and pieces cost its throughput
+#[test]
+fn hands_hyper_an_http_2_answer_whole_with_its_head_or_behind_it_and_one_over_http_1_1_in_pieces() {
+    let answer = Bytes::from(vec![7; PIECE_BYTES + 1]);
+
+    for (is_http2, length) in [(true, PIECE_BYTES + 1), (false, PIECE_BYTES)] {
+        for is_head_first in [false, true] {
+            let session = Arc::new(Flow::default());
+
+            session.is_http2.store(is_http2, Ordering::SeqCst);
+
+            let flow = if is_http2 {
+                Arc::new(Flow::stream_of(&session))
+            } else {
+                session
+            };
+            let (head, mut answered) = tokio::sync::oneshot::channel();
+            let mut responder = Responder::new(head, (None, Arc::clone(&flow)));
+
+            if is_head_first {
+                responder.head();
+            }
+
+            responder.answer((answer.clone(), false));
+
+            let mut body = answered.try_recv().unwrap().into_body();
+
+            if is_http2 {
+                body.stream = Some(flow);
+            }
+
+            assert_eq!(
+                given_by(&mut body),
+                Some(length),
+                "HTTP/2 {is_http2}, behind its head {is_head_first}"
+            );
+        }
+    }
+}
+
+// spec 15.12: `abort` ends nothing there, since hyper is about to ask the body
+#[test]
+fn fails_the_body_of_a_late_answer_hyper_has_not_asked_yet_and_keeps_its_session() {
+    let session = Arc::new(Flow::default());
+    let stream = Arc::new(Flow::stream_of(&session));
+    let mut body = AnswerBody::whole(Some(Bytes::from_static(b"answer")));
+    let mut context = Context::from_waker(Waker::noop());
+
+    body.stream = Some(Arc::clone(&stream));
+    stream.abort();
+    assert!(
+        matches!(
+            Pin::new(&mut body).poll_frame(&mut context),
+            Poll::Ready(Some(Err(Cut)))
+        ),
+        "its body fails"
+    );
+    assert!(!session.abort.is_cancelled(), "its session kept");
+}
+
+// a gateway's body, its pace finding it late as hyper asks it, with a slice in hand or with none
+#[cfg(feature = "gateway")]
+struct LateAsAsked {
+    stream: Arc<Flow>,
+    slice: Option<Bytes>,
+}
+
+#[cfg(feature = "gateway")]
+impl Body for LateAsAsked {
+    type Data = Bytes;
+    type Error = Cut;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Cut>>> {
+        self.stream.abort();
+        self.slice.take().map_or(Poll::Pending, |slice| {
+            Poll::Ready(Some(Ok(Frame::data(slice))))
+        })
+    }
+}
+
+// spec 15.12: `abort` finds none waiting and no piece held, so the poll it comes in fails
+#[cfg(feature = "gateway")]
+#[test]
+fn fails_a_body_found_late_as_hyper_asks_it_a_piece_in_hand_or_none() {
+    for slice in [Some(Bytes::from_static(b"a slice")), None] {
+        let session = Arc::new(Flow::default());
+        let stream = Arc::new(Flow::stream_of(&session));
+        let has_slice = slice.is_some();
+        let mut body = AnswerBody::given(Box::pin(LateAsAsked {
+            stream: Arc::clone(&stream),
+            slice,
+        }));
+        let mut context = Context::from_waker(Waker::noop());
+
+        body.stream = Some(stream);
+        assert!(
+            matches!(
+                Pin::new(&mut body).poll_frame(&mut context),
+                Poll::Ready(Some(Err(Cut)))
+            ),
+            "a piece in hand {has_slice}"
+        );
+        assert!(!session.abort.is_cancelled(), "its session kept");
+    }
 }

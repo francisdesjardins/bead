@@ -153,23 +153,40 @@ impl Flow {
         way
     }
 
-    // hyper waits on its body, which `waker` wakes
-    fn awaits(&self, waker: &Waker) {
-        locked(&self.gate).waker = Some(waker.clone());
+    // hyper waits on its body, which `waker` wakes; a cut where it was lost since `way` read it
+    fn awaits(&self, waker: &Waker) -> Result<(), Cut> {
+        let mut gate = locked(&self.gate);
+
+        // ! `abort` found none waiting then, and wakes none after
+        if gate.is_lost {
+            return Err(Cut);
+        }
+
+        gate.waker = Some(waker.clone());
+        drop(gate);
+
+        Ok(())
     }
 
-    // `bytes` on their way through its gate, held until h2 wrote the last of them
-    fn through(self: Arc<Self>, bytes: Bytes) -> Bytes {
+    // `bytes` on their way through its gate, held until h2 wrote the last of them; a cut where it was
+    // lost since `way` read it
+    fn through(self: Arc<Self>, bytes: Bytes) -> Result<Bytes, Cut> {
         let mut gate = locked(&self.gate);
+
+        // ! `abort` found no piece held then, and ended nothing: hyper would hold this one at a window
+        // of 0, and never ask its body again
+        if gate.is_lost {
+            return Err(Cut);
+        }
 
         gate.is_held = true;
         gate.waker = None;
         drop(gate);
 
-        Bytes::from_owner(Through {
+        Ok(Bytes::from_owner(Through {
             bytes,
             stream: self,
-        })
+        }))
     }
 
     // its socket's: its own, or its session's
@@ -628,14 +645,13 @@ impl Body for AnswerBody {
             Poll::Ready(Some(Ok(frame))) => {
                 let bytes = frame.into_data().unwrap_or_default();
 
-                Poll::Ready(Some(Ok(Frame::data(stream.through(bytes)))))
+                Poll::Ready(Some(stream.through(bytes).map(Frame::data)))
             }
             Poll::Ready(ended) => Poll::Ready(ended),
-            Poll::Pending => {
-                stream.awaits(context.waker());
-
-                Poll::Pending
-            }
+            Poll::Pending => match stream.awaits(context.waker()) {
+                Ok(()) => Poll::Pending,
+                Err(cut) => Poll::Ready(Some(Err(cut))),
+            },
         }
     }
 

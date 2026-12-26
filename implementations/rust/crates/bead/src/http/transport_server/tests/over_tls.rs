@@ -2407,6 +2407,132 @@ async fn resets_over_http_2_the_answer_left_unread_past_its_deadline_and_keeps_o
     started.stop().await;
 }
 
+// at a window of 0 hyper holds the piece it was given and hears no body fail, a row of
+// docs/support.md
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ends_over_http_2_the_session_of_an_answer_whose_session_s_window_another_answer_filled_past_its_deadline_the_answers_behind_it_lost()
+ {
+    let started = started_secure(&HttpTransportServerOptions {
+        minimum_send_bytes_per_second: Some(1_000_000_000),
+        send_grace_period: Some(Duration::from_millis(200)),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    let session = session_held(started.port, ((65_535, 65_535), Arc::default())).await;
+    let mut asks = Vec::from(asks_of(&started, [65_527, SMALL]).await);
+
+    asks.extend(asks_of(&started, [SMALL, SMALL]).await);
+
+    let mut responses = Vec::new();
+    let mut sends = Vec::new();
+
+    // the first fills its session's window, 65,535 octets, which its client never gives back
+    for ask in &asks {
+        responses.push(request_heard(&started, (&session, ask)).await);
+        sends.push(send_of(
+            &started,
+            (ask, envelope_of(RESULT, (1, ask.extra))),
+        ));
+        rest(Duration::from_millis(100)).await;
+    }
+
+    let mut has_gone = Vec::new();
+
+    for sent in sends {
+        has_gone.push(patience(PATIENCE, sent).await.unwrap().unwrap());
+    }
+
+    assert_eq!(has_gone, vec![true, false, false, false], "their sends");
+    patience(PATIENCE, async {
+        while gauge(&started.server, "http2Sessions") != 0 {
+            rest(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("its session ended");
+    assert_eq!(
+        started.recorder.told().closes,
+        vec![(false, Arc::clone(&asks[1].handle))],
+        "the connection of the late one alone"
+    );
+    drop(responses);
+    started.stop().await;
+}
+
+// spec 15.12; RFC 9113 §6.9.1, §9.1
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ends_an_http_2_session_whose_client_never_gives_its_window_back_within_2_seconds_of_headers_timeout_past_its_last_answer_s_drop_an_answer_it_read_whole_told_as_sent()
+ {
+    let started = started_secure(&HttpTransportServerOptions {
+        headers_timeout: Some(Duration::from_secs(2)),
+        minimum_send_bytes_per_second: Some(1_000_000_000),
+        send_grace_period: Some(Duration::from_millis(200)),
+        ..HttpTransportServerOptions::default()
+    })
+    .await;
+    // ! a session's window is 65,535 octets, which the second answer fills and its client never
+    // gives back: h2 gives back what is released alone
+    let session = session_held(started.port, ((65_535, 65_535), Arc::default())).await;
+    let asks = asks_of(&started, [1_000, 100_000]).await;
+    let mut bodies = Vec::new();
+
+    for ask in &asks {
+        let response = request_heard(&started, (&session, ask)).await;
+
+        assert_eq!(
+            patience(
+                PATIENCE,
+                send_of(&started, (ask, envelope_of(RESULT, (1, ask.extra))))
+            )
+            .await
+            .unwrap()
+            .unwrap(),
+            ask.extra == 1_000,
+            "the send of {} octets, its session open: {}",
+            ask.extra,
+            gauge(&started.server, "http2Sessions")
+        );
+        bodies.push(response.await.unwrap().into_body());
+    }
+
+    let dropped = Instant::now();
+
+    assert_eq!(gauge(&started.server, "http2Sessions"), 1, "its session");
+
+    let mut octets = 0;
+
+    while let Some(data) = bodies[0].data().await {
+        octets += data.unwrap().len();
+
+        if octets == 1_008 {
+            break;
+        }
+    }
+
+    assert_eq!(octets, 1_008, "the first read whole");
+    patience(Duration::from_secs(10), async {
+        while gauge(&started.server, "http2Sessions") > 0 {
+            rest(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("its session ended");
+
+    let took = dropped.elapsed();
+
+    assert!(
+        took > Duration::from_millis(1_900) && took < Duration::from_millis(7_000),
+        "headers timeout, the 2 s of 15.12 and those of its close: {took:?}"
+    );
+    assert_eq!(
+        started.recorder.told().closes,
+        vec![(false, Arc::clone(&asks[1].handle))],
+        "the second's connection alone"
+    );
+    drop(bodies);
+    started.stop().await;
+}
+
 // spec 15.7, 15.12; RFC 9113 §9.1
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ends_an_http_2_session_whose_socket_takes_nothing_more_within_2_seconds_of_headers_timeout_past_its_last_answer_s_drop_each_send_failed_at_its_deadline()
