@@ -4448,6 +4448,44 @@ test("ends its answer to its peer's close at its close timeout, its peer reading
   }
 });
 
+test('drops a peer that does not answer its close at its close timeout, not at its heartbeat', async () => {
+  await using started = await startDated({ closeTimeout: 3_000, heartbeat: 300 });
+  const { port, server } = started;
+  for (const sendsPong of [false, true]) {
+    const connected = nextServerEvent(server, 'connection');
+    const exchange = openExchange(
+      { answersCloses: false, answersPings: false, host, port },
+      encoder.encode(upgradeRequest())
+    );
+    try {
+      const [, handle] = await connected;
+      const ping = await exchange.next(2_000);
+      expect(ping && 'ping' in ping).toBe(true);
+      const closed = nextServerEvent(server, 'close');
+      const began = performance.now();
+      const closing = server.close(handle);
+      expect(await exchange.next(2_000)).toEqual({ close: 1000 });
+      const send = sendsPong
+        ? setInterval(() => {
+            exchange.send([{ fin: true, opcode: OPCODES.PONG, payload: Uint8Array.of(1) }]);
+          }, 450)
+        : undefined;
+      try {
+        expect(await exchange.next(8_000)).toEqual({ end: true });
+        expect(await closed).toEqual([false, handle]);
+        const elapsed = performance.now() - began;
+        expect(elapsed).toBeGreaterThanOrEqual(2_900);
+        expect(elapsed).toBeLessThan(8_000);
+        await closing;
+      } finally {
+        clearInterval(send);
+      }
+    } finally {
+      exchange.destroy();
+    }
+  }
+});
+
 test("answers once a ping it reads between its close and its peer's", async () => {
   await using started = await startDated({ closeTimeout: 2_000, heartbeat: Infinity });
   const { port, server } = started;

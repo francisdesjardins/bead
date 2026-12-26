@@ -4371,6 +4371,48 @@ async fn waits_for_its_server_to_end_tcp_once_both_closes_went_to_its_close_time
     }
 }
 
+#[tokio::test]
+async fn drops_a_peer_that_does_not_answer_its_close_at_its_close_timeout_not_at_its_heartbeat() {
+    for sends_pong in [false, true] {
+        let mut server = raw().await;
+        let client = client_of(&WebSocketTransportClientOptions {
+            heartbeat: Some(Duration::from_millis(300)),
+            close_timeout: Some(Duration::from_secs(3)),
+            ..WebSocketTransportClientOptions::default()
+        });
+        let recorder = recorded(&client);
+        settled(client.connect(&to(server.port))).await.unwrap();
+        let mut socket = server.next().await;
+        assert_eq!(
+            patience(PATIENCE, frame_from(&mut socket))
+                .await
+                .unwrap()
+                .unwrap()
+                .0,
+            0x9
+        );
+        let began = Instant::now();
+        let closing = client
+            .disconnect(&TransportClientDisconnectOptions::default())
+            .unwrap();
+        assert_eq!(close_code_from(&mut socket).await, Some(1000));
+        if sends_pong {
+            crate::testing::rest(Duration::from_millis(450)).await;
+            socket.write_all(b"\x8a\x01\x01").await.unwrap();
+        }
+
+        patience(PATIENCE, closing).await.unwrap();
+        let elapsed = began.elapsed();
+        assert!(elapsed >= Duration::from_millis(2_900));
+        assert!(elapsed < Duration::from_secs(8));
+        assert_eq!(recorder.closes(), [(true, false)]);
+        assert_eq!(
+            patience(PATIENCE, frame_from(&mut socket)).await.unwrap(),
+            None
+        );
+    }
+}
+
 // spec 15.3
 #[tokio::test]
 async fn waits_on_its_server_without_end_for_a_close_timeout_of_infinity_closing_once_it_answers() {

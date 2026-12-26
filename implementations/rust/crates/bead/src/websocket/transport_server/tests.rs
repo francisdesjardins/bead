@@ -2144,6 +2144,58 @@ async fn drops_a_connection_that_never_answers_its_close_once_the_timeout_passed
 }
 
 #[tokio::test]
+async fn drops_a_peer_that_does_not_answer_its_close_at_its_close_timeout_not_at_its_heartbeat() {
+    let (server, recorder, port) = started(&WebSocketTransportServerOptions {
+        heartbeat: Some(Duration::from_millis(300)),
+        close_timeout: Some(Duration::from_secs(3)),
+        ..WebSocketTransportServerOptions::default()
+    })
+    .await;
+    for (index, sends_pong) in [false, true].into_iter().enumerate() {
+        let count = index.saturating_add(1);
+        let (mut socket, _) = upgraded(port).await;
+        let handle = recorder.connections(count).await.pop().unwrap();
+        let mut ping = [0; 10];
+        patience(PATIENCE, socket.read_exact(&mut ping))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&ping[..2], b"\x89\x08");
+        let began = Instant::now();
+        let closing = server.close(&handle);
+        let mut close = [0; 4];
+        patience(PATIENCE, socket.read_exact(&mut close))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(close, [0x88, 2, 3, 232]);
+        if sends_pong {
+            rest(Duration::from_millis(450)).await;
+            socket.write_all(&pong_of(&[1])).await.unwrap();
+        }
+
+        assert!(patience(PATIENCE, closing).await.unwrap(), "closed");
+        let elapsed = began.elapsed();
+        assert!(elapsed >= Duration::from_millis(2_900));
+        assert!(elapsed < Duration::from_secs(8));
+        assert_eq!(
+            recorder.closes(count).await.pop(),
+            Some((false, handle)),
+            "unclean"
+        );
+        let mut tail = Vec::new();
+        let ending = patience(PATIENCE, socket.read_to_end(&mut tail))
+            .await
+            .unwrap();
+        if let Err(error) = ending {
+            assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
+        }
+        assert!(tail.is_empty(), "no ping after the close");
+    }
+    stopped(&server).await;
+}
+
+#[tokio::test]
 async fn waits_on_its_peer_without_end_for_a_close_timeout_of_infinity_arming_no_timer() {
     let (server, recorder, port) = started(&WebSocketTransportServerOptions {
         close_timeout: Some(NEVER),

@@ -4452,6 +4452,57 @@ test.describe('WebSocketTransportClient, its close timeout', () => {
     }
   });
 
+  test('drops a peer that does not answer its close at its close timeout, not at its heartbeat', async () => {
+    for (const sendsPong of [false, true]) {
+      await using raw = await startRaw();
+      await using client = createWebSocketTransportClient({
+        heartbeat: 300,
+        closeTimeout: 3_000,
+        WebSocket: TrackedWs,
+      });
+      const upgraded = raw.next();
+      await client.connect({ host, port: raw.port });
+      const socket = await upgraded;
+      const ping = Promise.withResolvers<void>();
+      const close = Promise.withResolvers<void>();
+      const chunks: Buffer[] = [];
+      socket.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+        const bytes = Buffer.concat(chunks);
+        if (bytes.length >= 14) {
+          ping.resolve();
+        }
+        if (bytes.length >= 22) {
+          close.resolve();
+        }
+      });
+
+      await ping.promise;
+      expect([...Buffer.concat(chunks).subarray(0, 2)]).toEqual([0x89, 0x88]);
+      const closed = nextEvent(client, 'close');
+      const began = performance.now();
+      const closing = client.disconnect();
+      await close.promise;
+      const send = sendsPong
+        ? setInterval(() => {
+            socket.write(frameOf(0xa, Uint8Array.of(1)));
+          }, 450)
+        : undefined;
+      try {
+        expect(await closed).toEqual([true, false]);
+        const elapsed = performance.now() - began;
+        expect(elapsed).toBeGreaterThanOrEqual(2_900);
+        expect(elapsed).toBeLessThan(8_000);
+        const bytes = Buffer.concat(chunks);
+        expect(bytes).toHaveLength(22);
+        expect(closeCodeOfMasked(bytes.subarray(14))).toBe(1000);
+        await closing;
+      } finally {
+        clearInterval(send);
+      }
+    }
+  });
+
   test('waits on its server without end for a close timeout of Infinity, closing once it answers', async () => {
     await using raw = await startRaw();
     // ! `ws` is handed the longest a timer holds, 2³¹ − 1 ms, which it arms on every close

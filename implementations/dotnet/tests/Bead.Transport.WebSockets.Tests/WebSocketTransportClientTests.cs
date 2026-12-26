@@ -4449,6 +4449,39 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Drops_a_peer_that_does_not_answer_its_close_at_its_close_timeout_not_at_its_heartbeat(bool sendsPong)
+    {
+        using var listener = new Listener(IPAddress.Loopback);
+        await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Heartbeat = TimeSpan.FromMilliseconds(300), CloseTimeout = TimeSpan.FromSeconds(3) });
+        var (told, closed) = EndOf(client);
+        var connecting = client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, CancellationToken = Cancelled });
+        var (peer, head) = await listener.Next();
+        using (peer)
+        {
+            await Listener.Upgrade(peer, head);
+            await connecting.WaitAsync(Patience, Cancelled);
+            var stream = peer.GetStream();
+            Assert.Equal(0x9, (await FrameFrom(stream))?.Opcode);
+            var began = Stopwatch.StartNew();
+            var closing = client.CloseConnection();
+            Assert.Equal(0x8, (await FrameFrom(stream))?.Opcode);
+            if (sendsPong)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(450), Cancelled);
+                await stream.WriteAsync(new byte[] { 0x8A, 1, 1 }, Cancelled);
+            }
+
+            Assert.Null(await FrameFrom(stream));
+            await closed.WaitAsync(Patience, Cancelled);
+            Assert.Equal(new object[] { (true, false) }, Described(told));
+            Assert.InRange(began.Elapsed.TotalMilliseconds, 2_900, 8_000);
+            await closing.WaitAsync(Patience, Cancelled);
+        }
+    }
+
     [Fact]
     public async Task Waits_on_its_server_without_end_for_a_close_timeout_of_infinity_closing_once_it_answers()
     {

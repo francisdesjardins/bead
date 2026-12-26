@@ -1874,6 +1874,34 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
     // what a close timeout holds or refuses is the durations' file's to play: infinite arms no
     // timer, and a peer that does not answer its close is waited on without end
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Drops_a_peer_that_does_not_answer_its_close_at_its_close_timeout_not_at_its_heartbeat(bool sendsPong)
+    {
+        await Start(new WebSocketTransportServerOptions { Heartbeat = TimeSpan.FromMilliseconds(300), CloseTimeout = TimeSpan.FromSeconds(3) });
+        var (peer, _) = await Upgraded(UpgradeRequest());
+        using (peer)
+        {
+            var handle = await Next(_connections);
+            var stream = peer.GetStream();
+            Assert.Equal(0x9, (await FrameFrom(stream))?.Opcode);
+            var began = Stopwatch.StartNew();
+            var closing = _server.CloseConnection(handle);
+            Assert.Equal(0x8, (await FrameFrom(stream))?.Opcode);
+            if (sendsPong)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(450), Cancelled);
+                await stream.WriteAsync(PongOf([1]), Cancelled);
+            }
+
+            Assert.Null(await FrameFrom(stream));
+            Assert.Equal((false, handle), await Next(_closes));
+            Assert.InRange(began.Elapsed.TotalMilliseconds, 2_900, 8_000);
+            await closing.WaitAsync(Patience, Cancelled);
+        }
+    }
+
     [Fact]
     public async Task Waits_on_its_peer_without_end_for_a_close_timeout_of_infinity_arming_no_timer()
     {
