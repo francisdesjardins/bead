@@ -932,10 +932,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
         made.push(
           `let ${local}_resolvers = (${local}_offer.resolvers)(&${local}.outbound());`,
           '',
-          '// * one line a procedure, each closure taking its own field of the record',
-          ...server.answered.map(({ procedureName }) => {
-            return `${local}.on_${toSnakeCase(procedureName)}(move |request, response| (${local}_resolvers.${snakeIdentifierOf(procedureName)})(request, response))?;`;
-          })
+          `${local}.on(${local}_resolvers)?;`
         );
       }
 
@@ -1003,9 +1000,7 @@ export const printRustWiring = (options: IRustWiringOptions): string[] => {
       if (client.commands.length > 0) {
         made.push(
           `let ${held}_commands = (options.services.${field}.commands)(&${held});`,
-          ...client.commands.map(({ procedureName }) => {
-            return `${held}.on_${toSnakeCase(procedureName)}(move |request, response| (${held}_commands.${snakeIdentifierOf(procedureName)})(request, response))?;`;
-          })
+          `${held}.on(${held}_commands)?;`
         );
       }
     }

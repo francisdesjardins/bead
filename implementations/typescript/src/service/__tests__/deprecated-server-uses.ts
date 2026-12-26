@@ -6,7 +6,7 @@
 
 // dependencies
 
-import { resolversOf } from '../definers';
+import { definersOf } from '../definers';
 import { createServiceServer, type ServiceResolvers } from '../server';
 import { ArchiveProcedures, CONNECTION } from './fixtures';
 
@@ -42,7 +42,7 @@ export const serverSideUses = (): readonly unknown[] => {
   const one = archive.to(CONNECTION);
   const each = archive.toEach([CONNECTION]);
   const others = archive.toOthers(CONNECTION);
-  const definers = resolversOf()(ArchiveProcedures);
+  const definers = definersOf()(ArchiveProcedures);
 
   return [
     one.command.ping,

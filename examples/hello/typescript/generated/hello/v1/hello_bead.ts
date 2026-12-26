@@ -7,7 +7,7 @@ import { protoCodecOf, validatorOf } from "@francisdesjardins/bead/proto";
 import type { CountDownRequest } from "./hello_pb.ts";
 import { AskNameRequestSchema, AskNameResponseSchema, CountDownRequestSchema, CountDownResponseSchema, SayHelloRequestSchema, SayHelloResponseSchema, TickSchema } from "./hello_pb.ts";
 import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf, resolversOf } from "@francisdesjardins/bead/service";
+import { commandOf, createServiceClient, createServiceServer, definersOf, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, requestOf } from "@francisdesjardins/bead/service";
 
 
 // * each request's rules, judged before its resolver, every rule a site of its own (spec 18, decision 0035)
@@ -132,7 +132,7 @@ export class HelloServer {
    */
   public readonly offer: IServiceServer<typeof HelloProcedures>['offer'];
   /**
-   * Registers a procedure's resolver by its name, before or after the offer.
+   * Registers one resolver by its procedure's name, or a service's whole set, before or after the offer.
    */
   public readonly on: IServiceServer<typeof HelloProcedures>['on'];
   /**
@@ -193,8 +193,8 @@ export class HelloClient {
 /**
  * A definer per procedure of `hello.v1.HelloService`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.
  */
-export const helloResolvers = <Dependencies extends object = object>(): ServiceDefiners<typeof HelloProcedures, Dependencies, HelloClient> => {
-  return resolversOf<Dependencies, HelloClient>()(HelloProcedures);
+export const helloDefiners = <Dependencies extends object = object>(): ServiceDefiners<typeof HelloProcedures, Dependencies, HelloClient> => {
+  return definersOf<Dependencies, HelloClient>()(HelloProcedures);
 };
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here

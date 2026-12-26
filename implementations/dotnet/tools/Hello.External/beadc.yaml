@@ -8,6 +8,13 @@ outputs:
   - language: csharp
     out: .work/generated
     messages: external
+    server:
+      transports:
+        webSocket: { kind: websocket }
+    client:
+      transports:
+        webSocket: { kind: websocket }
     gateway: {}
+    wiring: {}
 openapi:
   out: .work/openapi.json

@@ -4,8 +4,8 @@ use bead::{ResolverCall, ResolverError};
 use bead_protobuf::ProtoCodec;
 
 use super::Given;
+use crate::dependencies::locked;
 use crate::generated::messages::hello::v1::{AskNameRequest, AskNameResponse};
-use crate::run::locked;
 
 /// Answers the next name it was given, an empty one once none is left.
 pub(crate) async fn answer(

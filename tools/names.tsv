@@ -78,6 +78,7 @@ DebugFilter	IDebugFilter [record]	DebugFilter [record]	DebugFilter [record]	same
 DebugFilterSource	DebugFilterSource [choice]	-	DebugFilterSource [choice]	same
 DebugListener	-	-	DebugListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 DebugType	DebugType [choice]	DebugType [choice]	DebugType [choice]	same
+definersOf	definersOf [function]	-	-	own: infers a resolver's types from its procedure, where the C# and Rust sides state them in its signature (0018)
 DeprecatedListener	-	-	DeprecatedListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 DescriptorInit	IDescriptorInit [record]	-	DescriptorInit [record]	same
 Destination	IDestination [record]	Destination [record]	Destination [record]	same
@@ -93,6 +94,7 @@ EnvelopeHeader	EnvelopeHeader [choice]	IEnvelopeHeader [record]	EnvelopeHeader [
 EnvelopeKind	EnvelopeKind [choice]	EnvelopeKind [choice]	EnvelopeKind [choice]	same
 EnvelopeLayout	-	EnvelopeLayout [choice]	EnvelopeLayout [choice]	same
 EnvelopeListener	-	-	EnvelopeListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
+errorLineOf	errorLineOf [function]	ErrorLine.Of [function]	error_line_of [function]	rendered: of (0007, 0044)
 ErrorListener	-	-	ErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 escapedOf	escapedOf [function]	Escaped.Of [function]	escaped_of [function]	rendered: of (0007, 0044)
 Failure	IFailure [record]	Failure [record]	Failure [record]	same
@@ -258,7 +260,6 @@ ResolvedRequestOptions	IResolvedRequestOptions [record]	ResolvedRequestOptions [
 ResolverCall	-	-	ResolverCall [record]	own: a call a resolver written as a function answers, its request and its response, two parameters on the other sides (0018)
 ResolverError	-	-	ResolverError [choice]	own: a Result's error, where the other sides throw (0044)
 resolver_of	-	-	resolver_of [function]	own: makes a resolver's callback of an async function and what it is given, where the other sides' function gives the resolver itself (0018)
-resolversOf	resolversOf [function]	-	-	own: infers a resolver's types from its procedure, where the C# and Rust sides state them in its signature (0018)
 Response	IResponse [record]	IResponse [record]	Response [record]	same
 ResultHeader	IResultHeader [record]	ResultHeader [record]	ResultHeader [record]	same
 ROOT	ROOT [constant]	-	ROOT [constant]	same
@@ -294,7 +295,7 @@ ServiceCommandResolvers	ServiceCommandResolvers [record]	-	-	own: a client's rec
 ServiceCommands	ServiceCommands [record]	-	-	own: a service's commands by name, read from its descriptors, where the other sides generate each service's record (0018)
 ServiceConnection	IServiceConnection [record]	ServiceConnection [record]	ServiceConnection [record]	same
 ServiceConnections	IServiceConnections [record]	ServiceConnections [record]	ServiceConnections [record]	same
-ServiceDefiners	ServiceDefiners [record]	-	-	own: what `resolversOf` gives, a definer a procedure (0018)
+ServiceDefiners	ServiceDefiners [record]	-	-	own: what `definersOf` gives, a definer a procedure (0018)
 ServiceManager	IServiceManager [record], createServiceManager [function]	ServiceManager [record]	ServiceManager [record]	same
 ServiceManagerClient	IServiceManagerClient [record]	IServiceManagerClient [record]	ServiceManagerClient [record]	same
 ServiceManagerOptions	IServiceManagerOptions [record]	ServiceManagerOptions [record]	ServiceManagerOptions [record]	same

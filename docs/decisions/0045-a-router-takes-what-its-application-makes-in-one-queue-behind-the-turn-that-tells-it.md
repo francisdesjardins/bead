@@ -441,7 +441,7 @@ Judged: the second round's design and rationale, the design of the server stoppe
 records 0003, 0013, 0045 and 0059, `server.ts`, `client.ts`, `Server.cs`, `Client.cs`,
 `SerialScheduler.cs`, `RouterServer.cs`, `RouterCoreTests.cs`, `RouterCoreTests.ProceduresTaken.cs`,
 `server.rs`, `client.rs`, `life.rs`, `router/server.rs`, `testing/scripted.rs`,
-`builder/src/targets/csharp/wiring.ts`, `examples/hello/dotnet/Serving.cs`, .NET's `Timer.cs` and
+`builder/src/targets/csharp/wiring.ts`, `examples/hello/dotnet/generated/Hello/V1/BeadWiring.cs`, .NET's `Timer.cs` and
 `CancellationTokenRegistration.cs` at v10.0.0 and TC39's Explicit Resource Management, on `develop`
 at `7f9e8966`; dissent by claude-opus-5-6 at xhigh effort.
 

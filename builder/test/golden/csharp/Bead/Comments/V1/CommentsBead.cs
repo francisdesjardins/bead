@@ -296,6 +296,18 @@ public sealed class CommentsServer
         _service.On(procedure, callback);
     }
 
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(CommentsResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(CommentsProcedures.Escapes, resolvers.Escapes);
+        _service.On(CommentsProcedures.Trailing, resolvers.Trailing);
+        _service.On(CommentsProcedures.Detached, resolvers.Detached);
+        _service.On(CommentsProcedures.Block, resolvers.Block);
+        _service.On(CommentsProcedures.Indented, resolvers.Indented);
+        _service.On(CommentsProcedures.Empty, resolvers.Empty);
+    }
+
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
     public void Offer(global::Bead.IBeadServer server)
     {
@@ -563,6 +575,13 @@ public sealed class OldCommentsServer
         where TFailure : global::Bead.IApplicationFailure
     {
         _service.On(procedure, callback);
+    }
+
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(OldCommentsResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(OldCommentsProcedures.Escapes, resolvers.Escapes);
     }
 
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>

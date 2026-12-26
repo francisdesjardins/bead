@@ -532,6 +532,30 @@ public sealed class InteropServer
         _service.On(procedure, callback);
     }
 
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(InteropResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(InteropProcedures.Echo, resolvers.Echo);
+        _service.On(InteropProcedures.Fail, resolvers.Fail);
+        _service.On(InteropProcedures.Slow, resolvers.Slow);
+        _service.On(InteropProcedures.Cancellations, resolvers.Cancellations);
+        _service.On(InteropProcedures.Denied, resolvers.Denied);
+        _service.On(InteropProcedures.Broken, resolvers.Broken);
+        _service.On(InteropProcedures.Bytes, resolvers.Bytes);
+        _service.On(InteropProcedures.Ask, resolvers.Ask);
+        _service.On(InteropProcedures.Ticks, resolvers.Ticks);
+        _service.On(InteropProcedures.Tick, resolvers.Tick);
+        _service.On(InteropProcedures.Login, resolvers.Login);
+        _service.On(InteropProcedures.Logout, resolvers.Logout);
+        _service.On(InteropProcedures.Whoami, resolvers.Whoami);
+        _service.On(InteropProcedures.Register, resolvers.Register);
+        _service.On(InteropProcedures.Unregister, resolvers.Unregister);
+        _service.On(InteropProcedures.EndSession, resolvers.EndSession);
+        _service.On(InteropProcedures.EndSessionsOf, resolvers.EndSessionsOf);
+        _service.On(InteropProcedures.Checked, resolvers.Checked);
+    }
+
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
     public void Offer(global::Bead.IBeadServer server)
     {
@@ -642,6 +666,13 @@ public sealed class InteropClient
 
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public InteropNotifications Notifications { get; }
+
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(InteropCommandResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(InteropProcedures.Clock, resolvers.Clock);
+    }
 
     /// <summary>Registers the resolver of a command it answers.</summary>
     public void On<TRequest, TResult, TFailure>(

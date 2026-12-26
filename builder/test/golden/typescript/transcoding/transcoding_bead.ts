@@ -7,7 +7,7 @@ import { codePointLength, protoCodecOf, validatorOf } from "@francisdesjardins/b
 import type { Ruled } from "./transcoding_pb.ts";
 import { AskResponseSchema, BookSchema, CancelsRequestSchema, CancelsResponseSchema, EdgesSchema, EverythingSchema, FailRequestSchema, GetBookRequestSchema, GetOperationRequestSchema, ListBooksRequestSchema, ListBooksResponseSchema, ListOperationsRequestSchema, ListOperationsResponseSchema, OperationSchema, RequiringSchema, RuledSchema, TickSchema, TicksRequestSchema, TicksResponseSchema, UpdateBookRequestSchema, WhoAmIResponseSchema } from "./transcoding_pb.ts";
 import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf, resolversOf } from "@francisdesjardins/bead/service";
+import { commandOf, createServiceClient, createServiceServer, definersOf, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
 import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { NeedsSchema, NeedsUpdateSchema } from "./transcoding-required_pb.ts";
 
@@ -346,7 +346,7 @@ export class TranscodingServer {
    */
   public readonly offer: IServiceServer<typeof TranscodingProcedures>['offer'];
   /**
-   * Registers a procedure's resolver by its name, before or after the offer.
+   * Registers one resolver by its procedure's name, or a service's whole set, before or after the offer.
    */
   public readonly on: IServiceServer<typeof TranscodingProcedures>['on'];
   /**
@@ -507,8 +507,8 @@ export class TranscodingClient {
 /**
  * A definer per procedure of `bead.transcoding.v1.TranscodingService`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.
  */
-export const transcodingResolvers = <Dependencies extends object = object>(): ServiceDefiners<typeof TranscodingProcedures, Dependencies, TranscodingClient> => {
-  return resolversOf<Dependencies, TranscodingClient>()(TranscodingProcedures);
+export const transcodingDefiners = <Dependencies extends object = object>(): ServiceDefiners<typeof TranscodingProcedures, Dependencies, TranscodingClient> => {
+  return definersOf<Dependencies, TranscodingClient>()(TranscodingProcedures);
 };
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here

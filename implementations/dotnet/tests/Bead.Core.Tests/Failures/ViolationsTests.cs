@@ -211,6 +211,12 @@ public sealed class ViolationsTests
         Assert.Equal([.. expected.GetProperty("violations").EnumerateArray().Select(ViolationOf).Select(Shown)], read.Violations.Select(Shown));
         Assert.Equal(expected.TryGetProperty("more", out var count) ? count.GetInt64() : null, read.More);
         Assert.Equal(expected.TryGetProperty("stopped", out var told) && told.GetBoolean(), read.Stopped);
+
+        // what the message of a failure of that detail writes of it (7.7, 7.8)
+        var line = entry.GetProperty("line").GetString()!;
+        var failure = FailureException.OfReceived(Failure.OfProtocol(ProtocolCode.PayloadInvalid, detail), RouterSide.Client);
+
+        Assert.Equal($"server protocol failure 52 PAYLOAD_INVALID{(line.Length == 0 ? "" : $": {line}")}", failure.Message);
     }
 
     [Fact]

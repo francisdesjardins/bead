@@ -1,6 +1,6 @@
 // ── URL path ──────────────────────────────────────────────────────────────────
 
-import { escapedOf } from '../failures/errors';
+import { escapedOf } from '../failures/escaped';
 
 // constants
 

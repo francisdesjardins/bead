@@ -431,9 +431,7 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
   const stationService = new StationServer(stationOffer.options);
   const stationResolvers = stationOffer.resolvers(stationService);
 
-  // * one line a procedure: the compiler holds the record whole
-  stationService.on('report', stationResolvers.report);
-  stationService.on('watch', stationResolvers.watch);
+  stationService.on(stationResolvers);
   stationService.offer(server);
 
   const gateway = createHTTPGateway({
@@ -457,31 +455,31 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
   const webSocketStation = new StationClient(webSocketClient, services.station.client);
   const webSocketStationCommands = services.station.commands(webSocketStation);
 
-  webSocketStation.on('askName', webSocketStationCommands.askName);
+  webSocketStation.on(webSocketStationCommands);
 
   const httpClient = createHTTPClient(transports.client.http.client);
   const httpStation = new StationClient(httpClient, services.station.client);
   const httpStationCommands = services.station.commands(httpStation);
 
-  httpStation.on('askName', httpStationCommands.askName);
+  httpStation.on(httpStationCommands);
 
   const mqttClient = createClient({ transport: mqttClientParticipant.client(transports.client.mqtt.transport) }, transports.client.mqtt.client);
   const mqttStation = new StationClient(mqttClient, services.station.client);
   const mqttStationCommands = services.station.commands(mqttStation);
 
-  mqttStation.on('askName', mqttStationCommands.askName);
+  mqttStation.on(mqttStationCommands);
 
   const mqttReportClient = createClient({ transport: mqttClientParticipant.client(transports.client.mqttReport.transport) }, transports.client.mqttReport.client);
   const mqttReportStation = new StationClient(mqttReportClient, services.station.client);
   const mqttReportStationCommands = services.station.commands(mqttReportStation);
 
-  mqttReportStation.on('askName', mqttReportStationCommands.askName);
+  mqttReportStation.on(mqttReportStationCommands);
 
   const amqpClient = createClient({ transport: amqpClientParticipant.client(transports.client.amqp.transport) }, transports.client.amqp.client);
   const amqpStation = new StationClient(amqpClient, services.station.client);
   const amqpStationCommands = services.station.commands(amqpStation);
 
-  amqpStation.on('askName', amqpStationCommands.askName);
+  amqpStation.on(amqpStationCommands);
 
   const start = async (): Promise<IWiringAddresses> => {
     const webSocketAddress = await webSocketTransport.start(transports.server.webSocket.start);

@@ -92,11 +92,13 @@ pub use envelope::{
     CancelHeader, ChunkHeader, Credential, CreditHeader, EnvelopeHeader, FailureHeader,
     FailureRecord, NotificationHeader, RequestHeader, ResultHeader,
 };
+pub use failures::error_line::error_line_of;
 pub use failures::errors::{
     CallError, CapacityError, ConnectError, Disposed, ProgrammerError, ReadyStateError,
     ReconnectError, Refusal, ResolverError, TransportError,
 };
-pub use failures::failure::{Failure, FailureOrigin, ProcedureAddress, escaped_of};
+pub use failures::escaped::escaped_of;
+pub use failures::failure::{Failure, FailureOrigin, ProcedureAddress};
 pub use failures::violations::{
     CLOSING_BYTES, Judged, ReadViolations, Violation, ViolationHolder, detail_bound_of,
     violations_detail_of, violations_of, words_of,

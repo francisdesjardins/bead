@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 use crate::envelope::constants::{FailureScope, ProtocolCode, RouterSide};
 use crate::envelope::{EnvelopeHeader, FailureRecord};
+use crate::failures::escaped::{escaped_of, write_escaped};
+use crate::failures::violations::{Violation, violations_of};
 
 #[cfg(test)]
 mod tests;
@@ -186,7 +188,7 @@ impl Failure {
     }
 
     /// Why, in its raiser's words; empty when it says nothing. It is raw, as it came: the
-    /// failure's message writes it through [`escaped_of`].
+    /// failure's message writes it escaped (spec 7.7, 7.8).
     #[must_use]
     pub fn detail(&self) -> &str {
         &self.detail
@@ -331,11 +333,83 @@ impl fmt::Display for Failure {
 
         if !self.detail.is_empty() {
             formatter.write_str(": ")?;
-            write_escaped(formatter, &self.detail)?;
+            write_detail(formatter, self)?;
         }
 
         Ok(())
     }
+}
+
+// a failure's detail as its message writes it (spec 7.7): the violations it gives, or its text
+fn write_detail(formatter: &mut fmt::Formatter<'_>, failure: &Failure) -> fmt::Result {
+    let read = violations_of(failure);
+    let text = failure.detail.strip_suffix('\n').unwrap_or(&failure.detail);
+
+    // * each violation is a line, and the closing one: a text after it, a single line feed aside, has
+    // the detail written whole, since no reader gives it
+    let is_listed = if read.more.is_none() && !read.stopped {
+        !read.violations.is_empty()
+    } else {
+        text.matches('\n').count() == read.violations.len()
+    };
+
+    if !is_listed {
+        return write_escaped(formatter, &failure.detail);
+    }
+
+    if read.violations.is_empty() {
+        // a closing line alone: how many were left out, or that its side stopped
+        formatter.write_str("no violation written")?;
+
+        return match read.more {
+            _ if read.stopped => formatter.write_str(", stopped at the first"),
+            None | Some(0) => Ok(()),
+            Some(more) => write!(formatter, ", {more} left out"),
+        };
+    }
+
+    for (index, violation) in read.violations.iter().enumerate() {
+        if index > 0 {
+            formatter.write_str("; ")?;
+        }
+
+        write_violation(formatter, violation)?;
+    }
+
+    // how many were left out, that their side stopped, or no count given
+    match read.more {
+        _ if read.stopped => formatter.write_str(", then stopped"),
+        None => formatter.write_str(", the count not given"),
+        Some(0) => Ok(()),
+        Some(more) => write!(formatter, ", and {more} more"),
+    }
+}
+
+// a violation as the message writes it: its field, its words, then its rule in parentheses
+fn write_violation(formatter: &mut fmt::Formatter<'_>, violation: &Violation) -> fmt::Result {
+    let path = violation.field_path.as_deref().map(escaped_of);
+    let field = if violation.for_key {
+        Some(path.map_or_else(|| "key".to_owned(), |path| format!("key of {path}")))
+    } else {
+        path.map(Cow::into_owned)
+    };
+    let words = violation.message.as_deref().map(escaped_of);
+    let said: Vec<&str> = [field.as_deref(), words.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+
+    formatter.write_str(&said.join(": "))?;
+
+    if !said.is_empty() {
+        if violation.rule_id.is_empty() {
+            return Ok(());
+        }
+
+        formatter.write_str(" ")?;
+    }
+
+    write!(formatter, "({})", escaped_of(&violation.rule_id))
 }
 
 impl Error for Failure {
@@ -345,72 +419,6 @@ impl Error for Failure {
             source
         })
     }
-}
-
-/// `text` escaped as a failure's message writes its detail (spec 7.7).
-///
-/// It is written as a JSON writer writes a string between its quotation marks, with U+007F to
-/// U+009F, U+2028 to U+202E and U+2066 to U+2069 written as `\u` and four lower-case hexadecimal
-/// digits too. Between quotation marks, it reads back as a JSON string's body. It is borrowed when
-/// nothing in it is escaped.
-#[must_use]
-pub fn escaped_of(text: &str) -> Cow<'_, str> {
-    if !text.chars().any(|character| escape_of(character).is_some()) {
-        return Cow::Borrowed(text);
-    }
-
-    let mut escaped = String::with_capacity(text.len());
-
-    // a String takes every write
-    write_escaped(&mut escaped, text).ok();
-
-    Cow::Owned(escaped)
-}
-
-// how a character is escaped
-#[derive(Clone, Copy)]
-enum Escape {
-    Short(&'static str),
-    Unicode(u32),
-}
-
-// the escape of `character`, none when it is written as it is
-fn escape_of(character: char) -> Option<Escape> {
-    match character {
-        '"' => Some(Escape::Short("\\\"")),
-        '\\' => Some(Escape::Short("\\\\")),
-        '\u{8}' => Some(Escape::Short("\\b")),
-        '\t' => Some(Escape::Short("\\t")),
-        '\n' => Some(Escape::Short("\\n")),
-        '\u{c}' => Some(Escape::Short("\\f")),
-        '\r' => Some(Escape::Short("\\r")),
-        '\u{0}'..='\u{1f}'
-        | '\u{7f}'..='\u{9f}'
-        | '\u{2028}'..='\u{202e}'
-        | '\u{2066}'..='\u{2069}' => Some(Escape::Unicode(u32::from(character))),
-        _ => None,
-    }
-}
-
-// writes `text` as `escaped_of` gives it, each run before an escape in one write
-fn write_escaped<W: fmt::Write>(writer: &mut W, text: &str) -> fmt::Result {
-    for piece in text.split_inclusive(|character| escape_of(character).is_some()) {
-        let mut characters = piece.chars();
-
-        match characters.next_back().and_then(escape_of) {
-            Some(escape) => {
-                writer.write_str(characters.as_str())?;
-
-                match escape {
-                    Escape::Short(short) => writer.write_str(short)?,
-                    Escape::Unicode(code) => write!(writer, "\\u{code:04x}")?,
-                }
-            }
-            None => writer.write_str(piece)?,
-        }
-    }
-
-    Ok(())
 }
 
 /// A count of bytes as a report, an error or a failure's detail writes it: `1 byte`, or `0 bytes`,

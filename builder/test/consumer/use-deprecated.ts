@@ -14,13 +14,13 @@ import {
   OldCommentsClient,
   OldCommentsProcedures,
   type OldCommentsResolvers,
-  oldCommentsResolvers,
+  oldCommentsDefiners,
 } from '../golden/typescript/bead/comments/v1/comments_bead.ts';
 import {
   GreeterClient,
   GreeterProcedures,
   type GreeterResolvers,
-  greeterResolvers,
+  greeterDefiners,
   GreeterServer,
   type GreeterWindows,
 } from '../golden/typescript/bead/messages/v1/messages_bead.ts';
@@ -101,7 +101,7 @@ export const resolvers: Partial<GreeterResolvers> = {
 };
 
 // reported: `watch` is deprecated. Use sayHello.
-export const definer: unknown = greeterResolvers().watch;
+export const definer: unknown = greeterDefiners().watch;
 
 // reported: `watch` is deprecated. Use sayHello.
 export const windows: GreeterWindows = { watch: 5 };
@@ -113,8 +113,8 @@ export const serviceUses = (): readonly unknown[] => {
   // reported: `OldCommentsResolvers` is deprecated. Use CommentsService.
   const escapes: OldCommentsResolvers['escapes'] | undefined = undefined;
 
-  // reported: `oldCommentsResolvers` is deprecated. Use CommentsService.
-  const definers = oldCommentsResolvers();
+  // reported: `oldCommentsDefiners` is deprecated. Use CommentsService.
+  const definers = oldCommentsDefiners();
 
   // reported: `OldCommentsProcedures` is deprecated. Use CommentsService.
   return [old, escapes, definers, OldCommentsProcedures];

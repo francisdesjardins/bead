@@ -230,6 +230,13 @@ public sealed class ToServer
         _service.On(procedure, callback);
     }
 
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(ToResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(ToProcedures.To, resolvers.To);
+    }
+
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
     public void Offer(global::Bead.IBeadServer server)
     {
@@ -272,6 +279,13 @@ public sealed class ToClient
 
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public ToNotifications Notifications { get; }
+
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(ToCommandResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(ToProcedures.Notify, resolvers.Notify);
+    }
 
     /// <summary>Registers the resolver of a command it answers.</summary>
     public void On<TRequest, TResult, TFailure>(

@@ -7,11 +7,10 @@ use std::sync::Arc;
 
 use bead::{AdmissionHook, resolver_of};
 
-use crate::dependencies::Dependencies;
+use crate::dependencies::{Dependencies, locked};
 use crate::generated::services::hello::v1::{
     HelloAdmissions, HelloOutbound, HelloResolvers, HelloServerOptions,
 };
-use crate::run::locked;
 
 /// What each resolver of this service is given.
 #[derive(Debug, Clone)]

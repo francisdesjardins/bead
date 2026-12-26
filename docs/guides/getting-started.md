@@ -540,7 +540,7 @@ internal static class GetStationStatus
             // the call answers PROCEDURE_FAILED
             catch (TimeoutException exception)
             {
-                Console.Error.Write($"server: promptOperator timed out: {Lines.Of(exception)}\n");
+                Console.Error.Write($"server: promptOperator timed out: {ErrorLine.Of(exception)}\n");
                 operatorAnswer = "no answer";
             }
 
@@ -625,34 +625,21 @@ internal static class StationResolversOf
 
 A request that breaks its rules never gets here. The server has already answered `PAYLOAD_INVALID`.
 
-`dotnet/Lines.cs` formats an error for the console. A Bead failure's message is already escaped. Any other
-message goes through `Escaped.Of`:
-
-```csharp
-using Bead;
-
-namespace StationHost;
-
-/// <summary>What a line of the server's shows of an error (spec 7.7).</summary>
-internal static class Lines
-{
-    /// <summary>An error's line: a failure's message as the library wrote it, escaped already; any other escaped.</summary>
-    public static string Of(Exception reason)
-    {
-        return reason is FailureException ? reason.Message : Escaped.Of(reason.Message);
-    }
-}
-```
-
 ### The host
 
 `WebSocketServer` is a Bead server and its WebSocket transport together. It runs its own Kestrel server on
-its own port, apart from any ASP.NET Core application you have. Two things to set up:
+its own port, apart from any ASP.NET Core application you have. Three things to set up:
 
 - `Origins` lists the pages that may connect, besides those of the server's own origin. A browser from any
   other origin gets a 403. A client outside a browser sends no origin and is not concerned.
 - Bead opens no port for its metrics, so this host serves them at `/metrics` from a small ASP.NET Core
   application.
+- A signal is yours to hear. The program listens for SIGINT, which Ctrl-C sends, and SIGTERM from before the
+  start, and stops the server on either. Bead's server leaves signals alone: with no handler, one ends the
+  process at once and cuts its connections. ASP.NET Core's host takes both for itself, so the metrics'
+  application is given a `QuietLifetime`, which leaves them to the program.
+
+`ErrorLine.Of` gives an error's message as one line, with nothing in it that acts on your terminal.
 
 The transport also limits the size and the pace of what a connection sends. The defaults are fine here, and
 [Survive a dropped connection](cookbook-realtime.md#survive-a-dropped-connection) describes them.
@@ -660,6 +647,7 @@ The transport also limits the size and the pace of what a connection sends. The 
 `dotnet/Program.cs`:
 
 ```csharp
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Bead;
 using Bead.Transport.WebSockets;
@@ -667,77 +655,138 @@ using Bead.Transport.WebSockets;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Station.V1;
 using StationHost;
 using StationHost.Resolvers;
 
 // StationService over WebSocket on 127.0.0.1, and its metrics on /metrics, a port apart: its first
-// line on the standard output says both ports, {"port":n,"metrics":m}; it serves until its
-// standard input closes. `dotnet run -- 8080` serves on 8080, no argument on any free port.
-var port = args.Length > 0 ? ushort.Parse(args[0], System.Globalization.CultureInfo.InvariantCulture) : (ushort)0;
+// line on the standard output says both ports, {"port":n,"metrics":m}; it serves until SIGINT or
+// SIGTERM. `dotnet run -- 8080` serves on 8080, no argument on any free port.
 
-var metrics = new MetricsRegistry();
-
-await using var server = new WebSocketServer<string>(new WebSocketServerOptions
+// * the run: its last error a line, and exit 1
+try
 {
-    Server = new ServerOptions { MetricsRegistry = metrics },
-    Transport = new WebSocketTransportServerOptions
+    var port = args.Length > 0 ? ushort.Parse(args[0], System.Globalization.CultureInfo.InvariantCulture) : (ushort)0;
+
+    var metrics = new MetricsRegistry();
+
+    var server = new WebSocketServer<string>(new WebSocketServerOptions
     {
-        // ! a page's upgrade is refused 403 unless its Origin is the server's own or one listed here,
-        // exactly; a client outside a browser sends none
-        Origins = ["http://localhost:5173"],
-    },
-});
+        Server = new ServerOptions { MetricsRegistry = metrics },
+        Transport = new WebSocketTransportServerOptions
+        {
+            // ! a page's upgrade is refused 403 unless its Origin is the server's own or one listed here,
+            // exactly; a client outside a browser sends none
+            Origins = ["http://localhost:5173"],
+        },
+    });
 
-server.Router.Error += (reason, connectionHandle) =>
+    server.Router.Error += (reason, connectionHandle) =>
+    {
+        Console.Error.Write($"server: {connectionHandle ?? "no connection"}: {ErrorLine.Of(reason)}\n");
+    };
+    server.Transport.Error += (reason, connectionHandle) =>
+    {
+        Console.Error.Write($"server: {connectionHandle ?? "no connection"}: {ErrorLine.Of(reason)}\n");
+    };
+    server.Transport.Refusal += (refusal) =>
+    {
+        Console.Error.Write($"server: refused {refusal.Status} {refusal.Reason}\n");
+    };
+
+    // * StationService: its resolvers over the dependencies made here, then offered on the server
+    var dependencies = new Dependencies(new HashSet<string> { "ST-001", "ST-002" });
+    var station = new StationServer();
+
+    station.On(StationResolversOf.Of(dependencies, station.Outbound));
+    station.Offer(server);
+
+    // * Bead opens no port for its metrics: the application serves the registry's text where it likes
+    var builder = WebApplication.CreateSlimBuilder();
+
+    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    // its first line on the standard output is the ports', not the host's log
+    builder.Logging.ClearProviders();
+    builder.Services.AddSingleton<IHostLifetime, QuietLifetime>();
+
+    var application = builder.Build();
+
+    application.MapGet("/metrics", () =>
+    {
+        var exposition = metrics.Exposition();
+
+        return Results.Text(exposition.Text, exposition.ContentType);
+    });
+
+    // * SIGINT and SIGTERM, each heard from here on, the start among it
+    var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    void Hear(PosixSignalContext context)
+    {
+        context.Cancel = true;
+        stopping.TrySetResult();
+    }
+
+    using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Hear);
+    using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Hear);
+
+    async Task Serve()
+    {
+        var address = await server.Transport.Start(new TransportServerStartOptions { Address = "127.0.0.1", Port = port, FindOpenPort = port == 0 });
+
+        await application.StartAsync();
+
+        var metricsPort = new Uri(application.Urls.First()).Port;
+
+        Console.Out.Write($"{JsonSerializer.Serialize(new Dictionary<string, int> { ["port"] = address.Port, ["metrics"] = metricsPort })}\n");
+        await stopping.Task;
+    }
+
+    // the server is stopped even where the metrics' application fails to
+    async Task Stop()
+    {
+        try
+        {
+            await application.StopAsync();
+        }
+        finally
+        {
+            await server.DisposeAsync();
+        }
+    }
+
+    // ! the first of the two: a signal amid the start waits for nothing
+    var ended = await Task.WhenAny(Serve(), stopping.Task);
+
+    // * stopped after a start that failed too, whose reason comes before the stop's
+    var stopped = Stop();
+
+    await Task.WhenAny(stopped);
+    await ended;
+    await stopped;
+}
+catch (Exception exception)
 {
-    Console.Error.Write($"server: {connectionHandle ?? "no connection"}: {Lines.Of(reason)}\n");
-};
-server.Transport.Error += (reason, connectionHandle) =>
+    Console.Error.Write($"server: {ErrorLine.Of(exception)}\n");
+    Environment.ExitCode = 1;
+}
+
+// in place of the lifetime ASP.NET Core gives a host, which would take the program's signals
+internal sealed class QuietLifetime : IHostLifetime
 {
-    Console.Error.Write($"server: {connectionHandle ?? "no connection"}: {Lines.Of(reason)}\n");
-};
-server.Transport.Refusal += (refusal) =>
-{
-    Console.Error.Write($"server: refused {refusal.Status} {refusal.Reason}\n");
-};
+    public Task WaitForStartAsync(CancellationToken cancellationToken)
+    {
+        return Task.CompletedTask;
+    }
 
-// * StationService: its resolvers over the dependencies made here, then offered on the server
-var dependencies = new Dependencies(new HashSet<string> { "ST-001", "ST-002" });
-var station = new StationServer();
-var resolvers = StationResolversOf.Of(dependencies, station.Outbound);
-
-station.On(StationProcedures.GetStationStatus, resolvers.GetStationStatus);
-station.On(StationProcedures.WatchTelemetry, resolvers.WatchTelemetry);
-station.Offer(server);
-
-var address = await server.Transport.Start(new TransportServerStartOptions { Address = "127.0.0.1", Port = port, FindOpenPort = port == 0 });
-
-// * Bead opens no port for its metrics: the application serves the registry's text where it likes
-var builder = WebApplication.CreateSlimBuilder();
-
-builder.WebHost.UseUrls("http://127.0.0.1:0");
-// its first line on the standard output is the ports', not the host's log
-builder.Logging.ClearProviders();
-
-await using var application = builder.Build();
-
-application.MapGet("/metrics", () =>
-{
-    var exposition = metrics.Exposition();
-
-    return Results.Text(exposition.Text, exposition.ContentType);
-});
-await application.StartAsync();
-
-var metricsPort = new Uri(application.Urls.First()).Port;
-
-await Console.Out.WriteAsync($"{JsonSerializer.Serialize(new Dictionary<string, int> { ["port"] = address.Port, ["metrics"] = metricsPort })}\n");
-await Console.Out.FlushAsync();
-
-await Console.In.ReadToEndAsync();
-await application.StopAsync();
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        return Task.CompletedTask;
+    }
+}
 ```
 
 From `dotnet/`, build it and start it on port 8080:
@@ -753,7 +802,9 @@ The build ends with no warning and no error. The server's first line gives its t
 {"port":8080,"metrics":50984}
 ```
 
-It runs until its standard input closes.
+It runs until Ctrl-C or SIGTERM. It then closes each connection with 1001, going away, waits up to 5 seconds
+for a client that does not answer, and exits 0. If it cannot start, say because the port is taken, it prints
+why on its standard error and exits 1.
 
 ## 7. Write the TypeScript client
 
@@ -848,8 +899,10 @@ call is under way. Two details of the code:
 - With a window of 1, the next sample is sent only after your callback has finished with the last one,
   including any promise it returns.
 
-What comes from the server is printed through `escapedOf`, for the same reason as on the server. The
-violations of a `PAYLOAD_INVALID` come from `violationsOf`.
+What comes from the server is printed through `escapedOf`, for the same reason as on the server. A failure's
+message is already escaped, and it gives the violations of a `PAYLOAD_INVALID` on one line. That line is for a
+person. A program reads the violations by `violationsOf` and never the message: this client looks at the first
+one's `fieldPath` and `ruleId` to know that it was the station's id that broke its pattern.
 
 `typescript/src/main.ts`:
 
@@ -859,13 +912,8 @@ violations of a `PAYLOAD_INVALID` come from `violationsOf`.
 // `node src/main.ts <port>`.
 
 import { setTimeout as sleep } from 'node:timers/promises';
-import {
-  escapedOf,
-  FailureError,
-  FailureScope,
-  ProtocolCode,
-} from '@francisdesjardins/bead/client';
-import { type IViolation, violationsOf } from '@francisdesjardins/bead/service';
+import { errorLineOf, escapedOf, FailureError, ProtocolCode } from '@francisdesjardins/bead/client';
+import { violationsOf } from '@francisdesjardins/bead/service';
 import { createWebSocketClient } from '@francisdesjardins/bead/websocket-client';
 import { StationClient, StationFailures } from '../generated/station/v1/station_bead.ts';
 
@@ -876,124 +924,122 @@ const say = (line: string): void => {
   process.stdout.write(`${line}\n`);
 };
 
-// * a peer's text goes through escapedOf before it is printed: one line, and no control sequence
-// reaches the terminal (spec 7.7)
-const violationLineOf = ({ fieldPath, message, ruleId }: IViolation): string => {
-  return `${escapedOf(fieldPath ?? '')}: ${escapedOf(message ?? '')} (${escapedOf(ruleId)})`;
-};
-
-// a PAYLOAD_INVALID's violations, read from its detail by violationsOf, never from its message
-const violationsLineOf = (error: FailureError): string => {
-  const { more = 0, violations } = violationsOf(error);
-
-  if (violations.length === 0) {
-    return escapedOf(error.detail);
-  }
-
-  return `${violations.map(violationLineOf).join('; ')}${more > 0 ? `, and ${String(more)} more` : ''}`;
-};
-
 const isPayloadInvalid = (error: unknown): error is FailureError => {
-  return (
-    error instanceof FailureError &&
-    error.scope === FailureScope.PROTOCOL &&
-    error.code === ProtocolCode.PAYLOAD_INVALID
-  );
+  return error instanceof FailureError && error.isProtocol(ProtocolCode.PAYLOAD_INVALID);
 };
 
-const port = Number(process.argv[2]);
-
-await using client = createWebSocketClient();
-// * a window of 1: the next sample comes once the callback before it has settled
-const station = new StationClient(client, { windows: { watchTelemetry: 1 } });
-
-// ! registered before connect: the server may ask as soon as a call is under way
-let prompts = 0;
-
-station.on('promptOperator', async (request, response) => {
-  prompts += 1;
-  say(`client: promptOperator asked "${escapedOf(request.payload.question)}"`);
-
-  await response({ acknowledged: true, note: 'checked by Node' });
-});
-
-await client.connect({ host: '127.0.0.1', port });
-
-// 1. a valid request: the server prompts the operator, then answers
-const status = await station.getStationStatus({ stationId: 'ST-001' });
-
-say(
-  `client: getStationStatus ST-001 answered online=${status.online} operatorAnswer="${escapedOf(status.operatorAnswer)}" (prompts so far: ${prompts})`
-);
-
-// 2. a request its rules refuse: PAYLOAD_INVALID, before the resolver, so no prompt
+// * the run: its last error a line, then exit 1 once it is out
 try {
-  await station.getStationStatus({ stationId: 'station one' });
-  say('client: getStationStatus "station one" answered, unexpectedly');
-} catch (error) {
-  if (isPayloadInvalid(error)) {
+  const port = Number(process.argv[2]);
+
+  await using client = createWebSocketClient();
+  // * a window of 1: the next sample comes once the callback before it has settled
+  const station = new StationClient(client, { windows: { watchTelemetry: 1 } });
+
+  // ! registered before connect: the server may ask as soon as a call is under way
+  let prompts = 0;
+
+  station.on('promptOperator', async (request, response) => {
+    prompts += 1;
+    // * a peer's text goes through escapedOf before it is printed: one line, and no control sequence
+    // reaches the terminal (spec 7.7)
+    say(`client: promptOperator asked "${escapedOf(request.payload.question)}"`);
+
+    await response({ acknowledged: true, note: 'checked by Node' });
+  });
+
+  await client.connect({ host: '127.0.0.1', port });
+
+  // 1. a valid request: the server prompts the operator, then answers
+  const status = await station.getStationStatus({ stationId: 'ST-001' });
+
+  say(
+    `client: getStationStatus ST-001 answered online=${status.online} operatorAnswer="${escapedOf(status.operatorAnswer)}" (prompts so far: ${prompts})`
+  );
+
+  // 2. a request its rules refuse: PAYLOAD_INVALID, before the resolver, so no prompt
+  try {
+    await station.getStationStatus({ stationId: 'station one' });
+    say('client: getStationStatus "station one" answered, unexpectedly');
+  } catch (error) {
+    if (!isPayloadInvalid(error)) {
+      throw error;
+    }
+
+    // a failure's message is one line, escaped already
     say(
-      `client: getStationStatus "station one" refused PAYLOAD_INVALID, ${violationsLineOf(error)} (prompts so far: ${prompts})`
+      `client: getStationStatus "station one" refused, ${error.message} (prompts so far: ${prompts})`
     );
-  } else {
-    throw error;
-  }
-}
 
-// 3. a station the server does not know: the service's own failure
-try {
-  await station.getStationStatus({ stationId: 'ST-999' });
-} catch (error) {
-  if (StationFailures.is(error, 'UNKNOWN_STATION')) {
+    // * a program acts on the violation's field and its rule, never on the message
+    const [violation] = violationsOf(error).violations;
+
+    if (violation?.fieldPath === 'station_id' && violation.ruleId === 'string.pattern') {
+      say('client: a station id is ST- and three digits, as in ST-001');
+    }
+  }
+
+  // 3. a station the server does not know: the service's own failure
+  try {
+    await station.getStationStatus({ stationId: 'ST-999' });
+  } catch (error) {
+    if (!StationFailures.is(error, 'UNKNOWN_STATION')) {
+      throw error;
+    }
+
     say(
       `client: getStationStatus ST-999 failed UNKNOWN_STATION, ${escapedOf(error.detail)} (prompts so far: ${prompts})`
     );
-  } else {
-    throw error;
   }
-}
 
-// 4. the subscription, paced: one callback at a time, the latest sample after each
-const SAMPLES = 20;
-const received: number[] = [];
-let inFlight = 0;
-let most = 0;
-const last = Promise.withResolvers<void>();
+  // 4. the subscription, paced: one callback at a time, the latest sample after each
+  const SAMPLES = 20;
+  const received: number[] = [];
+  let inFlight = 0;
+  let most = 0;
+  const last = Promise.withResolvers<void>();
 
-const registration = await station.notifications.watchTelemetry(
-  { stationId: 'ST-001', samples: SAMPLES },
-  async (sample) => {
-    inFlight += 1;
-    most = Math.max(most, inFlight);
-    received.push(sample.sequence);
-    await sleep(HOLD_MS);
-    inFlight -= 1;
+  const registration = await station.notifications.watchTelemetry(
+    { stationId: 'ST-001', samples: SAMPLES },
+    async (sample) => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      received.push(sample.sequence);
+      await sleep(HOLD_MS);
+      inFlight -= 1;
 
-    if (sample.sequence === SAMPLES) {
-      last.resolve();
+      if (sample.sequence === SAMPLES) {
+        last.resolve();
+      }
     }
+  );
+
+  await last.promise;
+  await registration.unregister();
+
+  say(
+    `client: watchTelemetry ST-001 received sequences ${received.join(' ')} of ${SAMPLES} sent, at most ${most} callback at a time`
+  );
+
+  // 5. a subscription its rules refuse
+  try {
+    await station.notifications.watchTelemetry({ stationId: 'ST-001', samples: 50 }, () => {});
+  } catch (error) {
+    if (!isPayloadInvalid(error)) {
+      throw error;
+    }
+
+    say(`client: watchTelemetry samples=50 refused, ${error.message}`);
   }
-);
-
-await last.promise;
-await registration.unregister();
-
-say(
-  `client: watchTelemetry ST-001 received sequences ${received.join(' ')} of ${SAMPLES} sent, at most ${most} callback at a time`
-);
-
-// 5. a subscription its rules refuse
-try {
-  await station.notifications.watchTelemetry({ stationId: 'ST-001', samples: 50 }, () => {});
+  // * disconnected as it goes out of scope, after a call that failed among them
 } catch (error) {
-  if (isPayloadInvalid(error)) {
-    say(`client: watchTelemetry samples=50 refused PAYLOAD_INVALID, ${violationsLineOf(error)}`);
-  } else {
-    throw error;
-  }
-}
+  // where the disconnect failed too, why the run did
+  const reason: unknown = error instanceof SuppressedError ? error.suppressed : error;
 
-await client.disconnect();
+  process.stderr.write(`client: ${errorLineOf(reason)}\n`, () => {
+    process.exit(1);
+  });
+}
 ```
 
 From `typescript/`, check it, then run it against the server:
@@ -1008,22 +1054,27 @@ It prints:
 ```text
 client: promptOperator asked "Read ST-001's status?"
 client: getStationStatus ST-001 answered online=true operatorAnswer="acknowledged: checked by Node" (prompts so far: 1)
-client: getStationStatus "station one" refused PAYLOAD_INVALID, station_id: does not match regex pattern `^ST-[0-9]{3}$` (string.pattern) (prompts so far: 1)
+client: getStationStatus "station one" refused, server protocol failure 52 PAYLOAD_INVALID: station_id: does not match regex pattern `^ST-[0-9]{3}$` (string.pattern) (prompts so far: 1)
+client: a station id is ST- and three digits, as in ST-001
 client: getStationStatus ST-999 failed UNKNOWN_STATION, no station ST-999 (prompts so far: 1)
 client: watchTelemetry ST-001 received sequences 1 5 9 13 17 20 of 20 sent, at most 1 callback at a time
-client: watchTelemetry samples=50 refused PAYLOAD_INVALID, samples: must be greater than or equal to 1 and less than or equal to 20 (int32.gte_lte)
+client: watchTelemetry samples=50 refused, server protocol failure 52 PAYLOAD_INVALID: samples: must be greater than or equal to 1 and less than or equal to 20 (int32.gte_lte)
 ```
 
 What each line shows:
 
 - The valid request: the server's question reached the client while `getStationStatus` was waiting, and the
   operator's answer is in the result.
-- The request that breaks a rule: `PAYLOAD_INVALID`, with the field, the message and the rule. The prompt
-  count is still 1, so the resolver never ran.
+- The request that breaks a rule: the failure's message, with the field, the rule's words and the rule. The
+  prompt count is still 1, so the resolver never ran. The line after it comes from the violation itself, read
+  by `violationsOf`.
 - The unknown station: the service's own failure, with the detail the resolver wrote.
 - The subscription: twenty samples sent 10 ms apart, for a callback that takes 50 ms. Callbacks never
   overlap, and the last sample always arrives. Newer samples replaced those in between, and which ones you
   see changes from run to run.
+
+If a call fails in a way the client does not expect, it prints the error's line on its standard error and
+exits 1. With no server on that port, the line is `client: 1006`, since Node's own `WebSocket` gives no reason.
 
 ### In a page
 

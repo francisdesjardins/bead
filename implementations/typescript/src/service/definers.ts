@@ -57,7 +57,7 @@ const same = (resolver: unknown): unknown => {
  * a call that names one type argument infers none of the others.
  *
  * @example
- * import { PAYLOAD_CODECS, requestOf, resolversOf } from '@francisdesjardins/bead/service';
+ * import { definersOf, PAYLOAD_CODECS, requestOf } from '@francisdesjardins/bead/service';
  *
  * const GreeterProcedures = Object.freeze({
  *   sayHello: requestOf({
@@ -68,7 +68,7 @@ const same = (resolver: unknown): unknown => {
  *     result: PAYLOAD_CODECS.text,
  *   }),
  * });
- * const resolver = resolversOf<{ readonly greeting: string }>()(GreeterProcedures);
+ * const resolver = definersOf<{ readonly greeting: string }>()(GreeterProcedures);
  *
  * export const sayHello = resolver.sayHello(({ greeting }) => {
  *   return ({ payload }, response) => {
@@ -76,7 +76,7 @@ const same = (resolver: unknown): unknown => {
  *   };
  * });
  */
-export const resolversOf = <Dependencies extends object = object, Client = never>() => {
+export const definersOf = <Dependencies extends object = object, Client = never>() => {
   return <const S extends ServiceProcedures>(
     procedures: S
   ): ServiceDefiners<S, Dependencies, [Client] extends [never] ? IServiceClient<S> : Client> => {

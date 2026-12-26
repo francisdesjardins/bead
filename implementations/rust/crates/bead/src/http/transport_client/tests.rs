@@ -1045,6 +1045,30 @@ async fn refuses_a_host_outside_a_host_name_before_judging_its_path() {
     }
 }
 
+#[tokio::test]
+async fn ends_what_a_connect_says_on_its_innermost_cause_said_once() {
+    let client = client_of(&not_listening());
+    let closed = crate::testing::closed_port::closed_port().unwrap();
+    let refused =
+        settled(client.connect(&HttpTransportClientConnectOptions::new(HOST, closed.port()))).await;
+    let Err(TransportError::Connect(error)) = &refused else {
+        panic!("a connect error: {refused:?}");
+    };
+    let mut innermost: &(dyn std::error::Error + 'static) = error;
+
+    while let Some(cause) = innermost.source() {
+        innermost = cause;
+    }
+
+    // the system's own words, and none of the layers' between
+    assert_eq!(
+        innermost.downcast_ref::<io::Error>().map(io::Error::kind),
+        Some(io::ErrorKind::ConnectionRefused)
+    );
+    assert_eq!(error.message(), innermost.to_string());
+    client.inner.drop_all();
+}
+
 // ! a dispose settles from a task of its own, which may still be ending once its caller reads it
 // settled: the next round counts its tasks only after that one is gone, within a bound
 fn no_task_left(runtime: &tokio::runtime::Runtime, name: &str) {
