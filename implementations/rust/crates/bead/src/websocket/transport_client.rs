@@ -744,8 +744,10 @@ impl ClientInner {
 
                 // * a drop closes as a network does, and its end tells it
                 let (pinging, dropping) = (commands.clone(), commands.clone());
+                let opened = commands.clone();
                 let heartbeat = Heartbeat::new(
                     HeartbeatHooks {
+                        is_open: Box::new(move || opened.is_open()),
                         ping: Box::new(move |data| pinging.ping(data)),
                         drop: Box::new(move || dropping.drop_now()),
                     },

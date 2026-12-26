@@ -1,3 +1,4 @@
+import { closingPongOf } from './closing-pong';
 // ── WebSocket transport server ────────────────────────────────────────────────
 
 // dependencies
@@ -47,7 +48,6 @@ import {
   TRY_AGAIN_LATER,
 } from './frame';
 import { createFrameMeter, type IFrameVerdict, rateDueOf } from './frame-meter';
-import { closingPongOf } from './closing-pong';
 import { createMessageBudget } from './message-budget';
 import {
   assertHosts,
@@ -561,7 +561,7 @@ export const createWebSocketTransportServer = (
           raw,
           reader,
         }: {
-          heard: () => void;
+          heard: (isMessage: boolean) => void;
           raw: IIncomingMessageLike['socket'];
           reader: (chunk: Uint8Array) => void;
         }
@@ -629,13 +629,16 @@ export const createWebSocketTransportServer = (
         };
 
         raw.on?.('data', (chunk) => {
-          heard();
-
           if (isStopped) {
+            heard(false);
+
             return;
           }
 
-          const { handed: cut, shares, verdict } = meter.read(chunk);
+          const { handed: cut, hasMessage, shares, verdict } = meter.read(chunk);
+
+          heard(hasMessage);
+
           let handed = cut;
           let isCastOff = false;
 
@@ -941,10 +944,11 @@ export const createWebSocketTransportServer = (
             drop: () => {
               terminate(socket);
             },
+            isOpen: () => {
+              return socket.readyState === ReadyState.OPEN;
+            },
             ping: (data) => {
-              if (socket.readyState === ReadyState.OPEN) {
-                socket.ping(data);
-              }
+              socket.ping(data);
             },
           },
           { clock: platform }
@@ -962,16 +966,21 @@ export const createWebSocketTransportServer = (
           meters.set(
             socket,
             meterOf(connection, {
-              heard: () => {
-                beating.heard();
+              heard: (isMessage) => {
+                beating.heard(isMessage);
               },
               raw,
               reader,
             })
           );
-        } else {
-          raw.on?.('data', () => {
-            beating.heard();
+        } else if (raw.on !== undefined) {
+          const meter = createFrameMeter({
+            maximumMessageBytes: Infinity,
+            maximumMessageFrames: Infinity,
+            side: 'server',
+          });
+          raw.on('data', (chunk) => {
+            beating.heard(meter.read(chunk).hasMessage);
           });
         }
 
@@ -1050,7 +1059,9 @@ export const createWebSocketTransportServer = (
           }
 
           connection.lastActivity = server.clock.Date.now();
-          beating.heard();
+          if (raw.on === undefined) {
+            beating.heard(true);
+          }
 
           // a text frame arrives as bytes whatever `binaryType` says
           const delivered = isBinary ? (data as Data) : decoder.decode(data as ArrayBufferView);

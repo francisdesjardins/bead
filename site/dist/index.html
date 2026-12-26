@@ -2391,7 +2391,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
         properties; and the Reason Codes each MQTT 5 acknowledgement names.</li>
       <li><strong>The conversations</strong>: 227, each a script between
         clients and the interop server, relays included.</li>
-      <li><strong>The transports' cases</strong>: 341, each at a
+      <li><strong>The transports' cases</strong>: 342, each at a
         transport's edge, over HTTP, over WebSocket and over a broker, written byte by byte.</li>
       <li><strong>The durations</strong>: 36 places that take a duration,
         and what each makes of 19 inputs.</li>
@@ -3879,7 +3879,8 @@ message CountDownRequest {
   </p>
   <p>
     Where its platform lets it, each end of a WebSocket sends a ping on a connection silent for
-    30 s, and drops it if no pong echoes the ping. So a peer gone without a word is dropped.
+    30 s, and drops it if neither a pong that echoes the ping nor a message comes in time. So a peer
+    gone without a word is dropped.
     The global <code>WebSocket</code>, a page's or Node's, sends none, and the
     server's pings stand for it. A client over its platform's <code>WebSocket</code>, including a page or the default Node client, uses the platform's message and frame limits.
     Where Bead applies its own limits, a message past <code>maximumMessageBytes</code> closes the connection with code 1009 (RFC 6455), one past <code>maximumMessageFrames</code> with 1008, and a frame RFC 6455 forbids with 1002. Where its platform shows it a frame's head, a side judges the frame then, before its payload comes.
@@ -4811,7 +4812,7 @@ data: {"code":2,"scope":"application","status":400,"title":"COUNTED","type":"htt
         Reason Codes que nomme chaque accusé de MQTT 5.</li>
       <li><strong>Les conversations</strong> : 227, chacune un script entre
         des clients et le serveur d'interop, relais compris.</li>
-      <li><strong>Les cas des transports</strong> : 341, chacun au bord
+      <li><strong>Les cas des transports</strong> : 342, chacun au bord
         d'un transport, sur HTTP, sur WebSocket et sur un courtier, écrit octet par octet.</li>
       <li><strong>Les durées</strong> : 36 endroits qui prennent une
         durée, et ce que chacun fait de 19 entrées.</li>
@@ -6355,7 +6356,8 @@ message CountDownRequest {
   </p>
   <p>
     Là où sa plateforme le permet, chaque bout d'un WebSocket envoie un ping sur une connexion
-    restée silencieuse 30 s, et la coupe si aucun pong ne lui fait écho. Un pair parti
+    restée silencieuse 30 s, et la coupe si ni un pong qui lui fait écho ni un message n'arrive à
+    temps. Un pair parti
     sans un mot est ainsi coupé. Le <code>WebSocket</code> global, celui d'une
     page ou de Node, n'en envoie aucun, et les pings du serveur en tiennent lieu. Un client qui utilise le <code>WebSocket</code> de sa plateforme, comme la page ou le client Node par défaut, suit les limites de messages et de trames de cette plateforme.
     Là où Bead applique ses propres limites, un message au-delà de <code>maximumMessageBytes</code> ferme la connexion

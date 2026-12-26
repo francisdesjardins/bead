@@ -1,6 +1,6 @@
+import type { IClosingPongSocket } from '../websocket/closing-pong';
 // dependencies
 
-import type { IClosingPongSocket } from '../websocket/closing-pong';
 import type { Server } from 'node:http';
 import type { IProcedureAddress } from '../router/types';
 import type { IClock, PLATFORM } from '../runtime/clock';

@@ -643,59 +643,6 @@ impl Played {
         }
     }
 
-    // the next error the transport reported of its own, of the connection of the exchange `on`
-    // names, the first one queued with its handle, or of any where the step names none
-    async fn reported(
-        &self,
-        words: &[Value],
-        (on, at): (Option<&str>, &str),
-    ) -> Result<(), String> {
-        let handle = match on {
-            Some(on) => Some(match self.handles.get(on) {
-                Some(handle) => Arc::clone(handle),
-                None => self.handle_of((on, at))?,
-            }),
-            None => None,
-        };
-        let is_theirs = |reported: &Option<ConnectionHandle>| {
-            handle.is_none() || reported.as_ref() == handle.as_ref()
-        };
-        poll_within(|| {
-            locked(&self.told.errors)
-                .iter()
-                .any(|(_, of)| is_theirs(of))
-        })
-        .await;
-
-        let message = {
-            let mut errors = locked(&self.told.errors);
-
-            errors
-                .iter()
-                .position(|(_, of)| is_theirs(of))
-                .and_then(|found| errors.remove(found))
-                .map(|(message, _)| message)
-        };
-        let message = message.ok_or_else(|| {
-            let errors: Vec<(String, Option<ConnectionHandle>)> =
-                locked(&self.told.errors).iter().cloned().collect();
-
-            format!("{at}: nothing reported of {handle:?}, among {errors:?}")
-        })?;
-
-        for word in words {
-            let word = word
-                .as_str()
-                .ok_or_else(|| format!("{at}: a word is a string"))?;
-
-            hold(message.contains(word), || {
-                format!("{at}: the report {message:?} names no {word}")
-            })?;
-        }
-
-        Ok(())
-    }
-
     // the handle the exchange `on`'s connection has on the server: the one it holds from the port
     // the exchange's socket came from
     fn handle_of(&self, (on, at): (&str, &str)) -> Result<ConnectionHandle, String> {
@@ -1088,12 +1035,50 @@ fn heard_of(heard: &Heard, expected: &Map<String, Value>) -> Result<Value, Strin
     })
 }
 
+// The next transport error for this connection, or the next transport error if none was named.
+async fn reported(
+    (told, handle): (&Told, Option<ConnectionHandle>),
+    (words, at): (&[Value], &str),
+) -> Result<(), String> {
+    let is_theirs = |reported: &Option<ConnectionHandle>| {
+        handle.is_none() || reported.as_ref() == handle.as_ref()
+    };
+    poll_within(|| locked(&told.errors).iter().any(|(_, of)| is_theirs(of))).await;
+
+    let message = {
+        let mut errors = locked(&told.errors);
+
+        errors
+            .iter()
+            .position(|(_, of)| is_theirs(of))
+            .and_then(|found| errors.remove(found))
+            .map(|(message, _)| message)
+    };
+    let message = message.ok_or_else(|| {
+        let errors: Vec<(String, Option<ConnectionHandle>)> =
+            locked(&told.errors).iter().cloned().collect();
+
+        format!("{at}: nothing reported of {handle:?}, among {errors:?}")
+    })?;
+
+    for word in words {
+        let word = word
+            .as_str()
+            .ok_or_else(|| format!("{at}: a word is a string"))?;
+
+        hold(message.contains(word), || {
+            format!("{at}: the report {message:?} names no {word}")
+        })?;
+    }
+
+    Ok(())
+}
+
 async fn expect_heard(
-    played: &Played,
+    exchange: &Exchange,
     (expected, act): (&Map<String, Value>, &Act<'_>),
 ) -> Result<(), String> {
-    let Act { on, at, timing } = *act;
-    let exchange = played.exchange((on, at))?;
+    let Act { at, timing, .. } = *act;
     let heard = exchange.next(timing.wait()).await;
     let came = Instant::now();
     let Some(heard) = heard else {
@@ -1229,7 +1214,7 @@ async fn play_steps(played: &mut Played, steps: &[Value]) -> Result<(), String> 
                     format!("{at}: what this player does not read of a WebSocket: {unread:?}")
                 })?;
                 expect_heard(
-                    played,
+                    played.exchange((on, &at))?,
                     (
                         expected,
                         &Act {
@@ -1316,7 +1301,15 @@ async fn play_steps(played: &mut Played, steps: &[Value]) -> Result<(), String> 
             let words = words.as_array().ok_or("a reported is an array")?;
             let on = step.get("on").and_then(Value::as_str);
 
-            played.reported(words, (on, &at)).await?;
+            let handle = on
+                .map(|on| {
+                    played.handles.get(on).map_or_else(
+                        || played.handle_of((on, &at)),
+                        |handle| Ok(Arc::clone(handle)),
+                    )
+                })
+                .transpose()?;
+            reported((&played.told, handle), (words, &at)).await?;
         }
 
         if step.get("stop") == Some(&Value::Bool(true)) {

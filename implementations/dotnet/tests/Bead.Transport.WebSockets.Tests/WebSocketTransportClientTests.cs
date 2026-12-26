@@ -4114,6 +4114,61 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Writes_its_WebSocket_ping_between_whole_frames_over_WSS_while_its_messages_go()
+    {
+        using var listener = new Listener(IPAddress.Loopback);
+        await using var front = TlsFront.Start(listener.Port, new TlsFrontOptions { Protocol = SslProtocols.Tls12 });
+        var heartbeat = TimeSpan.FromSeconds(1);
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Heartbeat = heartbeat, Platform = clock, Tls = Pki.Client() });
+        var connecting = client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = front.Port, Secured = true, CancellationToken = Cancelled });
+        var (peer, head) = await listener.Next();
+        using (peer)
+        {
+            await Listener.Upgrade(peer, head);
+            await connecting.WaitAsync(Patience, Cancelled);
+            await clock.UntilArmed(heartbeat, Patience);
+            var stream = peer.GetStream();
+            var payload = new byte[65_536];
+            Array.Fill(payload, (byte)0xa5);
+            var sends = Enumerable.Range(0, 120).Select((_) =>
+            {
+                return client.Send(new TransportMessage(payload, false));
+            }).ToArray();
+
+            await clock.Advance(heartbeat);
+            var messages = 0;
+            var pings = 0;
+            while (messages < sends.Length || pings == 0)
+            {
+                var frame = await FrameFrom(stream);
+                Assert.NotNull(frame);
+                if (frame.Value.Opcode == 0x9)
+                {
+                    Assert.InRange(messages, 0, sends.Length - 1);
+                    Assert.Equal([0, 0, 0, 0, 0, 0, 0, 1], frame.Value.Payload);
+                    await stream.WriteAsync(new byte[] { 0x8A, 8, 0, 0, 0, 0, 0, 0, 0, 1 }, Cancelled);
+                    pings += 1;
+                }
+                else
+                {
+                    Assert.Equal(0x2, frame.Value.Opcode);
+                    Assert.Equal(payload, frame.Value.Payload);
+                    messages += 1;
+                }
+            }
+
+            Assert.Equal(1, pings);
+            await Task.WhenAll(sends).WaitAsync(Patience, Cancelled);
+            var closing = client.CloseConnection();
+            Assert.Equal(0x8, (await FrameFrom(stream))?.Opcode);
+            await stream.WriteAsync(new byte[] { 0x88, 2, 3, 232 }, Cancelled);
+            peer.Client.Shutdown(SocketShutdown.Send);
+            await closing.WaitAsync(Patience, Cancelled);
+        }
+    }
+
+    [Fact]
     public async Task Closes_when_its_server_leaves_its_pings_unanswered_telling_no_error()
     {
         using var listener = new Listener(IPAddress.Loopback);
@@ -4173,7 +4228,7 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         foreach (var ending in new[] { "disconnect", "dispose", "server" })
         {
             using var listener = new Listener(IPAddress.Loopback);
-            await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Heartbeat = TimeSpan.FromMilliseconds(500), CloseTimeout = Timeout.InfiniteTimeSpan });
+            await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Heartbeat = TimeSpan.FromMilliseconds(300), CloseTimeout = Timeout.InfiniteTimeSpan });
             var closes = ClosesOf(client);
             var connecting = client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, CancellationToken = Cancelled });
             var (peer, head) = await listener.Next();
@@ -4192,10 +4247,10 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
                     Assert.Equal(0x8, (await FrameFrom(stream))?.Opcode);
                     var more = FrameFrom(stream);
 
-                    // ! its close unanswered, a beat comes due and sends no ping, and the heartbeat
-                    // drops it all the same, from twice the heartbeat after the pong was read (spec
-                    // 15.3): no wait on the clock can tell it still closing. Its close is told as the
-                    // disconnect asked, and nothing goes after its close
+                    await Task.Delay(1_500, Cancelled);
+                    Assert.False(more.IsCompleted);
+                    Assert.False(closing.IsCompleted);
+                    await stream.WriteAsync(new byte[] { 0x88, 0x02, 0x03, 0xe8 }, Cancelled);
                     Assert.Equal((true, false), await Next(closes));
                     await closing.WaitAsync(Patience, Cancelled);
                     Assert.Null(await more.WaitAsync(Patience, Cancelled));
@@ -4358,6 +4413,42 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
 
     // an infinite close timeout arms no timer: a server that does not answer its disconnect is
     // waited on without end, and its answer ends the close
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Waits_for_its_server_to_end_TCP_once_both_closes_went_to_its_close_timeout_or_for_a_second_on_NET(bool byServer)
+    {
+        using var listener = new Listener(IPAddress.Loopback);
+        await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { CloseTimeout = TimeSpan.FromSeconds(3) });
+        var (_, closed) = EndOf(client);
+        var connecting = client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, CancellationToken = Cancelled });
+        var (peer, head) = await listener.Next();
+        using (peer)
+        {
+            await Listener.Upgrade(peer, head);
+            await connecting.WaitAsync(Patience, Cancelled);
+            var stream = peer.GetStream();
+            byte[] reply = [0x88, 2, 3, 232];
+            var began = Stopwatch.StartNew();
+            if (byServer)
+            {
+                await stream.WriteAsync(reply, Cancelled);
+                Assert.Equal(0x8, (await FrameFrom(stream))?.Opcode);
+                await closed.WaitAsync(Patience, Cancelled);
+            }
+            else
+            {
+                var closing = client.CloseConnection();
+                Assert.Equal(0x8, (await FrameFrom(stream))?.Opcode);
+                await stream.WriteAsync(reply, Cancelled);
+                await closing.WaitAsync(Patience, Cancelled);
+            }
+
+            Assert.InRange(began.Elapsed.TotalMilliseconds, 900, 2_500);
+            Assert.Equal(ReadyState.Closed, client.ReadyState);
+        }
+    }
+
     [Fact]
     public async Task Waits_on_its_server_without_end_for_a_close_timeout_of_infinity_closing_once_it_answers()
     {

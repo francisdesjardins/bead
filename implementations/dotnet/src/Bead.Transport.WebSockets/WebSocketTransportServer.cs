@@ -654,8 +654,8 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
             });
             application.UseWebSockets(new WebSocketOptions
             {
-                KeepAliveInterval = _options.Heartbeat,
-                KeepAliveTimeout = _options.Heartbeat,
+                KeepAliveInterval = Timeout.InfiniteTimeSpan,
+                KeepAliveTimeout = Timeout.InfiniteTimeSpan,
             });
             application.Run(Accept);
             await application.StartAsync(cancellationToken);
@@ -1091,6 +1091,8 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
             MaximumMessageBytes = MaximumMessageBytes,
             CloseTimeout = _options.CloseTimeout,
             Platform = _platform,
+            Heartbeat = _options.Heartbeat,
+            IsServer = true,
             Pace = new WebSocketConnection.Pacing
             {
                 MinimumSendBytesPerSecond = _options.MinimumSendBytesPerSecond,

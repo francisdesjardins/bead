@@ -758,7 +758,7 @@ public sealed partial class WebSocketTransportServerTests
 
     // docs/support.md, a single WebSocket frame read slower than its heartbeat
     [Fact]
-    public async Task Reads_a_single_frame_trickled_within_each_heartbeat_as_its_platform_counts_its_reads()
+    public async Task Reads_a_single_frame_trickled_within_each_heartbeat_pinging_nothing()
     {
         await Start(new WebSocketTransportServerOptions { Heartbeat = TimeSpan.FromMilliseconds(300) });
 
@@ -766,27 +766,17 @@ public sealed partial class WebSocketTransportServerTests
 
         using (tcp)
         {
-            // * one frame of 2,048 octets, 64 every 50 ms, a part within each heartbeat: .NET counts a
-            // read once 16 KiB, or the rest of its frame, came, so its ping's echo waits behind the
-            // frame, and it is dropped before the frame ends
-            var frame = MaskedFrame((Whole, new byte[2_048]));
-            var closed = Next(_closes, TimeSpan.FromSeconds(5));
-
-            try
+            var frame = MaskedFrame((Whole, new byte[20]));
+            var reading = FrameFrom(stream);
+            foreach (var octet in frame)
             {
-                for (var at = 0; at < frame.Length && !closed.IsCompleted; at += 64)
-                {
-                    await stream.WriteAsync(frame.AsMemory(at, Math.Min(64, frame.Length - at)), Cancelled);
-                    await Task.Delay(50, Cancelled);
-                }
-            }
-            catch (IOException)
-            {
-                // dropped as it wrote
+                await stream.WriteAsync(new byte[] { octet }, Cancelled);
+                await Task.Delay(100, Cancelled);
             }
 
-            Assert.Equal((false, connectionHandle), await closed);
-            Assert.True(_messages.Reader.Count == 0);
+            _ = await Next(_messages);
+            Assert.False(reading.IsCompleted);
+            Assert.Contains(connectionHandle, _server.ConnectionHandles);
         }
     }
 }

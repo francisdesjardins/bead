@@ -199,6 +199,7 @@ struct Message {
 /// verdict at the byte that draws it.
 #[derive(Debug, Clone)]
 pub(crate) struct FrameMeter {
+    brought: bool,
     masked: bool,
     maximum_message_bytes: u64,
     maximum_message_frames: u64,
@@ -227,6 +228,7 @@ impl FrameMeter {
             frame: None,
             message: None,
             verdict: None,
+            brought: false,
         }
     }
 
@@ -235,6 +237,21 @@ impl FrameMeter {
     #[must_use]
     pub(crate) const fn is_between_frames(&self) -> bool {
         self.frame.is_none() && self.head.length == 0
+    }
+
+    /// Whether a byte of a frame of a message came since it was last asked.
+    pub(crate) fn take_brought(&mut self) -> bool {
+        core::mem::take(&mut self.brought) || self.is_in_data_frame()
+    }
+
+    /// Whether it stands in a frame of a message: its head begun, its payload not whole.
+    pub(crate) fn is_in_data_frame(&self) -> bool {
+        self.frame.as_ref().is_some_and(|frame| frame.is_data)
+            || self
+                .head
+                .as_bytes()
+                .first()
+                .is_some_and(|first| first & CONTROL_BIT == 0)
     }
 
     /// What is left of the piece under way, in a data frame it hands in pieces; none otherwise.
@@ -298,6 +315,7 @@ impl FrameMeter {
 
         if frame.is_data {
             step.payload = taken;
+            self.brought |= taken > 0;
         }
 
         if frame.left > 0 {
@@ -492,6 +510,8 @@ impl FrameMeter {
                 head.at(at.saturating_add(3)),
             ]
         });
+
+        self.brought |= is_data;
 
         if is_data {
             let message = self.message.get_or_insert(Message {
@@ -1042,6 +1062,7 @@ impl<S: AsyncRead + Unpin> AsyncRead for Meter<S> {
 
         match meter.phase {
             Phase::Judged => return Poll::Ready(Err(verdict_error())),
+            // past a verdict nothing is parsed: each read is of the frame that drew it
             Phase::Raw => {
                 return meter
                     .poll_socket(context, (buffer, usize::MAX))
@@ -1087,8 +1108,9 @@ impl<S: AsyncRead + Unpin> AsyncRead for Meter<S> {
             }
 
             let start = buffer.filled().len();
+            let is_read = meter.held.is_empty();
 
-            if meter.held.is_empty() {
+            if is_read {
                 // * a piece's payload read alone, so the next piece's head goes at a read's start
                 let most = meter.frames.piece_left().map_or(usize::MAX, |left| {
                     usize::try_from(left).unwrap_or(usize::MAX)
@@ -1113,6 +1135,10 @@ impl<S: AsyncRead + Unpin> AsyncRead for Meter<S> {
                 .map_or(0, |region| meter.meter(region));
 
             buffer.set_filled(start.saturating_add(handed));
+
+            if meter.frames.take_brought() && is_read {
+                meter.reads.stamp_message();
+            }
 
             if handed > 0 {
                 return Poll::Ready(Ok(()));

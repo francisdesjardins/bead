@@ -1076,8 +1076,8 @@ public sealed class WebSocketTransportClient : IClientTransport
 
         try
         {
-            socket.Options.KeepAliveInterval = _options.Heartbeat;
-            socket.Options.KeepAliveTimeout = _options.Heartbeat;
+            socket.Options.KeepAliveInterval = Timeout.InfiniteTimeSpan;
+            socket.Options.KeepAliveTimeout = Timeout.InfiniteTimeSpan;
 
             // a refused upgrade's status and fields, read before the socket goes
             socket.Options.CollectHttpResponseDetails = true;
@@ -1158,6 +1158,7 @@ public sealed class WebSocketTransportClient : IClientTransport
                     MaximumMessageBytes = MaximumMessageBytes,
                     CloseTimeout = CloseTimeout,
                     Platform = _platform,
+                    Heartbeat = _options.Heartbeat,
                     Gate = gate,
                 });
 

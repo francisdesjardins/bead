@@ -498,6 +498,7 @@ fn shared() -> Shared {
         unsent: AtomicU64::new(0),
         paused: AtomicBool::new(false),
         is_ended: AtomicBool::new(false),
+        is_closing: AtomicBool::new(false),
         dropped: Mutex::new(None),
         partway: None,
     }

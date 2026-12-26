@@ -20,6 +20,7 @@ export interface IFakeWebSocket extends IWebSocketLike {
   fireClose(event: ICloseEventLike): void;
   fireError(event: unknown): void;
   fireOpen(): void;
+  firePong(data: Uint8Array): void;
   /** How many pings more the server answers, each as it is sent; none by default. */
   answeredPings: number;
   /** The pings the socket was asked to send. */
@@ -71,6 +72,11 @@ export const createFakeWebSocket = ({ canPing = false }: { canPing?: boolean } =
         socket.readyState = 1;
         socket.onopen?.({});
       },
+      firePong: (data) => {
+        for (const listener of pongs) {
+          listener(data);
+        }
+      },
       pings: 0,
       send: () => {},
       terminateBehaviour: 'close',
@@ -94,9 +100,7 @@ export const createFakeWebSocket = ({ canPing = false }: { canPing?: boolean } =
             if (socket.answeredPings > 0) {
               socket.answeredPings -= 1;
 
-              for (const listener of pongs) {
-                listener(data);
-              }
+              socket.firePong(data);
             }
           },
           terminate: () => {

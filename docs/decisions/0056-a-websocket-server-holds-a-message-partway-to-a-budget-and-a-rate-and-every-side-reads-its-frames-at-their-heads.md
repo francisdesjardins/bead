@@ -251,12 +251,6 @@ it, and no budget and no rate.
   message's frame costs a side beyond its bytes`.
 - **The one read a message's first head shares** with what came before it escapes the charge, 64
   KiB at most on the TypeScript side.
-- **A single slow frame on the C# side**: it keeps its receive buffer of 16 KiB, and .NET's
-  keep-alive counts a read only once `min(16 KiB, the rest of the frame)` came, so a single frame
-  slower than that each heartbeat is pinged, cannot answer within its frame, and is dropped at two
-  to two and a half heartbeats, 546 bytes a second at the defaults, where the TypeScript and Rust
-  sides hold it. The rate is cumulative, so no buffer size closes it: a platform row of the matrix,
-  `A single WebSocket frame read slower than its heartbeat`.
 - **`ws` fails with 1008 a frame whose payload waits on more than 262,144 reads**, its
   `maxBufferedChunks`; the C# and Rust sides have no such bound: a platform row, by reading.
 - **The TypeScript client** fails the frame past `maximumMessageFrames` once its payload came, and

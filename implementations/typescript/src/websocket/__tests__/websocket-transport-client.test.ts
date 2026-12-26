@@ -3639,6 +3639,42 @@ for (const [label, WebSocket] of IMPLEMENTATIONS) {
   });
 }
 
+test('counts the messages and pongs of a socket that shows none of its reads', async () => {
+  const platform = createTestClock();
+  const { FakeWebSocket, sockets: made } = createFakeWebSocket({ canPing: true });
+  await using client = createWebSocketTransportClient({
+    [PLATFORM]: platform,
+    heartbeat: 20,
+    WebSocket: FakeWebSocket,
+  });
+  const connecting = client.connect({ host, port: 80 });
+  const socket = made[0];
+  socket?.fireOpen();
+  await connecting;
+
+  await platform.tickAsync(10);
+  socket?.onmessage?.({ data: Uint8Array.of(1).buffer });
+  await platform.tickAsync(15);
+  expect(socket?.pings).toBe(0);
+
+  socket?.firePong(Uint8Array.of(2));
+  await platform.tickAsync(19);
+  expect(socket?.pings).toBe(0);
+  await platform.tickAsync(1);
+  expect(socket?.pings).toBe(1);
+
+  await platform.tickAsync(10);
+  socket?.onmessage?.({ data: Uint8Array.of(3).buffer });
+  await platform.tickAsync(10);
+  expect(socket?.wasTerminated).toBe(false);
+
+  socket?.firePong(Uint8Array.of(4));
+  const closed = nextEvent(client, 'close');
+  await platform.tickAsync(10);
+  expect(await closed).toEqual([false, false]);
+  expect(socket?.wasTerminated).toBe(true);
+});
+
 test('pings once silent for 30 seconds, waits 30 seconds and asks for the root over ws when told nothing', async () => {
   const platform = createTestClock();
   const { FakeWebSocket, sockets: made } = createFakeWebSocket({ canPing: true });
@@ -4375,6 +4411,47 @@ test.describe('WebSocketTransportClient, its close timeout', () => {
     expect(client.isClosed()).toBe(true);
   });
 
+  test('waits for its server to end TCP once both closes went, to its close timeout, or for a second on .NET', async () => {
+    for (const byServer of [false, true]) {
+      await using raw = await startRaw();
+      await using client = createWebSocketTransportClient({
+        closeTimeout: 3_000,
+        WebSocket: TrackedWs,
+      });
+      const upgraded = raw.next();
+      await client.connect({ host, port: raw.port });
+      const socket = await upgraded;
+      const close = Promise.withResolvers<number>();
+      const framer: Buffer[] = [];
+      socket.on('data', (frame: Buffer) => {
+        framer.push(frame);
+        const code = closeCodeOfMasked(Buffer.concat(framer));
+        if (code !== undefined) {
+          close.resolve(code);
+        }
+      });
+      const closed = nextEvent(client, 'close');
+      const peerClose = frameOf(0x8, Uint8Array.of(3, 232));
+      const began = performance.now();
+
+      if (byServer) {
+        socket.write(peerClose);
+        expect(await close.promise).toBe(1000);
+        await closed;
+      } else {
+        const closing = client.disconnect();
+        expect(await close.promise).toBe(1000);
+        socket.write(peerClose);
+        await closing;
+      }
+
+      const elapsed = performance.now() - began;
+      expect(elapsed).toBeGreaterThanOrEqual(2_900);
+      expect(elapsed).toBeLessThan(8_000);
+      expect(client.isClosed()).toBe(true);
+    }
+  });
+
   test('waits on its server without end for a close timeout of Infinity, closing once it answers', async () => {
     await using raw = await startRaw();
     // ! `ws` is handed the longest a timer holds, 2³¹ − 1 ms, which it arms on every close
@@ -4575,7 +4652,7 @@ test.describe('WebSocketTransportClient, heartbeat', () => {
     drop(dropped);
     made[3]?.fireClose({ code: 1001, reason: '' });
 
-    // the server started its close handshake: no ping goes on it, and it is dropped all the same
+    // The server's close ends the heartbeat.
     (made[2] as { readyState: number }).readyState = 2;
 
     // those that closed beat no more, their timers gone
@@ -4592,10 +4669,11 @@ test.describe('WebSocketTransportClient, heartbeat', () => {
     ).toEqual([
       [0, false],
       [0, false],
-      [0, true],
+      [0, false],
       [0, false],
     ]);
     expect(platform.countTimers()).toBe(0);
+    made[2]?.fireClose({ code: 1000, reason: '' });
   });
 
   test("runs on its platform's clock when given none, and on a test's once one replaces it", () => {

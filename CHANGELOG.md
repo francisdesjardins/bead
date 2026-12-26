@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A WebSocket waits for the echo of its ping from the last read of a message. The heartbeat ends
+  when the closing handshake begins, and the close timeout bounds the connection from then on.
+
 - The OpenAPI document beadc writes refuses a day its month does not have, such as `2026-02-30`.
   The schema and the gateway apply the same calendar rule.
 - On the C# side, `HttpCaller` refuses a null value with an `ArgumentNullException` that names it,

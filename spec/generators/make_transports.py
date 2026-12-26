@@ -1545,7 +1545,7 @@ def waits(milliseconds):
 
 
 def pinged(on, within):
-    """A ping, no sooner than 50 ms short of a heartbeat of 200 past its step's start: no side pings
+    """A ping, no sooner than 50 ms short of a heartbeat of 200 ms or more past its step's start: no side pings
     early, and the server reads the frame before it after that step began."""
     return {'expect': {'ping': True}, 'on': on, 'after': 150, 'within': within}
 
@@ -2420,6 +2420,12 @@ websocket = [
          message('socket', text='x'), {'report': 1, 'on': 'socket'}, heard('socket', within=1000, end=True)]),
     # 15.3: what is read restarts the silence, so a peer heard from within each heartbeat is never
     # pinged: an unsolicited pong counts, and so does each fragment of a message, read as it comes
+    ('a peer that, once pinged, sends whole messages within each heartbeat is kept, its echo not come', ['15.3'],
+     {'options': {'heartbeat': 400}, 'realTime': True, 'answersPings': False}, [
+         *upgrade(), beat('socket'), pinged('socket', within=2000),
+         *[step for _ in range(16)
+           for step in (waits(100), message('socket', text='x'), {'report': 1, 'on': 'socket'})],
+         message('socket', close=NORMAL), heard('socket', close=NORMAL)]),
     ('a peer that sends an unsolicited pong within each heartbeat is never pinged', ['15.3'],
      {'options': {'heartbeat': 400}, 'realTime': True}, [
          *upgrade(), *[step for _ in range(12) for step in (beat('socket'), waits(100))],

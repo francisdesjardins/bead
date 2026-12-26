@@ -185,6 +185,7 @@ enum Command {
 struct Shared {
     unsent: AtomicU64,
     paused: AtomicBool,
+    is_closing: AtomicBool,
     is_ended: AtomicBool,
     dropped: Mutex<Option<String>>,
     // its message partway's clock, a server's, which its router's pause stops
@@ -300,6 +301,12 @@ impl Commands {
         self.sender.send(Command::Drop).ok();
     }
 
+    /// Whether the connection can ping or be dropped for an unanswered ping.
+    pub(crate) fn is_open(&self) -> bool {
+        !self.shared.is_closing.load(Ordering::SeqCst)
+            && !self.shared.is_ended.load(Ordering::SeqCst)
+    }
+
     /// Reads no message more, its router behind (spec 15.12): what its socket holds stays there,
     /// until a resume. Nothing once it closes, which reads on. It takes no lock.
     pub(crate) fn pause(&self) {
@@ -359,6 +366,15 @@ enum Writing {
     Broken,
 }
 
+// A pong tungstenite leaves to Bead after handing it our close.
+struct ClosingPong {
+    close_handed: bool,
+    masks: bool,
+    owed: Option<Bytes>,
+    writing: Bytes,
+    flushing: bool,
+}
+
 /// One connection, owned by the task that runs it.
 pub(crate) struct Connection<S: Wire> {
     socket: WebSocketStream<Meter<S>>,
@@ -372,11 +388,7 @@ pub(crate) struct Connection<S: Wire> {
     in_flight: u64,
     writing: Writing,
     closing: Closing,
-    is_close_handed: bool,
-    masks: bool,
-    owed_pong: Option<Bytes>,
-    writing_pong: Bytes,
-    flushes_pong: bool,
+    pong: ClosingPong,
     // the status its peer's close carried, once it came, and whether its socket gave its last
     peer_code: Option<u16>,
     is_done: bool,
@@ -436,6 +448,7 @@ impl<S: Wire> Connection<S> {
         let shared = Arc::new(Shared {
             unsent: AtomicU64::new(0),
             paused: AtomicBool::new(false),
+            is_closing: AtomicBool::new(false),
             is_ended: AtomicBool::new(false),
             dropped: Mutex::new(None),
             partway: socket.get_ref().partway(),
@@ -509,11 +522,13 @@ impl<S: Wire> Connection<S> {
             in_flight: 0,
             writing: Writing::Idle,
             closing: Closing::No,
-            is_close_handed: false,
-            masks,
-            owed_pong: None,
-            writing_pong: Bytes::new(),
-            flushes_pong: false,
+            pong: ClosingPong {
+                close_handed: false,
+                masks,
+                owed: None,
+                writing: Bytes::new(),
+                flushing: false,
+            },
             peer_code: None,
             is_done: false,
             is_unheard: false,
@@ -606,7 +621,7 @@ impl<S: Wire> Connection<S> {
             return Poll::Pending;
         }
 
-        if (self.peer_code.is_some() || !self.writing_pong.is_empty() || self.flushes_pong)
+        if (self.peer_code.is_some() || !self.pong.writing.is_empty() || self.pong.flushing)
             && self.poll_pong(context).is_pending()
         {
             return Poll::Pending;
@@ -621,8 +636,8 @@ impl<S: Wire> Connection<S> {
             context.waker().wake_by_ref();
         }
 
-        if read.is_pending() {
-            let _ = self.poll_pong(context);
+        if read.is_pending() && self.poll_pong(context).is_pending() {
+            return Poll::Pending;
         }
 
         read.map(Step::Read)
@@ -635,32 +650,32 @@ impl<S: Wire> Connection<S> {
             return Poll::Ready(());
         }
 
-        if self.writing_pong.is_empty()
-            && !self.flushes_pong
-            && let Some(owed) = self.owed_pong.take()
+        if self.pong.writing.is_empty()
+            && !self.pong.flushing
+            && let Some(owed) = self.pong.owed.take()
             && let Ok(frame) = crate::websocket::frame::frame_of(
                 OpCode::Control(Control::Pong),
-                (owed, self.masks),
+                (owed, self.pong.masks),
             )
         {
-            self.writing_pong = Bytes::from(frame);
+            self.pong.writing = Bytes::from(frame);
         }
 
-        while !self.writing_pong.is_empty() {
-            match Pin::new(self.socket.get_mut()).poll_write(context, &self.writing_pong) {
+        while !self.pong.writing.is_empty() {
+            match Pin::new(self.socket.get_mut()).poll_write(context, &self.pong.writing) {
                 Poll::Ready(Ok(taken)) if taken > 0 => {
-                    self.writing_pong.advance(taken);
-                    self.flushes_pong = true;
+                    self.pong.writing.advance(taken);
+                    self.pong.flushing = true;
                 }
                 Poll::Ready(Ok(_) | Err(_)) => {
-                    self.writing_pong = Bytes::new();
-                    self.flushes_pong = false;
+                    self.pong.writing = Bytes::new();
+                    self.pong.flushing = false;
                 }
                 Poll::Pending => return Poll::Pending,
             }
         }
 
-        if self.flushes_pong
+        if self.pong.flushing
             && Pin::new(self.socket.get_mut())
                 .poll_flush(context)
                 .is_pending()
@@ -668,7 +683,7 @@ impl<S: Wire> Connection<S> {
             return Poll::Pending;
         }
 
-        self.flushes_pong = false;
+        self.pong.flushing = false;
         Poll::Ready(())
     }
 
@@ -693,7 +708,7 @@ impl<S: Wire> Connection<S> {
             if let Err(error) = Pin::new(&mut self.socket).start_send(message) {
                 return Poll::Ready(Err(error));
             }
-            self.is_close_handed |= is_close;
+            self.pong.close_handed |= is_close;
         }
 
         if self.writing != Writing::Flushing {
@@ -839,6 +854,8 @@ impl<S: Wire> Connection<S> {
     // its close timeout armed on the platform's clock, which bounds the platform's own close
     // against a peer that does not answer; never, none
     fn arm_close_timeout(&mut self) {
+        self.shared.is_closing.store(true, Ordering::SeqCst);
+
         if self.bounds.close_timeout == NEVER || self.timer.is_some() {
             return;
         }
@@ -875,8 +892,8 @@ impl<S: Wire> Connection<S> {
             Some(Ok(Message::Pong(data))) => (hooks.answered)(data),
             Some(Ok(Message::Ping(data))) => {
                 // tungstenite answers by itself until it takes this side's close
-                if self.is_close_handed && self.peer_code.is_none() {
-                    self.owed_pong = Some(data);
+                if self.pong.close_handed && self.peer_code.is_none() {
+                    self.pong.owed = Some(data);
                 }
             }
             Some(Ok(Message::Frame(_))) => {}

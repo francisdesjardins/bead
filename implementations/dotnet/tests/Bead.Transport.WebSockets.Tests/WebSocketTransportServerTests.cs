@@ -2,10 +2,12 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
-using System.Reflection;
+using System.Security.Authentication;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -572,52 +574,6 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
             throw;
         }
-    }
-
-    // ! the keep-alive the platform armed on a socket it accepted, read by the private names of
-    // .NET 10's ManagedWebSocket, which shows it nowhere else: the delay of its ping and how long its
-    // pong is waited, in milliseconds, or none when it armed no timer
-    private static (int DelayMs, int TimeoutMs)? KeepAliveOf(WebSocket socket)
-    {
-        const BindingFlags Fields = BindingFlags.NonPublic | BindingFlags.Instance;
-        const BindingFlags Properties = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-        var type = socket.GetType();
-
-        if (type.GetField("_keepAliveTimer", Fields)!.GetValue(socket) is null)
-        {
-            return null;
-        }
-
-        var state = type.GetField("_keepAlivePingState", Fields)!.GetValue(socket)!;
-        var stateType = state.GetType();
-
-        return ((int)stateType.GetProperty("DelayMs", Properties)!.GetValue(state)!, (int)stateType.GetProperty("TimeoutMs", Properties)!.GetValue(state)!);
-    }
-
-    // ! the count of the pings the platform's keep-alive asked for on a socket it accepted, read by the
-    // private names of .NET 10's ManagedWebSocket, which shows it nowhere else: each asked as it comes
-    // due, then queued behind the send under way
-    private static long PingsAskedOf(WebSocket socket)
-    {
-        const BindingFlags Fields = BindingFlags.NonPublic | BindingFlags.Instance;
-        const BindingFlags Properties = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-        var state = socket.GetType().GetField("_keepAlivePingState", Fields)!.GetValue(socket)!;
-
-        return Convert.ToInt64(state.GetType().GetProperty("PingPayload", Properties)!.GetValue(state)!, CultureInfo.InvariantCulture);
-    }
-
-    // a server whose every socket accepted is written to the channel given, as it was accepted
-    private static WebSocketTransportServer Keeping(Channel<WebSocket> accepted, WebSocketTransportServerOptions? options = null)
-    {
-        return new WebSocketTransportServer(options)
-        {
-            Accepted = (socket, connectionHandle) =>
-            {
-                accepted.Writer.TryWrite(socket);
-
-                return (socket, connectionHandle);
-            },
-        };
     }
 
     // the counts of a server's gauges, each by its name, in order
@@ -2372,18 +2328,19 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         Assert.Null(options.MaximumMessageBytes);
         Assert.Equal(EnvelopeLimit, _server.MaximumMessageBytes);
 
-        // started told nothing, on localhost, a connection it takes is pinged every 30 seconds, its
-        // pong waited as long
-        var accepted = Channel.CreateUnbounded<WebSocket>();
-        await using var server = Keeping(accepted);
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        await using var server = new WebSocketTransportServer(new WebSocketTransportServerOptions { Platform = clock });
         var bound = await server.Start(new TransportServerStartOptions { FindOpenPort = true, CancellationToken = Cancelled });
-        await using var client = new WebSocketTransportClient();
-
-        await client.Connect(new WebSocketTransportClientConnectOptions { Host = "127.0.0.1", Port = bound.Port, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
-
-        // where the IPv6 loopback is absent, the IPv4 one alone, reported as it is
         Assert.Equal(Addresses.HasIPv6Loopback() ? "localhost" : "127.0.0.1", bound.Address);
-        Assert.Equal((30_000, 30_000), KeepAliveOf(await Next(accepted)));
+
+        using var peer = new TcpClient();
+        await peer.ConnectAsync(IPAddress.Loopback, bound.Port, Cancelled);
+        var stream = peer.GetStream();
+        await stream.WriteAsync(UpgradeRequest(), Cancelled);
+        await ReadHead(stream);
+        await clock.UntilArmed(TimeSpan.FromSeconds(30), Patience);
+        await clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(0x9, (await FrameFrom(stream))?.Opcode);
     }
 
     [Fact]
@@ -2851,41 +2808,31 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     [Fact]
     public async Task Pings_nothing_with_a_heartbeat_of_infinity()
     {
-        foreach (var (heartbeat, keepAlive) in new (TimeSpan, (int, int)?)[] { (TimeSpan.FromMilliseconds(200), (200, 200)), (Timeout.InfiniteTimeSpan, null) })
+        var heartbeat = TimeSpan.FromMilliseconds(200);
+        foreach (var isPinging in new[] { true, false })
         {
-            var isPinging = keepAlive is not null;
-            var accepted = Channel.CreateUnbounded<WebSocket>();
-
-            await Start(Keeping(accepted, new WebSocketTransportServerOptions { Heartbeat = heartbeat }));
-
-            // a peer of the tests' own, read raw, so every frame the server sends shows
-            using var tcp = await OpenTcp();
-            var stream = tcp.GetStream();
-
-            await stream.WriteAsync(UpgradeRequest(), Cancelled);
-
-            var connectionHandle = await Next(_connections);
-
-            await ReadHead(stream);
-
-            // the platform's own timer, armed at the heartbeat; none at all for an infinite one
-            Assert.Equal((heartbeat, keepAlive), (heartbeat, KeepAliveOf(await Next(accepted))));
-
-            var first = new byte[1];
-            var reading = stream.ReadAsync(first, Cancelled).AsTask();
-            // a ping comes within the patience of every wait; its absence is waited for a second
-            var isRead = await Task.WhenAny(reading, Task.Delay(isPinging ? Patience : TimeSpan.FromSeconds(1), Cancelled)) == reading;
-
-            Assert.Equal(isPinging, isRead);
-
-            if (isRead)
+            var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+            await Start(new WebSocketTransportServerOptions
             {
-                // a ping, its opcode 9
-                Assert.Equal(0x9, first[0] & 0x0F);
-            }
-            else
+                Heartbeat = isPinging ? heartbeat : Timeout.InfiniteTimeSpan,
+                Platform = clock,
+            });
+            var (peer, stream, handle) = await Raw();
+            using (peer)
             {
-                Assert.Equal([connectionHandle], _server.ConnectionHandles);
+                if (isPinging)
+                {
+                    await clock.UntilArmed(heartbeat, Patience);
+                    await clock.Advance(heartbeat);
+                    Assert.Equal(0x9, (await FrameFrom(stream))?.Opcode);
+                }
+                else
+                {
+                    var reading = FrameFrom(stream);
+                    await clock.Advance(heartbeat * 10);
+                    Assert.False(reading.IsCompleted);
+                    Assert.Equal([handle], _server.ConnectionHandles);
+                }
             }
         }
     }
@@ -3563,7 +3510,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Pings_each_connection_silent_for_its_heartbeat_with_data_of_its_own_keeps_one_that_echoes_it_and_drops_one_that_left_it_unanswered_or_could_not_be_sent_one()
+    public async Task Pings_each_connection_silent_for_its_heartbeat_with_data_of_its_own_keeps_one_that_echoes_it_and_drops_one_that_left_it_unanswered()
     {
         // a beat of a second: the peer that answers has that long for its pong, which a loaded runner
         // may take more than half a second to send
@@ -3601,7 +3548,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
     // the next frame the server sends on `stream`, its opcode and its payload, unmasked as a
     // server's is; none once its socket ended or was reset
-    private static async Task<(int Opcode, byte[] Payload)?> FrameFrom(NetworkStream stream)
+    private static async Task<(int Opcode, byte[] Payload)?> FrameFrom(Stream stream)
     {
         try
         {
@@ -3802,21 +3749,34 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
     // spec 15.3: the ping goes behind what its socket holds alone, so the 400 messages of 64 KiB the
     // transport holds pass what any loopback's buffers hold
-    [Fact]
-    public async Task Pings_ahead_of_what_it_holds_unsent_so_a_silent_reader_behind_a_backlog_reads_the_ping_before_the_backlog_s_end_and_is_kept()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pings_ahead_of_what_it_holds_unsent_so_a_silent_reader_behind_a_backlog_reads_the_ping_before_the_backlog_s_end_and_is_kept(bool isSecured)
     {
-        var accepted = Channel.CreateUnbounded<WebSocket>();
+        var heartbeat = TimeSpan.FromSeconds(1);
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        await Start(new WebSocketTransportServerOptions { Heartbeat = heartbeat, MaximumUnsentBytes = 67_108_864, MinimumSendBytesPerSecond = 0, Platform = clock });
 
-        await Start(Keeping(accepted, new WebSocketTransportServerOptions { Heartbeat = TimeSpan.FromMilliseconds(1_000), MaximumUnsentBytes = 67_108_864, MinimumSendBytesPerSecond = 0 }));
-
-        var (tcp, _) = await Upgraded(UpgradeRequest());
-        var connectionHandle = await Next(_connections);
-        var socket = await Next(accepted);
-        var order = new List<int>();
-
+        await using var front = isSecured ? TlsFront.Start(_port, new TlsFrontOptions { IsRequiring = false, Protocol = SslProtocols.Tls12 }) : null;
+        var tcp = new TcpClient();
         using (tcp)
         {
-            var stream = tcp.GetStream();
+            await tcp.ConnectAsync(IPAddress.Loopback, front?.Port ?? _port, Cancelled);
+            using var secured = isSecured ? new SslStream(tcp.GetStream()) : null;
+            if (secured is not null)
+            {
+                using var authority = X509Certificate2.CreateFromPem(Pki.Read("root.pem"));
+                var policy = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, RevocationMode = X509RevocationMode.NoCheck };
+                policy.CustomTrustStore.Add(authority);
+                await secured.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "localhost", CertificateChainPolicy = policy, EnabledSslProtocols = SslProtocols.Tls12 }, Cancelled);
+            }
+
+            Stream stream = (Stream?)secured ?? tcp.GetStream();
+            Assert.Equal(101, await UpgradeStatus(stream, UpgradeRequest()));
+            var connectionHandle = await Next(_connections);
+            await clock.UntilArmed(heartbeat, Patience);
+            var order = new List<int>();
 
             // it reads nothing, and is handed the backlog
             for (var index = 0; index < 400; index += 1)
@@ -3824,15 +3784,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
                 _ = _server.Send(new TransportMessage(new byte[65_536], false), connectionHandle);
             }
 
-            // ! its ping asked a heartbeat past its last read, .NET's keep-alive up to a quarter of a
-            // heartbeat late, and its drop a heartbeat after that: no wait on the clock falls between
-            // the two on every run, so the ask itself is waited for. Then it reads all, echoing the
-            // ping as it comes
-            await Until(() =>
-            {
-                return PingsAskedOf(socket) > 0;
-            });
-            Assert.Equal(1, PingsAskedOf(socket));
+            await clock.Advance(heartbeat);
 
             while (order.Count < 401)
             {
@@ -3845,12 +3797,18 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
                 {
                     await stream.WriteAsync(PongOf(frame.Value.Payload), Cancelled);
                 }
+                else
+                {
+                    Assert.Equal(0x2, frame.Value.Opcode);
+                    Assert.Equal(65_536, frame.Value.Payload.Length);
+                }
             }
 
             Assert.InRange(order.IndexOf(0x9), 0, 399);
 
-            // its echo read within its heartbeat: kept, and pinged again a heartbeat past it, which no
-            // ping left unanswered allows
+            await stream.WriteAsync(FrameOf((0x82, new byte[] { 1 })), Cancelled);
+            _ = await Next(_messages);
+            await clock.Advance(heartbeat);
             var next = await FrameFrom(stream);
 
             Assert.Equal(0x9, next?.Opcode);
@@ -3859,9 +3817,8 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         }
     }
 
-    // docs/support.md, "Leveled down": every side takes the echo alone, which waits behind the frame
     [Fact]
-    public async Task Drops_a_peer_whose_echo_waits_behind_a_frame_longer_than_its_heartbeat_the_echo_alone_answering_its_ping()
+    public async Task Keeps_a_peer_whose_echo_waits_behind_a_frame_longer_than_its_heartbeat_each_read_of_that_frame_starting_its_wait_again()
     {
         await Start(new WebSocketTransportServerOptions { Heartbeat = TimeSpan.FromMilliseconds(300) });
 
@@ -3877,25 +3834,19 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
             // a frame of 4,096 bytes in 16 parts, one every 30 ms, past its heartbeat, its echo after it
             byte[] frame = [0x82, 0x80 | 126, 0x10, 0x00, 0, 0, 0, 0, .. new byte[4_096]];
-            var part = (frame.Length + 15) / 16;
+            var part = (frame.Length + 39) / 40;
 
-            try
+            for (var at = 0; at < frame.Length; at += part)
             {
-                for (var at = 0; at < frame.Length; at += part)
-                {
-                    await stream.WriteAsync(frame.AsMemory(at, Math.Min(part, frame.Length - at)), Cancelled);
-                    await Task.Delay(30, Cancelled);
-                }
-
-                await stream.WriteAsync(PongOf(ping!.Value.Payload), Cancelled);
-            }
-            catch (IOException)
-            {
-                // dropped as it wrote
+                await stream.WriteAsync(frame.AsMemory(at, Math.Min(part, frame.Length - at)), Cancelled);
+                await Task.Delay(30, Cancelled);
             }
 
-            Assert.Null(await FrameFrom(stream));
-            Assert.Equal((false, connectionHandle), await Next(_closes));
+            await stream.WriteAsync(PongOf(ping!.Value.Payload), Cancelled);
+            _ = await Next(_messages);
+            Assert.Equal(0x9, (await FrameFrom(stream))?.Opcode);
+            Assert.Contains(connectionHandle, _server.ConnectionHandles);
+            Assert.Equal(0, _closes.Reader.Count);
         }
     }
 
@@ -3911,7 +3862,11 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     private async Task<(TcpClient Socket, int Status)> Upgraded(byte[] request)
     {
         var tcp = await OpenTcp();
-        var stream = tcp.GetStream();
+        return (tcp, await UpgradeStatus(tcp.GetStream(), request));
+    }
+
+    private static async Task<int> UpgradeStatus(Stream stream, byte[] request)
+    {
         var head = new StringBuilder();
         var octet = new byte[1];
 
@@ -3923,7 +3878,7 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             head.Append((char)octet[0]);
         }
 
-        return (tcp, int.Parse(head.ToString().Split(' ')[1], CultureInfo.InvariantCulture));
+        return int.Parse(head.ToString().Split(' ')[1], CultureInfo.InvariantCulture);
     }
 
     [Fact]

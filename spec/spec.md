@@ -1691,29 +1691,42 @@ ahead of its own close frame. Once it passes, the side drops the connection, and
 lost. A server then tells the close unclean if it had not read its peer's, or if it had failed the
 connection. One whose peer had closed with 1000 is told clean, this side's own close gone or not. A
 client SHOULD hold a close timeout where its platform lets it: a page's `WebSocket` bounds its close
-as its platform does.
-
-A side MUST answer each ping it reads before its peer's close, its own close sent
+as its platform does. A side MUST answer each ping it reads before its peer's close, its own close sent
 or not, with a pong of the ping's data ([RFC 6455 §5.5.2](https://www.rfc-editor.org/rfc/rfc6455#section-5.5.2)), behind
 the frame under way. Where several wait, it MAY answer the latest alone (§5.5.3). A pong so owed goes
 even once the peer's close is read. A ping behind that close gets none, nor does any once the side
 failed the connection (§7.1.7). A page's `WebSocket` answers as its browser does. A side that reads its peer's close and sent none sends its own, behind what
 its socket took ([RFC 6455 §5.5.1](https://www.rfc-editor.org/rfc/rfc6455#section-5.5.1)). A message
-its socket had not taken by then may be lost. A side MUST, where its platform can send a ping, ping a connection once
-nothing of it has been read for `heartbeat` — 30 seconds by default, or never — a part of a frame as
-its platform reads it, a control frame and an unsolicited pong each counting. Its ping carries data
-of its own, never empty and never an earlier ping's on that connection, and goes ahead of what the
-side holds unsent, behind the message under way and what its socket holds. Once the pong that echoes
-that data ([RFC 6455 §5.5.3](https://www.rfc-editor.org/rfc/rfc6455#section-5.5.3)) has not been
-read within `heartbeat` of the ping, it drops the connection, its close unclean (section 15.1): no
-other frame answers the ping, and no other ping goes before
-([`docs/support.md`](../docs/support.md), "Leveled down"). Each comes at that time or within a
-further `heartbeat`, as its platform's timer runs. So a peer gone without a word is dropped, as is
-one that reads nothing and sends nothing, or that sends once pinged but does not read; a peer that
-keeps sending within each `heartbeat`, unsolicited pongs among it, is never pinged, and what waits
-for it is held as section 15.12 says on a server, and is its application's on a client. A side's
-heartbeat counts what it reads, so a connection it pauses past about twice `heartbeat` is dropped by
-its own heartbeat (section 15.12). A page's `WebSocket` sends none: its browser answers the server's
+its socket had not taken by then may be lost.
+
+A side MUST, where its platform can send a ping, ping a connection once nothing of it has been read
+for `heartbeat`, 30 seconds by default, or never. A part of a frame as its platform reads it, a
+control frame and an unsolicited pong each count. Its ping carries data of its own, never empty and
+never an earlier ping's on that connection, and goes ahead of what the side holds unsent, behind the
+message under way and what its socket holds. The pong that echoes that data
+([RFC 6455 §5.5.3](https://www.rfc-editor.org/rfc/rfc6455#section-5.5.3)) alone answers the ping, and no
+other ping goes before it comes. It is due within `heartbeat` of the ping, or of the last read after
+the ping that brought any part of a message, a frame's head included, since a pong may wait behind
+the messages its peer was sending. Once it is late, the side drops the connection, its close unclean
+(section 15.1). The ping and the drop each come at their time or within a further `heartbeat`, as its
+platform's timer runs.
+
+So a peer gone without a word is dropped, as is one that, once pinged, sends nothing, or pongs of its
+own and no echo. A peer that keeps sending within each `heartbeat`, unsolicited pongs among it, is
+never pinged, and the heartbeat drops none that keeps sending messages so, pinged or not. A peer that
+sends nothing while it takes longer than two heartbeats to read one message is dropped, since the ping
+waits behind that message. A payload sent in chunks (section 12.1) lets the ping go between two. What
+waits for a peer, and a frame it sends slowly, are held as section 15.12 says on a server, and are its
+application's on a client. A connection its router pauses past about twice `heartbeat` is dropped by
+its own heartbeat (section 15.12).
+
+A side's heartbeat ends at the moment its close timeout runs from. That timeout bounds the connection
+from then on, unless its platform ends it sooner ([`docs/support.md`](../docs/support.md),
+"Differences"). Where it is never, nothing of the side's ends the connection any more. TCP ends it if
+the peer went before it acknowledged what it was sent
+([RFC 9293 §3.8.3](https://www.rfc-editor.org/rfc/rfc9293#section-3.8.3)). A peer that went later, or
+that answers nothing while its system acknowledges, holds the connection and what waits on its end.
+A page's `WebSocket` sends none: its browser answers the server's
 pings with their data, and the server's heartbeat drops a page gone without a word. What waits for a
 server's socket is held besides as section 15.12 says. What comes of a message is held on a server
 as section 15.12 holds a message partway. A side that closes says 1000; a server that stops, 1001, to

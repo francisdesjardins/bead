@@ -714,8 +714,10 @@ impl ServerInner {
         // end it
         let pinging = commands.clone();
         let dropping = commands.clone();
+        let opened = commands.clone();
         let heartbeat = Heartbeat::new(
             HeartbeatHooks {
+                is_open: Box::new(move || opened.is_open()),
                 ping: Box::new(move |data| pinging.ping(data)),
                 drop: Box::new(move || dropping.drop_now()),
             },

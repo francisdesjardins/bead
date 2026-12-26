@@ -3143,7 +3143,7 @@ src/transport/client-types.ts IMessageEventLike
     data: unknown
 src/transport/client-types.ts IRawSocketLike
   interface IRawSocketLike extends IClosingPongSocket
-    on?(event: 'data', listener: () => void): unknown
+    on?(event: 'data', listener: (chunk: Uint8Array) => void): unknown
     readonly writable?: boolean | undefined
     readonly writableNeedDrain?: boolean | undefined
     once?(event: 'drain', listener: () => void): unknown

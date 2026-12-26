@@ -1,6 +1,6 @@
+import type { IClosingPongSocket } from '../websocket/closing-pong';
 // dependencies
 
-import type { IClosingPongSocket } from '../websocket/closing-pong';
 import type { IClock, PLATFORM } from '../runtime/clock';
 import type { CLOSE_EVENT, ERROR_EVENT, MESSAGE_EVENT } from './constants';
 import type {
@@ -371,7 +371,7 @@ export interface IMessageEventLike {
 /** The raw socket under a WebSocket, as `ws` shows it with its upgrade's response. */
 export interface IRawSocketLike extends IClosingPongSocket {
   /** Each read of it, what a heartbeat counts as read (spec 15.3). */
-  on?(event: 'data', listener: () => void): unknown;
+  on?(event: 'data', listener: (chunk: Uint8Array) => void): unknown;
 }
 
 /** The response to an upgrade, as `ws` hands it over: Node's. */

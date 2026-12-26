@@ -25587,6 +25587,276 @@
       ]
     },
     {
+      "name": "a peer that, once pinged, sends whole messages within each heartbeat is kept, its echo not come",
+      "clauses": [
+        "15.3"
+      ],
+      "transport": "websocket",
+      "options": {
+        "heartbeat": 400
+      },
+      "realTime": true,
+      "answersPings": false,
+      "steps": [
+        {
+          "send": {
+            "head": "GET / HTTP/1.1\r\nhost: {host}\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n"
+          },
+          "on": "socket"
+        },
+        {
+          "expect": {
+            "status": 101,
+            "fields": {
+              "upgrade": "websocket",
+              "sec-websocket-accept": "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+            }
+          },
+          "on": "socket"
+        },
+        {
+          "send": {
+            "frames": [
+              {
+                "opcode": 10,
+                "fin": true,
+                "payload": "62 65 61 74"
+              }
+            ]
+          },
+          "on": "socket"
+        },
+        {
+          "expect": {
+            "ping": true
+          },
+          "on": "socket",
+          "after": 150,
+          "within": 2000
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "wait": 100
+        },
+        {
+          "send": {
+            "text": "x"
+          },
+          "on": "socket"
+        },
+        {
+          "report": 1,
+          "on": "socket"
+        },
+        {
+          "send": {
+            "close": 1000
+          },
+          "on": "socket"
+        },
+        {
+          "expect": {
+            "close": 1000
+          },
+          "on": "socket"
+        }
+      ]
+    },
+    {
       "name": "a peer that sends an unsolicited pong within each heartbeat is never pinged",
       "clauses": [
         "15.3"

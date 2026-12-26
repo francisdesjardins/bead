@@ -21,6 +21,71 @@ const until = async (holds: () => boolean): Promise<void> => {
 // definition
 
 test.describe('heartbeat', () => {
+  test("waits for a ping's echo from the last read of a message, and from no other read", async () => {
+    const clock = createTestClock();
+    const heard: string[] = [];
+    const heartbeat = createHeartbeat(
+      100,
+      {
+        isOpen: () => {
+          return true;
+        },
+        ping: () => {
+          heard.push('ping');
+        },
+        drop: () => {
+          heard.push('drop');
+        },
+      },
+      { clock }
+    );
+    try {
+      await clock.tickAsync(100);
+      await clock.tickAsync(90);
+      heartbeat.heard(true);
+      await clock.tickAsync(90);
+      expect(heard).toEqual(['ping']);
+      heartbeat.heard();
+      await clock.tickAsync(10);
+      expect(heard).toEqual(['ping', 'drop']);
+    } finally {
+      heartbeat.stop();
+    }
+  });
+
+  test('beats no more once its connection is no longer open', async () => {
+    for (const isPingOut of [false, true]) {
+      const clock = createTestClock();
+      const heard: string[] = [];
+      let open = true;
+      const heartbeat = createHeartbeat(
+        100,
+        {
+          isOpen: () => {
+            return open;
+          },
+          ping: () => {
+            heard.push('ping');
+          },
+          drop: () => {
+            heard.push('drop');
+          },
+        },
+        { clock }
+      );
+      try {
+        if (isPingOut) {
+          await clock.tickAsync(100);
+        }
+        open = false;
+        await clock.tickAsync(300);
+        expect(heard).toEqual(isPingOut ? ['ping'] : []);
+      } finally {
+        heartbeat.stop();
+      }
+    }
+  });
+
   test('waits out a heartbeat when its timer fires before the ping deadline', () => {
     const heard: string[] = [];
     const dues: number[] = [];
@@ -45,6 +110,9 @@ test.describe('heartbeat', () => {
     const heartbeat = createHeartbeat(
       100,
       {
+        isOpen: () => {
+          return true;
+        },
         ping: () => {
           heard.push('ping');
         },
@@ -188,6 +256,9 @@ test.describe('heartbeat', () => {
     const heartbeat = createHeartbeat(
       250,
       {
+        isOpen: () => {
+          return true;
+        },
         drop: () => {
           heard.push('drop');
         },
@@ -241,6 +312,9 @@ test.describe('heartbeat', () => {
     const heartbeat = createHeartbeat(
       100,
       {
+        isOpen: () => {
+          return true;
+        },
         drop: () => {
           heard.push('drop');
         },
@@ -281,6 +355,9 @@ test.describe('heartbeat', () => {
     createHeartbeat(
       Infinity,
       {
+        isOpen: () => {
+          return true;
+        },
         drop: () => {},
         ping: () => {},
       },
@@ -292,6 +369,9 @@ test.describe('heartbeat', () => {
     createHeartbeat(
       1_000,
       {
+        isOpen: () => {
+          return true;
+        },
         drop: () => {},
         ping: () => {},
       },
@@ -454,6 +534,9 @@ test('ignores timer callbacks that arrive after a heartbeat stops', () => {
   };
   const signals: string[] = [];
   const callbacksOfHeartbeat = {
+    isOpen: () => {
+      return true;
+    },
     drop: () => {
       signals.push('drop');
     },
@@ -485,6 +568,9 @@ test('ignores timer callbacks that arrive after a heartbeat stops', () => {
       100,
       {
         drop: noop,
+        isOpen: () => {
+          return true;
+        },
         ping: () => {
           pings.push([callbacks.length, readings]);
         },
