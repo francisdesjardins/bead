@@ -480,11 +480,24 @@ test.describe('boundHandshakeOf', () => {
 
     secure.emit('secureConnection', secured);
 
-    expect([socketOf('127.0.0.1|2'), socketOf('127.0.0.1|1')]).toEqual([secured, undefined]);
+    expect([socketOf('127.0.0.1|2||'), socketOf('127.0.0.1|1||')]).toEqual([secured, undefined]);
+
+    // the same peer to another address of its server is another socket
+    const elsewhere = Object.assign(createPeerSocket(2), {
+      localAddress: '127.0.0.2',
+      localPort: 1,
+    });
+
+    secure.emit('secureConnection', elsewhere);
+
+    expect([socketOf('127.0.0.1|2||'), socketOf('127.0.0.1|2|127.0.0.2|1')]).toEqual([
+      secured,
+      elsewhere,
+    ]);
 
     secured.emit('close');
 
-    expect(socketOf('127.0.0.1|2')).toBeUndefined();
+    expect(socketOf('127.0.0.1|2||')).toBeUndefined();
 
     gone.emit('close');
 
@@ -515,6 +528,26 @@ test.describe('boundHandshakeOf', () => {
       [0, []],
     ]);
     expect(unnamed.destroys).toBe(0);
+
+    // * two sockets of one peer, each to another address of its server: each its own timer, so
+    // both live on once their handshakes ended
+    const pair = ['127.0.0.1', '127.0.0.2'].map((localAddress) => {
+      return Object.assign(createPeerSocket(5), { localAddress, localPort: 1 });
+    });
+
+    for (const event of ['connection', 'secureConnection']) {
+      for (const socket of pair) {
+        secure.emit(event, socket);
+      }
+    }
+
+    await platform.tickAsync(1_000);
+
+    expect(
+      pair.map(({ destroys }) => {
+        return destroys;
+      })
+    ).toEqual([0, 0]);
   });
 });
 

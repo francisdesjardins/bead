@@ -67,9 +67,15 @@ export interface ISessionLike {
   destroy(): unknown;
   on(event: 'stream', listener: (stream: IBoundStreamLike) => void): unknown;
   once(event: 'close', listener: () => void): unknown;
-  /** Its socket, whose peer's address and port Node lets read, and no more. */
-  readonly socket?: Pick<IPeerSocketLike, 'remoteAddress' | 'remotePort'> | undefined;
+  /** Its socket, whose addresses and ports Node lets read, and no more. */
+  readonly socket?: SocketName | undefined;
 }
+
+/** What names a socket: the address and the port of both its ends. */
+type SocketName = Pick<
+  IPeerSocketLike,
+  'localAddress' | 'localPort' | 'remoteAddress' | 'remotePort'
+>;
 
 // the part of an HTTP/2 stream `resetOn` reads and closes: Node's `Http2Stream`, its `state` and
 // `close(code)` documented
@@ -83,6 +89,8 @@ interface IResettableStreamLike {
 
 /** The part of a socket a TLS server hands its `connection` and `secureConnection`. */
 export interface IPeerSocketLike {
+  readonly localAddress?: string | undefined;
+  readonly localPort?: number | undefined;
   readonly remoteAddress?: string | undefined;
   readonly remotePort?: number | undefined;
   destroy(): unknown;
@@ -109,9 +117,9 @@ export interface IIdleBoundOptions {
   platform: IClock;
 }
 
-/** What bounds a session: its idle span, and what finds its socket by its peer. */
+/** What bounds a session: its idle span, and what finds its socket by its name. */
 export interface ISessionBoundOptions extends IIdleBoundOptions {
-  readonly socketOf?: ((peer: string) => IPeerSocketLike | undefined) | undefined;
+  readonly socketOf?: ((name: string) => IPeerSocketLike | undefined) | undefined;
 }
 
 /** The part of a socket Node hands its server's `clientError`: Node's `net.Socket`. */
@@ -270,20 +278,23 @@ export const lateOf = ({
   return `what waits for its socket was not taken by its deadline, at minimumSendBytesPerSecond ${String(minimumSendBytesPerSecond)} past sendGracePeriod ${String(sendGracePeriod)} ms`;
 };
 
-// a timer that keeps no process alive: a browser's has no `unref`
-// a socket's peer, which no two open sockets of a server share
-const peerOf = ({
+// a socket's name, both its ends (RFC 9293 §3.4): two open sockets share their peer's address and
+// port where each is to another address of their server
+const nameOf = ({
+  localAddress,
+  localPort,
   remoteAddress,
   remotePort,
-}: Pick<IPeerSocketLike, 'remoteAddress' | 'remotePort'>): string | undefined => {
+}: SocketName): string | undefined => {
   return remoteAddress === undefined || remotePort === undefined
     ? undefined
-    : `${remoteAddress}|${String(remotePort)}`;
+    : [remoteAddress, remotePort, localAddress, localPort].join('|');
 };
 
 // what each stream of a bounded session is over by, sooner than its close
 const overs = new WeakMap<object, () => void>();
 
+// a timer that keeps no process alive: a browser's has no `unref`
 const unrefOf = (timer: TimeoutId): TimeoutId => {
   (timer as { unref?: () => unknown }).unref?.();
 
@@ -320,8 +331,8 @@ export const boundSessionOf = (
   session: ISessionLike,
   { headersTimeout, platform, socketOf }: ISessionBoundOptions
 ): void => {
-  // read while its socket is open: a socket gone has no peer
-  const peer = peerOf(session.socket ?? {});
+  // read while its socket is open: a socket gone has no name
+  const name = nameOf(session.socket ?? {});
   // ! each stream's end is heard once, on every path: one left open keeps the session for ever
   const open = new Set<IBoundStreamLike>();
   let idle: TimeoutId | undefined;
@@ -340,8 +351,8 @@ export const boundSessionOf = (
 
             // ! a session destroyed waits for the write its socket holds, which a client that reads
             // nothing never takes
-            if (peer !== undefined) {
-              socketOf?.(peer)?.destroy();
+            if (name !== undefined) {
+              socketOf?.(name)?.destroy();
             }
           }, LINGER_MILLISECONDS)
         );
@@ -388,18 +399,18 @@ export const streamOver = (response: object): void => {
 /**
  * Holds each TLS handshake on `server` to `headersTimeout` (spec 15.12): a socket whose handshake
  * has not ended by then is destroyed, nothing written. A socket is told from its `connection` to
- * its `secureConnection` by its peer's address and port, which no two open sockets share. A server
+ * its `secureConnection` by its addresses and ports, which no two open sockets share. A server
  * that is not under TLS, which has no `setSecureContext`, is left as it is. Its timers run on
- * `platform` and keep no process alive. Gives what finds the open socket of a peer once its
+ * `platform` and keep no process alive. Gives what finds the open socket of a name once its
  * handshake ended.
  */
 export const boundHandshakeOf = (
   server: object,
   { headersTimeout, platform }: IIdleBoundOptions
-): ((peer: string) => IPeerSocketLike | undefined) => {
+): ((name: string) => IPeerSocketLike | undefined) => {
   const secured = new Map<string, IPeerSocketLike>();
-  const socketOf = (peer: string): IPeerSocketLike | undefined => {
-    return secured.get(peer);
+  const socketOf = (name: string): IPeerSocketLike | undefined => {
+    return secured.get(name);
   };
 
   if (typeof (server as Partial<IHandshakeServerLike>).setSecureContext !== 'function') {
@@ -415,7 +426,7 @@ export const boundHandshakeOf = (
   };
 
   secure.on('connection', (socket) => {
-    const key = peerOf(socket);
+    const key = nameOf(socket);
 
     // * a socket gone before it is read has no peer to wait for
     if (key === undefined) {
@@ -438,7 +449,7 @@ export const boundHandshakeOf = (
     });
   });
   secure.on('secureConnection', (socket) => {
-    const key = peerOf(socket);
+    const key = nameOf(socket);
 
     if (key !== undefined) {
       settle(key);

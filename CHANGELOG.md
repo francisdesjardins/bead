@@ -388,6 +388,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   last answer was dropped. On the TypeScript and C# sides it stayed until its client went, and on the
   C# side the `send` of an answer caught partway failed only then: it fails at its deadline. The Rust
   side closed such a session at the deadline, and now leaves it that time.
+- On the TypeScript side, a TLS connection stays open past `headersTimeout` when another came from the
+  same address and port to another address of the server. The two were taken for one, and the first
+  could be closed though its handshake had ended. The defect was in 0.19.0.
 - Over HTTP/2, an answer no longer loses its client for the time it waits behind another of its
   session. A client that left one answer unread could fill the session's window, and the answers
   waiting for that window were dropped first.
