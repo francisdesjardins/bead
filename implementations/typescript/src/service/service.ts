@@ -4,7 +4,7 @@
 // definers, the failure catalogue, the payload codecs, a request's violations and the contract with
 // generated code (decisions 0018, 0035).
 
-export { resolversOf } from './definers';
+export { definersOf } from './definers';
 export type { ServiceDefiners } from './definers';
 export { commandOf, requestOf } from './descriptors';
 export type {

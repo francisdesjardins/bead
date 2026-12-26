@@ -2,7 +2,7 @@
 // Do not edit: regenerate with beadc.
 
 import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "../../src/service/service";
-import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf, resolversOf } from "../../src/service/service";
+import { commandOf, createServiceClient, createServiceServer, definersOf, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf } from "../../src/service/service";
 
 
 /**
@@ -410,8 +410,8 @@ export class InteropClient {
 /**
  * A definer per procedure of `Interop`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.
  */
-export const interopResolvers = <Dependencies extends object = object>(): ServiceDefiners<typeof InteropProcedures, Dependencies, InteropClient> => {
-  return resolversOf<Dependencies, InteropClient>()(InteropProcedures);
+export const interopDefiners = <Dependencies extends object = object>(): ServiceDefiners<typeof InteropProcedures, Dependencies, InteropClient> => {
+  return definersOf<Dependencies, InteropClient>()(InteropProcedures);
 };
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here

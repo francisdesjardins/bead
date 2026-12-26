@@ -343,12 +343,12 @@ await greeter.notify.news('a new greeting', { key: 'latest' });
 await greeter.to(connectionHandle).command.clock('now');
 ```
 
-To write that resolver in a file of its own, use `resolversOf`. It gives a definer for each procedure, a
+To write that resolver in a file of its own, use `definersOf`. It gives a definer for each procedure, a
 command's included, which infers the resolver's types. You write one type, what your application gives its
 resolvers:
 
 ```ts
-const resolver = resolversOf<{ weather: IWeather }>()(GreeterProcedures);
+const resolver = definersOf<{ weather: IWeather }>()(GreeterProcedures);
 
 export const sayHello = resolver.sayHello(({ weather }, { notify }) => {
   return async ({ payload }, response) => {
@@ -361,7 +361,7 @@ greeter.on('sayHello', sayHello({ weather }, greeter));
 ```
 
 The second parameter is what the service sends: `notify`, `to`, `toEach` and `toOthers`. A command's resolver
-is given the service's client instead. beadc generates the definers of each service, `helloResolvers` for
+is given the service's client instead. beadc generates the definers of each service, `helloDefiners` for
 one named `HelloService`.
 
 `on` gives a procedure its resolver, once. `offer` binds the service to one server, and `on` still works

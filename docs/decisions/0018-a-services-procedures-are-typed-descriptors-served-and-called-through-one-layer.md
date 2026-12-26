@@ -459,7 +459,7 @@ _Conformance:_ none. _Matrix:_ none; `Connect` outside `IClient` is a type's sha
   and 11 since a call takes its payload and its options together, a service's server has no session
   type and names its connections by helpers, and a wiring calls a participant's `client` and `server`
   and, on the C# and Rust sides, `JoinedTransportServer`; on the TypeScript side, a service's file
-  also calls `resolversOf`, and a wiring leaves out a server transport's `createServer` and
+  also calls `definersOf`, and a wiring leaves out a server transport's `createServer` and
   `WebSocketServer`;
   and 5 beside it,
   `GENERATED_CODE_SUPPORTS_VERSION_5` of `./transcoding` and
@@ -1263,25 +1263,23 @@ is a type of the application's own, which the resolvers of a service share.
 /** A definer for each procedure of a service: it gives back the resolver it is given, typed. */
 export type ServiceDefiners<S extends ServiceProcedures, Dependencies, Client = IServiceClient<S>> = …;
 
-export const resolversOf: <Dependencies extends object = object, Client = never>() => <
+export const definersOf: <Dependencies extends object = object, Client = never>() => <
   const S extends ServiceProcedures,
 >(
   procedures: S
 ) => ServiceDefiners<S, Dependencies, …>;
 
 // in a service's generated file
-export const helloResolvers = <Dependencies extends object = object>(): ServiceDefiners<
+export const helloDefiners = <Dependencies extends object = object>(): ServiceDefiners<
   typeof HelloProcedures,
   Dependencies,
   HelloClient
 > => {
-  return resolversOf<Dependencies, HelloClient>()(HelloProcedures);
+  return definersOf<Dependencies, HelloClient>()(HelloProcedures);
 };
 
-// the application's own
-const resolver = helloResolvers<IDependencies>();
-
-export const countDown = resolver.countDown((_dependencies, { to }) => {
+// the application's own, in the resolver's file
+export const countDown = helloDefiners<IDependencies>().countDown((_dependencies, { to }) => {
   return async ({ payload, connectionHandle }, response) => {
     await response({ ticks: payload.from + 1 });
     await to(connectionHandle).notify.countDown({ remaining: payload.from });
@@ -1314,7 +1312,9 @@ pub async fn answer(
 - A definer exists for every procedure, a command's among them, and gives back the resolver it was
   given. `HelloResolvers` and `HelloCommandResolvers`, as the return types of the functions that
   gather a service's resolvers, refuse a procedure left out and one of the wrong side.
-- A service written by hand calls `resolversOf<Dependencies>()(procedures)`, and writes its
+- Each resolver's file makes the definer it uses. In `dependencies.ts`, which `beadc init` never writes
+  again, a second service's definer would meet the first's name.
+- A service written by hand calls `definersOf<Dependencies>()(procedures)`, and writes its
   dependencies' type alone.
 - The C# runtime adds nothing for it: a resolver is a delegate, and its function takes the two.
 - In Rust, `ResolverCall` is `#[non_exhaustive]`, so a pattern that takes it apart ends with `..`.
@@ -1588,12 +1588,11 @@ doc holds one example that compiles, `client.services().get_request(…)` and
 
 **The TypeScript side's service layer is one entry**, `"./service": "./src/service/service.ts"` in
 `package.json`'s `exports`: `createServiceServer`, `createServiceClient`, `requestOf`, `commandOf`,
-`resolversOf`, `failuresOf`, `payloadCodecOf`, `PAYLOAD_CODECS`, `ProcedureKind`,
+`definersOf`, `failuresOf`, `payloadCodecOf`, `PAYLOAD_CODECS`, `ProcedureKind`,
 `GENERATED_CODE_SUPPORTS_VERSION_8` and `_11`, the violations' `violationsOf`,
-`violationsDetailOf`, `wordsOf` and `detailBoundOf`, `FailureError`, `ProgrammerError`, and their
-types. A generated
-service's file imports nothing else of Bead's but `./proto`'s codec and validators, where it binds
-`proto`
+`violationsDetailOf`, `wordsOf` and `detailBoundOf`, `FailureError`, `ProgrammerError`,
+`errorLineOf`, `escapedOf`, and their types. A generated service's file imports nothing else of
+Bead's but `./proto`'s codec and validators, where it binds `proto`
 ([0028](0028-a-proto-payloads-records-are-read-against-its-message-before-its-library-reads-them.md));
 a route table, `bead_http.ts`, imports `./transcoding`
 ([0037](0037-a-procedure-is-also-an-http-route-which-a-gateway-answers-as-one-more-client-of-its-server.md)).
@@ -1641,7 +1640,7 @@ the transport's failure, which the Rust wiring's stop gathers
 call that takes its options beside its payload, a service's server with no session type, the helpers
 that name a connection with the types of what they give, and the names a wiring calls, a
 participant's `client` and `server` and, on the C# and Rust sides, `JoinedTransportServer`; on the
-TypeScript side, for `resolversOf` and `ServiceDefiners`, which a service's file calls, and for a
+TypeScript side, for `definersOf` and `ServiceDefiners`, which a service's file calls, and for a
 server transport that needs neither `createServer` nor `WebSocketServer`.
 
 On every side a file of services and a wiring name 11, the file of the procedures a server's
@@ -1732,7 +1731,9 @@ draft's rows on `proto`, the section, the nesting bound and the writer's clause,
 [0031](0031-a-proto-payload-is-protobufs-format-and-bead-states-only-its-own.md)'s, which keeps them.
 The contract 9 and a client's record of its commands' resolvers met it in
 [0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)'s
-round, which that record keeps. The draft's other objections, each with its answer:
+round, which that record keeps. A service's set of resolvers and the definers' names met it in the
+[four rounds](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md#the-round-on-what-an-application-writes-by-hand)
+that close the same section there: U2, U3, U14, V7 and V8. The draft's other objections, each with its answer:
 
 | Objection                                                                                                                                                                                                                                           | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

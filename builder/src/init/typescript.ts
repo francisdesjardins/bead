@@ -348,7 +348,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
 
       for (const service of services) {
         const key = keyOf(service);
-        const definers = `${lowerFirst(service.name)}Resolvers`;
+        const definers = `${lowerFirst(service.name)}Definers`;
         const procedures = commands ? service.commands : service.resolved;
         const module = moduleOf(service, { out: project.out, depth: 1 });
         const what = commands ? `${service.name}'s commands` : service.name;

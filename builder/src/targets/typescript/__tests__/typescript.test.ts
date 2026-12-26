@@ -860,7 +860,7 @@ test('marks every type of a deprecated service', () => {
     'type OldCommentsWindows',
     'class OldCommentsServer',
     'class OldCommentsClient',
-    'const oldCommentsResolvers',
+    'const oldCommentsDefiners',
   ]) {
     expect(content, declaration).toContain(
       ` * @deprecated Use CommentsService.\n */\nexport ${declaration}`

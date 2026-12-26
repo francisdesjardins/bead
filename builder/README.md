@@ -474,7 +474,7 @@ each target writes:
 | `HelloOutbound`                           | What the server sends: its notifications to every subscriber, or its commands and notifications to the connections you name |
 | `HelloClient`                             | The client class, which has a requester a procedure and the notifications                                                   |
 | `HelloResolvers`, `HelloCommandResolvers` | The resolvers of the server, and those of the commands a client answers                                                     |
-| `helloResolvers`, in TypeScript alone     | A definer a procedure, a function that types the resolver you give it                                                       |
+| `helloDefiners`, in TypeScript alone      | A definer a procedure, a function that types the resolver you give it                                                       |
 | `HelloAdmissions`, `HelloWindows`         | The admission hooks, all required, and the window of each subscription                                                      |
 
 Descriptions become doc comments, followed by what the procedure admits. A deprecated declaration is marked

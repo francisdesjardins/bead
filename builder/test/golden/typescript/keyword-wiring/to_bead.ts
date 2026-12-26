@@ -2,7 +2,7 @@
 // Do not edit: regenerate with beadc.
 
 import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf, resolversOf } from "@francisdesjardins/bead/service";
+import { commandOf, createServiceClient, createServiceServer, definersOf, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
 
 
 /**
@@ -155,8 +155,8 @@ export class ToClient {
 /**
  * A definer per procedure of `To`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.
  */
-export const toResolvers = <Dependencies extends object = object>(): ServiceDefiners<typeof ToProcedures, Dependencies, ToClient> => {
-  return resolversOf<Dependencies, ToClient>()(ToProcedures);
+export const toDefiners = <Dependencies extends object = object>(): ServiceDefiners<typeof ToProcedures, Dependencies, ToClient> => {
+  return definersOf<Dependencies, ToClient>()(ToProcedures);
 };
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here

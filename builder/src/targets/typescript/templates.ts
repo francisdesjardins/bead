@@ -142,10 +142,10 @@ const printDefiners = (
   const { model, served, called, fromRuntime, doc } = details;
   const { service, server, client } = model;
   const own = client === undefined ? '' : `, ${service.serviceName}Client`;
-  const definersOf = (constant: string): Printable => {
+  const typeOf = (constant: string): Printable => {
     return [fromRuntime('ServiceDefiners', true), `<typeof ${constant}, Dependencies${own}>`];
   };
-  const definers: Printable = [fromRuntime('resolversOf'), `<Dependencies${own}>()`];
+  const definers: Printable = [fromRuntime('definersOf'), `<Dependencies${own}>()`];
   const held = new Set(server?.held);
   const alone = (client?.held ?? []).some((procedure) => {
     return !held.has(procedure);
@@ -158,20 +158,20 @@ const printDefiners = (
   f.print();
   f.print(f.jsDoc(doc));
   f.print(
-    f.export('const', `${lowerFirst(service.serviceName)}Resolvers`),
+    f.export('const', `${lowerFirst(service.serviceName)}Definers`),
     ' = <Dependencies extends object = object>(): ',
     ...(server === undefined
-      ? [definersOf(called)]
+      ? [typeOf(called)]
       : alone
-        ? [definersOf(served), ' & Omit<', definersOf(called), `, keyof typeof ${served}>`]
-        : [definersOf(served)]),
+        ? [typeOf(served), ' & Omit<', typeOf(called), `, keyof typeof ${served}>`]
+        : [typeOf(served)]),
     ' => {'
   );
 
   if (server !== undefined && alone) {
-    f.print('  const definersOf = ', definers, ';');
+    f.print('  const typed = ', definers, ';');
     f.print();
-    f.print(`  return Object.freeze({ ...definersOf(${called}), ...definersOf(${served}) });`);
+    f.print(`  return Object.freeze({ ...typed(${called}), ...typed(${served}) });`);
   } else {
     f.print('  return ', definers, `(${server === undefined ? called : served});`);
   }
