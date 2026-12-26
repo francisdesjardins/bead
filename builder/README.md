@@ -86,7 +86,7 @@ outputs:
     #     admin: { procedures: { include: [Greeter/audit] } }
     # client: {} # its client class, every procedure; written beside server to keep both
     #   transports: { webSocket: { kind: websocket } } # its transports, each its kind alone
-    # wiring: {} # bead_wiring.ts, createWiring, over the transports' kinds; one output a file
+    # wiring: {} # bead_wiring.ts, createWiring, over the transports' kinds
     # gateway: # its route table, bead_http.ts, the OpenAPI document and the HTTP client
     #   procedures: { kind: [request], idempotencyLevel: [NO_SIDE_EFFECTS] }
     #   runtime: '@francisdesjardins/bead/transcoding' # the route table's runtime, the default
@@ -150,10 +150,10 @@ none. A selection narrows by `include` and `exclude`, by `kind` (`request`, `not
 that matches nothing is refused, as are a `procedures` that selects nothing without being `[]` and a gateway
 with no route.
 
-Only one output of a `beadc.yaml` holds a `wiring` (`WIRING_TWICE`), and each of its transports states its
-`kind` (`WIRING_KIND_MISSING`). A server has at most one transport of kind `websocket` and one of `http`
+Any output of a `beadc.yaml` may hold a `wiring`, and each of that output's transports then states its `kind`
+(`WIRING_KIND_MISSING`). A server has at most one transport of kind `websocket` and one of `http`
 (`WIRING_KIND_TWICE`, spec 15.14). Several `mqtt` keys, or several `amqp` keys, are several names on one
-broker transport.
+broker transport. `init` refuses a `beadc.yaml` that holds several wirings.
 
 ### Files `generate` no longer writes
 

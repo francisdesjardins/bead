@@ -810,6 +810,37 @@ test('builds a TypeScript procedure layout with a reserved procedure name', asyn
   expect(checked.status).toBe(0);
 });
 
+test('refuses to add a choice to a folder that holds several wirings, and writes nothing', async () => {
+  const folder = folderOf('several');
+
+  await initProject('hello', {
+    folder,
+    version: beadcVersion(),
+    flags: { language: ['typescript'], server: ['websocket'] },
+  });
+
+  const config = join(folder, 'beadc.yaml');
+  const held = readFileSync(config, 'utf8');
+  const [output = ''] = / {2}- language: typescript\n(?: {4}.*\n)+/u.exec(held) ?? [];
+
+  expect(output).toContain('wiring: {}');
+  writeFileSync(
+    config,
+    held.replace(output, `${output}${output.replace(/out: .*/u, 'out: other')}`)
+  );
+
+  const before = filesOf(folder);
+
+  await expect(
+    initProject('hello', {
+      folder,
+      version: beadcVersion(),
+      flags: { language: ['typescript'], client: ['websocket'] },
+    })
+  ).rejects.toThrow('this folder holds several wirings');
+  expect(filesOf(folder)).toEqual(before);
+});
+
 // the names init's own files take in a language, each an rpc of a service `Hello`
 const TAKEN = ['Index', 'Resolver', 'Dependencies', 'Hello', 'HelloResolversOf', 'HelloCommandsOf'];
 

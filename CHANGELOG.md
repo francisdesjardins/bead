@@ -176,6 +176,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   take. The projects `beadc init` writes use them in place of a function of their own.
 - `on` takes a service's whole set of resolvers, on the server and on a client that answers commands,
   for an application that wires itself: `hello.on(resolvers)`. The wirings beadc writes call it too.
+- A `beadc.yaml` may hold a `wiring` on each of its outputs. 0.19.0 refused such a file as
+  `WIRING_TWICE`; it is taken now, and the code is gone. `beadc init` refuses to add to a folder that holds several.
 
 ### Added
 

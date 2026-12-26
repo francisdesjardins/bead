@@ -5,8 +5,8 @@
   the files it writes in each language and layout, a broker's `compose.yaml`, its `broker/` files
   and `.env`, `BEADC-TODO.md`, a second init's rules and its all-or-nothing; `beadc.yaml`'s keys
   `init`, `contract` and `source.contract`, a transport's `kind`, `client.transports` and `wiring`,
-  the refusals `CONTRACT_VERSION_DIFFERS`, `CONTRACT_ROOT_OUTSIDE`, `WIRING_KIND_MISSING`,
-  `WIRING_KIND_TWICE` and `WIRING_TWICE`, and generate's diagnostic `WIRING_UNGENERATED`; the
+  the refusals `CONTRACT_VERSION_DIFFERS`, `CONTRACT_ROOT_OUTSIDE`, `WIRING_KIND_MISSING` and
+  `WIRING_KIND_TWICE`, and generate's diagnostic `WIRING_UNGENERATED`; the
   generated `<Name>Resolvers` and `<Name>CommandResolvers` on every side, and the TypeScript side's
   `ServiceCommandResolvers`; the wiring, `bead_wiring.ts`, `BeadWiring.cs` and `bead_wiring.rs`,
   over WebSocket, HTTP, MQTT 5 and AMQP 1.0, with a gateway; the C# side's `Client<TTransport>`, whose lifetime and dispose are
@@ -250,8 +250,8 @@ clean: true
 - **A transport's `kind`** is `websocket`, `http`, `mqtt` or `amqp`. It is optional, and required
   on an output with `wiring` (`WIRING_KIND_MISSING`). A server's entry reads `{ procedures, kind }`.
 - **`client.transports`** maps each key to `{ kind }` alone.
-- **`wiring: {}`** is allowed on one output of a file (`WIRING_TWICE`, which names several services
-  in one folder as ahead). Under it, two server keys of `websocket`, or two of `http`, are refused
+- **`wiring: {}`** is allowed on each output of a file, and beadc writes a wiring for each that has it.
+  Under it, two server keys of `websocket`, or two of `http`, are refused
   (`WIRING_KIND_TWICE`): one join takes one transport of a type (spec 15.14). Several keys of
   `mqtt`, or of `amqp`, are one broker transport, each key one of its names.
 - **The configuration refuses in the order it reads `beadc.yaml`**, at the first refusal, as it
@@ -643,6 +643,7 @@ files are there.
 | a contract's folder, `init` with no outputs, and `--language` | adds the service, its contract the folder's own                                                                                                                                                                                                                                                    |
 | one more side, transport, gateway or selector                 | adds its files alone: each file the choices plan that the held ones did not, each password `.env` lacks, and the choice in `beadc.yaml`, every line it held kept; a file both plan is the project's, written over by no init, and `BEADC-TODO.md` gives the lines the choice adds to it, as a diff |
 | a contrary name, language, layout or contract                 | refuses, exit 2, naming each difference: `init.layout is file; --layout procedure differs`                                                                                                                                                                                                         |
+| a `beadc.yaml` whose outputs hold several wirings             | refuses, exit 2, before anything is written: init adds to a folder that holds one                                                                                                                                                                                                                  |
 | a planned file that is there and is not beadc's own           | refuses, exit 2, naming it                                                                                                                                                                                                                                                                         |
 | a procedure the contract gained since                         | no file: the compiler names its missing member                                                                                                                                                                                                                                                     |
 | a choice absent from the command line                         | no removal; removing is an edit of `beadc.yaml`                                                                                                                                                                                                                                                    |
@@ -735,7 +736,7 @@ before its tag. Nothing init wrote is edited.
 
 ### Ahead
 
-- several services in one folder, `wiring` on several outputs;
+- several services in one folder;
 - a local workspace of several services: a generated `compose.yaml`, then a Procfile;
 - a contract fetched by the wrappers from a git commit, and a contract as a package;
 - a service in a page;
