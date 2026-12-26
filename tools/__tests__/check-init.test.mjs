@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +17,7 @@ import {
   csharpEnvOf,
   envOf,
   flagsOf,
+  forgottenByCargo,
   linksOf,
   listeningOf,
   listensOf,
@@ -33,6 +35,7 @@ import {
   STOP_MS,
   started,
   stopped,
+  tagsHeldByCargo,
   titleOf,
   variablesOf,
   versionsOf,
@@ -702,5 +705,66 @@ describe('the command line', () => {
     assert.throws(() => {
       return argumentsOf(['--row', '1']);
     }, /not --row/u);
+  });
+});
+
+describe("Cargo's git cache", () => {
+  test("loses the run's tag and its checkout, and gets back the tag the run found", () => {
+    const cache = mkdtempSync(join(tmpdir(), 'bead-cargo-'));
+    const db = join(cache, 'git', 'db', 'bead-1');
+    const checkouts = join(cache, 'git', 'checkouts', 'bead-1');
+    const git = (...args) => {
+      return execFileSync('git', ['--git-dir', db, ...args], {
+        encoding: 'utf8',
+        input: '',
+      }).trim();
+    };
+
+    try {
+      mkdirSync(db, { recursive: true });
+      git('init', '--bare', '--quiet');
+
+      const tree = git('mktree');
+      const [ours, theirs] = ['ours', 'theirs'].map((message) => {
+        return git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit-tree', tree, '-m', message);
+      });
+
+      git('update-ref', 'refs/remotes/origin/tags/v0.9.0', theirs);
+      git('update-ref', 'refs/remotes/origin/tags/v0.8.0', theirs);
+
+      const [none, found, kept] = ['1.0.0', '0.9.0', '0.8.0'].map((version) => {
+        return { before: tagsHeldByCargo(cache, version), commit: ours, version };
+      });
+
+      // the run's fetch, over what the cache held
+      git('update-ref', 'refs/remotes/origin/tags/v1.0.0', ours);
+      git('update-ref', 'refs/remotes/origin/tags/v0.9.0', ours);
+      for (const commit of [ours, theirs]) {
+        mkdirSync(join(checkouts, commit.slice(0, 7)), { recursive: true });
+      }
+
+      for (const run of [none, found, kept]) {
+        forgottenByCargo(cache, run);
+      }
+
+      assert.equal(
+        git('for-each-ref', '--format=%(refname) %(objectname)'),
+        [
+          `refs/remotes/origin/tags/v0.8.0 ${theirs}`,
+          `refs/remotes/origin/tags/v0.9.0 ${theirs}`,
+        ].join('\n')
+      );
+      assert.deepEqual(
+        [ours, theirs].map((commit) => {
+          return existsSync(join(checkouts, commit.slice(0, 7)));
+        }),
+        [false, true]
+      );
+
+      // a machine whose Cargo fetched nothing by git
+      forgottenByCargo(join(cache, 'none'), none);
+    } finally {
+      rmSync(cache, { recursive: true, force: true });
+    }
   });
 });

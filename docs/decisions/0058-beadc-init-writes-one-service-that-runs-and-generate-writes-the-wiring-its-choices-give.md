@@ -69,6 +69,20 @@ omission a compile error on every side: C# 11's `required` members (CS9035), Typ
 - **tokio's `signal` module**: `ctrl_c()` on every platform, `signal::unix` under `cfg(unix)`.
   .NET's `PosixSignalRegistration` maps `SIGINT` and `SIGTERM` to console events on Windows. Node
   listens for `SIGTERM` on Windows but never receives it from a parent.
+- **[The Twelve-Factor App, IX](https://12factor.net/disposability)** (Disposability): "Processes shut
+  down gracefully when they receive a SIGTERM signal from the process manager."
+- **[Node's signal events](https://nodejs.org/api/process.html#signal-events)**: SIGINT and SIGTERM end
+  the process by default, and a listener takes that default away until it is removed. tokio's
+  [`Signal`](https://docs.rs/tokio/latest/tokio/signal/unix/struct.Signal.html) keeps its handler "for
+  the duration of the entire process".
+- **[.NET's Generic Host](https://learn.microsoft.com/en-us/dotnet/core/extensions/generic-host)**:
+  "`ConsoleLifetime` is the default `IHostLifetime` implementation", it listens for SIGINT, SIGQUIT and
+  SIGTERM, and "The last implementation registered is used".
+- **A name's address** comes from the platform's resolver, `getaddrinfo`, which blocks a thread and
+  takes no cancellation. A .NET process ends with that thread running. A tokio runtime waits for it when
+  dropped, and lets it go by
+  [`shutdown_background`](https://docs.rs/tokio/latest/tokio/runtime/struct.Runtime.html#method.shutdown_background).
+  Node joins it on every exit, `process.exit` among them.
 - **NIST SP 800-142**, "Practical Combinatorial Testing": a 2-way covering array holds every pair
   of two factors' levels in some row. **AETG** (Cohen, Dalal, Fredman and Patton, IEEE TSE 23(7), 1997) builds one by a greedy pass.
 - **npm's `before`** config installs only versions published on or before a date. **The Cargo
@@ -169,6 +183,21 @@ is. The module is the **wiring**: `createWiring`, `BeadWiring<TData>`, `Wiring`.
   as TypeScript and Rust have.
 - **The wiring's own check of a name given twice.** The runtime's refusal reaches the wiring, and
   hand-written code, on three sides.
+- **A `run` on the wiring**, which starts, calls, stops on a signal and closes. A process's signals are
+  the application's: one that serves two wirings, or runs under a host with its own shutdown, cannot
+  have the wiring take them.
+- **A second signal that cuts the stop short.** The C# main would need a count in its handler and the
+  Rust one a second wait, where the wiring's stop is bounded. One behaviour on the three sides weighs
+  more.
+- **C#'s `await using`, and TypeScript's with its own error, as the form of a failed run.** A dispose
+  that throws replaces the run's error on the C# side, and a `SuppressedError`'s message names no reason.
+- **A setting by which an application keeps the platform's lifetime on Bead's C# host.** The host is
+  Bead's own, and no application sees it.
+- **A host or a broker's name that is no Unicode text refused in the Rust main by a line of its own.**
+  Node and .NET give the program U+FFFD in its place, so the connect fails on that name, which its error
+  says.
+- **A `beadc.yaml` a language beside one `.proto`.** A root outside the folder that holds the file is
+  refused, since the image sees one folder.
 
 ## Decision
 
@@ -292,9 +321,9 @@ into place, all or nothing. The blueprint goes under `gen/`, and beadc's code un
 | main, written once                  | `src/main.ts`                                                                                                                         | `Program.cs`                                                                                                                                                               | `src/main.rs`                                                                              |
 | dependencies, the application's own | `src/dependencies.ts`                                                                                                                 | `Dependencies.cs`                                                                                                                                                          | `src/dependencies.rs`                                                                      |
 | resolvers, `file`                   | `src/resolvers.ts`                                                                                                                    | `Resolvers.cs`                                                                                                                                                             | `src/resolvers.rs`                                                                         |
-| resolvers, `procedure`              | `src/resolvers/<service>.resolver.ts`, `src/resolvers/<service>.ts`, `src/resolvers/<service>/<procedure>.ts`                         | `Resolvers/<Service>ResolversOf.cs`, `Resolvers/<Service>/<Procedure>.cs`                                                                                                  | `src/resolvers.rs`, `src/resolvers/<service>.rs`, `src/resolvers/<service>/<procedure>.rs` |
+| resolvers, `procedure`              | `src/resolvers/<service>.ts`, `src/resolvers/<service>/<procedure>.ts`                                                                | `Resolvers/<Service>ResolversOf.cs`, `Resolvers/<Service>/<Procedure>.cs`                                                                                                  | `src/resolvers.rs`, `src/resolvers/<service>.rs`, `src/resolvers/<service>/<procedure>.rs` |
 | command resolvers                   | `src/commands.ts`, or a folder as above                                                                                               | `Commands.cs`, or a folder as above                                                                                                                                        | `src/commands.rs`, or a folder as above                                                    |
-| calls                               | `src/calls.ts`                                                                                                                        | `Calls.cs`                                                                                                                                                                 | `src/calls.rs`                                                                             |
+| calls                               | `src/calls.ts`                                                                                                                        | `Calls.cs`, `Lines.cs`                                                                                                                                                     | `src/calls.rs`                                                                             |
 | git lines                           | `node_modules/`, `bead-release/`, `.beadc/`, `.env`                                                                                   | `bin/`, `obj/`, `bead-release/`, `.beadc/`, `.env`                                                                                                                         | `/target/`, `.beadc/`, `.env`                                                              |
 | `BEADC-TODO.md`                     | written and printed, git-ignored                                                                                                      | the same                                                                                                                                                                   | the same                                                                                   |
 
@@ -302,17 +331,17 @@ into place, all or nothing. The blueprint goes under `gen/`, and beadc's code un
 `tools/check-examples.mjs` holds to that side's manifest. A TypeScript peer's floor is the version
 the side's own tests run, held by the same tool:
 
-| Choice             | TypeScript                                                                                                                                                               | C#                                                                                      | Rust                                                                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| always             | `@francisdesjardins/bead`: `file:bead-release/francisdesjardins-bead-<v>.tgz`; dev: `typescript` `^7.0.2`, the side's `typescript-7` alias, and `@types/node` `^24.19.5` | `Bead.Core` through the transport packages, `Version="<v>"`                             | `bead`, `package = "francisdesjardins-bead"`, by git at `tag = "v<v>"`; `tokio = { version = "1", features = ["rt-multi-thread", "signal"] }` |
-| a `proto` binding  | `@bufbuild/protobuf` `^2.17.0`, the side's peer                                                                                                                          | `Bead.Protobuf`; `Google.Protobuf` at `protoc.json`'s floor                             | `bead-protobuf`, by git at the tag; `buffa` and `buffa-descriptor` at `protoc-gen-buffa.json`'s pin                                           |
-| `websocket` server | `ws` `^8.23.4`, a peer, and `@types/ws` `^8.18.2`, the side's devDependency                                                                                              | `Bead.Transport.WebSockets`                                                             | the feature `websocket`                                                                                                                       |
-| `websocket` client | `ws` and `@types/ws`, as the server; `main` hands `ws` as the transport's `WebSocket`                                                                                    | `Bead.Transport.WebSockets`                                                             | the feature `websocket`                                                                                                                       |
-| `http` server      | none: `node:http`                                                                                                                                                        | `Bead.Transport.Http`, which brings the `FrameworkReference` `Microsoft.AspNetCore.App` | the feature `http`                                                                                                                            |
-| `http` client      | `undici` `^8.14.1`, a peer                                                                                                                                               | `Bead.Transport.Http`                                                                   | the feature `http`                                                                                                                            |
-| `mqtt`             | `mqtt` `^5.18.0`, a peer                                                                                                                                                 | `Bead.Transport.Mqtt`                                                                   | the feature `mqtt`                                                                                                                            |
-| `amqp`             | `rhea` `^3.0.5`, a peer                                                                                                                                                  | `Bead.Transport.Amqp`                                                                   | none: `WIRING_UNGENERATED`                                                                                                                    |
-| `--gateway`        | `@bufbuild/protobuf` `^2.17.0`                                                                                                                                           | `Bead.Transcoding.Http`                                                                 | the feature `gateway`; `bead-protobuf`'s `transcoding`                                                                                        |
+| Choice             | TypeScript                                                                                                                                                               | C#                                                                                      | Rust                                                                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| always             | `@francisdesjardins/bead`: `file:bead-release/francisdesjardins-bead-<v>.tgz`; dev: `typescript` `^7.0.2`, the side's `typescript-7` alias, and `@types/node` `^24.19.5` | `Bead.Core` through the transport packages, `Version="<v>"`                             | `bead`, `package = "francisdesjardins-bead"`, by git at `tag = "v<v>"`; `tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }` |
+| a `proto` binding  | `@bufbuild/protobuf` `^2.17.0`, the side's peer                                                                                                                          | `Bead.Protobuf`; `Google.Protobuf` at `protoc.json`'s floor                             | `bead-protobuf`, by git at the tag; `buffa` and `buffa-descriptor` at `protoc-gen-buffa.json`'s pin                                                     |
+| `websocket` server | `ws` `^8.23.4`, a peer, and `@types/ws` `^8.18.2`, the side's devDependency                                                                                              | `Bead.Transport.WebSockets`                                                             | the feature `websocket`                                                                                                                                 |
+| `websocket` client | `ws` and `@types/ws`, as the server; `main` hands `ws` as the transport's `WebSocket`                                                                                    | `Bead.Transport.WebSockets`                                                             | the feature `websocket`                                                                                                                                 |
+| `http` server      | none: `node:http`                                                                                                                                                        | `Bead.Transport.Http`, which brings the `FrameworkReference` `Microsoft.AspNetCore.App` | the feature `http`                                                                                                                                      |
+| `http` client      | `undici` `^8.14.1`, a peer                                                                                                                                               | `Bead.Transport.Http`                                                                   | the feature `http`                                                                                                                                      |
+| `mqtt`             | `mqtt` `^5.18.0`, a peer                                                                                                                                                 | `Bead.Transport.Mqtt`                                                                   | the feature `mqtt`                                                                                                                                      |
+| `amqp`             | `rhea` `^3.0.5`, a peer                                                                                                                                                  | `Bead.Transport.Amqp`                                                                   | none: `WIRING_UNGENERATED`                                                                                                                              |
+| `--gateway`        | `@bufbuild/protobuf` `^2.17.0`                                                                                                                                           | `Bead.Transcoding.Http`                                                                 | the feature `gateway`; `bead-protobuf`'s `transcoding`                                                                                                  |
 
 `<v>` is the running beadc's version. There is no framework, CLI library, DI container or logger.
 
@@ -344,7 +373,10 @@ each notification and print each one until the client stops.
 1. It reads each deployment's decision from the environment, with a loopback default, and reads no
    `.env` itself. `<KEY>` is the transport's key in upper snake case: `webSocket` gives
    `WEB_SOCKET`. `<KIND>` is `MQTT` or `AMQP`. Init writes one key a kind, `webSocket`, `http`,
-   `mqtt` and `amqp`, so its broker key's `<KEY>` is its `<KIND>`.
+   `mqtt` and `amqp`, so its broker key's `<KEY>` is its `<KIND>`. A port, from 1 to 65535, is
+   written in digits alone. Any other value ends the program on `<variable> is a port, from 1 to 65535`,
+   and only an absent variable gives the default. The Rust main reads a value that is no Unicode text as
+   Node and .NET do, with U+FFFD in it, and never takes it for absent.
 
    | Variable                                                     | Read by       | For                                                                            | Default                                                                        |
    | ------------------------------------------------------------ | ------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
@@ -368,15 +400,41 @@ each notification and print each one until the client stops.
    (`BEAD_BROKER_NAMES`), by a line `BEADC-TODO.md` gives.
 
 2. It calls `createWiring`, each service's dependencies made inside that service's `server`,
-   subscribes every report source it prints, then calls `start` and prints each address. It prints,
-   on stderr, each router's reports, each transport's errors, the server transport's refusals, each
-   client participant's reports and the gateway's. A client's line names its key, and a
-   participant's its kind. A server participant's reports are ahead.
+   subscribes every report source it prints and, where it serves, hears `SIGINT` and `SIGTERM`. It
+   then calls `start` and prints each address. It prints, on stderr, each router's reports, each
+   transport's errors, the server transport's refusals, each client participant's reports and the
+   gateway's, an error by the library's `errorLineOf`, `ErrorLine.Of` or `error_line_of`
+   ([0060](0060-a-failures-detail-goes-into-its-errors-message-escaped-as-a-json-string-holds-it.md)).
+   A client's line names its key, and a participant's its kind. A server participant's reports are
+   ahead.
 3. On the client side, it runs the calls.
-4. On the server side, it serves until `SIGINT` or `SIGTERM`, then stops: TypeScript by
-   `process.once`, C# by `PosixSignalRegistration`, Rust by `tokio::signal::ctrl_c()` everywhere
-   and `tokio::signal::unix::signal(SignalKind::terminate())` under `#[cfg(unix)]`. A client alone
-   exits after its calls.
+4. A main that serves ends on the first of two things: a signal, or the failure of its start with its
+   calls. On a signal, it stops the wiring and exits 0. On a failure, it stops the wiring too, so a peer
+   already connected sees its connection close, then prints why the run failed and exits 1. Where the
+   stop fails as well, the run's own error is the one printed. A client alone hears no signal, and ends
+   once its calls are made, by the same stop.
+   - TypeScript: `await using wiring = createWiring(…)`, then
+     `await Promise.race([serving(), stopping])`, the signals taken by `process.on`. The `catch` prints
+     `error.suppressed` of a `SuppressedError`, which is the run's error.
+   - C#: `var ended = await Task.WhenAny(Serve(), stopping.Task)`, the signals by
+     `PosixSignalRegistration`, then `var stopped = wiring.Stop()`, `await Task.WhenAny(stopped)`,
+     `await ended` and `await stopped`.
+   - Rust: `let ended = tokio::select!` over the signals and `serving(&wiring)`, then
+     `let closed = wiring.stop().await`, `ended?` and `closed?`. The signals are `SIGINT` and `SIGTERM`
+     of `tokio::signal::unix` under `#[cfg(unix)]`, and `tokio::signal::windows::ctrl_c()` elsewhere.
+
+   A second signal changes nothing while the wiring stops. That stop takes 5 s at most for a silent
+   peer, and 10 s at most where the server and the client each have one.
+
+   A signal may come while a name is being looked up, since the hosts come from the environment. The
+   thread that waits for the resolver outlives the wiring's stop. C# ends at once. Rust's `main` keeps
+   what `run` gave, calls `runtime.shutdown_background()`, then prints and exits. Node cannot exit
+   before that thread, so the TypeScript main takes its listeners of both signals off once the wiring
+   has stopped, and a second signal ends the process by its default action. The difference is a
+   platform row of [`docs/support.md`](../support.md).
+
+   The signals are the program's to hear: a C# server or gateway of Bead builds its host with a lifetime
+   that takes none.
 
 ### A broker's files
 
@@ -451,9 +509,8 @@ Every layout writes the dependencies' type in a file of the application's own, e
 database or a store is added there. A service's options, its hooks among them, are a function of the
 dependencies too: `helloServerOptionsOf`, `HelloResolversOf.ServerOptions`, `server_options`.
 
-- **TypeScript, `procedure`**: `src/resolvers/hello.resolver.ts` makes the service's definers once,
-  by `export const resolver = helloResolvers<IDependencies>()`. A procedure's file writes no type:
-  `export const sayHello = resolver.sayHello(({ weather }) => …)`. The index,
+- **TypeScript, `procedure`**: a procedure's file makes the definer it uses and writes no type:
+  `export const sayHello = helloDefiners<IDependencies>().sayHello(({ weather }) => …)`. The index,
   `src/resolvers/hello.ts`, is `helloResolversOf = (dependencies: IDependencies, hello:
   HelloOutbound): HelloResolvers`, whose return type refuses a procedure left out.
 - **TypeScript, `file`**: `helloResolversOf(dependencies, hello)` gives its record inline. Its
@@ -466,10 +523,10 @@ dependencies too: `helloServerOptionsOf`, `HelloResolversOf.ServerOptions`, `ser
   alone is the developer's. `Given` holds the dependencies and the service's outbound, and
   `resolver_of(&given, say_hello::answer)` makes the callback.
 
-A folder named for a service holds its procedures' files alone. The index sits beside it, and on the
-TypeScript side the definer too, so an rpc named `Index` or `Resolver` takes neither one's file. A
-TypeScript procedure whose constant would be `resolver`, `dependencies` or the service's own name
-takes a trailing `_`, as a reserved word does.
+A folder named for a service holds its procedures' files alone. The index sits beside it, so an rpc
+named `Index` does not take its file. A TypeScript procedure whose constant would be the service's
+definers, `helloDefiners`, `dependencies`, the service's own name or one of the index's functions takes
+a trailing `_`, as a reserved word does.
 
 ### What generate adds
 
@@ -701,7 +758,10 @@ contract in.
    `r<n>-client`, by `BEAD_<KIND>_MORE_SERVERS` and `_MORE_CLIENTS`. Each other row's process gets
    them as `BEAD_<KIND>_SERVER_USER` and `BEAD_<KIND>_CLIENT_USER`, and every process the server
    row's `BEAD_<KEY>_NAME`;
-6. on Linux, stops its server by `SIGTERM`, which ends it with exit 0 within 15 s.
+6. on Linux, stops its server by `SIGTERM`, which ends it with exit 0 within 15 s. One project a
+   language, rows 1 to 3, is also started against a peer that ends each connection: it reaches that
+   peer, and exits 1 on a line that says why. On Linux, it is then started against a peer that never
+   answers, and `SIGTERM` amid that start ends it with exit 0.
 
 Row 1 runs init again with the same flags: `nothing to add`, and `git status --porcelain` is empty.
 Rows 1 to 3 also run on `windows-2025`, where the harness ends a server's process, since Windows
@@ -715,7 +775,8 @@ package of the same version never shadows the commit's. Rust: a bare repository 
 commit of the commit's working tree under init's tag, git's `url.<mirror>.insteadOf https://github.com/francisdesjardins/bead`
 set for the run alone by `GIT_CONFIG_COUNT`, and `CARGO_NET_GIT_FETCH_WITH_CLI=true`: no `[patch]`,
 no fetch of Bead from the network, and it works from CI's shallow checkout and on a release branch
-before its tag. Nothing init wrote is edited.
+before its tag. Cargo keeps what it fetched in a cache the machine's projects share, so the run takes
+its tag and its checkout out of it. Nothing init wrote is edited.
 
 ### Where the user's decisions are carried out differently
 
@@ -726,7 +787,7 @@ before its tag. Nothing init wrote is edited.
 | the contract by a pinned git commit                             | the commit by a submodule's gitlink, outside beadc; beadc reads the path, holds the version and, by the blueprint, the content                                 | no git in the image; gitsubmodules(7)                                                                                                                                                     |
 | dependencies added by `npm`, `dotnet add package`, `cargo add`  | the first init writes each manifest whole                                                                                                                      | no SDK and no network in the image; `dotnet new`, `cargo generate` and `npm create` write manifests                                                                                       |
 | after init it compiles; after generate a call answers           | init ends by generating, so both hold after init                                                                                                               | `main` imports `generated/`, which only generate writes                                                                                                                                   |
-| `export const open: SessionResolvers['open']`                   | `export const open = resolver.open((dependencies, outbound) => …)`, a definer of the service's                                                                 | its types are inferred, and what it needs is given to it ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md#on-the-public-api-made-simpler)) |
+| `export const open: SessionResolvers['open']`                   | `export const open = sessionDefiners<IDependencies>().open((dependencies, outbound) => …)`, a definer of the service's                                         | its types are inferred, and what it needs is given to it ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md#on-the-public-api-made-simpler)) |
 | C#: a `partial class`, or a class per handler                   | a record of `required` delegates; a static class per handler in `procedure`, its function of the dependencies and the service's outbound                       | one surface ([0047](0047-every-side-shows-one-public-surface.md)); CS9035                                                                                                                 |
 | Rust: wired in `mod.rs`                                         | `resolvers.rs` beside `resolvers/`                                                                                                                             | edition 2018's layout; `mod_module_files`                                                                                                                                                 |
 | an interactive form, or flags                                   | flags only                                                                                                                                                     | no terminal under the wrappers; clig.dev                                                                                                                                                  |

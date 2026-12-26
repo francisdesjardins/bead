@@ -178,6 +178,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for an application that wires itself: `hello.on(resolvers)`. The wirings beadc writes call it too.
 - A `beadc.yaml` may hold a `wiring` on each of its outputs. 0.19.0 refused such a file as
   `WIRING_TWICE`; it is taken now, and the code is gone. `beadc init` refuses to add to a folder that holds several.
+- `beadc init` writes a TypeScript resolver's definer in the resolver's own file, and no
+  `<service>.resolver.ts`.
 
 ### Added
 
@@ -394,6 +396,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and what they hold, a resolver still running as it ends. The dispose does not wait for them to drop.
   A destructor that panics there is reported on `error`, maybe after the dispose settled: close what
   may fail or wait by a method of its own, before you dispose.
+- A project `beadc init` writes stops on SIGINT or SIGTERM while it connects or while a call waits,
+  where it waited for its calls to end. One whose start fails closes its connections before it exits 1.
+  Its ports are digits alone. A Rust project no longer takes a broker's password that is no Unicode text
+  for absent.
+- In a TypeScript project `beadc init` writes, a second Ctrl-C no longer cuts the first one's stop
+  short, as in C# and Rust. The stop takes 5 s at most for a silent peer, and 10 s where the server and
+  the client each have one. A host name still being looked up then holds the process until its resolver
+  answers, and a second Ctrl-C ends it.
 - A connect that fails says its cause, a host not found and a certificate not trusted among them: in
   TypeScript and in C#, over WebSocket and HTTP. Rust says it already. Node's global `WebSocket`, the
   TypeScript default for a host off the machine, tells no cause: give the client `ws` to read one.
