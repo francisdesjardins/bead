@@ -188,12 +188,16 @@ its broker's bytes are unread as it closes, or come after it. Past a stop's boun
 transport, or at such an end, a broker that still writes can then lose what it has not read: on
 Windows all of it, on Linux its last part, a stop's DISCONNECT among it, its will then published. A
 broker that reads as it goes loses nothing of a stop. Ending the writing first does not prevent that
-loss. On C#, a publication its link's loss cuts short fails with that loss, once the down is told.
-MQTTnet ends its client only as a read fails, so where a write failed and nothing the link reads
-tells its end within one `connectTimeout`, the adapter ends the link itself, unless its stop is
-under way, whose own bounds end it. What it reads after its DISCONNECT is written ends nothing, on
-every side: the TypeScript adapter's guard drops it ahead of MQTT.js, which would destroy its stream
-on a Topic Alias, a PUBREL, a second CONNACK or an AUTH. Brokers other than
+loss. Over TCP too, no packet begins once the link is lost: one written behind a PUBLISH that loss
+cut short would be read as the rest of its payload. The TypeScript adapter destroys its stream
+there, and the Rust writer drops what it holds. MQTTnet holds a PUBCOMP, a PINGREQ or a stop's
+DISCONNECT past that loss, so the C# adapter seals the link's stream before it cuts that PUBLISH. On
+C#, a publication its link's loss cuts short fails with that loss, once the down is told. MQTTnet
+ends its client only as a read fails, so where the write of a publication or of a PUBCOMP failed and
+nothing the link reads tells its end within one `connectTimeout`, the adapter ends the link itself,
+unless its stop is under way, whose own bounds end it. What it reads after its DISCONNECT is written
+ends nothing, on every side: the TypeScript adapter's guard drops it ahead of MQTT.js, which would
+destroy its stream on a Topic Alias, a PUBREL, a second CONNACK or an AUTH. Brokers other than
 Mosquitto are to be tried.
 
 **A participant's stop lets each name it serves go first** (spec 15.18, 15.21, 15.24, 15.27): in its
@@ -258,9 +262,9 @@ PUBREL whatever that code is, and Mosquitto 2.1.4 never gives back the send quot
 (MQTT 5.0 §4.9), so that after 65,535 of them it delivers nothing more. No PUBREL read once the
 stop's DISCONNECT is asked is answered ([MQTT-3.14.4-1]): MQTT.js and MQTTnet answer each by
 themselves, so the TypeScript adapter withholds it in MQTT.js's `handleMessage`, by a store that
-keeps nothing of a dropped message, and the C# one drops that PUBCOMP before it reaches its channel. MQTTnet reads nothing while it
-awaits a PUBCOMP's write, so the C# adapter tells it each one done as it is asked: a broker that has
-stopped reading is still heard, its DISCONNECT among the rest. A packet past its own bound, or one
+keeps nothing of a dropped message, and the C# one drops that PUBCOMP before it reaches its channel.
+MQTTnet reads nothing while it awaits a PUBCOMP's write, so the C# adapter tells it each one done as
+it is asked: a broker that has stopped reading is still heard, its DISCONNECT among the rest. A packet past its own bound, or one
 its client cannot read, closes its
 network connection with no DISCONNECT, on every side, in every phase until its adapter's stop has
 written its own: its start failed before its CONNACK, its link lost once established, that stop
@@ -1187,3 +1191,19 @@ Judged: the second round's revised design and rationale; its spec, TypeScript, C
 MQTT.js 5.18.1 and MQTTnet 5.2.0; 140,000 exchanges of QoS 2 a side, past the 65,535 Packet
 Identifiers, and 66,000 on Mosquitto 2.1.4; Rust's MQTT tests on Linux; the four forms merged over
 develop. The dissent was `claude-opus-5-6` at xhigh effort.
+
+### On what an MQTT 5 link refuses, the fourth round
+
+The dissent attacked how the C# adapter answers a PUBREL and sends its DISCONNECT behind that answer.
+Its three objections are accepted.
+
+| Objection                                                                                                                                                         | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Over TCP on C#, a PUBCOMP or a stop's DISCONNECT goes behind the PUBLISH its link's loss cut, and a broker reads their bytes as the end of that message.          | **Accepted.** Verified on one core, the client's thread pool busy: Mosquitto 2.1.2, behind a relay that stopped reading and wrote 400 PUBRELs, handed another subscriber a payload that ended in PUBCOMPs in 6 runs of 6, and in none of 6 once the stream is sealed. The adapter of 0.20.0 does it against a scripted broker too, and a PINGREQ goes there with no PUBREL. The loss cancels the publication's write alone, and what MQTTnet sends by itself waits on tokens that outlive it. `End` now seals the stream before the down is told and that write is cut, so each write begun later fails. The DISCONNECT of 0x82 still goes, since its link never came up. Against that scripted broker on Linux, a publication given up cut a PUBLISH on 14 links of 32 on TypeScript and 30 of 32 on Rust, and nothing came behind it. The test is `Begins_no_packet_over_TCP_once_its_link_is_lost_though_its_library_still_holds_some_spec_15_26`. |
+| On C#, a PUBCOMP whose write fails while the reads go on no longer ends its link.                                                                                 | **Accepted**, revises round 3, whose change had MQTTnet told each PUBCOMP done and left its failure to the end of the reads. Verified with the socket's sending shut down: the link still read 12 s later, where MQTTnet had it told lost in 38 ms. The adapter is now given each PUBCOMP's write, and ends the link as it does for a publication, within one `connectTimeout`. The test is `Loses_its_MQTT_link_where_a_PUBCOMP_of_its_library_s_fails_and_nothing_it_reads_tells_that_end`.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| The matrix says a C# link behind an unread write is lost at half again its Keep Alive, and PUBRELs keep it. It leaves PUBREL out of what dates MQTT.js's PINGREQ. | **Accepted.** Verified with a Keep Alive of 2 s, a broker that reads nothing and a PUBREL every 500 ms: C# and TypeScript are still linked at 21 s, and Rust is lost at 3 s. A message of QoS 2 keeps the C# link too, by its PUBREC. Both cells say so. What dates a Keep Alive stays the work of that open row.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+
+Judged: the third round's revised design and rationale; its C# form's `MqttPacketGuard.cs`
+(`ReceivingAdapter`, its PUBCOMPs and the DISCONNECT behind them), over `mqtt`, `mqtts`, `ws` and
+`wss`, on Windows and Linux; MQTTnet 5.2.0 and MQTT.js 5.18.1; Mosquitto 2.1.2; the TypeScript and
+Rust sides against the same scripted brokers. The dissent was `claude-opus-5-6` at xhigh effort.

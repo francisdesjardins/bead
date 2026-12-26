@@ -53,6 +53,12 @@ internal sealed record MqttPacketGuardOptions
     public Action? Disconnected { get; init; }
 
     /// <summary>
+    /// Given each PUBCOMP's write as it is asked, which its client is told done; none leaves its
+    /// failure untold.
+    /// </summary>
+    public Action<Task>? Completing { get; init; }
+
+    /// <summary>
     /// Settled once its client's connect returned a CONNACK that put its link up: a read after its
     /// CONNACK waits for it, and one that fails its start leaves it unsettled, its reads ended by its
     /// client's dispose; none waits for nothing.
@@ -93,7 +99,7 @@ internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, WebS
             PacketInspector = packetInspector,
         };
 
-        return guarded is { ReadsEnded: null, Connected: null, Disconnecting: null, Disconnected: null } ? adapter : new ReceivingAdapter(adapter, guarded);
+        return guarded is { ReadsEnded: null, Connected: null, Disconnecting: null, Disconnected: null, Completing: null } ? adapter : new ReceivingAdapter(adapter, guarded);
     }
 }
 
@@ -255,17 +261,23 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
     // ! MQTTnet answers a PUBREL by itself, as it reads it: nothing goes once a DISCONNECT was asked
     // ([MQTT-3.14.4-1], spec 15.26). What goes is told done as it is asked: MQTTnet would await it and
     // read nothing meanwhile, its broker's DISCONNECT among it, for as long as that broker leaves the
-    // PUBCOMP unread. The end of the reads tells a write that failed
+    // PUBCOMP unread. A write that fails is told its link, since MQTTnet no longer hears of it
     private Task Complete(MqttPacket packet, CancellationToken cancellationToken)
     {
+        Task completing;
+
         lock (_gate)
         {
-            if (!_isDisconnecting)
+            if (_isDisconnecting)
             {
-                _completing = inner.SendPacketAsync(packet, cancellationToken);
-                LateFailures.Observe(_completing);
+                return Task.CompletedTask;
             }
+
+            completing = _completing = inner.SendPacketAsync(packet, cancellationToken);
         }
+
+        LateFailures.Observe(completing);
+        guarded.Completing?.Invoke(completing);
 
         return Task.CompletedTask;
     }

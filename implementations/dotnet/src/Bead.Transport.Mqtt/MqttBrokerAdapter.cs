@@ -367,6 +367,13 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
                     Written(guarded);
                 }
             },
+            Completing = (completing) =>
+            {
+                if (guarded is not null)
+                {
+                    _ = Completed(guarded, completing);
+                }
+            },
         }, _webSockets);
         var made = new MqttClientFactory().CreateMqttClient(adapters);
         var client = _options.ClientOf?.Invoke(made) ?? made;
@@ -1235,22 +1242,44 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         // decode fails what waits with that packet's violation, before it ends the link
         catch (Exception reason) when (asked.Link.IsEnded || !asked.Link.Client.IsConnected || reason is MqttClientDisconnectedException or MqttClientUnexpectedDisconnectReceivedException or MqttClientNotConnectedException or MqttProtocolViolationException || IsFailedWrite(reason))
         {
-            // ! its reads tell the end a failed write is part of; where none does within a
-            // connectTimeout, its link is lost all the same, and nothing waits on it for good. A
-            // link stopping is left to its stop, whose own bounds end it
             if (IsFailedWrite(reason))
             {
-                await Quietly(asked.Link.Told.Task.WaitAsync(_options.ConnectTimeout, _platform));
-
-                if (!IsStopping(asked.Link))
-                {
-                    End((asked.Link, new BrokerDown()), new IOException($"the link of {Id} was lost: a write of its failed"));
-                }
+                await Unwritten(asked.Link);
             }
 
             await asked.Link.Told.Task;
 
             throw new IOException(asked.Link.Ended?.Message ?? $"the link of {Id} went down", reason);
+        }
+    }
+
+    // ! its reads tell the end a failed write is part of; where none does within a connectTimeout, its
+    // link is lost all the same, and nothing waits on it for good. A link stopping is left to its
+    // stop, whose own bounds end it
+    private async Task Unwritten(Link link)
+    {
+        await Quietly(link.Told.Task.WaitAsync(_options.ConnectTimeout, _platform));
+
+        if (!IsStopping(link))
+        {
+            End((link, new BrokerDown()), new IOException($"the link of {Id} was lost: a write of its failed"));
+        }
+    }
+
+    // a PUBCOMP, which no call of its link waits on: a write of it that fails ends its link too
+    private async Task Completed(Link link, Task completing)
+    {
+        try
+        {
+            await completing;
+        }
+        catch (Exception reason) when (IsFailedWrite(reason))
+        {
+            await Unwritten(link);
+        }
+        catch (Exception reason) when (reason is not OutOfMemoryException)
+        {
+            // its link's end tells what failed
         }
     }
 
@@ -1927,10 +1956,11 @@ public sealed class MqttBrokerAdapter : IBrokerAdapter, IAsyncDisposable
         {
         }
 
-        // * no data frame begins once its down is told; its DISCONNECT of 0x82 is one yet
+        // * no packet begins once its down is told; its DISCONNECT of 0x82 is one yet
         if (!link.IsRefusing)
         {
             link.Adapters?.WebSocket?.Seal();
+            link.Streams.Connected?.Seal();
         }
 
         // * told first, before Told: its participant counts that Down as it is raised, and judges what

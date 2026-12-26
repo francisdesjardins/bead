@@ -261,6 +261,72 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Begins_no_packet_over_TCP_once_its_link_is_lost_though_its_library_still_holds_some_spec_15_26()
+    {
+        // * a PUBCOMP asked before its loss, alone, then a stop's DISCONNECT behind it
+        foreach (var isStopping in new[] { false, true })
+        {
+            using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            using var giving = new CancellationTokenSource();
+            using var letGo = new ManualResetEventSlim();
+
+            listener.Start();
+
+            await using var adapter = new MqttBrokerAdapter(new MqttBrokerAdapterOptions
+            {
+                Id = Id,
+                Password = Password,
+                Uri = new Uri($"mqtt://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}"),
+                Delivery = BrokerDelivery.AtMostOnce,
+                ClientOf = (client) =>
+                {
+                    // ! its client let go of late, as on a busy pool: MQTTnet's own packets wait on it alone
+                    return new HeldConnectedClient(client)
+                    {
+                        LettingGo = () =>
+                        {
+                            letGo.Wait(Patience);
+                        },
+                    };
+                },
+            });
+            var (_, downs) = HeardOf(adapter);
+            var starting = adapter.Start();
+            using var peer = await listener.AcceptTcpClientAsync(Cancelled);
+            var broker = peer.GetStream();
+
+            Assert.True(await broker.ReadAsync(new byte[4_096], Cancelled) > 0);
+            await broker.WriteAsync((byte[])[0x20, 0x03, 0x00, 0x00, 0x00], Cancelled);
+            await starting.WaitAsync(Patience, Cancelled);
+
+            var (_, unwritten) = await StalledOf(adapter, (publication) =>
+            {
+                return publication with { CancellationToken = giving.Token };
+            });
+
+            await broker.WriteAsync((byte[])[0x62, 0x02, 0x00, 0x07], Cancelled);
+            await Task.Delay(Moment, Cancelled);
+
+            var stopping = isStopping ? adapter.Stop() : Task.CompletedTask;
+
+            await Task.Delay(Moment, Cancelled);
+            await giving.CancelAsync();
+            await FailureOf(() =>
+            {
+                return unwritten;
+            });
+
+            var came = await UnreadOf(broker);
+
+            letGo.Set();
+            Assert.Equal(-1, came.AsSpan().IndexOf((byte[])[0x70, 0x02, 0x00, 0x07]));
+            Assert.Equal(-1, came.AsSpan().IndexOf((byte[])[0xE0, 0x02, 0x00, 0x00]));
+            await stopping.WaitAsync(Patience, Cancelled);
+            Assert.Equal(isStopping ? [] : [new BrokerDown()], downs);
+        }
+    }
+
+    [Fact]
     public async Task Hands_on_what_came_before_its_broker_s_DISCONNECT_in_one_read_and_nothing_behind_it_spec_15_26()
     {
         await using var own = await LinkedTo();
@@ -3550,6 +3616,36 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         {
             return publishing;
         })).Message);
+        Assert.Equal([new BrokerDown()], own.Downs);
+        Assert.False(own.Adapter.IsLinked);
+    }
+
+    /// <summary>Loses its MQTT link where a PUBCOMP of its library's fails and nothing it reads tells that end.</summary>
+    [Fact]
+    public async Task Loses_its_MQTT_link_where_a_PUBCOMP_of_its_library_s_fails_and_nothing_it_reads_tells_that_end()
+    {
+        var clock = new SteppingClock(DateTimeOffset.UnixEpoch);
+        var connectTimeout = TimeSpan.FromMilliseconds(500);
+        await using var own = await LinkedTo((options) =>
+        {
+            return options with { ConnectTimeout = connectTimeout, Platform = clock };
+        });
+        var link = FieldOf<object>(own.Adapter, "_link");
+        var streams = Assert.IsType<RacingStreamProvider>(link.GetType().GetProperty("Streams")?.GetValue(link));
+
+        // * each write of its connection fails from here, and each read goes on
+        Assert.NotNull(streams.Connected);
+        streams.Connected.Seal();
+
+        await own.Link.Write([0x62, 0x02, 0x00, 0x07]);
+        Assert.Contains(connectTimeout, await clock.UntilArmed(connectTimeout, Patience));
+        await clock.Advance(connectTimeout - TimeSpan.FromMilliseconds(1));
+        await own.Link.Send(PublishOf((string.Join('/', Inbox), [7], 9)));
+        await Until(() => { return !own.Messages.IsEmpty; });
+        Assert.Empty(own.Downs);
+
+        await clock.Advance(TimeSpan.FromMilliseconds(1));
+        await Until(() => { return !own.Downs.IsEmpty; }, AtOnce);
         Assert.Equal([new BrokerDown()], own.Downs);
         Assert.False(own.Adapter.IsLinked);
     }
@@ -9050,11 +9146,12 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
 
     // publications of 1 MiB at most once, each asked once the one before was taken, to the first that
     // its broker's unread bytes hold: how many were taken, and that one
-    private static async Task<(int Taken, Task<BrokerPublished> Unwritten)> StalledOf(MqttBrokerAdapter adapter)
+    private static async Task<(int Taken, Task<BrokerPublished> Unwritten)> StalledOf(MqttBrokerAdapter adapter, Func<BrokerPublication, BrokerPublication>? changed = null)
     {
         for (var index = 0; index < HeldPublications; index += 1)
         {
-            var publishing = adapter.Publish(PublicationOf((index, RawBroker.HeldBytes)));
+            var publication = PublicationOf((index, RawBroker.HeldBytes));
+            var publishing = adapter.Publish(changed?.Invoke(publication) ?? publication);
 
             if (await Task.WhenAny(publishing, Task.Delay(Moment, Cancelled)) != publishing)
             {
@@ -9065,6 +9162,36 @@ public sealed class MqttBrokerAdapterTests : IAsyncLifetime
         }
 
         throw new Xunit.Sdk.XunitException("its broker's unread bytes held no write");
+    }
+
+    // what its broker had not read, to its end or to a moment without a byte
+    private static async Task<byte[]> UnreadOf(System.Net.Sockets.NetworkStream broker)
+    {
+        using var came = new MemoryStream();
+        var buffer = new byte[RawBroker.HeldBytes];
+
+        while (true)
+        {
+            using var quiet = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+
+            quiet.CancelAfter(Moment);
+
+            try
+            {
+                var read = await broker.ReadAsync(buffer, quiet.Token);
+
+                if (read == 0)
+                {
+                    return came.ToArray();
+                }
+
+                await came.WriteAsync(buffer.AsMemory(0, read), Cancelled);
+            }
+            catch (OperationCanceledException) when (!Cancelled.IsCancellationRequested)
+            {
+                return came.ToArray();
+            }
+        }
     }
 
     // what is still under way a moment later

@@ -76,6 +76,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# side, an MQTT 5 link whose broker has stopped reading ends at once on a DISCONNECT behind
   a PUBREL, told taken over on a 0x8E. It stayed up until its connection closed or its Keep Alive ran
   out, then was told lost.
+- On the C# side, an MQTT 5 link over TCP or TLS begins no packet once it is lost. A PUBCOMP, a PINGREQ
+  or a stop's DISCONNECT could follow the PUBLISH that loss had cut, and over TCP the broker could then
+  deliver that message with their bytes at the end of its payload.
 - On the C# side, an empty binary WebSocket message no longer ends an MQTT 5 link.
 - Over MQTT 5, a stop answers no PUBREL read once its DISCONNECT is asked. The C# side wrote a PUBCOMP
   behind that DISCONNECT, and the TypeScript side could end its stop with no DISCONNECT, its will

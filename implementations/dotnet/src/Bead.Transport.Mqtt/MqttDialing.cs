@@ -57,7 +57,7 @@ internal sealed record LinkStreamOptions
 /// The stream of a link over TCP, which owns its socket. Its dispose ends its writing, then closes
 /// it at once; but once its stop's DISCONNECT is written, it first reads and drops what comes to its
 /// broker's end, within its close bound and that stop's (RFC 9293 §3.6.1). A read under way ends
-/// with it, giving 0 bytes.
+/// with it, giving 0 bytes. Sealed, once its link is lost, it begins no write.
 /// </summary>
 internal sealed class LinkStream(Socket socket, LinkStreamOptions options) : Stream
 {
@@ -75,6 +75,7 @@ internal sealed class LinkStream(Socket socket, LinkStreamOptions options) : Str
     private CancellationToken _bound;
     private bool _isDisconnectWritten;
     private bool _isDisposed;
+    private volatile bool _isSealed;
 
     /// <summary>Settles once its socket is closed, however it ends.</summary>
     public Task Closed
@@ -146,6 +147,12 @@ internal sealed class LinkStream(Socket socket, LinkStreamOptions options) : Str
         }
     }
 
+    /// <summary>Seals it: no write that has not begun goes from then on.</summary>
+    public void Seal()
+    {
+        _isSealed = true;
+    }
+
     /// <summary>Its stop's DISCONNECT asked, under <paramref name="bound"/>, which ends its close too.</summary>
     public void Disconnecting(CancellationToken bound)
     {
@@ -204,18 +211,21 @@ internal sealed class LinkStream(Socket socket, LinkStreamOptions options) : Str
     /// <inheritdoc/>
     public override void Write(byte[] buffer, int offset, int count)
     {
+        RefuseSealed();
         _inner.Write(buffer, offset, count);
     }
 
     /// <inheritdoc/>
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
     {
-        return _inner.WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+        return WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
     }
 
     /// <inheritdoc/>
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
+        RefuseSealed();
+
         return _inner.WriteAsync(buffer, cancellationToken);
     }
 
@@ -331,6 +341,17 @@ internal sealed class LinkStream(Socket socket, LinkStreamOptions options) : Str
         catch (Exception reason) when (reason is SocketException or ObjectDisposedException)
         {
             // its connection ended already
+        }
+    }
+
+    // ! its loss cuts the PUBLISH being written, and what MQTTnet still holds of its own, PUBCOMPs,
+    // a PINGREQ or a stop's DISCONNECT, waits on another token than its link's: written behind that
+    // cut, it would be read as the rest of the PUBLISH
+    private void RefuseSealed()
+    {
+        if (_isSealed)
+        {
+            throw new IOException("the link is lost: no packet begins on its connection");
         }
     }
 
