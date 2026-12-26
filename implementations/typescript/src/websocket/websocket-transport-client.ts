@@ -37,6 +37,7 @@ import {
 import { bytesOf, createSendQueue, type ISendQueue } from './send-queue';
 import { createHold } from '../transport/hold';
 import { noop } from '../runtime/noop';
+import { connectWordsOf } from '../net/connect-failure';
 import { connectTargetOf, type IConnectTarget } from '../net/connect-target';
 import { isFieldValue } from '../transport/field-value';
 import {
@@ -614,18 +615,16 @@ export const createWebSocketTransportClient = (
                     const closed = closeEvent.reason
                       ? `${closeEvent.reason} (${String(closeEvent.code)})`
                       : String(closeEvent.code);
+                    const failure = watched?.failures[0] ?? lastError;
                     // where its dialer took a localhost name to the loopback itself, and its
                     // every attempt failed: no socket opened (spec 13.4)
-                    const said =
-                      (drawn !== undefined || isWsShaped(WebSocket)) &&
-                      isConnectFailure(watched?.failures[0] ?? lastError)
+                    const loopback =
+                      (drawn !== undefined || isWsShaped(WebSocket)) && isConnectFailure(failure)
                         ? loopbackSentenceOf(target.bare)
                         : undefined;
                     const message =
                       refused === undefined
-                        ? said === undefined
-                          ? closed
-                          : `${closed}; ${said}`
+                        ? [connectWordsOf(closed, failure), loopback].filter(Boolean).join('; ')
                         : `the server refused the upgrade: ${refused}`;
 
                     reject(
