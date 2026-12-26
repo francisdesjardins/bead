@@ -465,6 +465,13 @@ enum Phase {
     Disposed,
 }
 
+/// Whether the link holds its inbox and can ask its names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LinkNames {
+    Waiting,
+    Asking,
+}
+
 // what its link stands as, read from any thread
 struct Status {
     incarnation: u128,
@@ -483,6 +490,7 @@ struct Status {
     // its adapter's start settled in the attempt under way, and its link not lost since: a stop
     // refuses the OPENs its server's transports hold then, and forgets them otherwise
     is_adapter_up: bool,
+    link_names: LinkNames,
     // ! its link's identity, moved by each loss it hears, whether or not a stop is under way, and
     // by each start, never by a stop: what was asked on one link changes nothing once it moved
     // (spec 15.21)
@@ -706,6 +714,11 @@ impl Config {
     /// subscribed, and not lost since.
     pub(crate) fn is_linked(&self) -> bool {
         *self.live.borrow()
+    }
+
+    /// Whether its link holds its inbox and asks its names (spec 15.21).
+    pub(crate) fn are_names_asked(&self) -> bool {
+        locked(&self.status).link_names == LinkNames::Asking
     }
 
     /// Whether its adapter is up: its start settled in the attempt under way, and its link not
@@ -2144,6 +2157,7 @@ impl ParticipantState {
             // holds back nothing of the next (spec 15.21)
             status.link = status.link.wrapping_add(1);
             status.is_adapter_up = false;
+            status.link_names = LinkNames::Waiting;
 
             // * a stop under way ends the link itself: what it lets go of is ended, and its names
             // held until it settles (spec 15.21)
@@ -2538,6 +2552,7 @@ async fn link(inner: &Arc<ParticipantInner>, record: &Arc<StopRecord>) -> Result
 
         status.is_down_as_it_links = false;
         status.is_adapter_up = false;
+        status.link_names = LinkNames::Waiting;
         status.incarnation = incarnation;
         // * a start moves its link: what its stop or its loss asked before belongs to the last one
         status.link = status.link.wrapping_add(1);
@@ -2676,6 +2691,14 @@ async fn link(inner: &Arc<ParticipantInner>, record: &Arc<StopRecord>) -> Result
 // as its link connects, the names of its servers' transports asked again: every start under way's
 // together, then the started servers' together; the first failure fails it, no other answer awaited
 async fn relink_servers(config: &Config) -> Result<(), BrokerError> {
+    {
+        let mut status = locked(&config.status);
+
+        if !status.is_down_as_it_links {
+            status.link_names = LinkNames::Asking;
+        }
+    }
+
     // * read once, in this task rather than a turn: a server's ready state is written by the caller
     // of its start and its stop, and its relink reads it again, so no turn orders it; a server
     // started after this read is among the others
@@ -2710,7 +2733,12 @@ async fn unlinked(
         return failed;
     };
 
-    locked(&config.status).is_adapter_up = false;
+    {
+        let mut status = locked(&config.status);
+
+        status.is_adapter_up = false;
+        status.link_names = LinkNames::Waiting;
+    }
     config.adapter.stop().await;
 
     // ! before it fails: a server's start that fails with it would otherwise let its names go
@@ -2924,6 +2952,7 @@ impl BrokerParticipant {
                 is_taken_over: false,
                 is_down_as_it_links: false,
                 is_adapter_up: false,
+                link_names: LinkNames::Waiting,
                 link: 0,
                 starting: None,
                 relinking: None,

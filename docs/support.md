@@ -425,6 +425,7 @@ that a test of each side does:
   `asks again the let-go of a name its stopped server's transport refuses an OPEN to, and tells it once let go (spec 15.21)`,
   `settles its server's transport's stop once its participant hears the link that asked its let-go lost, and starts it again before that answer comes (spec 15.21)`,
   `settles started its server's transport's start once its participant hears the link that asked its subscription lost, and stops it before that answer comes (spec 15.21)`,
+  `settles started a server's start made as its participant connects anew, and serves its names at that link (spec 15.21)`,
   `settles its stop once it hears its link lost as it awaits its broker's word on a name (spec 15.21)`,
   `settles started a server's start whose subscription its stop met once that stop ended its link, though its adapter never answered (spec 15.21)`,
   `asks again at its group's next fill the let-go of a name its broker refused to let go at maximumConnections (spec 15.18)`,

@@ -4414,6 +4414,78 @@ public sealed class BrokerParticipantTests
         await pair.Released();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Settles_started_a_server_s_start_made_as_its_participant_connects_anew_and_serves_its_names_at_that_link(bool isGranted)
+    {
+        var pair = await SettlingPair.Of(holdsStart: 1);
+        var mark = pair.Calling.Calls.Count;
+        var steps = pair.Steps.Count;
+
+        pair.Calling.HoldsNames = true;
+        try
+        {
+            pair.Inner.Lose();
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Holding == 1;
+                },
+                "its next start held");
+
+            await pair.Server.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal(ReadyState.Open, pair.Server.ReadyState);
+            Assert.Equal(["start"], pair.Calling.Calls.Skip(mark));
+            Assert.Empty(pair.Participant.Names);
+
+            Assert.True(pair.Calling.Release());
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Calling.Naming == 1;
+                },
+                "the next link asks the name");
+            Assert.Equal(["start", "subscribe bead/i/server", "subscribe bead/s/interop"], pair.Calling.Calls.Skip(mark));
+            Assert.DoesNotContain("up", pair.Steps.Skip(steps));
+
+            Assert.True(isGranted ? pair.Calling.GrantName() : pair.Calling.RefuseName(new IOException("the broker refuses")));
+            await BrokerPair.Until(
+                () =>
+                {
+                    return pair.Steps.Skip(steps).Contains("up");
+                },
+                "its link up again");
+            await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, Cancelled);
+            Assert.Equal(ReadyState.Open, pair.Server.ReadyState);
+            Assert.Empty(pair.Reported);
+
+            if (isGranted)
+            {
+                Assert.Equal(["interop"], pair.Participant.Names);
+                Assert.Empty(pair.ServerReported);
+                Assert.Equal(["down", "held", "up"], pair.Steps.Skip(steps));
+
+                await using var peer = new BrokerParticipant(pair.Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }));
+                await using var client = peer.Client();
+
+                await client.Connect(new BrokerTransportClientConnectOptions { Server = "interop" }).WaitAsync(BrokerPair.Patience, Cancelled);
+                Assert.Equal(ReadyState.Open, client.ReadyState);
+            }
+            else
+            {
+                Assert.Empty(pair.Participant.Names);
+                Assert.Single(pair.ServerReported);
+                Assert.Equal(["down", "report", "up"], pair.Steps.Skip(steps));
+            }
+        }
+        finally
+        {
+            pair.Calling.Release();
+            await pair.Released();
+        }
+    }
+
     [Fact]
     public async Task Settles_started_its_server_s_transport_s_start_once_its_participant_hears_the_link_that_asked_its_subscription_lost_and_stops_it_before_that_answer_comes()
     {
@@ -4777,11 +4849,11 @@ public sealed class BrokerParticipantTests
     // reports, and what its trace tells from then on
     private sealed class SettlingPair
     {
-        private SettlingPair()
+        private SettlingPair(int? holdsStart)
         {
             Broker = new MemoryBroker(new MemoryBrokerOptions { Scheduler = Scheduler });
             Inner = Broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" });
-            Calling = new CallingAdapter(Inner);
+            Calling = new CallingAdapter(Inner) { HoldsStart = holdsStart };
             Participant = new BrokerParticipant(Calling, new BrokerParticipantOptions { Scheduler = Scheduler, Reconnect = new TransportClientReconnectOptions { Delay = Immediately } });
             Server = Participant.Server(new BrokerTransportServerOptions { Names = ["interop"] });
             Reported = Hearing(Participant);
@@ -4807,9 +4879,9 @@ public sealed class BrokerParticipantTests
 
         public ConcurrentQueue<string> Steps { get; }
 
-        public static async Task<SettlingPair> Of()
+        public static async Task<SettlingPair> Of(int? holdsStart = null)
         {
-            var pair = new SettlingPair();
+            var pair = new SettlingPair(holdsStart);
 
             await pair.Participant.Start().WaitAsync(BrokerPair.Patience, Cancelled);
 

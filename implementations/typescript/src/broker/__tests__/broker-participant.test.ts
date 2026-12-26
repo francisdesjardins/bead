@@ -5894,6 +5894,92 @@ test.describe('broker participant', () => {
     }
   });
 
+  test("settles started a server's start made as its participant connects anew, and serves its names at that link (spec 15.21)", async () => {
+    for (const isGranted of [true, false]) {
+      const control = createNameControl();
+      const wrap = control.wrap;
+      const reconnecting = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
+      const asked: string[] = [];
+      let isHoldingStart = false;
+
+      control.wrap = (adapter) => {
+        const wrapped = wrap(adapter);
+        const subscribe = wrapped.subscribe;
+
+        return Object.assign(wrapped, {
+          start: async (options?: Parameters<IBrokerAdapter['start']>[0]) => {
+            if (isHoldingStart) {
+              reconnecting.resolve();
+              await released.promise;
+            }
+
+            return adapter.start(options);
+          },
+          subscribe: (topic: BrokerTopic, options?: Parameters<IBrokerAdapter['subscribe']>[1]) => {
+            asked.push(topic.join('/'));
+
+            return subscribe(topic, options);
+          },
+        });
+      };
+
+      const controlled = await controlledOf(control);
+
+      try {
+        await controlled.server.stop();
+
+        const from = controlled.told.length;
+        const mark = asked.length;
+
+        isHoldingStart = true;
+        control.isHoldingSubscribes = true;
+        controlled.adapter.lose();
+        await reconnecting.promise;
+        await controlled.server.start();
+        expect(controlled.server.isOpen()).toBe(true);
+        expect(asked.slice(mark)).toEqual([]);
+        expect(holdingOf(controlled)).toEqual({ gauge: 0, names: [] });
+
+        released.resolve();
+        await untilHolds(() => {
+          return control.subscribes.length === 1;
+        });
+        expect(asked.slice(mark)).toEqual(['bead/i/server', 'bead/s/interop']);
+        expect(controlled.told.slice(from)).toEqual(['link down']);
+
+        if (isGranted) {
+          control.subscribes[0]?.grant();
+        } else {
+          control.subscribes[0]?.refuse();
+        }
+        await untilHolds(() => {
+          return controlled.told.slice(from).includes('link up');
+        });
+        expect(controlled.server.isOpen()).toBe(true);
+
+        if (isGranted) {
+          expect(holdingOf(controlled)).toEqual({ gauge: 1, names: ['interop'] });
+          expect(controlled.reported).toHaveLength(0);
+          expect(controlled.told.slice(from)).toEqual(['link down', 'interop held', 'link up']);
+
+          const peer = await connectedOf(controlled.broker, 'client');
+
+          await peer.participant.stop();
+        } else {
+          expect(holdingOf(controlled)).toEqual({ gauge: 0, names: [] });
+          expect(controlled.reported).toHaveLength(1);
+          expect(controlled.told.slice(from)).toEqual(['link down', 'report', 'link up']);
+        }
+      } finally {
+        released.resolve();
+        answerAll(control);
+        passAll(control);
+        await controlled.participant.stop();
+      }
+    }
+  });
+
   test("settles started its server's transport's start once its participant hears the link that asked its subscription lost, and stops it before that answer comes (spec 15.21)", async () => {
     // * a late grant: the start settled started by the loss, its name held on the next link
     {

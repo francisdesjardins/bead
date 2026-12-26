@@ -155,6 +155,8 @@ that goes down closes each of its connections, unclean, told to its router as a 
 the participant connects again by its own reconnection and draws another incarnation. It holds its
 inbox, then asks the names of its started servers' transports together, none awaiting another's
 answer, in the order those transports were made, and tells `up` once each has settled (spec 15.21).
+A server's start made while its participant connects anew, before that ask, settles, and its names
+are asked with the others.
 `up` then comes within one `connectTimeout` of that ask, whatever the number of started servers. On
 the C# and Rust sides the servers whose start is under way have their names asked first, together,
 and the first refusal fails the attempt before any started server's name is asked; until

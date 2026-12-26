@@ -2780,9 +2780,11 @@ with it, and nothing of it is sent again
 [AMQP 1.0 §2.5.2](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-sessions)).
 What its names' operations asked of it settles as its participant hears it lost, and nothing of it
 fails: a server's start, a rejoin or a relink's subscription settles as one that did not hold, the
-name kept wanted for the next link, and a stop or a let-go at `maximumConnections` settles then. An
-answer from that link changes no names and is not reported, whenever it comes, and nothing of that
-link holds back the next. A name let go
+name kept wanted for the next link, and a stop or a let-go at `maximumConnections` settles then.
+A server's start made while its participant's link connects anew after a loss, before that link
+asks its names, settles the same way: that link asks its names, and one refused there is reported
+and left unheld. An answer from the lost link changes no names and is not reported, whenever it
+comes, and nothing of that link holds back the next. A name let go
 while its subscription awaits its answer is never held, and that subscription's refusal is not
 reported; until its let-go failed it is not among the names held, though its broker may hand it an
 OPEN before it reads the let-go

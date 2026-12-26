@@ -680,6 +680,8 @@ impl ServerInner {
     // let-go of the name is under way on its link waits until both answered (spec 15.21)
     fn ask(self: &Arc<Self>, name: &str) -> oneshot::Receiver<Result<(), BrokerError>> {
         let (asked, answered) = oneshot::channel();
+        // ! the link sets this before reading the servers, so it finds this start if the ask waits
+        let is_asked = self.participant.config().are_names_asked();
 
         self.on_names(
             |Changing {
@@ -691,7 +693,7 @@ impl ServerInner {
 
                 if record.subscribing.is_some() || record.leaving.is_some() {
                     record.waiting.push(asked);
-                } else if self.wants() && (!record.is_held || record.is_residual) {
+                } else if is_asked && self.wants() && (!record.is_held || record.is_residual) {
                     self.hand_subscription(
                         Changing {
                             names,

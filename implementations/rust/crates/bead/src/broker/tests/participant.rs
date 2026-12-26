@@ -5997,6 +5997,73 @@ async fn settles_its_server_s_transport_s_stop_once_its_participant_hears_the_li
 
 // spec 15.21
 #[tokio::test]
+async fn settles_started_a_server_s_start_made_as_its_participant_connects_anew_and_serves_its_names_at_that_link()
+ {
+    for is_granted in [true, false] {
+        let broker = broker();
+        let calling = Arc::new(Calling {
+            holds: Some(1),
+            holds_names: true,
+            ..Calling::of(adapter_of(&broker, "server"))
+        });
+        let (participant, server, told) = served(&calling, None).await;
+
+        server.stop().await.expect("stopped");
+
+        let reported = reporting(&participant);
+        let steps = stepping(&participant);
+        let mark = locked(&calling.calls).len();
+
+        calling.inner.lose();
+        until(|| calling.holding() == 1, "its next start held").await;
+        let starting = crate::testing::spawn(server.start());
+
+        until(|| starting.is_finished(), "started before the link").await;
+        starting.await.expect("joined").expect("started");
+        assert_eq!(server.ready_state(), ReadyState::Open);
+        assert_eq!(locked(&calling.calls)[mark..], ["start"]);
+        assert!(participant.names().is_empty());
+
+        assert!(calling.release(), "its next start released");
+        until(|| calling.naming() == 1, "the next link asks the name").await;
+        assert_eq!(
+            locked(&calling.calls)[mark..],
+            [
+                "start",
+                "subscribe bead/i/server",
+                "subscribe bead/s/interop"
+            ]
+        );
+        assert!(!participant.is_linked(), "up waits for the name");
+
+        if is_granted {
+            assert!(calling.grant_name(), "the name granted");
+        } else {
+            assert!(calling.refuse_name(BrokerError::failed("the broker refuses")));
+        }
+        until(|| participant.is_linked(), "its link up again").await;
+        idle(&participant).await;
+
+        assert_eq!(server.ready_state(), ReadyState::Open);
+        assert!(locked(&reported).is_empty());
+        if is_granted {
+            assert_eq!(participant.names(), interop());
+            assert!(locked(&told.errors).is_empty());
+            assert_eq!(*locked(&steps), ["down", "held", "up"]);
+            let (client, _, _) = client_to(&broker, "client").await;
+
+            client.dispose().await;
+        } else {
+            assert!(participant.names().is_empty());
+            assert_eq!(locked(&told.errors).len(), 1);
+            assert_eq!(*locked(&steps), ["down", "report", "up"]);
+        }
+        participant.dispose().await;
+    }
+}
+
+// spec 15.21
+#[tokio::test]
 async fn settles_started_its_server_s_transport_s_start_once_its_participant_hears_the_link_that_asked_its_subscription_lost_and_stops_it_before_that_answer_comes()
  {
     // * a late grant: its start settled started by the loss, its name held on the next link

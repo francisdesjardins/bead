@@ -159,6 +159,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
     // not asked since, so that an OPEN its server's transports hold can be refused; touched in its
     // turn alone (spec 15.21)
     private bool _isAdapterUp;
+    // in its turn: whether the link holds its inbox and asks its names
+    private bool _areNamesAsked;
     // its last stop's end, which a stop called before its next link's start shares; set under its gate
     private Task? _stopped;
     // its dispose's end, which every later dispose shares; set under its gate
@@ -893,6 +895,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
             // its own, and fails what has not gone by then (spec 15.24); its adapter up no more,
             // though the start it gave up settled since
             _isAdapterUp = false;
+            _areNamesAsked = false;
             await _adapter.Stop();
 
             foreach (var (peerId, pair, published) in closing)
@@ -1293,6 +1296,12 @@ public sealed class BrokerParticipant : IAsyncDisposable
         if (IsHeld(name.Name) && !record.IsResidual)
         {
             return Task.FromResult(true);
+        }
+
+        // ! the link sets this before reading its servers, so it asks the wanted name itself
+        if (!_areNamesAsked)
+        {
+            return Task.FromResult(false);
         }
 
         return Subscribing((name.Name, record));
@@ -1868,6 +1877,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
         _isDownAsItLinks = false;
         _isAdapterUp = false;
+        _areNamesAsked = false;
         _linkEpoch += 1;
 
         // * what an earlier link asked of its names and left under way ends with it, and what it held
@@ -1950,6 +1960,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
         {
             throw StoppedAsItStarted();
         }
+
+        _areNamesAsked = !_isDownAsItLinks;
 
         List<BrokerTransportServer> servers;
 
@@ -2099,6 +2111,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
 
         _isAdapterUp = false;
+        _areNamesAsked = false;
 
         // ! a loss heard as it stops ends, as it sees them, its names' operations under way on that
         // link, its stop letting the rest go
