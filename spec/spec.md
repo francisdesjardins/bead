@@ -1838,8 +1838,8 @@ could not be written, a request unanswered past the exchange timeout, 5 minutes 
 envelope still refused `busy` past it from its first send (section 15.6) — closes the connection at
 both ends, as a socket that drops does;
 the exchanges it handed on are cut, never answered. So does the 404 marked
-`connection-unknown`. An answer whose socket still holds it past its deadline (section 15.12) is an
-answer that could not be written. A request handed on is never refused: when its connection closes,
+`connection-unknown`. An answer that still waits for its client past its deadline (section 15.12) is
+an answer that could not be written. A request handed on is never refused: when its connection closes,
 its exchange gets its 200 head and is cut, and a cut that overtakes the head on its way leaves the
 exchange lost, which its client counts so. A connection with no exchange under way for its
 inactivity timeout, 5 minutes by default, closes.
@@ -1966,7 +1966,15 @@ pace, and at a WebSocket's address to a bound besides. Each envelope handed move
 deadline to the later of now plus the longer of `sendGracePeriod` and the time its bytes take at
 `minimumSendBytesPerSecond`, and the deadline before plus that time; a connection whose socket
 still holds something past its deadline is dropped, as Kestrel holds a response to its
-`MinResponseDataRate`; over HTTP, its exchange is lost (section 15.7). An envelope that would take
+`MinResponseDataRate`. Over HTTP each answer has a deadline of its own, and is judged by its own
+bytes: it waits until its socket took the last of them, whatever that socket takes after it, and one
+that still waits past its deadline loses its exchange (section 15.7). Over HTTP/2 it waits for its
+stream's window and its session's as it waits for the socket
+([RFC 9113 §5.2.1](https://www.rfc-editor.org/rfc/rfc9113#section-5.2.1)), and past its deadline its
+stream alone is reset, `INTERNAL_ERROR`, its session kept with its other streams
+([RFC 9113 §5.4.2](https://www.rfc-editor.org/rfc/rfc9113#section-5.4.2)). Where one socket carries
+several answers, the time one waits behind another it was handed before, and which waits still, moves
+its deadline by as much. An envelope that would take
 what waits for a WebSocket's socket past `maximumUnsentBytes` drops it too. The server reports each
 drop, naming the bound. A dropped WebSocket connection closes with no closing handshake, its close
 unclean, since a peer that does not read would read no close frame waiting behind what it does not
@@ -2013,15 +2021,17 @@ A socket an HTTP server reads heads on — its transport's, a gateway's, a WebSo
 its upgrade — with no answer under way reads a request's head whole within `headersTimeout`, or its
 server closes it ([RFC 9112 §9.5](https://www.rfc-editor.org/rfc/rfc9112#section-9.5)). The time
 counts from its open, under TLS from its handshake's end, and again in full from the end of its last
-answer; a head read whole stops it. Over HTTP/2 the same holds of a session: a PING
+answer, or from its drop past its deadline; a head read whole stops it. Over HTTP/2 the same holds
+of a session: a PING
 ([RFC 9113 §6.7](https://www.rfc-editor.org/rfc/rfc9113#section-6.7)) or a SETTINGS stops nothing,
-and a session with an answer under way is kept. It closes past its time, and within 2 seconds of
-it, on the platform's clock: over HTTP/1.1 without another response, or with HTTP's 408 where the
-socket sent nothing, as its platform writes it; over HTTP/2 by a GOAWAY of `NO_ERROR` where its
-platform writes one ([RFC 9113 §6.8](https://www.rfc-editor.org/rfc/rfc9113#section-6.8)), its
-socket closed within 2 seconds more, a GOAWAY written or not. A TLS handshake not done within
-`headersTimeout` is closed without a word. A head's own time counts from its first byte at the
-latest; a platform that counts it from the start of the time above is a row of
+and a session with an answer under way is kept. An answer dropped past its deadline is no longer
+under way, though its reset still waits for a socket that takes nothing. It closes past its time,
+and within 2 seconds of it, on the platform's clock: over HTTP/1.1 without another response, or with
+HTTP's 408 where the socket sent nothing, as its platform writes it; over HTTP/2 by a GOAWAY of
+`NO_ERROR` where its platform writes one
+([RFC 9113 §6.8](https://www.rfc-editor.org/rfc/rfc9113#section-6.8)), its socket closed
+within 2 seconds more, a GOAWAY written or not. A TLS handshake not done within `headersTimeout` is
+closed without a word. A head's own time counts from its first byte at the latest; a platform that counts it from the start of the time above is a row of
 [`docs/support.md`](../docs/support.md). So is a platform that answers a head, or closes such a
 socket, before its time or later than 2 seconds past it. The close of such a socket closes no Bead connection.
 

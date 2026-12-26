@@ -64,6 +64,9 @@ import {
   MINIMUM_SEND_BYTES_PER_SECOND,
   resetOn,
   SEND_GRACE_PERIOD,
+  onWritten,
+  sendQueueOf,
+  streamOver,
 } from '../transport/server-bounds';
 import { withPolicy } from '../screening/http-policy';
 import { takingOf } from '../transport/procedures-taken';
@@ -595,6 +598,7 @@ export const createHTTPTransportServer = (
             late: () => {
               late(lateOf(pace));
             },
+            queue: sendQueueOf(response),
             unsent: () => {
               return response.writableFinished ? 0 : Math.max(1, response.writableLength ?? 1);
             },
@@ -647,6 +651,7 @@ export const createHTTPTransportServer = (
           bytes: length,
           late: (why) => {
             cut(response);
+            streamOver(response);
             drop(connection, why);
           },
         });
@@ -1208,7 +1213,7 @@ export const createHTTPTransportServer = (
             // kept-alive socket, an HTTP/2 session and a TLS handshake idle no longer than that; no
             // time for the whole request, which a body's rate holds instead (spec 15.12)
             boundHeadOf(instance, headersTimeout);
-            boundHandshakeOf(instance, { headersTimeout, platform });
+            const socketOf = boundHandshakeOf(instance, { headersTimeout, platform });
             answerBeforeClose(instance);
 
             const entry = {
@@ -1223,7 +1228,7 @@ export const createHTTPTransportServer = (
               entry.onError(error);
             });
             entry.instance.on('session', (session) => {
-              boundSessionOf(session, { headersTimeout, platform });
+              boundSessionOf(session, { headersTimeout, platform, socketOf });
               sessions.add(session);
               session.once('close', () => {
                 sessions.delete(session);
@@ -1428,9 +1433,7 @@ export const createHTTPTransportServer = (
           const { response } = exchange;
 
           return createPromise((resolve, reject) => {
-            response.on('finish', () => {
-              resolve();
-            });
+            onWritten(response, resolve);
             response.on('close', () => {
               if (!response.writableFinished) {
                 reject(new GenericError('the exchange closed before its answer went out'));
@@ -1455,7 +1458,9 @@ export const createHTTPTransportServer = (
             paceAnswer(response, {
               bytes: bytes.length,
               late: (why) => {
+                reject(new GenericError('the exchange closed before its answer went out'));
                 cut(response);
+                streamOver(response);
                 drop(connection, why);
               },
             });

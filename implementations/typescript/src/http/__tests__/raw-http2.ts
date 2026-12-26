@@ -31,6 +31,8 @@ export interface IRawFrame {
   /** A RST_STREAM's error code. */
   readonly code?: number | undefined;
   readonly isEndStream: boolean;
+  /** A DATA's octets. */
+  readonly octets?: number | undefined;
   /** A HEADERS' `:status`, `undefined` where its block is not read as one. */
   readonly status?: number | undefined;
   readonly stream: number;
@@ -244,6 +246,13 @@ const statusOf = (block: Buffer): number | undefined => {
   return digits === undefined ? undefined : Number(digits);
 };
 
+/** The octets of the DATA that came on `stream` among `frames`. */
+export const bodyOctetsOf = (frames: readonly IRawFrame[], stream: number): number => {
+  return frames.reduce((total, frame) => {
+    return total + (frame.stream === stream ? (frame.octets ?? 0) : 0);
+  }, 0);
+};
+
 /** How `stream` ended among `frames`: its status, whether it came whole, and its reset after it. */
 export const streamEndOf = (frames: readonly IRawFrame[], stream: number): IRawStreamEnd => {
   const own = frames.filter((frame) => {
@@ -269,9 +278,14 @@ export const streamEndOf = (frames: readonly IRawFrame[], stream: number): IRawS
 /**
  * A raw HTTP/2 session under TLS to the server on `port`, its dynamic table held at 0 octets: each
  * frame it reads past the first HEADERS of a stream kept, so that a reset behind a whole answer is
- * seen, and a stream ended by the client alone when a request says so.
+ * seen, and a stream ended by the client alone when a request says so. Each stream's window is
+ * `initialWindowSize`, the protocol's own 65,535 octets unless given, and neither a stream's nor the
+ * session's is given back but by `widen`.
  */
-export const rawSessionOverHTTP2 = async (port: number) => {
+export const rawSessionOverHTTP2 = async (
+  port: number,
+  { initialWindowSize = 65_535 }: { initialWindowSize?: number } = {}
+) => {
   const socket = connectTLS({
     ALPNProtocols: ['h2'],
     ca: TLS_FIXTURE.cert,
@@ -311,7 +325,7 @@ export const rawSessionOverHTTP2 = async (port: number) => {
           type: 'HEADERS',
         });
       } else if (type === 0x0) {
-        frames.push({ isEndStream: (flags & 0x1) !== 0, stream, type: 'DATA' });
+        frames.push({ isEndStream: (flags & 0x1) !== 0, octets: length, stream, type: 'DATA' });
       } else if (type === 0x3) {
         frames.push({
           code: payload.readUInt32BE(0),
@@ -325,9 +339,13 @@ export const rawSessionOverHTTP2 = async (port: number) => {
     }
   });
   await once(socket, 'secureConnect');
-  // its preface, then a SETTINGS whose SETTINGS_HEADER_TABLE_SIZE is 0 (RFC 9113 §6.5.2)
+  // its preface, then a SETTINGS whose SETTINGS_HEADER_TABLE_SIZE is 0, its
+  // SETTINGS_INITIAL_WINDOW_SIZE beside it (RFC 9113 §6.5.2)
+  const settings = Buffer.from([0x0, 0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x4, 0x0, 0x0, 0x0, 0x0]);
+
+  settings.writeUInt32BE(initialWindowSize, 8);
   socket.write('PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n');
-  socket.write(frameOf(0x4, { payload: Buffer.from([0x0, 0x1, 0x0, 0x0, 0x0, 0x0]) }));
+  socket.write(frameOf(0x4, { payload: settings }));
 
   return {
     frames,
@@ -357,9 +375,23 @@ export const rawSessionOverHTTP2 = async (port: number) => {
         })
       );
 
-      if (body !== undefined) {
-        socket.write(frameOf(0x0, { flags: isOpen ? 0 : 0x1, payload: Buffer.from(body), stream }));
+      // 16,384 octets a frame at most, before a server's SETTINGS raise it (RFC 9113 §4.2)
+      for (let at = 0; body !== undefined && (at === 0 || at < body.length); at += 16_384) {
+        socket.write(
+          frameOf(0x0, {
+            flags: isOpen || at + 16_384 < body.length ? 0 : 0x1,
+            payload: Buffer.from(body.subarray(at, at + 16_384)),
+            stream,
+          })
+        );
       }
+    },
+    /** Gives `octets` back to the window of `stream`, the session's when 0 (RFC 9113 §6.9). */
+    widen: (stream: number, octets: number) => {
+      const payload = Buffer.alloc(4);
+
+      payload.writeUInt32BE(octets);
+      socket.write(frameOf(0x8, { payload, stream }));
     },
     /** Waits until `condition` holds of the frames read, within `within` milliseconds. */
     until: async (condition: (read: readonly IRawFrame[]) => boolean, within: number) => {

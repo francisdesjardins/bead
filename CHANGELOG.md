@@ -218,6 +218,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# side, a stream whose client left a gateway writes nothing more once its exchange is over. The
   failure that ends it could be written late, on the response of the next exchange when its host reuses
   its context, as Kestrel does over HTTP/2.
+- On the C# side, a client that leaves a gateway's stream while a slow write of it is being dropped no
+  longer ends the server's process, nor the next exchange on the same context. It took a listener of
+  the gateway's `Error` still running as the client left.
+- On the C# and Rust sides, a WebSocket server drops a client that stops reading, whenever its last
+  message was handed. One handed at the instant a check found nothing waiting was held to no deadline
+  until another was sent. A Rust gateway's responses had the same gap.
 - On the Rust side, a debug filter given as a function may cause an event of its own router. It waited
   forever on the lock it was asked under.
 - On the C# side, a broker client disposed as its connect opens leaves no connection open behind it.
@@ -393,10 +399,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   made the call of a request whose body was still coming. On the C# side, a gateway mapped with
   `MapBeadGateway` ended none, and a gateway on its own listener took 30 seconds to stop with an
   exchange under way or half a request received. It takes about a second at most.
-- On the TypeScript side, an answer cut partway over HTTP/2 resets its stream with `INTERNAL_ERROR`, as
-  on the other sides: a connection that closes before its answer, a client that reads too slowly, a
-  write that fails. The stream ended with `NO_ERROR`, and a browser took the part it had for the whole
-  answer.
+- On the Rust side, an HTTP server and a gateway on its own listener keep a client that reads. A small
+  answer the client had taken was judged late when a larger one behind it kept the socket busy past
+  `sendGracePeriod`, and the socket was closed with everything on it. The defect was in 0.19.0. A
+  small answer that a client leaves unread over HTTP/2 is held to the pace too, where it was never
+  judged.
+- On the Rust side, an answer that waits past its deadline over HTTP/2 has its stream reset with
+  `INTERNAL_ERROR`, as on the other sides, and its `send` fails unless its bytes had reached the
+  socket. Its session was closed, with every other client on it.
+- An HTTP/2 session whose client reads nothing more from its socket, or never gives the session's
+  window back, ends past `headersTimeout` once its last answer was written whole or dropped, each at
+  its own deadline, one after another. On the TypeScript side both kinds of session stayed until
+  their client went, and the `send` of an answer read whole settled only then. On the C# side the
+  first kind stayed too, and the `send` of an answer caught partway failed only then: it fails at
+  its deadline. The Rust side closed the first kind at the first deadline, and now leaves it that
+  time, unless an answer waits at a window of exactly 0: its session still closes at that answer's
+  deadline.
+- On the TypeScript side, a TLS connection stays open past `headersTimeout` when another came from the
+  same address and port to another address of the server. The two were taken for one, and the first
+  could be closed though its handshake had ended. The defect was in 0.19.0.
+- Over HTTP/2, an answer no longer loses its client for the time it waits behind another of its
+  session. A client that left one answer unread could fill the session's window, and the answers
+  waiting for that window were dropped first.
+- On the TypeScript side, `send` fails for an answer dropped past its deadline over HTTP/2. It
+  succeeded, though the client never had the answer whole.
+- On the TypeScript side, an answer cut partway over HTTP/2 resets its stream with `INTERNAL_ERROR`: a
+  connection that closes before its answer, a client that reads too slowly, a write that fails. The
+  stream ended with `NO_ERROR`, and a browser took the part it had for the whole answer.
 - On the Rust side, a disposed server or client lets go of its resolvers, its services' admission hooks
   and what they hold, a resolver still running as it ends. The dispose does not wait for them to drop.
   A destructor that panics there is reported on `error`, maybe after the dispose settled: close what

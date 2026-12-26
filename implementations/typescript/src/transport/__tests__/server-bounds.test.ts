@@ -16,6 +16,7 @@ import {
   MINIMUM_SEND_BYTES_PER_SECOND,
   resetOn,
   SEND_GRACE_PERIOD,
+  type SendQueue,
 } from '../server-bounds';
 
 // helpers
@@ -204,6 +205,68 @@ test.describe('createSendPace', () => {
     expect(platform.countTimers()).toBe(0);
   });
 
+  // spec 15.12
+  test('counts none of the time what it judges waits behind another of its queue, and judges it by its own once that one ends', async () => {
+    const platform = createTestClock();
+    const queue: SendQueue = new Set();
+    const lates: string[] = [];
+    let unsent = 1;
+    const handed = (name: string, bytes: number): void => {
+      createSendPace(
+        {
+          clock: platform,
+          late: () => {
+            lates.push(name);
+          },
+          queue,
+          unsent: () => {
+            return unsent;
+          },
+        },
+        { minimumSendBytesPerSecond: 1_000, sendGracePeriod: 1_500 }
+      ).hand(bytes);
+    };
+
+    // 4,500 bytes take 4.5 s at the rate, and the two behind them have the grace alone
+    handed('first', 4_500);
+    handed('second', 10);
+    handed('third', 10);
+    await platform.tickAsync(4_000);
+
+    expect(lates).toEqual([]);
+
+    await platform.tickAsync(1_000);
+
+    expect(lates).toEqual(['first']);
+
+    // the second has its own 1.5 s from there, then the third its own
+    await platform.tickAsync(1_000);
+
+    expect(lates).toEqual(['first']);
+
+    await platform.tickAsync(1_000);
+
+    expect(lates).toEqual(['first', 'second']);
+
+    await platform.tickAsync(1_000);
+
+    expect(lates).toEqual(['first', 'second']);
+
+    // taken, it leaves its queue, and one handed then waits behind none
+    unsent = 0;
+    await platform.tickAsync(1_000);
+    unsent = 1;
+    handed('fourth', 10);
+    await platform.tickAsync(1_000);
+
+    expect(lates).toEqual(['first', 'second']);
+
+    await platform.tickAsync(1_000);
+
+    expect(lates).toEqual(['first', 'second', 'fourth']);
+    expect(queue.size).toBe(0);
+  });
+
   test("holds none at a rate of 0, and its defaults are Kestrel's, 240 bytes a second past 5 s", () => {
     const platform = createTestClock();
     const pace = createSendPace(
@@ -347,6 +410,17 @@ test.describe('boundSessionOf', () => {
 
     expect([session.closes, delaysOn(platform)]).toEqual([0, [1_000]]);
 
+    // one whose answer was written whole is over, and its close, later, runs nothing again
+    const written = new EventEmitter();
+
+    session.emit('stream', written);
+    await platform.tickAsync(5_000);
+    written.emit('finish');
+    await platform.tickAsync(999);
+    written.emit('close');
+
+    expect([session.closes, delaysOn(platform)]).toEqual([0, [1_000]]);
+
     await platform.tickAsync(1);
 
     expect([session.closes, session.destroys]).toEqual([1, 0]);
@@ -396,7 +470,7 @@ test.describe('boundHandshakeOf', () => {
       return createPeerSocket(remotePort);
     }) as [PeerSocket, PeerSocket, PeerSocket];
 
-    boundHandshakeOf(secure, { headersTimeout: 1_000, platform });
+    const socketOf = boundHandshakeOf(secure, { headersTimeout: 1_000, platform });
     boundHandshakeOf(clear, { headersTimeout: 1_000, platform });
 
     expect(clear.eventNames()).toEqual([]);
@@ -413,7 +487,29 @@ test.describe('boundHandshakeOf', () => {
     secure.emit('connection', unnamed);
 
     // the TLS socket its handshake gives is another object, of the same peer
-    secure.emit('secureConnection', { remoteAddress: '127.0.0.1', remotePort: 2 });
+    const secured = createPeerSocket(2);
+
+    secure.emit('secureConnection', secured);
+
+    expect([socketOf('127.0.0.1|2||'), socketOf('127.0.0.1|1||')]).toEqual([secured, undefined]);
+
+    // the same peer to another address of its server is another socket
+    const elsewhere = Object.assign(createPeerSocket(2), {
+      localAddress: '127.0.0.2',
+      localPort: 1,
+    });
+
+    secure.emit('secureConnection', elsewhere);
+
+    expect([socketOf('127.0.0.1|2||'), socketOf('127.0.0.1|2|127.0.0.2|1')]).toEqual([
+      secured,
+      elsewhere,
+    ]);
+
+    secured.emit('close');
+
+    expect(socketOf('127.0.0.1|2||')).toBeUndefined();
+
     gone.emit('close');
 
     expect(
@@ -443,6 +539,26 @@ test.describe('boundHandshakeOf', () => {
       [0, []],
     ]);
     expect(unnamed.destroys).toBe(0);
+
+    // * two sockets of one peer, each to another address of its server: each its own timer, so
+    // both live on once their handshakes ended
+    const pair = ['127.0.0.1', '127.0.0.2'].map((localAddress) => {
+      return Object.assign(createPeerSocket(5), { localAddress, localPort: 1 });
+    });
+
+    for (const event of ['connection', 'secureConnection']) {
+      for (const socket of pair) {
+        secure.emit(event, socket);
+      }
+    }
+
+    await platform.tickAsync(1_000);
+
+    expect(
+      pair.map(({ destroys }) => {
+        return destroys;
+      })
+    ).toEqual([0, 0]);
   });
 });
 

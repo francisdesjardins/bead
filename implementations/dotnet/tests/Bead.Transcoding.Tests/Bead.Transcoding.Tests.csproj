@@ -38,6 +38,8 @@
     <Compile Include="../Bead.Transport.Http.Tests/TlsWire.cs" Link="TlsWire.cs" />
     <!-- the requests over HTTP/2 that name no host, which the server and the gateway reset alike -->
     <Compile Include="../Shared/NoHostForms.cs" Link="NoHostForms.cs" />
+    <!-- the client that reads all along, and slowly, whose answers a server keeps (spec 15.12) -->
+    <Compile Include="../Shared/SlowRelay.cs" Link="SlowRelay.cs" />
   </ItemGroup>
 
   <ItemGroup>
