@@ -384,11 +384,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the Rust side, an answer that waits past its deadline over HTTP/2 has its stream reset with
   `INTERNAL_ERROR`, as on the other sides, and its `send` fails unless its bytes had reached the
   socket. Its session was closed, with every other client on it.
-- An HTTP/2 session whose client reads nothing more from its socket ends past `headersTimeout` once
-  its last answer was dropped, each at its own deadline, one after another. On the TypeScript and C#
-  sides it stayed until its client went, and on the C# side the `send` of an answer caught partway
-  failed only then: it fails at its deadline. The Rust side closed such a session at the first
-  deadline, and now leaves it that time.
+- An HTTP/2 session whose client reads nothing more from its socket, or never gives the session's
+  window back, ends past `headersTimeout` once its last answer was written whole or dropped, each at
+  its own deadline, one after another. On the TypeScript side both kinds of session stayed until
+  their client went, and the `send` of an answer read whole settled only then. On the C# side the
+  first kind stayed too, and the `send` of an answer caught partway failed only then: it fails at
+  its deadline. The Rust side closed the first kind at the first deadline, and now leaves it that
+  time, unless an answer waits at a window of exactly 0: its session still closes at that answer's
+  deadline.
 - On the TypeScript side, a TLS connection stays open past `headersTimeout` when another came from the
   same address and port to another address of the server. The two were taken for one, and the first
   could be closed though its handshake had ended. The defect was in 0.19.0.
