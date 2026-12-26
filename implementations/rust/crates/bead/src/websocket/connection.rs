@@ -585,10 +585,26 @@ impl<S: Wire> Connection<S> {
                     .poll_ended(context)
                     .map(|()| Step::Read(None))
             }
-            Closing::No | Closing::ByUs => Pin::new(&mut self.socket)
-                .poll_next(context)
-                .map(Step::Read),
+            Closing::No | Closing::ByUs => self.poll_read(context),
         }
+    }
+
+    fn poll_read(&mut self, context: &mut Context<'_>) -> Poll<Step> {
+        // ! tungstenite's read after the peer's close can end the connection with writes pending
+        if self.peer_code.is_some() && self.writing == Writing::Flushing {
+            return Poll::Pending;
+        }
+
+        self.socket.get_mut().hold_close(!self.queue.is_empty());
+        let read = Pin::new(&mut self.socket).poll_next(context);
+        if self.socket.get_ref().is_close_waiting() && self.closing == Closing::No {
+            self.closing = Closing::ByUs;
+            self.arm_close_timeout();
+            // The timer has not been polled by this turn's poll_step.
+            context.waker().wake_by_ref();
+        }
+
+        read.map(Step::Read)
     }
 
     // hands what waits to the socket, one message after another, and flushes it: what it flushed

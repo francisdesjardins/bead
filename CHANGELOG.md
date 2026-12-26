@@ -201,6 +201,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The Rust WebSocket sends its own close when its peer closes with messages waiting. The close follows
+  the messages its socket took.
+
 - On the TypeScript side, a client or a server built with its transport, `createWebSocketClient` or
   `createHTTPServer` say, gives its router the `intake` it is given. The option was accepted and had no
   effect.

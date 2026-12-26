@@ -651,6 +651,8 @@ pub(crate) struct Meter<S> {
     queue: BytesMut,
     holding: Option<Holding>,
     verdict: Option<Verdict>,
+    holds_close: bool,
+    close_waits: bool,
 }
 
 impl<S> fmt::Debug for Meter<S> {
@@ -698,7 +700,19 @@ impl<S> Meter<S> {
             queue: BytesMut::new(),
             holding,
             verdict: None,
+            holds_close: false,
+            close_waits: false,
         }
+    }
+
+    /// Holds a peer's close behind the messages that still wait for the socket.
+    pub(crate) const fn hold_close(&mut self, holds: bool) {
+        self.holds_close = holds;
+    }
+
+    /// Whether the head of a peer's close is waiting to be handed to the reader.
+    pub(crate) const fn is_close_waiting(&self) -> bool {
+        self.close_waits
     }
 
     /// Its verdict, once it drew one.
@@ -831,7 +845,11 @@ impl<S> Meter<S> {
                     let bytes = head.as_bytes();
                     let after = written.saturating_add(bytes.len());
 
-                    if after <= end
+                    let waits = self.holds_close && head.at(0) & OPCODE_MASK == CLOSE;
+                    self.close_waits |= waits;
+
+                    if !waits
+                        && after <= end
                         && let Some(place) = region.get_mut(written..after)
                     {
                         place.copy_from_slice(bytes);
@@ -1038,7 +1056,12 @@ impl<S: AsyncRead + Unpin> AsyncRead for Meter<S> {
                 return Poll::Ready(Err(verdict_error()));
             }
 
+            if meter.close_waits && meter.holds_close {
+                return Poll::Pending;
+            }
+
             if !meter.queue.is_empty() {
+                meter.close_waits = false;
                 let length = meter.queue.len().min(buffer.remaining());
 
                 buffer.put_slice(meter.queue.get(..length).unwrap_or_default());
@@ -1051,6 +1074,7 @@ impl<S: AsyncRead + Unpin> AsyncRead for Meter<S> {
                 let step = meter.frames.step(&[]);
 
                 if let Handed::Head(head) = step.handed {
+                    meter.close_waits |= meter.holds_close && head.at(0) & OPCODE_MASK == CLOSE;
                     meter.queue.extend_from_slice(head.as_bytes());
                 }
 

@@ -275,6 +275,41 @@ async fn drops_a_connection_that_never_answers_its_close_once_close_timeout_has_
 }
 
 #[tokio::test]
+async fn answers_its_peer_s_close_that_comes_while_messages_wait_with_its_own() {
+    for timeout in [NEVER, Duration::from_secs(2)] {
+        let (mut connection, commands, mut peer) = opened(bounds_of(None, timeout), 32).await;
+        let message = Bytes::from(vec![1; 65_536]);
+        for _ in 0..4 {
+            commands.send(message.clone());
+        }
+        peer.write_all(&masked_frame(0x8, (&NORMAL_CLOSURE.to_be_bytes(), true)))
+            .await
+            .unwrap();
+
+        let mut hooks = hooks_of(&Delivered::default());
+        poll_fn(|context| {
+            while let Poll::Ready(step) = connection.poll_step(context) {
+                connection.take(step, &mut hooks);
+            }
+            Poll::Ready(())
+        })
+        .await;
+        assert!(connection.socket.get_ref().is_close_waiting());
+        assert_eq!(connection.timed_out.is_some(), timeout != NEVER);
+        commands.pause();
+
+        let running = spawn(connection.run(hooks));
+        let read = read_all(&mut peer).await;
+        let ended = patience(PATIENCE, running).await.unwrap().unwrap();
+        assert!(
+            read.ends_with(&[0x88, 2, 3, 232]),
+            "answers its peer's close of 1000"
+        );
+        assert!(ended.is_clean());
+    }
+}
+
+#[tokio::test]
 async fn ends_its_answer_to_its_peer_s_close_at_its_close_timeout_its_peer_reading_nothing_the_close_told_as_the_peer_said()
  {
     let (connection, commands, mut peer) =
