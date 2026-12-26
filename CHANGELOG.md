@@ -70,6 +70,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `examples/hello` runs over the wiring beadc writes. Each half is one program that serves, calls itself
   and prints what each call gave, where it took `serve` or `call`. Its pairs and their transcript are
   `tools/hello-pairs.mjs` and `tools/hello-transcript.txt`.
+- The demo's Code view shows `examples/hello`'s resolver, its calls and its `main`, in place of its server
+  and its client.
 - **Breaking:** on the TypeScript and C# sides, a call takes its payload and its options together:
   `hello.sayHello(payload, options?)`, `hello.notifications.countDown(payload, callback, options?)`. A
   second pair of parentheses no longer compiles. In JavaScript, one still sends the call, or

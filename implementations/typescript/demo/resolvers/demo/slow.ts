@@ -2,7 +2,9 @@
 
 // dependencies
 
-import { resolver } from '../demo.resolver';
+import { definersOf } from '../../../src/service/service';
+import type { IDemoDependencies } from '../../dependencies';
+import { DemoProcedures } from '../../procedures';
 
 // constants
 
@@ -12,7 +14,7 @@ const SLOW_MILLISECONDS = 5_000;
 // definition
 
 /** Stops waiting once its call is cancelled: its answer would go nowhere. */
-export const slow = resolver.slow(() => {
+export const slow = definersOf<IDemoDependencies>()(DemoProcedures).slow(() => {
   return async ({ signal }, response) => {
     await new Promise((resolve) => {
       const timer = setTimeout(resolve, SLOW_MILLISECONDS);

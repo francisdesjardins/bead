@@ -2,11 +2,13 @@
 
 // dependencies
 
-import { resolver } from '../demo.resolver';
+import { definersOf } from '../../../src/service/service';
+import type { IDemoDependencies } from '../../dependencies';
+import { DemoProcedures } from '../../procedures';
 
 // definition
 
-export const read = resolver.read(({ counter }) => {
+export const read = definersOf<IDemoDependencies>()(DemoProcedures).read(({ counter }) => {
   return (_request, response) => {
     return response(counter.read());
   };
