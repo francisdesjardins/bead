@@ -356,6 +356,9 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
     private static readonly string[] PeerInbox = ["bead", "i", "peer"];
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
 
+    // a start is some fifteen round trips, near 5 seconds behind a relay that makes each take 300 ms
+    private static readonly TimeSpan RelayedPatience = TimeSpan.FromSeconds(20);
+
     // a self-signed certificate for 127.0.0.1, its server's and its client's alike, as PEM text with
     // its key's
     private static readonly Lazy<(string Pem, string Key)> SelfSigned = new(SelfSignedOf);
@@ -2417,7 +2420,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
         await using var linked = BrokerAdapterOf((Id, relay));
         var (_, lost) = HeardOf(linked);
 
-        await linked.Start().WaitAsync(Patience, Cancelled);
+        await linked.Start().WaitAsync(RelayedPatience, Cancelled);
         await linked.Subscribe(Inbox).WaitAsync(Patience, Cancelled);
 
         // * a name its permissions deny ends the session of every OPEN in flight beside it
@@ -6251,7 +6254,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             {
                 Interlocked.Increment(ref opened);
             };
-            await server.Start().WaitAsync(Patience, Cancelled);
+            await server.Start().WaitAsync(RelayedPatience, Cancelled);
 
             // * a connection it holds, whose CLOSE its stop sends and awaits a round trip
             await using var holding = calling.Client();
@@ -6279,7 +6282,7 @@ public sealed class AmqpBrokerAdapterTests : IAsyncLifetime
             Assert.Equal([false], closes);
 
             // * its next link serves the name, and takes it, its third leg a round trip later
-            await serving.Start().WaitAsync(Patience, Cancelled);
+            await serving.Start().WaitAsync(RelayedPatience, Cancelled);
             await connecting.WaitAsync(TimeSpan.FromSeconds(15), Cancelled);
             await Until(() =>
             {

@@ -13,11 +13,6 @@ Bead.Transcoding.BindingOptions.RouteBody.get -> string?
 Bead.Transcoding.BindingOptions.RouteBody.init -> void
 Bead.Transcoding.BindingOptions.Variables.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
 Bead.Transcoding.BindingOptions.Variables.init -> void
-Bead.Transcoding.FailureArising
-Bead.Transcoding.FailureArising.Answer = 2 -> Bead.Transcoding.FailureArising
-Bead.Transcoding.FailureArising.Client = 1 -> Bead.Transcoding.FailureArising
-Bead.Transcoding.FailureArising.Gateway = 3 -> Bead.Transcoding.FailureArising
-Bead.Transcoding.FailureArising.Server = 0 -> Bead.Transcoding.FailureArising
 Bead.Transcoding.HttpBinding
 Bead.Transcoding.HttpBinding.Bind(Google.Protobuf.Reflection.MessageDescriptor! request, Bead.Transcoding.BindingOptions! options) -> Google.Protobuf.IMessage!
 Bead.Transcoding.HttpBinding.HttpBinding(Bead.Transcoding.JsonForm! form) -> void
@@ -61,36 +56,9 @@ Bead.Transcoding.HttpEvent<TResult, TNotification>.Notification.get -> TNotifica
 Bead.Transcoding.HttpEvent<TResult, TNotification>.Notification.init -> void
 Bead.Transcoding.HttpEvent<TResult, TNotification>.Result.get -> TResult?
 Bead.Transcoding.HttpEvent<TResult, TNotification>.Result.init -> void
-Bead.Transcoding.HttpEvents
-Bead.Transcoding.HttpEvents.Failure(System.ReadOnlyMemory<byte> problem, out System.Threading.Tasks.Task! written) -> bool
-Bead.Transcoding.HttpEvents.Heartbeat() -> System.Threading.Tasks.Task!
-Bead.Transcoding.HttpEvents.HttpEvents(System.Func<System.ReadOnlyMemory<byte>, System.Threading.Tasks.Task!>! write) -> void
-Bead.Transcoding.HttpEvents.IsAnswered.get -> bool
-Bead.Transcoding.HttpEvents.IsEnded.get -> bool
-Bead.Transcoding.HttpEvents.Notification(System.ReadOnlyMemory<byte> data) -> System.Threading.Tasks.Task!
-Bead.Transcoding.HttpEvents.Result(System.ReadOnlyMemory<byte> data) -> System.Threading.Tasks.Task!
-Bead.Transcoding.HttpPath
-Bead.Transcoding.HttpPath.<Clone>$() -> Bead.Transcoding.HttpPath!
-Bead.Transcoding.HttpPath.Equals(Bead.Transcoding.HttpPath? other) -> bool
-Bead.Transcoding.HttpPath.HttpPath() -> void
-Bead.Transcoding.HttpPath.Segments.get -> System.Collections.Generic.IReadOnlyList<string!>!
-Bead.Transcoding.HttpPath.Segments.init -> void
-Bead.Transcoding.HttpPath.Verb.get -> string?
-Bead.Transcoding.HttpPath.Verb.init -> void
 Bead.Transcoding.HttpPayload
 Bead.Transcoding.HttpPayload.Descriptor.get -> Google.Protobuf.Reflection.MessageDescriptor?
 Bead.Transcoding.HttpPayload.Encoding.get -> Bead.Transcoding.HttpEncoding
-Bead.Transcoding.HttpProblem
-Bead.Transcoding.HttpProblem.<Clone>$() -> Bead.Transcoding.HttpProblem!
-Bead.Transcoding.HttpProblem.Body.get -> System.ReadOnlyMemory<byte>
-Bead.Transcoding.HttpProblem.Body.init -> void
-Bead.Transcoding.HttpProblem.Equals(Bead.Transcoding.HttpProblem? other) -> bool
-Bead.Transcoding.HttpProblem.Fields.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
-Bead.Transcoding.HttpProblem.Fields.init -> void
-Bead.Transcoding.HttpProblem.HttpProblem() -> void
-Bead.Transcoding.HttpProblem.Status.get -> int
-Bead.Transcoding.HttpProblem.Status.init -> void
-Bead.Transcoding.HttpProblems
 Bead.Transcoding.HttpRoute
 Bead.Transcoding.HttpRoute.<Clone>$() -> Bead.Transcoding.HttpRoute!
 Bead.Transcoding.HttpRoute.Equals(Bead.Transcoding.HttpRoute? other) -> bool
@@ -121,38 +89,6 @@ Bead.Transcoding.HttpRouteTemplate.ResponseBody.get -> string?
 Bead.Transcoding.HttpRouteTemplate.ResponseBody.init -> void
 Bead.Transcoding.HttpRouteTemplate.Template.get -> string!
 Bead.Transcoding.HttpRouteTemplate.Template.init -> void
-Bead.Transcoding.HttpSegment
-Bead.Transcoding.HttpSegment.Deconstruct(out Bead.Transcoding.HttpSegmentKind Kind, out string? Text) -> void
-Bead.Transcoding.HttpSegment.Equals(Bead.Transcoding.HttpSegment other) -> bool
-Bead.Transcoding.HttpSegment.HttpSegment() -> void
-Bead.Transcoding.HttpSegment.HttpSegment(Bead.Transcoding.HttpSegmentKind Kind, string? Text) -> void
-Bead.Transcoding.HttpSegment.Kind.get -> Bead.Transcoding.HttpSegmentKind
-Bead.Transcoding.HttpSegment.Kind.init -> void
-Bead.Transcoding.HttpSegment.Text.get -> string?
-Bead.Transcoding.HttpSegment.Text.init -> void
-Bead.Transcoding.HttpSegmentKind
-Bead.Transcoding.HttpSegmentKind.Literal = 0 -> Bead.Transcoding.HttpSegmentKind
-Bead.Transcoding.HttpSegmentKind.Star = 1 -> Bead.Transcoding.HttpSegmentKind
-Bead.Transcoding.HttpSegmentKind.Stars = 2 -> Bead.Transcoding.HttpSegmentKind
-Bead.Transcoding.HttpTemplate
-Bead.Transcoding.HttpTemplate.Matches(Bead.Transcoding.HttpPath! path) -> bool
-Bead.Transcoding.HttpTemplate.Segments.get -> System.Collections.Generic.IReadOnlyList<Bead.Transcoding.HttpSegment>!
-Bead.Transcoding.HttpTemplate.Text.get -> string!
-Bead.Transcoding.HttpTemplate.Ties(Bead.Transcoding.HttpTemplate! other) -> bool
-Bead.Transcoding.HttpTemplate.ValuesOf(Bead.Transcoding.HttpPath! path) -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
-Bead.Transcoding.HttpTemplate.Variables.get -> System.Collections.Generic.IReadOnlyList<Bead.Transcoding.HttpVariable!>!
-Bead.Transcoding.HttpTemplate.Verb.get -> string?
-Bead.Transcoding.HttpVariable
-Bead.Transcoding.HttpVariable.<Clone>$() -> Bead.Transcoding.HttpVariable!
-Bead.Transcoding.HttpVariable.Deconstruct(out string! FieldPath, out int Start, out int End) -> void
-Bead.Transcoding.HttpVariable.End.get -> int
-Bead.Transcoding.HttpVariable.End.init -> void
-Bead.Transcoding.HttpVariable.Equals(Bead.Transcoding.HttpVariable? other) -> bool
-Bead.Transcoding.HttpVariable.FieldPath.get -> string!
-Bead.Transcoding.HttpVariable.FieldPath.init -> void
-Bead.Transcoding.HttpVariable.HttpVariable(string! FieldPath, int Start, int End) -> void
-Bead.Transcoding.HttpVariable.Start.get -> int
-Bead.Transcoding.HttpVariable.Start.init -> void
 Bead.Transcoding.JsonForm
 Bead.Transcoding.JsonForm.EventDataOf(Bead.Transcoding.HttpPayload! payload, System.ReadOnlyMemory<byte> bytes) -> System.ReadOnlyMemory<byte>
 Bead.Transcoding.JsonForm.JsonForm(System.Collections.Generic.IEnumerable<Google.Protobuf.Reflection.MessageDescriptor!>! messages) -> void
@@ -188,34 +124,6 @@ Bead.Transcoding.JsonToken.IsGiven.init -> void
 Bead.Transcoding.JsonToken.JsonToken(string! Text, bool IsGiven) -> void
 Bead.Transcoding.JsonToken.Text.get -> string!
 Bead.Transcoding.JsonToken.Text.init -> void
-Bead.Transcoding.OwnFailure
-Bead.Transcoding.OwnFailure.Closed = 1 -> Bead.Transcoding.OwnFailure
-Bead.Transcoding.OwnFailure.Failed = 4 -> Bead.Transcoding.OwnFailure
-Bead.Transcoding.OwnFailure.Jwt = 3 -> Bead.Transcoding.OwnFailure
-Bead.Transcoding.OwnFailure.Timeout = 0 -> Bead.Transcoding.OwnFailure
-Bead.Transcoding.OwnFailure.Unwritable = 2 -> Bead.Transcoding.OwnFailure
-Bead.Transcoding.ProblemContext
-Bead.Transcoding.ProblemContext.<Clone>$() -> Bead.Transcoding.ProblemContext!
-Bead.Transcoding.ProblemContext.Arose.get -> Bead.Transcoding.FailureArising
-Bead.Transcoding.ProblemContext.Arose.init -> void
-Bead.Transcoding.ProblemContext.Challenge.get -> string!
-Bead.Transcoding.ProblemContext.Challenge.init -> void
-Bead.Transcoding.ProblemContext.Credential.get -> bool
-Bead.Transcoding.ProblemContext.Credential.init -> void
-Bead.Transcoding.ProblemContext.Encoding.get -> Bead.Transcoding.HttpEncoding
-Bead.Transcoding.ProblemContext.Encoding.init -> void
-Bead.Transcoding.ProblemContext.Equals(Bead.Transcoding.ProblemContext? other) -> bool
-Bead.Transcoding.ProblemContext.Failures.get -> System.Collections.Generic.IReadOnlyDictionary<string!, int>?
-Bead.Transcoding.ProblemContext.Failures.init -> void
-Bead.Transcoding.ProblemContext.Place.get -> Bead.Transcoding.RequestPlace?
-Bead.Transcoding.ProblemContext.Place.init -> void
-Bead.Transcoding.ProblemContext.ProblemContext() -> void
-Bead.Transcoding.ProblemContext.ProblemTypes.get -> string?
-Bead.Transcoding.ProblemContext.ProblemTypes.init -> void
-Bead.Transcoding.ProblemContext.Request.get -> Google.Protobuf.Reflection.MessageDescriptor?
-Bead.Transcoding.ProblemContext.Request.init -> void
-Bead.Transcoding.ProblemContext.Rule.get -> Bead.Transcoding.HttpRouteTemplate?
-Bead.Transcoding.ProblemContext.Rule.init -> void
 Bead.Transcoding.RequestPlace
 Bead.Transcoding.RequestPlace.<Clone>$() -> Bead.Transcoding.RequestPlace!
 Bead.Transcoding.RequestPlace.Equals(Bead.Transcoding.RequestPlace? other) -> bool
@@ -224,18 +132,6 @@ Bead.Transcoding.RequestPlace.Parameter.init -> void
 Bead.Transcoding.RequestPlace.Pointer.get -> string?
 Bead.Transcoding.RequestPlace.Pointer.init -> void
 Bead.Transcoding.RequestPlace.RequestPlace() -> void
-Bead.Transcoding.ServerSentEvent
-Bead.Transcoding.ServerSentEvent.<Clone>$() -> Bead.Transcoding.ServerSentEvent!
-Bead.Transcoding.ServerSentEvent.Data.get -> System.ReadOnlyMemory<byte>
-Bead.Transcoding.ServerSentEvent.Data.init -> void
-Bead.Transcoding.ServerSentEvent.Equals(Bead.Transcoding.ServerSentEvent? other) -> bool
-Bead.Transcoding.ServerSentEvent.Id.get -> long
-Bead.Transcoding.ServerSentEvent.Id.init -> void
-Bead.Transcoding.ServerSentEvent.Name.get -> string?
-Bead.Transcoding.ServerSentEvent.Name.init -> void
-Bead.Transcoding.ServerSentEvent.ServerSentEvent() -> void
-const Bead.Transcoding.HttpProblems.MediaType = "application/problem+json" -> string!
-const Bead.Transcoding.HttpProblems.Tag = "tag:francisdesjardins.ca,2026:bead/" -> string!
 override Bead.Transcoding.BindingOptions.Equals(object? obj) -> bool
 override Bead.Transcoding.BindingOptions.GetHashCode() -> int
 override Bead.Transcoding.BindingOptions.ToString() -> string!
@@ -248,37 +144,21 @@ override Bead.Transcoding.HttpCallerOptions.ToString() -> string!
 override Bead.Transcoding.HttpEvent<TResult, TNotification>.Equals(object? obj) -> bool
 override Bead.Transcoding.HttpEvent<TResult, TNotification>.GetHashCode() -> int
 override Bead.Transcoding.HttpEvent<TResult, TNotification>.ToString() -> string!
-override Bead.Transcoding.HttpPath.Equals(object? obj) -> bool
-override Bead.Transcoding.HttpPath.GetHashCode() -> int
-override Bead.Transcoding.HttpPath.ToString() -> string!
-override Bead.Transcoding.HttpProblem.Equals(object? obj) -> bool
-override Bead.Transcoding.HttpProblem.GetHashCode() -> int
-override Bead.Transcoding.HttpProblem.ToString() -> string!
 override Bead.Transcoding.HttpRoute.Equals(object? obj) -> bool
 override Bead.Transcoding.HttpRoute.GetHashCode() -> int
 override Bead.Transcoding.HttpRoute.ToString() -> string!
 override Bead.Transcoding.HttpRouteTemplate.Equals(object? obj) -> bool
 override Bead.Transcoding.HttpRouteTemplate.GetHashCode() -> int
 override Bead.Transcoding.HttpRouteTemplate.ToString() -> string!
-override Bead.Transcoding.HttpSegment.GetHashCode() -> int
-override Bead.Transcoding.HttpVariable.Equals(object? obj) -> bool
-override Bead.Transcoding.HttpVariable.GetHashCode() -> int
-override Bead.Transcoding.HttpVariable.ToString() -> string!
 override Bead.Transcoding.JsonFormExceptionOptions.Equals(object? obj) -> bool
 override Bead.Transcoding.JsonFormExceptionOptions.GetHashCode() -> int
 override Bead.Transcoding.JsonFormExceptionOptions.ToString() -> string!
 override Bead.Transcoding.JsonToken.Equals(object? obj) -> bool
 override Bead.Transcoding.JsonToken.GetHashCode() -> int
 override Bead.Transcoding.JsonToken.ToString() -> string!
-override Bead.Transcoding.ProblemContext.Equals(object? obj) -> bool
-override Bead.Transcoding.ProblemContext.GetHashCode() -> int
-override Bead.Transcoding.ProblemContext.ToString() -> string!
 override Bead.Transcoding.RequestPlace.Equals(object? obj) -> bool
 override Bead.Transcoding.RequestPlace.GetHashCode() -> int
 override Bead.Transcoding.RequestPlace.ToString() -> string!
-override Bead.Transcoding.ServerSentEvent.Equals(object? obj) -> bool
-override Bead.Transcoding.ServerSentEvent.GetHashCode() -> int
-override Bead.Transcoding.ServerSentEvent.ToString() -> string!
 static Bead.Transcoding.BindingOptions.operator !=(Bead.Transcoding.BindingOptions? left, Bead.Transcoding.BindingOptions? right) -> bool
 static Bead.Transcoding.BindingOptions.operator ==(Bead.Transcoding.BindingOptions? left, Bead.Transcoding.BindingOptions? right) -> bool
 static Bead.Transcoding.HttpCallOptions.operator !=(Bead.Transcoding.HttpCallOptions? left, Bead.Transcoding.HttpCallOptions? right) -> bool
@@ -287,40 +167,17 @@ static Bead.Transcoding.HttpCallerOptions.operator !=(Bead.Transcoding.HttpCalle
 static Bead.Transcoding.HttpCallerOptions.operator ==(Bead.Transcoding.HttpCallerOptions? left, Bead.Transcoding.HttpCallerOptions? right) -> bool
 static Bead.Transcoding.HttpEvent<TResult, TNotification>.operator !=(Bead.Transcoding.HttpEvent<TResult, TNotification>? left, Bead.Transcoding.HttpEvent<TResult, TNotification>? right) -> bool
 static Bead.Transcoding.HttpEvent<TResult, TNotification>.operator ==(Bead.Transcoding.HttpEvent<TResult, TNotification>? left, Bead.Transcoding.HttpEvent<TResult, TNotification>? right) -> bool
-static Bead.Transcoding.HttpEvents.EventOf(Bead.Transcoding.ServerSentEvent! sent) -> byte[]!
-static Bead.Transcoding.HttpPath.Of(string! path) -> Bead.Transcoding.HttpPath?
-static Bead.Transcoding.HttpPath.operator !=(Bead.Transcoding.HttpPath? left, Bead.Transcoding.HttpPath? right) -> bool
-static Bead.Transcoding.HttpPath.operator ==(Bead.Transcoding.HttpPath? left, Bead.Transcoding.HttpPath? right) -> bool
 static Bead.Transcoding.HttpPayload.Json.get -> Bead.Transcoding.HttpPayload!
 static Bead.Transcoding.HttpPayload.Of(Google.Protobuf.Reflection.MessageDescriptor! descriptor) -> Bead.Transcoding.HttpPayload!
 static Bead.Transcoding.HttpPayload.Raw.get -> Bead.Transcoding.HttpPayload!
 static Bead.Transcoding.HttpPayload.Text.get -> Bead.Transcoding.HttpPayload!
-static Bead.Transcoding.HttpProblem.operator !=(Bead.Transcoding.HttpProblem? left, Bead.Transcoding.HttpProblem? right) -> bool
-static Bead.Transcoding.HttpProblem.operator ==(Bead.Transcoding.HttpProblem? left, Bead.Transcoding.HttpProblem? right) -> bool
-static Bead.Transcoding.HttpProblems.Of(Bead.Failure! failure, Bead.Transcoding.ProblemContext! context) -> Bead.Transcoding.HttpProblem!
-static Bead.Transcoding.HttpProblems.Own(Bead.Transcoding.OwnFailure failure, string! detail) -> Bead.Transcoding.HttpProblem!
-static Bead.Transcoding.HttpProblems.PhraseOf(int status) -> string!
-static Bead.Transcoding.HttpProblems.Refusal(int status, string! detail) -> System.ReadOnlyMemory<byte>
-static Bead.Transcoding.HttpProblems.StatusOf(ushort code, Bead.Transcoding.ProblemContext! context) -> int
 static Bead.Transcoding.HttpRoute.operator !=(Bead.Transcoding.HttpRoute? left, Bead.Transcoding.HttpRoute? right) -> bool
 static Bead.Transcoding.HttpRoute.operator ==(Bead.Transcoding.HttpRoute? left, Bead.Transcoding.HttpRoute? right) -> bool
 static Bead.Transcoding.HttpRouteTemplate.operator !=(Bead.Transcoding.HttpRouteTemplate? left, Bead.Transcoding.HttpRouteTemplate? right) -> bool
 static Bead.Transcoding.HttpRouteTemplate.operator ==(Bead.Transcoding.HttpRouteTemplate? left, Bead.Transcoding.HttpRouteTemplate? right) -> bool
-static Bead.Transcoding.HttpSegment.operator !=(Bead.Transcoding.HttpSegment left, Bead.Transcoding.HttpSegment right) -> bool
-static Bead.Transcoding.HttpSegment.operator ==(Bead.Transcoding.HttpSegment left, Bead.Transcoding.HttpSegment right) -> bool
-static Bead.Transcoding.HttpTemplate.Answering(System.Collections.Generic.IReadOnlyList<Bead.Transcoding.HttpTemplate!>! templates, Bead.Transcoding.HttpPath! path) -> int?
-static Bead.Transcoding.HttpTemplate.Parse(string! text) -> Bead.Transcoding.HttpTemplate!
-static Bead.Transcoding.HttpVariable.operator !=(Bead.Transcoding.HttpVariable? left, Bead.Transcoding.HttpVariable? right) -> bool
-static Bead.Transcoding.HttpVariable.operator ==(Bead.Transcoding.HttpVariable? left, Bead.Transcoding.HttpVariable? right) -> bool
 static Bead.Transcoding.JsonFormExceptionOptions.operator !=(Bead.Transcoding.JsonFormExceptionOptions? left, Bead.Transcoding.JsonFormExceptionOptions? right) -> bool
 static Bead.Transcoding.JsonFormExceptionOptions.operator ==(Bead.Transcoding.JsonFormExceptionOptions? left, Bead.Transcoding.JsonFormExceptionOptions? right) -> bool
 static Bead.Transcoding.JsonToken.operator !=(Bead.Transcoding.JsonToken? left, Bead.Transcoding.JsonToken? right) -> bool
 static Bead.Transcoding.JsonToken.operator ==(Bead.Transcoding.JsonToken? left, Bead.Transcoding.JsonToken? right) -> bool
-static Bead.Transcoding.ProblemContext.operator !=(Bead.Transcoding.ProblemContext? left, Bead.Transcoding.ProblemContext? right) -> bool
-static Bead.Transcoding.ProblemContext.operator ==(Bead.Transcoding.ProblemContext? left, Bead.Transcoding.ProblemContext? right) -> bool
 static Bead.Transcoding.RequestPlace.operator !=(Bead.Transcoding.RequestPlace? left, Bead.Transcoding.RequestPlace? right) -> bool
 static Bead.Transcoding.RequestPlace.operator ==(Bead.Transcoding.RequestPlace? left, Bead.Transcoding.RequestPlace? right) -> bool
-static Bead.Transcoding.ServerSentEvent.operator !=(Bead.Transcoding.ServerSentEvent? left, Bead.Transcoding.ServerSentEvent? right) -> bool
-static Bead.Transcoding.ServerSentEvent.operator ==(Bead.Transcoding.ServerSentEvent? left, Bead.Transcoding.ServerSentEvent? right) -> bool
-~override Bead.Transcoding.HttpSegment.Equals(object obj) -> bool
-~override Bead.Transcoding.HttpSegment.ToString() -> string

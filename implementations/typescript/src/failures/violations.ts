@@ -497,13 +497,11 @@ export const wordsOf = (violation: Pick<IViolation, 'bounds' | 'ruleId'>): strin
  * @example
  * import { FailureError, violationsOf } from '@francisdesjardins/bead/service';
  *
- * greeter.request
- *   .sayHello({ name: '' })()
- *   .catch((reason: unknown) => {
- *     if (reason instanceof FailureError) {
- *       const { more, violations } = violationsOf(reason);
- *     }
- *   });
+ * greeter.request.sayHello({ name: '' }).catch((reason: unknown) => {
+ *   if (reason instanceof FailureError) {
+ *     const { more, violations } = violationsOf(reason);
+ *   }
+ * });
  */
 export const violationsOf = (
   failure: Pick<IFailure, 'code' | 'detail' | 'scope'>

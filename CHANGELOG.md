@@ -7,20 +7,85 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A first guide, `docs/guides/first-service.md`: what `beadc init` writes for a TypeScript server and
+  client, run as it is, then a call of the reader's own. The READMEs and the page link it first, then the
+  getting-started guide.
+- A client connects by itself on every side: `client.Connect(options)` in C# and
+  `client.connect(&options)` in Rust, as `client.connect(options)` in TypeScript. Each transport
+  supplies the type of its own connect options.
+
 ### Changed
 
+- **Breaking:** on the Rust side, `Client<T>` names its transport. `Client` alone holds any
+  transport, by `client.into()`. `ClientTransport` gains `ConnectOptions` and `connect`, so a
+  transport's `connect` needs the trait in scope. `Client::transport()` gives `&T`.
+- **Breaking:** a transport an application writes gives its state through `isOpen()` and
+  `isClosing()` in TypeScript and `ReadyState` in C#.
+- **Breaking:** a TypeScript `IClient` that names no transport no longer connects. It took any
+  options.
+- **Breaking:** a wiring's broker client has no `transport` of its own: it is `client.transport`.
+- **Breaking:** the contract of the generated code is 12. Generate again with this beadc.
+- A connect or reconnect made after its client's dispose is refused with `the client is disposed`.
+- On the C# and Rust sides, a call made while its client connects, just before the client's dispose,
+  mostly fails unsent, as on the TypeScript side. On the C# side, one made on a client that never
+  connected mostly fails as a disconnection and counts `closed`.
+- `beadc init` writes a TypeScript project without `skipLibCheck`: its compiler checks the
+  declarations of the packages the project installs.
+- A broker server transport's dispose gives its names back to its participant as it settles. Another
+  server transport of that participant may take them. A stop keeps them.
+- An OPEN to a name its broker did not let go is dropped if the server transport is disposed,
+  stopped or unstarted. It asks the let-go again. The client waits for another participant's answer
+  or for its connect timeout.
+- Over MQTT 5, a start lets a name go before it serves it alone where its broker holds it in its
+  group, or the reverse. The start fails where the broker refuses the let-go. The participant's
+  stop frees such a name.
+- On the C# side, a broker client's connect cancelled or timed out before its participant stops
+  throws the `OperationCanceledException` or `TimeoutException` of that end.
+- On the C# and Rust sides, a broker client's connect whose broker refused its OPEN or said that
+  no participant serves the name can fail by an end that arrives before the connect reads that
+  answer, as on the TypeScript side.
 - A WebSocket waits for the echo of its ping from the last read of a message. The heartbeat ends
   when the closing handshake begins, and the close timeout bounds the connection from then on.
-
 - The OpenAPI document beadc writes refuses a day its month does not have, such as `2026-02-30`.
   The schema and the gateway apply the same calendar rule.
+
+### Fixed
+
+- On the C# and Rust sides, an in-memory connect under way no longer opens once its client's dispose
+  was called. Disposing a client with no open or closing connection ends its transport within the
+  call.
+- The TypeScript package's declarations compile in a project whose `lib` leaves out `DOM`. Three of
+  them named its types, `JsonWebKey`, `TextDecoder` and `BodyInit`, so such a project had to set
+  `skipLibCheck`.
+- On the Rust side, a name taken again after its transport was dropped is served in the group the
+  new transport asks for.
+- On the C# and Rust sides, a server's start made while its participant connects anew settles, and
+  that link serves its names, as on the TypeScript side.
+- Over a broker, a connect ended twice before it settles fails by the first end, as it does over the
+  other transports: its participant's stop, its server's refusal and its server's close count among
+  those ends (spec 15.15, 15.21).
+- On the TypeScript side, a connect cancelled as it opens fails cancelled over every transport.
+- A reconnection over a broker names its participant's stop as its cause when the stop comes first.
+- A WebSocket and an MQTT 5 WebSocket answer a ping read between their own close and their peer's
+  close, as RFC 6455 asks.
+- The Rust WebSocket sends its own close when its peer closes with messages waiting. The close follows
+  the messages its socket took.
+
+## [0.20.0] - 2026-12-26
+
+### Changed
+
+- The spec moves to 0.23.0 (`spec-v0.23.0`), and the transcoding's companion, `spec/transcoding.md`,
+  to 0.12.1 (`transcoding-v0.12.1`). The debugging companion stays at 0.14.0.
 - On the C# side, `HttpCaller` refuses a null value with an `ArgumentNullException` that names it,
   whatever its payload's encoding. A `json` or a `raw` one threw a `NullReferenceException`.
 - **Breaking:** the TypeScript side's optional peers start at the version its tests run: `ws`
-  `^8.23.4`, where it took `^8.23.0`, `mqtt` `^5.18.0`, where it took `^5.17.0`, and `undici`
-  `^8.14.1`, where it took `^8`: undici 8.14.1 fixes thirteen vulnerabilities. A service `beadc init`
-  writes takes the same ranges. `node tools/check-examples.mjs` holds each peer to the version
-  `yarn.lock` gives its tests, so an update of one moves the other.
+  `^8.23.4`, where it took `^8.23.0`, `mqtt` `^5.18.1`, where it took `^5.17.0`, and `undici`
+  `^8.14.1`, where it took `^8`: mqtt 5.18.1 fixes two vulnerabilities and undici 8.14.1 thirteen. A
+  service `beadc init` writes takes the same ranges. `node tools/check-examples.mjs` holds each peer
+  to the version `yarn.lock` gives its tests, so an update of one moves the other.
 - The TypeScript wiring beadc writes no longer requires a WebSocket client's options: `client` is
   optional there, as it is over HTTP and in the C# wiring; the Rust one takes
   `WebSocketClientOptions::default()`.
@@ -33,6 +98,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   language's install and the checks of a release's archives, [Building Bead](docs/building.md) how each
   part builds and tests, and [`spec/README.md`](spec/README.md) the conformance files and how to change
   one. The guides, each language's README and beadc's are shorter. The `BEADC-TODO.md` that `beadc init` writes names the new install guide.
+- The documents are brought to 0.20.0: the records, their index, the matrix and the READMEs state what
+  0.20.0 carries as what holds, and the index keeps ahead what this release leaves.
+- The guides for teams take 0.20.0's image, tarball and packages, and their scenario is built and run
+  again against them. The getting-started guide gives the C# server's project file whole, where its
+  `dotnet add package` failed for want of one. A check that fails in the archives' block no longer
+  closes the reader's shell.
 - **Breaking:** on the Rust side, `SessionManager`'s `touch`, its two `update_*_inactivity_timeout`
   and its two `reset_*_inactivity_timeout` give a `CallError::Refused` when the clock refuses their
   timer, and the timer before it runs on. An update gave `None`, as for a connection with no session,
@@ -203,12 +274,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The demo's wire panel links the DevTools extension on the Chrome Web Store.
 
 ### Fixed
-
-- A WebSocket and an MQTT 5 WebSocket answer a ping read between their own close and their peer's
-  close, as RFC 6455 asks.
-
-- The Rust WebSocket sends its own close when its peer closes with messages waiting. The close follows
-  the messages its socket took.
 
 - On the TypeScript side, a client or a server built with its transport, `createWebSocketClient` or
   `createHTTPServer` say, gives its router the `intake` it is given. The option was accepted and had no
@@ -5127,7 +5192,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.19.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.20.0...develop
+[0.20.0]: https://github.com/francisdesjardins/bead/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/francisdesjardins/bead/compare/v0.18.3...v0.19.0
 [0.18.3]: https://github.com/francisdesjardins/bead/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/francisdesjardins/bead/compare/v0.18.1...v0.18.2

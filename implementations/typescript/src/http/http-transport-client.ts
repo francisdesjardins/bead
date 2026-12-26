@@ -30,6 +30,7 @@ import {
   ConnectError,
   credentialRefusal,
   firstEndOf,
+  toCancelError,
   GenericError,
   notOpenOf,
   ProgrammerError,
@@ -1004,6 +1005,10 @@ export const createHTTPTransportClient = (
               { clock: client.clock, signal, timeout }
             );
 
+            if (signal?.aborted === true) {
+              attempt.endedBy ??= toCancelError(signal);
+            }
+
             if (attempt.endedBy !== undefined) {
               throw attempt.endedBy;
             }
@@ -1155,7 +1160,7 @@ export const createHTTPTransportClient = (
           return createPromise((resolve, reject) => {
             const attempt = (): void => {
               execute(connection.url, {
-                body: data as BodyInit,
+                body: data as Uint8Array<ArrayBuffer>,
                 headers: {
                   // an empty credential is none: no field is written for it (spec 15.1)
                   ...(credential === undefined || credential === ''

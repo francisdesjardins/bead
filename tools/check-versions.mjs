@@ -1098,6 +1098,9 @@ const judgeGuideVersions = (tree, product) => {
     /\bgh release download\s+["']?v(\d+\.\d+\.\d+)\b/g,
     /\brefs\/tags\/v(\d+\.\d+\.\d+)\b/g,
     /\/releases\/download\/v(\d+\.\d+\.\d+)\b/g,
+    /\bPackageReference Include="FrancisDesjardins\.Bead\.[\w.]+" Version="(\d+\.\d+\.\d+)"/g,
+    /\bBead (\d+\.\d+\.\d+)\b/g,
+    /\bagainst the (\d+\.\d+\.\d+)(?= packages\b|$)/g,
     /\bdotnet add package FrancisDesjardins\.Bead\.[\w.]+\s+--version\s+["']?(\d+\.\d+\.\d+)\b/g,
   ];
   for (const path of paths) {

@@ -53,7 +53,7 @@ public sealed record BeadHttpClientOptions
 /// await client.Connect(new HttpTransportClientConnectOptions { Host = host, Port = port });
 /// </code>
 /// </example>
-public sealed class BeadHttpClient : IClient
+public sealed class BeadHttpClient : IClient<HttpTransportClient>, IClientLife
 {
     // * its layers, their lifetime and their dispose: a client over the transport it builds
     private readonly Client<HttpTransportClient> _client;
@@ -108,10 +108,18 @@ public sealed class BeadHttpClient : IClient
         }
     }
 
+    bool IClientLife.IsDisposed
+    {
+        get
+        {
+            return ((IClientLife)_client).IsDisposed;
+        }
+    }
+
     /// <summary>Connects its transport, as <see cref="HttpTransportClient.Connect"/> does.</summary>
     public Task Connect(HttpTransportClientConnectOptions options)
     {
-        return Transport.Connect(options);
+        return _client.Connect(options);
     }
 
     /// <summary>Closes its transport's connection, as <see cref="HttpTransportClient.CloseConnection"/> does.</summary>

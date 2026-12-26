@@ -20,8 +20,8 @@ use crate::failures::failure::ProcedureAddress;
 use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, TransportMessage};
 use crate::runtime::clock::SharedClock;
 use crate::transport::{
-    ClientListener, ClientTransport, RECONNECTION_CANCELLED, ReadyState, RouterClientTransport,
-    Sent, ServerListener, ServerTransport, TransportClientDisconnectOptions,
+    ClientListener, ClientTransport, Connect, RECONNECTION_CANCELLED, ReadyState,
+    RouterClientTransport, Sent, ServerListener, ServerTransport, TransportClientDisconnectOptions,
     TransportClientReconnectOptions, TransportServerRefusal,
 };
 
@@ -268,6 +268,9 @@ pub struct ScriptedClient {
     disconnects: AtomicUsize,
     disconnections: Mutex<Vec<TransportClientDisconnectOptions>>,
     reconnections: Mutex<Vec<TransportClientReconnectOptions>>,
+    connects: Mutex<Vec<ScriptedConnectOptions>>,
+    // the connects whose future ran
+    opened: Arc<AtomicUsize>,
     holds_reconnections: AtomicBool,
     broken: Mutex<Option<&'static str>>,
     // the listeners still holding it as each dispose was called
@@ -313,6 +316,8 @@ impl ScriptedClient {
             disconnects: AtomicUsize::new(0),
             disconnections: Mutex::default(),
             reconnections: Mutex::default(),
+            connects: Mutex::default(),
+            opened: Arc::default(),
             holds_reconnections: AtomicBool::new(false),
             broken: Mutex::default(),
             disposes: Mutex::default(),
@@ -421,6 +426,18 @@ impl ScriptedClient {
     #[must_use]
     pub fn disconnections(&self) -> Vec<TransportClientDisconnectOptions> {
         locked(&self.disconnections).clone()
+    }
+
+    /// The options of each connect asked of it, in order.
+    #[must_use]
+    pub fn connects(&self) -> Vec<ScriptedConnectOptions> {
+        locked(&self.connects).clone()
+    }
+
+    /// How many of its connects ran, each a future that starts nothing until it is polled.
+    #[must_use]
+    pub fn opened(&self) -> usize {
+        self.opened.load(Ordering::SeqCst)
     }
 
     /// The options of each reconnection asked of it, in order.
@@ -587,7 +604,30 @@ impl RouterClientTransport for ScriptedClient {
     }
 }
 
+/// Where a scripted client is told to connect.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ScriptedConnectOptions {
+    /// Its host.
+    pub host: Option<String>,
+}
+
 impl ClientTransport for ScriptedClient {
+    type ConnectOptions = ScriptedConnectOptions;
+
+    // kept, then settled as it is polled: a test says what state it is in
+    fn connect(&self, options: &ScriptedConnectOptions) -> Connect {
+        locked(&self.connects).push(options.clone());
+
+        let opened = Arc::clone(&self.opened);
+
+        Connect::new(Box::pin(async move {
+            opened.fetch_add(1, Ordering::SeqCst);
+
+            Ok(())
+        }))
+    }
+
     // kept, then settled at once, or held until its signal is cancelled; refused when that signal
     // is cancelled already
     fn reconnect(

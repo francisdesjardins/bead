@@ -1,6 +1,7 @@
 //! A participant's parcel trace, by the other sides' sentences (debugging 13), and the parcels it
 //! publishes, the same whether anyone listens or not (debugging 2.1).
 
+use crate::transport::ClientTransport as _;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;

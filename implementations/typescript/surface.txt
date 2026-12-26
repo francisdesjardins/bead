@@ -585,6 +585,7 @@
   FailureError	src/failures/errors.ts
   FailureNameOf	src/service/descriptors.ts
   GENERATED_CODE_SUPPORTS_VERSION_11	src/service/generated-code.ts
+  GENERATED_CODE_SUPPORTS_VERSION_12	src/service/generated-code.ts
   GENERATED_CODE_SUPPORTS_VERSION_8	src/service/generated-code.ts
   GivenOf	src/service/descriptors.ts
   HookName	src/service/descriptors.ts
@@ -1459,8 +1460,10 @@ src/client-types.ts IClientOptions
     metricsRegistry?: IMetricsRegistry | undefined
 src/client-types.ts IClientTransportLike
   interface IClientTransportLike extends IRouterClientTransportLike
-    connect(options?: unknown): Promise<void>
+    connect(options: never): Promise<void>
     disconnect(options?: unknown): Promise<void>
+    isClosing(): boolean
+    isOpen(): boolean
     reconnect(options?: {signal?: AbortSignal | undefined}): Promise<void>
     [Symbol.asyncDispose](): Promise<void>
     carries?(credential: string): boolean
@@ -1489,7 +1492,7 @@ src/credentials/jwt-verifier.ts IJwtKey
     readonly issuer: string
     readonly jwk: Jwk
 src/credentials/jwt-verifier.ts Jwk
-  type Jwk = JsonWebKey & {readonly kid?: string}
+  type Jwk = {alg?: string; crv?: string; d?: string; dp?: string; dq?: string; e?: string; ext?: boolean; k?: string; key_ops?: string[]; readonly kid?: string; kty?: string; n?: string; oth?: {d?: string; r?: string; t?: string}[]; p?: string; q?: string; qi?: string; use?: string; x?: string; y?: string}
 src/credentials/jwt-verifier.ts JwtAlgorithm
   type JwtAlgorithm = (typeof JwtAlgorithm)[keyof typeof JwtAlgorithm]
 src/credentials/session-manager.ts DEFAULTS
@@ -2857,6 +2860,8 @@ src/service/failures.ts failuresOf
   const failuresOf<const Name extends string>(serviceId: ServiceId, codes: Readonly<Record<Name, number>>): IFailureCatalogue<Name>
 src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_11
   const GENERATED_CODE_SUPPORTS_VERSION_11: true
+src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_12
+  const GENERATED_CODE_SUPPORTS_VERSION_12: true
 src/service/generated-code.ts GENERATED_CODE_SUPPORTS_VERSION_8
   const GENERATED_CODE_SUPPORTS_VERSION_8: true
 src/service/requester.ts REQUEST_DEFAULTS
@@ -3092,7 +3097,7 @@ src/transport/client-types.ts ICloseEventLike
     reason: string
 src/transport/client-types.ts IFetchInit
   interface IFetchInit
-    body?: BodyInit | undefined
+    body?: Uint8Array<ArrayBuffer> | undefined
     headers: Record<string, string>
     keepalive?: boolean | undefined
     method: 'DELETE' | 'GET' | 'POST'

@@ -3,6 +3,7 @@
 //! `BEAD_MQTT_URL` names. The TypeScript side's `createMqttBrokerAdapter` tests and the C# side's
 //! `MqttBrokerAdapterTests` play the same sentences.
 
+use crate::transport::ClientTransport as _;
 use core::cell::Cell;
 use core::time::Duration;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -587,6 +587,13 @@ describe('prepare', () => {
     ['attestation source ref', '--source-ref refs/tags/v0.1.0'],
     ['archive URL tag', 'https://github.com/o/r/releases/download/v0.1.0/archive.tgz'],
     ['NuGet package version', 'dotnet add package FrancisDesjardins.Bead.Core --version 0.1.0'],
+    [
+      'C# project reference',
+      '<PackageReference Include="FrancisDesjardins.Bead.Core" Version="0.1.0" />',
+    ],
+    ['release named in prose', 'It uses Bead 0.1.0.'],
+    ['packages named in prose', 'This compiles against the 0.1.0 packages.'],
+    ['packages named at the end of a line', 'This compiles against the 0.1.0\npackages.'],
   ];
   for (const [form, pin] of guidePins) {
     for (const path of ['docs/guides/start.md', 'README.md']) {

@@ -41,4 +41,7 @@ public static class GeneratedCode
     /// resolvers' dependencies of.
     /// </summary>
     public const bool SupportsVersion11 = true;
+
+    /// <summary>The contract for code that connects a client through its own transport.</summary>
+    public const bool SupportsVersion12 = true;
 }

@@ -44,8 +44,7 @@ const TSCONFIG = `{
     "verbatimModuleSyntax": true,
     "noEmit": true,
     "lib": ["ES2024", "ESNext.Disposable", "ESNext.Iterator"],
-    "types": ["node"],
-    "skipLibCheck": true
+    "types": ["node"]
   },
   "include": ["src/**/*", "generated/**/*"]
 }

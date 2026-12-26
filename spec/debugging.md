@@ -632,7 +632,8 @@ alone: a client's envelope trace knows no participant ordinal, and the join is b
 
 13.4. An `rx` event gives its `verdict`: `taken`; `copy`, below the sequence awaited (`spec.md`
 15.19); `loss`, with `awaited` and `came` (`spec.md` 15.19); `pair-not-held` (`spec.md` 15.21);
-`retained` (`spec.md` 15.23); `off-topic`, of no inbox, name or departure held; `no-parcel`;
+`retained` (`spec.md` 15.23); `off-topic`, of no inbox or departure held, nor of a name a server's transport of the
+participant has; `no-parcel`;
 `does-not-read` (`spec.md` 15.17); or `advisory`, skipped (`spec.md` 15.17). A `retained`,
 `off-topic` or `no-parcel` event gives no prefix fields: its judgment precedes a prefix's reading.
 An incoming message is told once, with its judgment, never as a preliminary reading and another
