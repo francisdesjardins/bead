@@ -198,39 +198,44 @@ the last of it, and that end is a frame of its own. 64 answers of 100 bytes at o
 ms each through a relay that adds 50 ms to a round trip, against 0.9 ms with no body held. On a
 loopback the two do not differ. An answer whose bytes hyper let go, in the socket alone, has no
 stream left to reset: its session is left to the idle bound too. An answer written whole is over for
-the idle bound, whether its stream closed or not: Node sends no END_STREAM while its session's
-window is 0, though [RFC 9113 §6.9.1](https://www.rfc-editor.org/rfc/rfc9113#section-6.9.1) lets an
-empty frame go, so a stream there may never close. An answer over HTTP is judged by its own bytes,
-so a small one its client took is over, though a larger one behind it keeps the socket busy. On a
-socket that carries several, as an HTTP/2 session does, they are judged in the order they were
-handed: the time one waits behind another moves its deadline by as much, so the client that reads
-nothing is dropped before the one that waits for the window it fills. Kestrel sums a session's
-responses the same way, in one `TimeoutControl`. Three limits come with it. A session's full window
-has to be given back by the client that filled it. If it is not, its answers fall one after another,
-each at its own time, or with their session on the Rust side. An answer behind one with a long
-allowance, 73 minutes for 1 MiB at the defaults, waits as long, and nothing is reported meanwhile.
-And how finely a system shows what a socket takes is its own: Linux can show nothing for 2.1 s of a
-client that reads 2 MB/s, and for 15 s of one that reads 50,000 bytes a second, so an answer handed
-just after a large one, with a short `sendGracePeriod`, can still be dropped though its client
-reads. Kestrel's numbers, 240 bytes a second past 5 s, give a burst of 100 MiB days and a reader
-stopped behind a small backlog its grace. On the C# side an exchange returns once the drop its timer
-began is done, since Kestrel disposes of its request then. **At a WebSocket's address a bound
-besides**, `maximumUnsentBytes`, above what a peer that keeps every rule can be owed at once — the
-answers to the calls it has answered and the server's own commands to it, `maximumAnsweringCalls` ×
-`chunkBytes` each, the transfers it receives, `maximumTransfers` × `windowBytes`, and two envelopes
-of the server's own, as an HTTP outbox holds: 2 × 64 × 1,048,576 + 4 × 4,194,304 + 2 × 16,778,240 =
-184,551,424 at the defaults, the WebSocket facades deriving it from their router's limits as they
-derive the message limit, and the HTTP facades their outbox; a transport built alone, a broker
-participant among them, and the gateway take each bound whose default names a router limit at that
-limit's default, 184,551,424 for this one, and an application that raises its router's limits gives
-them their bounds and their budgets. An envelope that would take what waits past it drops the
-connection. The heartbeat stays as 15.3 has it: its ping goes ahead of what the side holds unsent,
-behind the message under way and what its socket holds, so it judges a reader that stops and sends
-nothing, and keeps one that reads what its socket holds within a heartbeat, however long its
-backlog. Such a reader's allowance at the pace runs long. A reader that keeps sending is never
-pinged, and the pace and the bound alone judge it. The pace and the bound stand beside the
-heartbeat, because the heartbeat is the platform's ping, .NET's `KeepAliveTimeout` on the C# side.
-Bead cannot make that ping finer, and the heartbeat may be never.
+the idle bound, whether its stream closed or not. On the TypeScript side its end is an empty frame
+of its own, written by Node's compatibility response, and Node holds that frame while the stream's
+window or its session's is 0, though
+[RFC 9113 §6.9.1](https://www.rfc-editor.org/rfc/rfc9113#section-6.9.1) lets it go. A client that keeps such a
+window full reads every byte and is not told that its answer ended, until it gives the window back
+or its session ends. The C# and Rust sides tell it, and telling it is ahead on the TypeScript side.
+An answer over HTTP is judged by its own bytes, so a small one its client took is over, though a
+larger one behind it keeps the socket busy. On a socket that carries several, as an HTTP/2 session
+does, they are judged in the order they were handed: the time one waits behind another moves its
+deadline by as much, so the client that reads nothing is dropped before the one that waits for the
+window it fills. Kestrel sums a session's responses the same way, in one `TimeoutControl`. Three
+limits come with it. A session's full window has to be given back by the client that filled it. If
+it is not, its answers fall one after another, each at its own time, or with their session on the
+Rust side. An answer behind one with a long allowance, 73 minutes for 1 MiB at the defaults, waits
+as long, and nothing is reported meanwhile. And how finely a system shows what a socket takes is its
+own: Linux can show nothing for 2.1 s of a client that reads 2 MB/s, and for 15 s of one that reads
+50,000 bytes a second, so an answer handed just after a large one, with a short `sendGracePeriod`,
+can still be dropped though its client reads. Kestrel's numbers, 240 bytes a second past 5 s, give a
+burst of 100 MiB days and a reader stopped behind a small backlog its grace. On the C# side an
+answer's exchange returns once the drop its timer began is done, since Kestrel disposes of its
+request then. A stream of events returns as its client leaves, and a drop of its write that ends
+later leaves its context alone. **At a WebSocket's address a bound besides**, `maximumUnsentBytes`,
+above what a peer that keeps every rule can be owed at once — the answers to the calls it has
+answered and the server's own commands to it, `maximumAnsweringCalls` × `chunkBytes` each, the
+transfers it receives, `maximumTransfers` × `windowBytes`, and two envelopes of the server's own, as
+an HTTP outbox holds: 2 × 64 × 1,048,576 + 4 × 4,194,304 + 2 × 16,778,240 = 184,551,424 at the
+defaults, the WebSocket facades deriving it from their router's limits as they derive the message
+limit, and the HTTP facades their outbox; a transport built alone, a broker participant among them,
+and the gateway take each bound whose default names a router limit at that limit's default,
+184,551,424 for this one, and an application that raises its router's limits gives them their bounds
+and their budgets. An envelope that would take what waits past it drops the connection. The
+heartbeat stays as 15.3 has it: its ping goes ahead of what the side holds unsent, behind the
+message under way and what its socket holds, so it judges a reader that stops and sends nothing, and
+keeps one that reads what its socket holds within a heartbeat, however long its backlog. Such a
+reader's allowance at the pace runs long. A reader that keeps sending is never pinged, and the pace
+and the bound alone judge it. The pace and the bound stand beside the heartbeat, because the
+heartbeat is the platform's ping, .NET's `KeepAliveTimeout` on the C# side. Bead cannot make that
+ping finer, and the heartbeat may be never.
 
 **A WebSocket's heartbeat takes the echo of its ping alone; a broker's takes any parcel.** RFC 6455
 lets a side take either as alive: a ping verifies that its peer is responsive, an unsolicited pong
@@ -555,6 +560,13 @@ it`, each HTTP server's `loses an answer whose client reads slower than minimumS
 its connection closed at both ends, and reports it`, `keeps a client that reads all along through a
 small answer and a large one, over HTTP/1.1 and HTTP/2, whichever goes first`, `resets over HTTP/2 the
 answer left unread past its deadline, and keeps one that waits behind it for their session's window`,
+the C# server's
+`Tells_the_end_of_an_HTTP_2_answer_that_fills_its_session_s_window_or_its_stream_s_that_window_never_given_back`,
+the Rust one's
+`tells_the_end_of_an_http_2_answer_that_fills_its_session_s_window_or_its_stream_s_that_window_never_given_back`
+and the TypeScript one's `holds the end of an HTTP/2 answer
+that fills its session's window or its stream's, read whole and its send settled, until its client
+gives that window back`, each HTTP server's
 `ends an HTTP/2 session whose socket takes nothing more within 2 seconds of headers timeout past its
 last answer's drop, each send failed at its deadline`, `ends an HTTP/2 session whose client never
 gives its window back within 2 seconds of headers timeout past its last answer's drop, an answer it
@@ -917,3 +929,14 @@ Judged: the second change on its branch, its merge onto the layout of the source
 | Found as these answers were played: on C# a drop still running as its exchange returns reads a request Kestrel has disposed of, and its timer's thread ends the process: 3 runs of 20 under load.                | Accepted; revises round 3, which left the C# failures under load not checked. `SendPace.End` settles once the drop it began is done, and the exchange waits for it, on the transport and the gateway. Whether this, the two queues or the order of the sends made that round's four failures is not known, since no log of them was kept.                                                                                                                                                                                                                                             |
 
 Judged: the third change on its branch, `CHANGELOG.md`, `docs/support.md`, this record, the HTTP transports and gateways of the three sides with their tests, hyper 1.13.1, Node 24.24.0, 26.15.0 and 26.15.1, and Kestrel 10.0; the dissent by Opus 5.6, at xhigh effort.
+
+### On an answer its client takes too slowly over HTTP/2, a fifth round
+
+| Objection                                                                                                                                                                                                                                          | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| On C# a gateway's stream of events returns as its client leaves, while a drop of its write may still run. The drop then aborts a context its host has disposed of or given to the next request, and the process can end.                           | Accepted; revises round 4, for which the exchange waits for the drop "on the transport and the gateway". An answer's exchange waits, and a stream's does not. The process ended in three runs of three on a real Kestrel, where a listener of `Error` took 30 or 300 ms, and lives with the change. A drop aborts the context under a lock, and only while its exchange is there. What `Error` is told does not change. Two unit tests hold it.                                        |
+| On TypeScript the client of an answer that fills its session's window reads every byte and is never told that its answer ended, where C# and Rust tell it. This record blames Node's session, and no row of the matrix says that the sides differ. | Accepted; revises round 4. The empty frame that ends the answer comes from Node's compatibility response, and `respond` with `stream.end` puts the end on the last bytes. Played again, the stream's window holds that frame as the session's does. The matrix has an `open` row, a test on each side holds it, and this record says it is ahead. The change waits for work of its own: tried as it stands, it told `send` over TLS that an answer its client had read whole was lost. |
+| On C# and Rust a message handed between a check's reading that nothing waits and its stop is judged by no check until another is sent. A WebSocket keeps one pace for its connection, and a Rust gateway one for its response.                     | Accepted. A check counts what was handed before it reads what waits, and stops the pace only if that count has not moved. The same test failed on both sides and holds them. No run met it over a socket: the opening is a few instructions, once a second. TypeScript has one thread.                                                                                                                                                                                                 |
+| Two doc comments were left as an edit cut them.                                                                                                                                                                                                    | Accepted. Both are wrapped again.                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+
+Judged: the fourth change on its branch, `CHANGELOG.md`, `docs/support.md`, `tools/twins.tsv`, this record, the paces, the HTTP transports and gateways of the three sides and the WebSocket servers of C# and Rust with their tests, hyper 1.13.1, Node 24.9.0 and 26.15.0, and Kestrel 10.0; the dissent by Opus 5.6, at xhigh effort.
