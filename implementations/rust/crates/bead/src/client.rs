@@ -53,8 +53,10 @@ impl fmt::Debug for ClientOptions {
     }
 }
 
-/// A client: its transport, its router and its services, on its transport's clock. It owns its
-/// transport's lifetime: its dispose disposes its transport once its router's own dispose ran.
+/// A client: its transport, its router and its services, on its transport's clock.
+///
+/// It owns its transport's lifetime: its dispose disposes its transport too, once its router's own
+/// dispose ran where that transport holds a connection, and within the dispose's call otherwise.
 ///
 /// It connects through its transport, whose own options its [`Client::connect`] takes. A `Client`
 /// written with no transport is one over any, made by its `From`: it does all but connect.

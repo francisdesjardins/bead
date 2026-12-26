@@ -147,9 +147,10 @@ under `listener` and the twins below hold it. Each side keeps four rules.
    server's dispose sets it before anything else, a later one's too, since another thread may have
    made the first. The state's mark is set by the dispose's own job in the FIFO, the first thing
    that job does, with the pending calls rejected. What came before the dispose goes, the turn it
-   was made in included. A client's dispose keeps this order for its transport while it holds a connection: it awaits its
-   router's dispose, the job's end and not the mark, before it disposes its transport, so what came
-   before it goes on a transport still open
+   was made in included. A client's dispose keeps this order for a transport that
+   holds a connection: it awaits its router's dispose, the job's end and not the mark, before it
+   disposes its transport, so what came before it goes on a transport still open. One that holds
+   none is disposed within the call
    ([0059](0059-a-clients-dispose-lets-its-router-finish-then-ends-its-transport-for-good.md)).
 
 **The outcomes.**

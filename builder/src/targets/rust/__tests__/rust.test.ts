@@ -402,7 +402,7 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
 
   holdGolden({ folder: WIRING_GOLDEN, written, specVersion: input.blueprint.specVersion });
 
-  // * the wiring and the service's file name the runtime's contract 11
+  // * the wiring and the service's file name the runtime's contract 12
   expect(contentOf(written, 'bead_wiring.rs')).toContain(
     'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;'
   );

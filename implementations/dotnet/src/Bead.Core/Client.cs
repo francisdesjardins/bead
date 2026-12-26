@@ -83,9 +83,10 @@ public sealed class Client<TTransport> : IClient<TTransport>, IClientLife
     /// <summary>
     /// Cancels a reconnection under way, so none reopens a connection nothing owns; then takes its
     /// layers apart in the reverse of the order they were built in: the router rejects what still
-    /// waits, as disposed, then the transport closes, once its router's own dispose ran, so a call
-    /// made before it goes (spec 9.1). Each layer is let go of whatever the one before it threw, and it
-    /// fails with the first failure: what the transport threw as the router let go of it, or what its
+    /// waits, as disposed, and the transport closes. Over a connection it holds, open or closing, the
+    /// transport's dispose waits for the router's, so a call made before it goes (spec 9.1); otherwise
+    /// it is called within this call, and a connect under way fails (spec 15.15). Each layer is let go
+    /// of whatever the one before it threw, and it fails with the first failure: what the transport threw as the router let go of it, or what its
     /// own dispose failed with. A later dispose settles with the first and gives its outcome.
     /// </summary>
     public ValueTask DisposeAsync()

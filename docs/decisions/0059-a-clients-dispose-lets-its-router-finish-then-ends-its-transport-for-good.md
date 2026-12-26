@@ -28,9 +28,9 @@ disposes of the side goes, and spec 9.0 that what an application does within a t
 a later turn. [0045](0045-a-router-takes-what-its-application-makes-in-one-queue-behind-the-turn-that-tells-it.md)
 gives a router's dispose two marks: the handle's, set at the call, and the state's, set by the
 dispose's own job in the router's queue, behind what came before it. A client that disposes its
-transport at the first mark while it holds a connection closes it before that job runs. A call made just before the dispose,
-or within a telling, then never reaches the wire: it rejects as answered after the dispose though
-it never went, or fails as its transport closed. A side's dispose is the side's whole, its
+transport at the first mark while it holds a connection closes it before that job runs. A call made
+just before the dispose, or within a telling, then never reaches the wire: it rejects as answered
+after the dispose though it never went, or fails as its transport closed. A side's dispose is the side's whole, its
 transport included, so the transport closes behind the router's job.
 
 **A dispose is final** ([0003](0003-one-word-one-meaning.md)). A server's transport, a broker's
@@ -91,8 +91,8 @@ outlives its client's dispose.
 
 **The options weighed, and not taken:**
 
-- Closing the transport at the router's mark, not at its job's end, over a connection it holds: it breaks
-  spec 9.1.
+- Closing the transport at the router's mark, not at its job's end, over a connection it holds: it
+  breaks spec 9.1.
 - A microtask's wait in TypeScript's `createClient` after the router's dispose, in place of a
   router member: it rests on how this package's router defers, where a client's layers take any
   router. The router's own awaited dispose states the contract in its type.
@@ -217,8 +217,8 @@ The router calls it with the defaults and drops the future, so its turn awaits n
 `dispose`. `Client` without a type parameter holds any transport, by `client.into()`, and offers
 the same operations except for `connect`.
 
-**A concrete transport's `connect`, `disconnect`, `dispose` and `reconnect` are its traits' alone**, reached by
-`use bead::RouterClientTransport` and `use bead::ClientTransport`, as `send`, `pause` and `resume`
+**A concrete transport's `connect`, `disconnect`, `dispose` and `reconnect` are its traits' alone**,
+reached by `use bead::RouterClientTransport` and `use bead::ClientTransport`, as `send`, `pause` and `resume`
 are. Its `dispose` is the clean close, then the drop, and no `close` stands beside it. No
 `#[expect(clippy::same_name_method)]` stands on them.
 
@@ -259,7 +259,6 @@ client's dispose is its side's, its transport included.
 
 - A transport an application writes gives its state to its client and ends any connect still under
   way when it is disposed.
-
 - **Nothing on the wire changes**, nor any conformance file. Unit 15.15 stays `twins`, held by the
   twins of a client transport's dispose on every side, and 9.1 stays `cited`: the row "What an
   application does with a side from within a telling, taken in a later turn behind what that turn

@@ -572,8 +572,8 @@ name its names give twice, as it refuses one another server transport of its par
 
 **`start`** starts each socket server transport in key order; each broker kind's one server
 transport in kind order, `mqtt` then `amqp`, whose start links its participant; the in-memory
-transport, then the gateway over it; then each client in key order. Every client connects through its own transport. A broker client's connect
-linking its kind's client participant. It gives the addresses, nested as the options are:
+transport, then the gateway over it; then each client in key order, a broker client's connect
+linking its kind's client participant. Every client is connected by its own `connect`. It gives the addresses, nested as the options are:
 `server`, each `websocket` or `http` server key's, where the output has one, and `gateway`, where
 the wiring holds one. A wiring with neither gives nothing: TypeScript's `Promise<void>`, C#'s
 `Task`, Rust's `Result<(), WiringStartError>`. A start that fails leaves what it started as it is,

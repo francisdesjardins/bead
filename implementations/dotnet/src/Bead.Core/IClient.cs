@@ -1,8 +1,8 @@
 namespace Bead;
 
 /// <summary>
-/// A client of Bead: its layers, and what every client's transport does but connect, which each
-/// client keeps its own, its transport's options its own.
+/// A client of Bead over any transport: its layers, and what every client's transport does but
+/// connect, whose options are its transport's own: <see cref="IClient{TTransport}"/> names it.
 /// </summary>
 public interface IClient : IAsyncDisposable
 {

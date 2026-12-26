@@ -37,9 +37,11 @@ export interface IClient<Transport extends IClientTransportLike = IClientTranspo
   reconnect(options?: Parameters<Transport['reconnect']>[0]): Promise<void>;
   /**
    * What `await using` calls: a reconnection under way is aborted, so none reopens a connection
-   * nothing owns; then the layers come apart in the reverse of the order they were built in — the
-   * router stops listening to the transport, rejecting what still waits for an answer, and once its
-   * own dispose ran, behind a call made before it (spec 9.1), the transport's dispose closes it.
+   * nothing owns; then the layers come apart in the reverse of the order they were built in. The
+   * router stops listening to the transport, rejecting what still waits for an answer. The
+   * transport's dispose closes it: over a connection it holds, open or closing, once the router's
+   * own dispose ran, behind a call made before it (spec 9.1); otherwise within this call, a connect
+   * under way failing (spec 15.15).
    * Each layer is let go of whatever the one before it threw, and it rejects with the first
    * failure, what the transport threw as the router let go of it or what its own dispose failed
    * with. A later one settles with the first and gives its outcome.
