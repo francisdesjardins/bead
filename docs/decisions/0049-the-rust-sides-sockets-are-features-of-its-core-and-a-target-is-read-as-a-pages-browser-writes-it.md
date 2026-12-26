@@ -448,8 +448,8 @@ A transport server that ends its connections stops (spec 15.1), each closed goin
 ([RFC 6455 §7.4.1](https://www.rfc-editor.org/rfc/rfc6455#section-7.4.1)); one connection closes by
 `close` (TypeScript, Rust) or `CloseConnection` (C#), on the server's transport on every side
 (`IServerTransportLike`, `IServerTransport`, `ServerTransport`). No transport server closes every
-connection it holds while it listens on: the TypeScript side's `ITransportServer` and
-`createTransportServer` carry no `closeAll`, the C# side's `HttpTransportServer` and
+connection it holds while it listens on: the TypeScript side's `ITransportServer` carries no
+`closeAll`, the C# side's `HttpTransportServer` and
 `WebSocketTransportServer` no `CloseAll`, and the Rust side's servers no twin of them. A `closeAll`
 beside the stop is refused: no caller needs one, and it would close a snapshot of the connections
 by `Promise.all`, each with 1000, where a stop sends 1001. `clients` is on each concrete transport

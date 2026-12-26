@@ -1,5 +1,5 @@
 // the server: a resolver in a file of its own, which asks its caller back before it answers
-export const sayHello = resolver.sayHello(({ greeted }, { to }) => {
+export const sayHello = helloDefiners<IDependencies>().sayHello(({ greeted }, { to }) => {
   return async ({ connectionHandle, payload }, response) => {
     const caller = to(connectionHandle);
     const name =

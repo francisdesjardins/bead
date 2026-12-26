@@ -362,7 +362,7 @@ export const FAILURES = Object.freeze([
   [
     'ENVELOPE_MALFORMED',
     1,
-    'gate',
+    ['reported', 'gate'],
     [
       "The bytes do not form an envelope this layout reads, or an envelope that reads comes where none can, such as a REQUEST or a CANCEL of the receiver's own parity, or a REQUEST on an open callId.",
       'Les octets ne forment pas une enveloppe que cette disposition lit, ou une enveloppe lisible arrive là où aucune ne peut, comme une REQUEST ou un CANCEL de la parité du récepteur, ou une REQUEST sur un callId ouvert.',
@@ -487,8 +487,8 @@ export const FAILURES = Object.freeze([
     35,
     ['answered', 'reported', 'rejected', 'ended'],
     [
-      'Too many calls at once, no free callId left, or a full queue or budget; a peer refused too often in a row loses its connection.',
-      "Trop d'appels à la fois, plus aucun callId libre, ou une file ou un budget plein ; un pair refusé trop souvent de suite perd sa connexion.",
+      'Too many calls or transfers at once, no free callId left, a queue past its bounds, or a transfer that waited too long for the budget; a peer refused too often in a row loses its connection.',
+      "Trop d'appels ou de transferts à la fois, plus aucun callId libre, une file au-delà de ses bornes, ou un transfert qui a trop attendu le budget ; un pair refusé trop souvent de suite perd sa connexion.",
     ],
   ],
   [

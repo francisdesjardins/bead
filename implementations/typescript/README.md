@@ -514,7 +514,7 @@ relay carries no subscription.
 | HTTP       | client in a page or Node, server in Node | no transfer; one envelope for each request |
 | Web Worker | server in a worker, client in its page   | nothing leaves the page; no `ELSEWHERE`    |
 | Memory     | both in one process                      | for a gateway, or a test                   |
-| MQTT 5     | a page over WebSocket, or Node           | needs `mqtt@^5.18.0`                       |
+| MQTT 5     | a page over WebSocket, or Node           | needs `mqtt@^5.18.1`                       |
 | AMQP 1.0   | Node                                     | RabbitMQ 4 alone; needs `rhea@^3.0.5`      |
 
 To put a client or a server on any of them, give `createClient` or `createServer` its transport:

@@ -182,10 +182,11 @@ Here, each half takes Bead's libraries from this checkout: a `portal:` in `types
 `ProjectReference`s in `dotnet/Hello.csproj`, a `path` in `rust/Cargo.toml`. Yours takes a release, as
 [Installing Bead](../../docs/guides/installing.md) says for each language. A few things follow:
 
-- In TypeScript, the package holds its sources, which your compiler reads under your own options.
-  [`typescript/tsconfig.consumer.json`](typescript/tsconfig.consumer.json) has what it needs: `strict`,
-  `moduleResolution: bundler`, and the libraries `ESNext.Iterator`, `ESNext.Disposable` and `DOM`. Its imports
-  name no extension, so a bundler makes the program that runs, esbuild here.
+- In TypeScript, a release's package holds JavaScript with its type declarations. Here the `portal:` reads
+  the package's sources, whose imports name no extension, so esbuild makes the program that runs, and
+  [`typescript/tsconfig.consumer.json`](typescript/tsconfig.consumer.json) has what the compiler needs to read
+  them. In your project, if your `lib` leaves out `DOM`, set `skipLibCheck`, because three of the package's
+  declarations name its types.
 - In Rust, [`rust/Cargo.toml`](rust/Cargo.toml) has the exact versions of `buffa` and `buffa-descriptor` that
   the generated messages need. Its lints are the Rust side's own, and they are why `main.rs` mounts the
   generated code as `pub mod generated`. Under Rust's default lints, `mod generated;` does.
