@@ -461,6 +461,12 @@ internal sealed class WebSocketClosings(TimeSpan closeTimeout) : IDisposable
 /// </summary>
 internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options, WebSocketChannelOptions settings) : IMqttChannel
 {
+    /// <summary>Told, once, a message of text, which ends its reads; none reads it as binary.</summary>
+    public Action<string>? Refused { get; init; }
+
+    // the subprotocol of MQTT over a WebSocket ([MQTT-6.0.0-3])
+    private const string Subprotocol = "mqtt";
+
     // what its broker's frames are read into once MQTTnet reads no more
     private const int DrainBytes = 4_096;
 
@@ -592,7 +598,23 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
             using var upgrade = new WireUpgrade(upgrading);
             using var invoker = new HttpMessageInvoker(upgrade, disposeHandler: false);
 
-            await socket.ConnectAsync(new Uri(options.Uri), invoker, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await socket.ConnectAsync(new Uri(options.Uri), invoker, cancellationToken).ConfigureAwait(false);
+            }
+            // * its platform's own refusal of an answer that names another, in every side's words
+            catch (WebSocketException reason) when (upgrade.Subprotocols is { } answered && !IsNamed(answered))
+            {
+                throw UnnamedSubprotocol(reason);
+            }
+
+            // ! ClientWebSocket opens on a 101 that names no subprotocol, matches one in any case and
+            // reads one of two lines: the 101's own lines are read, as the rule's other copy reads
+            // them, WebSocketTransportClient.TakesItsSubprotocol (RFC 6455 §4.1, spec 15.25)
+            if (upgrade.Subprotocols is { } named && !IsNamed(named))
+            {
+                throw UnnamedSubprotocol(null);
+            }
 
             var wire = upgrade.Wire ?? throw new WebSocketException(WebSocketError.NotAWebSocket, "the upgrade of the link's WebSocket was not answered with a 101");
 
@@ -661,27 +683,44 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
         }
     }
 
-    /// <inheritdoc/>
+    /// <summary>
+    /// What its broker's binary messages hold, one of no byte passed over; 0 at its close, and at a
+    /// message of text, told as its first fragment comes, which MQTT never sends ([MQTT-6.0.0-1]).
+    /// </summary>
     public async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        Task<ValueWebSocketReceiveResult> receiving;
-
-        lock (_gate)
+        while (true)
         {
-            // ! its closing handshake reads alone once it started: a second read would throw
-            if (_closing is not null)
+            cancellationToken.ThrowIfCancellationRequested();
+
+            Task<ValueWebSocketReceiveResult> receiving;
+
+            lock (_gate)
             {
+                // ! its closing handshake reads alone once it started: a second read would throw
+                if (_closing is not null)
+                {
+                    return 0;
+                }
+
+                receiving = Receive(buffer.AsMemory(offset, count));
+            }
+
+            var received = await receiving.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+            if (received.MessageType == WebSocketMessageType.Text && Refused is { } refused)
+            {
+                refused("a text WebSocket message, which MQTT never sends");
+
                 return 0;
             }
 
-            receiving = Receive(buffer.AsMemory(offset, count));
+            // ! 0 is a connection's end to MQTTnet, and a message of no byte ends nothing
+            if (received.Count > 0 || received.MessageType == WebSocketMessageType.Close)
+            {
+                return received.Count;
+            }
         }
-
-        var received = await receiving.WaitAsync(cancellationToken).ConfigureAwait(false);
-
-        return received.Count;
     }
 
     /// <inheritdoc/>
@@ -734,6 +773,17 @@ internal sealed class RacingWebSocketChannel(MqttClientWebSocketOptions options,
     public void Dispose()
     {
         _ = HandOff();
+    }
+
+    // whether a 101's Sec-WebSocket-Protocol lines name its subprotocol, in one line, byte for byte
+    private static bool IsNamed(IReadOnlyList<string> lines)
+    {
+        return lines is [Subprotocol];
+    }
+
+    private static WebSocketException UnnamedSubprotocol(Exception? reason)
+    {
+        return new WebSocketException(WebSocketError.UnsupportedProtocol, $"its broker's upgrade answered no subprotocol {Subprotocol}", reason);
     }
 
     // ! a segment a send may read once its caller gave up on it. MQTTnet writes a packet without a
@@ -941,6 +991,9 @@ internal sealed class WireUpgrade(HttpMessageInvoker invoker) : HttpMessageHandl
     /// <summary>The stream its 101 handed the WebSocket, none before it.</summary>
     public WebSocketWire? Wire { get; private set; }
 
+    /// <summary>Its 101's Sec-WebSocket-Protocol lines, empty where it has none; none before a 101.</summary>
+    public IReadOnlyList<string>? Subprotocols { get; private set; }
+
     /// <inheritdoc/>
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -950,6 +1003,8 @@ internal sealed class WireUpgrade(HttpMessageInvoker invoker) : HttpMessageHandl
         {
             return response;
         }
+
+        Subprotocols = response.Headers.TryGetValues("Sec-WebSocket-Protocol", out var lines) ? [.. lines] : [];
 
         try
         {

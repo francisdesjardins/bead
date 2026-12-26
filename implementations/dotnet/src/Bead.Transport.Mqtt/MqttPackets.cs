@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
 
@@ -22,14 +23,21 @@ internal enum MqttAcknowledgementVerdict
 /// <summary>
 /// The count of an MQTT 5 PUBLISH to its every byte (spec 15.30; MQTT 5.0 §2.1.4, §3.3.2), how a
 /// broker's topic and a group's shared subscription are written (spec 15.25), and how a PUBACK, a
-/// SUBACK or an UNSUBACK is judged by its Reason Codes (spec 15.27 to 15.29). Nothing here reaches
-/// MQTTnet: the adapter counts each publication with it and judges each acknowledgement at MQTTnet's
-/// packet inspector, and <c>spec/vectors.json</c>'s <c>mqttPublishBounds</c> and
-/// <c>mqttAcknowledgementCodes</c> hold every side to it with no broker. The TypeScript side's
+/// SUBACK or an UNSUBACK is judged by its Reason Codes (spec 15.27 to 15.29), and a packet by its
+/// first byte (spec 15.29). Nothing here reaches MQTTnet: the adapter counts each publication with
+/// it, judges each acknowledgement at MQTTnet's packet inspector and each first byte at its
+/// channel's guard, and <c>spec/vectors.json</c>'s <c>mqttPublishBounds</c>, <c>mqttFirstBytes</c>
+/// and <c>mqttAcknowledgementCodes</c> hold every side to it with no broker. The TypeScript side's
 /// <c>mqtt-packets</c> counts alike.
 /// </summary>
 internal static class MqttPackets
 {
+    /// <summary>MQTT 5.0 §2.1.2, Table 2-1: a CONNACK's packet type.</summary>
+    public const int ConnAck = 2;
+
+    /// <summary>MQTT 5.0 §3.2.2.1: the bits of a CONNACK's acknowledge flags that are reserved, 7 to 1.</summary>
+    public const int ConnAckReservedMask = 0xFE;
+
     /// <summary>MQTT 5.0 §2.1.2, Table 2-1: a PUBLISH's packet type.</summary>
     public const int Publish = 3;
 
@@ -60,11 +68,83 @@ internal static class MqttPackets
     /// <summary>MQTT 5.0 §2.4: the first Reason Code that tells a failure.</summary>
     public const int FirstFailure = 0x80;
 
+    /// <summary>MQTT 5.0 §3.14.2.1: a DISCONNECT's Reason Code as another link of its Client Identifier took it over.</summary>
+    public const int SessionTakenOver = 0x8E;
+
     // ! the tables of MQTT 5.0, code for code, which spec/vectors.json's mqttAcknowledgementCodes
     // holds: PUBACK §3.4.2.1, SUBACK §3.9.3 Table 3-8, UNSUBACK §3.11.3 Table 3-9
     private static readonly HashSet<int> PubAckCodes = [0x00, 0x10, 0x80, 0x83, 0x87, 0x90, 0x91, 0x97, 0x99];
     private static readonly HashSet<int> SubAckCodes = [0x00, 0x01, 0x02, 0x80, 0x83, 0x87, 0x8F, 0x91, 0x97, 0x9E, 0xA1, 0xA2];
     private static readonly HashSet<int> UnsubAckCodes = [0x00, 0x11, 0x80, 0x83, 0x87, 0x8F, 0x91];
+
+    // MQTT 5.0 §2.1.3: the flags, the low four bits of a fixed header's first byte
+    private const int FlagsMask = 0x0F;
+
+    // each packet type of MQTT 5.0 Table 2-1 as a refusal names it, and the flags its client reads it
+    // under, none for a type no broker sends one: a PUBLISH of QoS 0, 1 or 2, RETAIN either, its DUP
+    // set at QoS 1 and 2 alone ([MQTT-3.3.1-2], [MQTT-3.3.1-4]), a PUBREL's 2, every other packet's 0
+    // ([MQTT-2.1.3-1]); spec/vectors.json's mqttFirstBytes holds them
+    private static readonly (string Name, int[] Flags)[] Packets =
+    [
+        ("a packet of the reserved type 0", []),
+        ("a CONNECT", []),
+        ("a CONNACK", [0]),
+        ("a PUBLISH", [0, 1, 2, 3, 4, 5, 10, 11, 12, 13]),
+        ("a PUBACK", [0]),
+        ("a PUBREC", []),
+        ("a PUBREL", [2]),
+        ("a PUBCOMP", []),
+        ("a SUBSCRIBE", []),
+        ("a SUBACK", [0]),
+        ("an UNSUBSCRIBE", []),
+        ("an UNSUBACK", [0]),
+        ("a PINGREQ", []),
+        ("a PINGRESP", [0]),
+        ("a DISCONNECT", [0]),
+        ("an AUTH", []),
+    ];
+
+    // MQTT 5.0 §2.4, Table 2-6: what each Reason Code of a failure is called, in the packets that
+    // carry one, and 0x00 as a DISCONNECT's (§3.14.2.1, Table 3-10)
+    private static readonly FrozenDictionary<int, string> DisconnectNames = new Dictionary<int, string>
+    {
+        [0x00] = "Normal disconnection",
+        [0x80] = "Unspecified error",
+        [0x81] = "Malformed Packet",
+        [0x82] = "Protocol Error",
+        [0x83] = "Implementation specific error",
+        [0x84] = "Unsupported Protocol Version",
+        [0x85] = "Client Identifier not valid",
+        [0x86] = "Bad User Name or Password",
+        [0x87] = "Not authorized",
+        [0x88] = "Server unavailable",
+        [0x89] = "Server busy",
+        [0x8A] = "Banned",
+        [0x8B] = "Server shutting down",
+        [0x8C] = "Bad authentication method",
+        [0x8D] = "Keep Alive timeout",
+        [0x8E] = "Session taken over",
+        [0x8F] = "Topic Filter invalid",
+        [0x90] = "Topic Name invalid",
+        [0x91] = "Packet Identifier in use",
+        [0x92] = "Packet Identifier not found",
+        [0x93] = "Receive Maximum exceeded",
+        [0x94] = "Topic Alias invalid",
+        [0x95] = "Packet too large",
+        [0x96] = "Message rate too high",
+        [0x97] = "Quota exceeded",
+        [0x98] = "Administrative action",
+        [0x99] = "Payload format invalid",
+        [0x9A] = "Retain not supported",
+        [0x9B] = "QoS not supported",
+        [0x9C] = "Use another server",
+        [0x9D] = "Server moved",
+        [0x9E] = "Shared Subscriptions not supported",
+        [0x9F] = "Connection rate exceeded",
+        [0xA0] = "Maximum connect time",
+        [0xA1] = "Subscription Identifiers not supported",
+        [0xA2] = "Wildcard Subscriptions not supported",
+    }.ToFrozenDictionary();
 
     /// <summary>The largest Remaining Length a Variable Byte Integer holds (MQTT 5.0 §1.5.5).</summary>
     public const long LargestRemainingLength = 268_435_455;
@@ -167,6 +247,31 @@ internal static class MqttPackets
     }
 
     /// <summary>
+    /// What a packet whose fixed header opens with <paramref name="first"/> is where its client does
+    /// not read it, <c>a PUBLISH (first byte 0x36), which its client does not read</c>; none where it
+    /// does (spec 15.29).
+    /// </summary>
+    public static string? FirstByteRefusalOf(byte first)
+    {
+        var (name, flags) = Packets[first >> PacketTypeShift];
+
+        return flags.Contains(first & FlagsMask)
+            ? null
+            : string.Create(CultureInfo.InvariantCulture, $"{name} (first byte 0x{first:X2}), which its client does not read");
+    }
+
+    /// <summary>
+    /// A DISCONNECT of <paramref name="code"/> as its link's end names it, <c>DISCONNECT 0x8B, Server
+    /// shutting down</c>; one MQTT 5 does not name, by its code alone.
+    /// </summary>
+    public static string DisconnectOf(int code)
+    {
+        var suffix = DisconnectNames.GetValueOrDefault(code) is { } name ? $", {name}" : "";
+
+        return string.Create(CultureInfo.InvariantCulture, $"DISCONNECT 0x{code:X2}{suffix}");
+    }
+
+    /// <summary>
     /// What <paramref name="code"/> is in an acknowledgement of packet type <paramref name="type"/>, a
     /// PUBACK, a SUBACK or an UNSUBACK: named by its table, a refusal of 0x80 or more it does not
     /// name, or unreadable, under 0x80 and not named (spec 15.27 to 15.29). Any other type is an
@@ -195,7 +300,7 @@ internal static class MqttPackets
     /// client cannot read (spec 15.29): a PUBACK, a SUBACK or an UNSUBACK of a Reason Code under 0x80
     /// its table does not name, or a SUBACK or an UNSUBACK whose count of Reason Codes is not one,
     /// in the words its loss tells, <c>a PUBACK of 0x01, a Reason Code its table does not name</c>;
-    /// judged by its packet type whatever its flags, a SUBACK or an UNSUBACK of no Property Length,
+    /// judged by its packet type, a SUBACK or an UNSUBACK of no Property Length,
     /// or of one still continuing at its body's last byte, of no Reason Code. None for any other
     /// packet, and for bytes it cannot follow, a Remaining Length or a Property Length past what
     /// came or still continuing at its fourth byte, which its client judges itself. It never throws.

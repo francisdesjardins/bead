@@ -12,6 +12,13 @@ using MQTTnet.Packets;
 
 namespace Bead.Transport.Mqtt;
 
+/// <summary>
+/// A packet that ends its link by what it is, once it came whole: a DISCONNECT's Reason Code, 0x00
+/// where it holds none, and none for any other packet; and whether it is its connection's first
+/// packet, where a CONNACK comes.
+/// </summary>
+internal readonly record struct MqttPacketEnd(int? Code, bool IsFirst);
+
 /// <summary>What a guard judges each received packet against, and what it tells once one passes it.</summary>
 internal sealed record MqttPacketGuardOptions
 {
@@ -20,6 +27,18 @@ internal sealed record MqttPacketGuardOptions
 
     /// <summary>Told once, with the packet's size, as the first packet past it is judged.</summary>
     public required Action<long> PastMaximum { get; init; }
+
+    /// <summary>
+    /// Told once, with what its broker sent: a packet of a first byte its client does not read, a
+    /// CONNACK whose reserved flags are set, or a WebSocket message of text; none judges none.
+    /// </summary>
+    public Action<string>? Refused { get; init; }
+
+    /// <summary>
+    /// Awaited once, on a DISCONNECT or on a first packet that is no CONNACK, whatever its body holds
+    /// past its Reason Code, before its reads end; none judges none.
+    /// </summary>
+    public Func<MqttPacketEnd, Task>? Ended { get; init; }
 
     /// <summary>
     /// Told as its reads end, before MQTTnet hears it: a packet it could not decode, its network
@@ -63,7 +82,7 @@ internal sealed class GuardedAdapterFactory(MqttPacketGuardOptions guarded, WebS
         IMqttChannel channel = options.ChannelOptions switch
         {
             MqttClientTcpOptions => new MqttTcpChannel(options),
-            MqttClientWebSocketOptions upgraded => WebSocket = new RacingWebSocketChannel(upgraded, webSocket),
+            MqttClientWebSocketOptions upgraded => WebSocket = new RacingWebSocketChannel(upgraded, webSocket) { Refused = guarded.Refused },
             _ => throw new NotSupportedException(string.Create(CultureInfo.InvariantCulture, $"MQTTnet carries no channel of {options.ChannelOptions?.GetType().Name}")),
         };
         var formatter = new MqttPacketFormatterAdapter(options.ProtocolVersion, new MqttBufferWriter(options.WriterBufferSize, options.WriterBufferSizeMax));
@@ -89,6 +108,12 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
 {
     // whether its connect read its CONNACK: every read after it is its receive loop's
     private bool _isConnAckRead;
+
+    // the last PUBCOMP asked, each written in its turn, which a DISCONNECT goes behind, and whether
+    // that DISCONNECT was asked
+    private readonly Lock _gate = new();
+    private Task _completing = Task.CompletedTask;
+    private bool _isDisconnecting;
 
     /// <inheritdoc/>
     public long BytesReceived
@@ -213,7 +238,12 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
     /// <inheritdoc/>
     public Task SendPacketAsync(MqttPacket packet, CancellationToken cancellationToken)
     {
-        return packet is MqttDisconnectPacket ? Disconnect(packet, cancellationToken) : inner.SendPacketAsync(packet, cancellationToken);
+        return packet switch
+        {
+            MqttDisconnectPacket => Disconnect(packet, cancellationToken),
+            MqttPubCompPacket => Complete(packet, cancellationToken),
+            _ => inner.SendPacketAsync(packet, cancellationToken),
+        };
     }
 
     /// <inheritdoc/>
@@ -222,15 +252,42 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
         inner.Dispose();
     }
 
+    // ! MQTTnet answers a PUBREL by itself, as it reads it: nothing goes once a DISCONNECT was asked
+    // ([MQTT-3.14.4-1], spec 15.26). What goes is told done as it is asked: MQTTnet would await it and
+    // read nothing meanwhile, its broker's DISCONNECT among it, for as long as that broker leaves the
+    // PUBCOMP unread. The end of the reads tells a write that failed
+    private Task Complete(MqttPacket packet, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (!_isDisconnecting)
+            {
+                _completing = inner.SendPacketAsync(packet, cancellationToken);
+                LateFailures.Observe(_completing);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
     // ! what goes before a DISCONNECT is awaited here, ahead of MQTTnet's send lock, which an
     // acknowledgement under way still takes; and MQTTnet, its disconnect asked, pings no more
     private async Task Disconnect(MqttPacket packet, CancellationToken cancellationToken)
     {
+        Task completing;
+
+        lock (_gate)
+        {
+            _isDisconnecting = true;
+            completing = _completing;
+        }
+
         if (guarded.Disconnecting is { } disconnecting)
         {
             await disconnecting(cancellationToken).ConfigureAwait(false);
         }
 
+        await completing.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         await inner.SendPacketAsync(packet, cancellationToken).ConfigureAwait(false);
         guarded.Disconnected?.Invoke();
     }
@@ -241,25 +298,35 @@ internal sealed class ReceivingAdapter(IMqttChannelAdapter inner, MqttPacketGuar
 /// <c>1 + v(R) + R</c>, as soon as its Remaining Length is whole, before any byte of its body
 /// (spec 15.29, 15.30). Past its bound, it hands on what came before that packet's first byte, tells
 /// it once, and reads nothing more: every later read is 0, the end MQTTnet reads as its connection
-/// closed. A packet within its bound passes untouched, in the reads it came in; a Remaining Length
-/// whose fourth byte still has its continuation bit, malformed, passes on to MQTTnet, which refuses
-/// it, and nothing more is judged. It writes nothing. The TypeScript side's
-/// <c>mqtt-packet-guard</c> reads alike.
+/// closed. So does a packet whose first byte its client does not read, at that byte, and a CONNACK
+/// whose reserved flags are set, at those flags; and so does a DISCONNECT, or a first packet that is
+/// no CONNACK, withheld, then told once whole by its Reason Code alone (spec 15.26, 15.29). Every
+/// other packet passes untouched, in the reads it came in; a Remaining Length whose fourth byte
+/// still has its continuation bit, malformed, passes on to MQTTnet, which refuses it, and nothing
+/// more is judged. It writes nothing. The TypeScript side's <c>mqtt-packet-guard</c> reads alike.
 /// </summary>
 internal sealed class MqttPacketGuard(IMqttChannel inner, MqttPacketGuardOptions options) : IMqttChannel
 {
-    // the fixed header read so far: its bytes, its first among them, and its Remaining Length so far
+    // the fixed header read so far: its bytes, its first among them, that first byte's packet type,
+    // and its Remaining Length so far
     private int _width;
+    private int _type;
     private long _length;
 
     // the body bytes of the packet passing that are still to come
     private long _rest;
 
+    // whether its CONNACK came, and whether the packet read is one that ends its link, with the first
+    // byte of its body, 0x00 where it has none
+    private bool _isOpened;
+    private bool _isEnding;
+    private byte _opening;
+
     // whether it still judges: no more once a Remaining Length is malformed
     private bool _isJudging = true;
 
-    // the size of a packet past its bound, told at the next read where bytes came before it
-    private long _pastMaximum;
+    // what ends its reads, told at the next read where bytes came before it
+    private Func<Task>? _trip;
     private bool _isTripped;
 
     /// <inheritdoc/>
@@ -317,8 +384,8 @@ internal sealed class MqttPacketGuard(IMqttChannel inner, MqttPacketGuardOptions
     }
 
     /// <summary>
-    /// What its channel read, up to the first byte of a packet past its bound; that packet told and
-    /// 0 from then on, nothing more read.
+    /// What its channel read, up to the first byte of a packet past its bound, one its client does
+    /// not read or one that ends its link; that packet told and 0 from then on, nothing more read.
     /// </summary>
     public async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
     {
@@ -327,78 +394,27 @@ internal sealed class MqttPacketGuard(IMqttChannel inner, MqttPacketGuardOptions
             return 0;
         }
 
-        if (_pastMaximum > 0)
+        while (_trip is null)
         {
-            return Trip();
+            var read = await inner.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
+
+            if (!_isJudging || read <= 0)
+            {
+                return read;
+            }
+
+            // ! nothing left to hand on of a packet that ends its link: read on, since 0 is a
+            // connection's end to MQTTnet
+            if (Judged(buffer.AsSpan(offset, read)) is > 0 and var passed)
+            {
+                return passed;
+            }
         }
 
-        var read = await inner.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
+        _isTripped = true;
+        await _trip().ConfigureAwait(false);
 
-        if (!_isJudging || read <= 0)
-        {
-            return read;
-        }
-
-        var end = offset + read;
-
-        // * a fixed header's first byte, then its Remaining Length, a Variable Byte Integer of one to
-        // four bytes, seven bits each, least significant first (MQTT 5.0 §2.1.4, §1.5.5); its body
-        // passed over, never held
-        for (var at = offset; at < end; at++)
-        {
-            if (_rest > 0)
-            {
-                var passed = (int)Math.Min(_rest, end - at);
-
-                _rest -= passed;
-                at += passed - 1;
-
-                continue;
-            }
-
-            if (_width == 0)
-            {
-                _width = 1;
-                _length = 0;
-
-                continue;
-            }
-
-            var digit = buffer[at];
-
-            _length += (long)(digit & MqttPackets.DigitMask) << (7 * (_width - 1));
-            _width += 1;
-
-            if ((digit & MqttPackets.ContinuationBit) != 0)
-            {
-                // ! malformed: MQTTnet refuses it and ends the link; nothing more is judged
-                if (_width - 1 == MqttPackets.LongestVariableByteInteger)
-                {
-                    _isJudging = false;
-
-                    return read;
-                }
-
-                continue;
-            }
-
-            var size = _width + _length;
-            var first = at + 1 - _width;
-
-            _width = 0;
-
-            if (size > options.MaximumPacketSize)
-            {
-                _pastMaximum = size;
-
-                // header bytes of it that came in an earlier read were handed on already
-                return first > offset ? first - offset : Trip();
-            }
-
-            _rest = _length;
-        }
-
-        return read;
+        return 0;
     }
 
     /// <inheritdoc/>
@@ -407,12 +423,150 @@ internal sealed class MqttPacketGuard(IMqttChannel inner, MqttPacketGuardOptions
         inner.Dispose();
     }
 
-    // the packet past its bound told, once, and nothing read from then on
-    private int Trip()
+    // how many of the bytes read pass, those of the packet that ends its reads left out
+    private int Judged(ReadOnlySpan<byte> read)
     {
-        _isTripped = true;
-        options.PastMaximum(_pastMaximum);
+        // where the packet that ends its link began, 0 where it began in an earlier read
+        var withheld = 0;
 
-        return 0;
+        // * a fixed header's first byte, then its Remaining Length, a Variable Byte Integer of one to
+        // four bytes, seven bits each, least significant first (MQTT 5.0 §2.1.4, §1.5.5); its body
+        // passed over, never held
+        for (var at = 0; at < read.Length; at++)
+        {
+            if (_rest > 0)
+            {
+                if (_rest == _length)
+                {
+                    _opening = read[at];
+
+                    if (_type == MqttPackets.ConnAck && (_opening & MqttPackets.ConnAckReservedMask) != 0 && options.Refused is { } malformed)
+                    {
+                        return Trips(at, () =>
+                        {
+                            malformed("a malformed packet: a CONNACK's reserved flags set");
+                        });
+                    }
+                }
+
+                var passed = (int)Math.Min(_rest, read.Length - at);
+
+                _rest -= passed;
+                at += passed - 1;
+
+                if (_rest == 0 && IsWhole())
+                {
+                    return withheld;
+                }
+
+                continue;
+            }
+
+            var digit = read[at];
+
+            if (_width == 0)
+            {
+                // * at its first byte, its Remaining Length unread (spec 15.29)
+                if (options.Refused is { } refused && MqttPackets.FirstByteRefusalOf(digit) is { } words)
+                {
+                    return Trips(at, () =>
+                    {
+                        refused(words);
+                    });
+                }
+
+                _type = digit >> MqttPackets.PacketTypeShift;
+                _isEnding = options.Ended is not null && (_type == MqttPackets.Disconnect || (!_isOpened && _type != MqttPackets.ConnAck));
+                _opening = 0;
+                _width = 1;
+                _length = 0;
+                withheld = at;
+
+                continue;
+            }
+
+            _length += (long)(digit & MqttPackets.DigitMask) << (7 * (_width - 1));
+            _width += 1;
+
+            if ((digit & MqttPackets.ContinuationBit) != 0)
+            {
+                if (_width - 1 == MqttPackets.LongestVariableByteInteger)
+                {
+                    if (_isEnding && options.Refused is { } endless)
+                    {
+                        return Trips(withheld, () =>
+                        {
+                            endless("a malformed packet: a Remaining Length past four bytes");
+                        });
+                    }
+
+                    // ! malformed: MQTTnet refuses it and ends the link; nothing more is judged
+                    _isJudging = false;
+
+                    return read.Length;
+                }
+
+                continue;
+            }
+
+            var size = _width + _length;
+
+            // header bytes of it that came in an earlier read were handed on already
+            var first = Math.Max(0, at + 1 - _width);
+
+            _width = 0;
+
+            if (size > options.MaximumPacketSize)
+            {
+                return Trips(first, () =>
+                {
+                    options.PastMaximum(size);
+                });
+            }
+
+            _rest = _length;
+
+            if (_rest == 0 && IsWhole())
+            {
+                return withheld;
+            }
+        }
+
+        return _isEnding ? withheld : read.Length;
+    }
+
+    // the packet read came whole: whether it ends its link, told once what came before it passed
+    private bool IsWhole()
+    {
+        var isFirst = !_isOpened;
+
+        _isOpened = true;
+
+        if (!_isEnding || options.Ended is not { } ended)
+        {
+            return false;
+        }
+
+        var end = new MqttPacketEnd(_type == MqttPackets.Disconnect ? _opening : null, isFirst);
+
+        _trip = () =>
+        {
+            return ended(end);
+        };
+
+        return true;
+    }
+
+    // what ends its reads, kept to be told once the bytes before it passed: how many those are
+    private int Trips(int before, Action told)
+    {
+        _trip = () =>
+        {
+            told();
+
+            return Task.CompletedTask;
+        };
+
+        return before;
     }
 }
