@@ -166,9 +166,17 @@ async fn prints_no_password_nor_its_provider() {
 
 #[tokio::test]
 async fn fails_its_start_on_a_disconnect_or_another_packet_before_its_connack() {
+    // * each with a CONNACK and a PUBLISH to its inbox right behind it, which put no link up
     for (packet, reason) in [
         (disconnect(0x87), "DISCONNECT 0x87, Not authorized"),
+        // * a Property Length past its body, unread
+        (
+            vec![0xE0, 0x02, 0x8E, 0x05],
+            "DISCONNECT 0x8E, Session taken over",
+        ),
+        (vec![0xE0, 0x00], "DISCONNECT 0x00, Normal disconnection"),
         (pingresp(), "its broker sent another packet first"),
+        (inbox_publish(9), "its broker sent another packet first"),
     ] {
         let script = script().await;
         let adapter = adapter_of(&options_of(&script));
@@ -176,7 +184,7 @@ async fn fails_its_start_on_a_disconnect_or_another_packet_before_its_connack() 
         let starting = adapter.start(BrokerStart::default());
         let link = script.link(PATIENCE).await.unwrap();
 
-        link.send(packet);
+        link.send([packet, connack(&Connack::default()), inbox_publish(9)].concat());
 
         let failure = crate::testing::patience(PATIENCE, starting)
             .await
@@ -189,7 +197,11 @@ async fn fails_its_start_on_a_disconnect_or_another_packet_before_its_connack() 
             "the packet refuses its start"
         );
         assert!(!adapter.is_linked(), "it never links");
+        assert!(link.closed(PATIENCE).await, "its connection ends");
+        assert_eq!(link.kinds(), vec![Kind::Connect], "no DISCONNECT");
+        rest(Duration::from_millis(100)).await;
         assert!(heard.downs().is_empty(), "an unopened link reports no loss");
+        assert!(heard.messages().is_empty(), "nothing handed on");
         adapter.stop().await;
         script.dispose();
     }

@@ -355,35 +355,212 @@ async fn offers_no_extension_in_its_websocket_s_upgrade_to_its_broker_permessage
 // spec 15.25
 #[tokio::test]
 async fn fails_its_start_over_a_websocket_whose_upgrade_answers_no_subprotocol_mqtt() {
+    let field = "Sec-WebSocket-Protocol: mqtt\r\n";
+
+    // * none, another case, `mqtt` beside another token, `mqtt` on two lines, and an empty value
+    for answered in [
+        String::new(),
+        "Sec-WebSocket-Protocol: MQTT\r\n".to_owned(),
+        "Sec-WebSocket-Protocol: mqtt, mqttv3.1\r\n".to_owned(),
+        [field, field].concat(),
+        "Sec-WebSocket-Protocol: \r\n".to_owned(),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adapter = adapter_of(&options_over(&listener));
+        let heard = heard_of(&adapter);
+        let starting = adapter.start(BrokerStart::default());
+        let (mut socket, _) = patience(PATIENCE, listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let (_, accept) = request_on(&mut socket).await;
+
+        socket
+            .write_all(
+                format!(
+                    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+                     Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n{answered}\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+
+        let failure = patience(PATIENCE, starting).await.unwrap().unwrap_err();
+
+        assert_eq!(
+            message_of(&failure),
+            "the link of ada ended before its CONNACK: its broker's upgrade answered no \
+             subprotocol mqtt",
+            "{answered:?}"
+        );
+        assert!(!adapter.is_linked(), "{answered:?}: down");
+
+        // * no CONNECT, nor a close: no WebSocket opened
+        let mut behind = Vec::new();
+
+        patience(PATIENCE, socket.read_to_end(&mut behind))
+            .await
+            .unwrap()
+            .ok();
+        assert!(behind.is_empty(), "{answered:?}: {behind:02x?}");
+        assert!(heard.downs().is_empty(), "{answered:?}: no down");
+        adapter.stop().await;
+    }
+}
+
+/// A CONNACK of `answer`, its Session Present 1, over the WebSocket of a peer of its own: its start
+/// failed, its DISCONNECT of 0x82, then its close of 1000.
+pub(super) async fn refuses_a_session_present(answer: &[u8]) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let adapter = adapter_of(&options_over(&listener));
-    let (offered, _offers) = mpsc::unbounded_channel();
-    let peer = spawn(async move {
-        let (socket, _) = listener.accept().await.unwrap();
+    let adapter = closing_adapter_of(&listener, (None, None));
+    let starting = adapter.start(BrokerStart::default());
+    let mut broker = Raw::accepted(&listener).await;
 
-        if let Ok(mut peer) = tokio_tungstenite::accept_hdr_async(
-            socket,
-            Answered {
-                subprotocol: None,
-                offered,
-            },
-        )
-        .await
-        {
-            while let Some(Ok(_)) = peer.next().await {}
-        }
-    });
-    let failure = adapter.start(BrokerStart::default()).await.unwrap_err();
+    assert_eq!(broker.binary().await[0], 0x10, "a CONNECT");
+    broker.write(&frame_of(answer)).await;
 
-    // * its own judgement of the 101 refuses it
+    let failed = patience(PATIENCE, starting).await.unwrap().unwrap_err();
+
     assert!(
-        message_of(&failure).starts_with("the link of ada ended before its CONNACK: ")
-            && message_of(&failure).to_lowercase().contains("subprotocol"),
-        "{failure}"
+        message_of(&failed).contains("Session Present 1"),
+        "{failed}"
     );
-    assert!(!adapter.is_linked(), "down");
+    assert_eq!(broker.binary().await, [0xE0, 0x01, 0x82], "its DISCONNECT");
+    assert_eq!(broker.close().await, NORMAL, "its close behind it");
+    broker.write(&close_frame_of(NORMAL)).await;
+    broker.end().await;
+    assert!(broker.ended().await, "nothing after its close, no reset");
     adapter.stop().await;
-    patience(PATIENCE, peer).await.unwrap().unwrap();
+}
+
+/// `payload` as one frame of `first`, its FIN and its opcode.
+fn frame_as(first: u8, payload: &[u8]) -> Vec<u8> {
+    let mut frame = frame_of(payload);
+
+    frame[0] = first;
+
+    frame
+}
+
+const TEXT: &str =
+    "the link of ada went down: its broker sent a text WebSocket message, which MQTT never sends";
+
+// spec 15.25; MQTT-6.0.0-1
+#[tokio::test]
+async fn closes_its_mqtt_websocket_with_1000_on_a_text_message_its_link_lost_or_its_start_failed() {
+    // * a CONNACK, whose bytes are UTF-8, and an empty one
+    for text in [connack(&Connack::default()), Vec::new()] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adapter = closing_adapter_of(&listener, (None, None));
+        let heard = heard_of(&adapter);
+        let starting = adapter.start(BrokerStart::default());
+        let mut broker = Raw::accepted(&listener).await;
+
+        assert_eq!(broker.binary().await[0], 0x10, "a CONNECT");
+        // * a binary CONNACK behind it, which puts no link up
+        broker
+            .write(
+                &[
+                    frame_as(0x81, &text),
+                    frame_of(&connack(&Connack::default())),
+                ]
+                .concat(),
+            )
+            .await;
+
+        let failed = patience(PATIENCE, starting).await.unwrap().unwrap_err();
+
+        assert_eq!(message_of(&failed), TEXT);
+        assert!(!adapter.is_linked(), "never up");
+        assert_eq!(broker.close().await, NORMAL, "its close of 1000");
+        broker.write(&close_frame_of(NORMAL)).await;
+        broker.end().await;
+        assert!(broker.ended().await, "one close, then its end");
+        assert!(heard.downs().is_empty(), "no down");
+        adapter.stop().await;
+    }
+
+    for text in [inbox_publish(9), Vec::new()] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let adapter = closing_adapter_of(&listener, (None, None));
+        let heard = heard_of(&adapter);
+        let mut broker = linked_over(&adapter, &listener).await;
+        let publishing = spawn(adapter.publish(publication(name(), &[1])));
+
+        assert_eq!(broker.binary().await[0], 0x32, "a PUBLISH");
+        broker
+            .write(&[frame_as(0x81, &text), frame_of(&inbox_publish(9))].concat())
+            .await;
+        assert_eq!(failure_of(publishing).await, TEXT);
+        until(|| !heard.downs().is_empty()).await;
+        assert_eq!(heard.downs(), vec![down(false)], "lost once");
+        assert_eq!(broker.close().await, NORMAL, "its close of 1000");
+
+        // * what its broker still sends read and dropped, to its close: no reset
+        for _ in 0..8 {
+            broker.write(&frame_of(&inbox_publish(9))).await;
+            rest(Duration::from_millis(10)).await;
+        }
+
+        broker.write(&close_frame_of(NORMAL)).await;
+        broker.end().await;
+        assert!(broker.ended().await, "one close, then its end");
+        assert!(heard.messages().is_empty(), "nothing handed on");
+        adapter.stop().await;
+    }
+}
+
+// docs/support.md, "Differences": judged at its first fragment, the TypeScript side once whole
+#[tokio::test]
+async fn loses_its_mqtt_link_on_a_text_websocket_message_sent_in_two_fragments() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let adapter = closing_adapter_of(&listener, (None, None));
+    let heard = heard_of(&adapter);
+    let mut broker = linked_over(&adapter, &listener).await;
+
+    // * its FIN unset, then a continuation of no byte, its FIN set
+    broker.write(&frame_as(0x01, b"beat")).await;
+    until(|| !heard.downs().is_empty()).await;
+    assert_eq!(heard.downs(), vec![down(false)], "at its first fragment");
+    broker.write(&frame_as(0x80, &[])).await;
+    assert_eq!(broker.close().await, NORMAL, "its close of 1000");
+    broker.write(&close_frame_of(NORMAL)).await;
+    broker.end().await;
+    assert!(broker.ended().await, "one close, then its end");
+    adapter.stop().await;
+    assert_eq!(heard.downs().len(), 1, "lost once");
+}
+
+#[tokio::test]
+async fn keeps_its_mqtt_link_on_a_binary_websocket_message_of_no_byte() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let adapter = closing_adapter_of(&listener, (None, None));
+    let heard = heard_of(&adapter);
+    let mut broker = linked_over(&adapter, &listener).await;
+
+    broker
+        .write(
+            &[
+                frame_of(&[]),
+                frame_of(&inbox_publish(9)),
+                frame_of(&[]),
+                frame_of(&[]),
+            ]
+            .concat(),
+        )
+        .await;
+    until(|| !heard.messages().is_empty()).await;
+    rest(Duration::from_millis(100)).await;
+    assert!(adapter.is_linked(), "its link kept");
+    assert_eq!(heard.messages().len(), 1, "its message handed on");
+    assert!(heard.downs().is_empty(), "no down");
+
+    let stopping = stopped_over(&adapter, &mut broker).await;
+
+    broker.write(&close_frame_of(NORMAL)).await;
+    broker.end().await;
+    settled(stopping).await;
 }
 
 // RFC 6455 §4.1
@@ -2078,8 +2255,19 @@ async fn acknowledges_nothing_it_settles_once_its_mqtt_stop_asked_its_disconnect
 }
 
 /// The WebSocket arm of what a stop does at its link's loss: `adapter`'s, a message of `QoS` 1
-/// handed on over `listener` and left unsettled, its broker's close while its stop awaits it.
+/// handed on over `listener` and left unsettled, its broker's close, or a message of text, while its
+/// stop awaits it.
 pub(super) async fn stops_at_its_broker_s_close() {
+    // * its close, answered, and a message of text, its own close of 1000
+    for (loss, closed) in [
+        (close_frame_of(GOING_AWAY), GOING_AWAY),
+        (frame_as(0x81, b"beat"), NORMAL),
+    ] {
+        stops_at((loss, closed)).await;
+    }
+}
+
+async fn stops_at((loss, closed): (Vec<u8>, &[u8])) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let adapter = closing_adapter_of(&listener, (None, None));
     let heard = heard_of(&adapter);
@@ -2092,10 +2280,10 @@ pub(super) async fn stops_at_its_broker_s_close() {
 
     rest(QUIET).await;
     assert!(!stopping.is_finished(), "its settle awaited");
-    broker.write(&close_frame_of(GOING_AWAY)).await;
+    broker.write(&loss).await;
     settled(stopping).await;
     assert_eq!(adapter.unsettled(), 0, "none once its link ended");
-    assert_eq!(broker.close().await, GOING_AWAY, "its close answered");
+    assert_eq!(broker.close().await, closed, "its close");
     broker.end().await;
     rest(LATE).await;
     assert!(heard.downs().is_empty(), "no down for its own stop");

@@ -1136,6 +1136,65 @@ fn mqtt_acknowledgement_codes() -> Result<Vec<Trial>, String> {
     ])
 }
 
+/// A row of `mqttFirstBytes`: a packet type as a refusal names it, and the flags its client reads it
+/// under.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MqttFirstBytes {
+    name: String,
+    #[serde(rename = "clauses")]
+    _clauses: Vec<String>,
+    packet: String,
+    #[serde(rename = "type")]
+    kind: u8,
+    flags: Vec<u8>,
+}
+
+// spec 15.29: every first byte read alone, awaited where its row names its flags, else refused
+fn mqtt_first_bytes() -> Result<Vec<Trial>, String> {
+    let entries: Vec<MqttFirstBytes> = vectors::of("mqttFirstBytes")?;
+
+    Ok(vec![
+        Trial::test(
+            "plays_mqtt_first_bytes_each_first_byte_a_client_reads_or_refuses_by_its_packet_s_type_and_flags",
+            move || {
+                hold(entries.len() == 16, || format!("{} rows", entries.len()))?;
+
+                for vector in &entries {
+                    let name = &vector.name;
+
+                    for flags in 0..=0x0F_u8 {
+                        let first = vector.kind.checked_shl(4).unwrap_or_default() | flags;
+                        let is_read = vector.flags.contains(&flags);
+
+                        match read_packet(&[first], LARGEST_PACKET_SIZE) {
+                            Ok(MqttReading::Partial) => {
+                                hold(is_read, || format!("{name}: 0x{first:02X} awaited"))?;
+                            }
+                            Ok(MqttReading::Packet { packet, .. }) => {
+                                return Err(format!("{name}: 0x{first:02X} read as {packet:?}").into());
+                            }
+                            Err(refusal) => {
+                                let said = format!(
+                                    "{} (first byte 0x{first:02X}), which its client does not read",
+                                    vector.packet
+                                );
+
+                                hold(!is_read && refusal.to_string() == said, || {
+                                    format!("{name}: 0x{first:02X} refused as {refusal}")
+                                })?;
+                            }
+                        }
+                    }
+                }
+
+                Ok(())
+            },
+        )
+        .with_kind("mqttFirstBytes"),
+    ])
+}
+
 fn main() -> ExitCode {
     let arguments = Arguments::from_args();
     let mut trials = Vec::new();
@@ -1157,6 +1216,7 @@ fn main() -> ExitCode {
         parcels(),
         mqtt_publish_bounds(),
         mqtt_acknowledgement_codes(),
+        mqtt_first_bytes(),
     ] {
         match group {
             Ok(group) => trials.extend(group),

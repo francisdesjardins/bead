@@ -38,7 +38,7 @@ fn piece(bytes: &[u8]) -> MqttFrameEvent {
 }
 
 #[test]
-fn refuses_each_frame_rfc_6455_refuses_from_a_server_and_a_text_frame() {
+fn refuses_each_frame_rfc_6455_refuses_from_a_server() {
     let refused = [
         (
             &[0x82, 0x81, 1, 2, 3, 4, 0xAA][..],
@@ -63,7 +63,6 @@ fn refuses_each_frame_rfc_6455_refuses_from_a_server_and_a_text_frame() {
             &[0x00, 0x00][..],
             MqttFrameRefusal::ContinuationOutsideAMessage,
         ),
-        (&[0x81, 0x00][..], MqttFrameRefusal::Text),
     ];
 
     for (bytes, refusal) in refused {
@@ -84,14 +83,35 @@ fn refuses_each_frame_rfc_6455_refuses_from_a_server_and_a_text_frame() {
     );
     assert_eq!(
         events_of(&[0x02, 0x01, 0xAA, 0x81, 0x00]).1,
-        Some(MqttFrameRefusal::Text),
-        "a text frame inside one refused as text"
+        Some(MqttFrameRefusal::DataInsideAMessage),
+        "a text frame inside one refused as well"
     );
     assert_eq!(
         events_of(&[0x89, 0x7E, 0x00, 0x7E]).2.len(),
         4,
         "a control frame past 125 bytes refused at its head, before its payload comes"
     );
+}
+
+#[test]
+fn gives_a_text_message_once_at_its_first_frame_its_payload_passed() {
+    // * empty, whole, and across fragments with a ping between, then the binary frame behind each
+    for text in [
+        &[0x81, 0x00][..],
+        &[0x81, 0x02, b'h', b'i'][..],
+        &[0x01, 0x01, b'h', 0x89, 0x00, 0x00, 0x00, 0x80, 0x01, b'i'][..],
+    ] {
+        let (mut events, refusal, rest) = events_of(&[text, &[0x82, 0x01, 0xAA]].concat());
+
+        events.retain(|event| !matches!(event, MqttFrameEvent::Ping(_)));
+        assert_eq!(
+            events,
+            vec![MqttFrameEvent::Text, piece(&[0xAA])],
+            "{text:02X?}"
+        );
+        assert_eq!(refusal, None, "{text:02X?}");
+        assert!(rest.is_empty(), "{text:02X?}: every byte taken");
+    }
 }
 
 #[test]

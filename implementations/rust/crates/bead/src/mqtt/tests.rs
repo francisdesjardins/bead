@@ -44,6 +44,7 @@ use crate::testing::parcels::{self, ParcelFields, ParcelReading};
 use crate::testing::{Instant, SteppingClock, rest, spawn, tls};
 use crate::transport::{ClientListener, ReadyState, RouterClientTransport};
 
+mod ends;
 mod fixture;
 mod reading;
 pub(super) mod websocket;
@@ -93,24 +94,6 @@ async fn finishes_a_publication_at_most_once_asked_in_the_turn_of_its_stop() {
     );
     assert!(!adapter.is_linked());
     assert_eq!(heard.downs(), vec![]);
-}
-
-#[tokio::test]
-async fn handles_a_broker_disconnect_while_its_network_connection_stays_open() {
-    for reason in [0x00, 0x8e, 0x95] {
-        let script = script().await;
-        let adapter = adapter_of(&options_of(&script));
-        let heard = heard_of(&adapter);
-        let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
-
-        link.send(disconnect(reason));
-        until(|| !heard.downs().is_empty()).await;
-
-        assert!(!adapter.is_linked());
-        assert_eq!(heard.downs(), vec![down(reason == 0x8e)]);
-        assert!(heard.messages().is_empty());
-        adapter.stop().await;
-    }
 }
 
 fn topic(tokens: &[&str]) -> Vec<String> {
@@ -900,34 +883,6 @@ async fn fails_its_start_on_a_refusing_connack_naming_its_code_and_its_mqtt_5_na
     assert_eq!(heard.downs(), Vec::new(), "no down");
 }
 
-// spec 15.26; MQTT-3.2.2-4
-#[tokio::test]
-async fn fails_its_start_on_a_connack_whose_session_present_is_1_closing_its_network_connection_without_a_disconnect()
- {
-    let script = script().await;
-    let adapter = adapter_of(&options_of(&script));
-    let heard = heard_of(&adapter);
-    let starting = adapter.start(BrokerStart::default());
-    let link = script.link(PATIENCE).await.unwrap();
-
-    link.send(vec![0x20, 0x03, 0x01, 0x00, 0x00]);
-    let failed = starting.await.unwrap_err();
-
-    assert!(
-        message_of(&failed).contains("Session Present 1"),
-        "{failed}"
-    );
-    assert!(!adapter.is_linked(), "down");
-    assert!(link.closed(PATIENCE).await, "closed");
-    assert_eq!(link.kinds(), vec![Kind::Connect], "no DISCONNECT");
-    assert!(heard.downs().is_empty(), "no down");
-
-    link_up((&adapter, &script), (&Connack::default(), None)).await;
-    assert!(adapter.is_linked(), "up");
-    adapter.stop().await;
-    assert!(heard.downs().is_empty(), "no down");
-}
-
 // spec 15.26
 #[tokio::test]
 async fn fails_its_start_on_a_connack_whose_maximum_qos_is_0_naming_it() {
@@ -944,7 +899,10 @@ async fn fails_its_start_on_a_connack_whose_maximum_qos_is_0_naming_it() {
 
     let failed = starting.await.unwrap_err();
 
-    assert!(message_of(&failed).contains("Maximum QoS 0"), "{failed}");
+    assert_eq!(
+        message_of(&failed),
+        "the broker of ada says Maximum QoS 0, and its link is of QoS 1"
+    );
     assert_eq!(heard.downs(), Vec::new(), "no down");
 
     // * a start that fails sends nothing: no DISCONNECT
@@ -1793,30 +1751,6 @@ async fn tells_its_link_taken_over_on_a_disconnect_of_0x8e_and_lost_on_any_other
         vec![down(true), down(false), down(false)],
         "lost"
     );
-}
-
-// spec 15.21
-#[tokio::test]
-async fn tells_its_link_taken_over_on_a_disconnect_of_0x8e_whatever_else_it_carries_a_session_expiry_interval_among_it()
- {
-    let script = script().await;
-    let adapter = adapter_of(&options_of(&script));
-    let heard = heard_of(&adapter);
-    let link = link_up((&adapter, &script), (&Connack::default(), None)).await;
-
-    // * a DISCONNECT of 0x8E, its Session Expiry Interval of 0 and its Reason String "n", which a
-    // broker never sends together ([MQTT-3.14.2-2]) and which end its link all the same
-    // ([MQTT-3.14.4-2])
-    link.send(vec![
-        0xE0, 0x0B, 0x8E, 0x09, 0x11, 0x00, 0x00, 0x00, 0x00, 0x1F, 0x00, 0x01, b'n',
-    ]);
-    link.end();
-    until(|| !heard.downs().is_empty()).await;
-    assert_eq!(heard.downs(), vec![down(true)], "taken over");
-    assert!(!adapter.is_linked(), "down");
-    assert!(link.of(Kind::Disconnect).is_empty(), "no DISCONNECT");
-    adapter.stop().await;
-    script.dispose();
 }
 
 // ── Its subscriptions ────────────────────────────────────────────────────────────────────────
@@ -4495,7 +4429,7 @@ async fn loses_its_link_no_disconnect_on_an_acknowledgement_of_a_reason_code_und
     let heard = heard_of(&adapter);
     // * what it is, what was asked, its broker's answer, and the packet its loss names, none where
     // a check of its client's other than its table's finds it first (spec 15.29)
-    let cases: [(&str, Asked, Answer, Option<&str>); 14] = [
+    let cases: [(&str, Asked, Answer, Option<&str>); 13] = [
         (
             "an UNSUBACK of 0x01",
             Asked::Unsubscription,
@@ -4552,15 +4486,6 @@ async fn loses_its_link_no_disconnect_on_an_acknowledgement_of_a_reason_code_und
 
                 vec![0x90, 0x06, high, low, 0x02, 0x7F, 0x00, 0x03]
             },
-            None,
-        ),
-        // ! its reserved flags set: MQTTnet reads such flags (docs/support.md, "An MQTT 5 PUBLISH
-        // whose QoS bits are both 1, and a PUBACK whose reserved flags are set"), its code judged
-        // all the same, so that it is lost on every side
-        (
-            "a PUBACK of 0x01 whose reserved flags are set",
-            Asked::Publication,
-            |identifier| puback_bytes(0x42, (identifier, 0x01)),
             None,
         ),
         // no request awaiting it
@@ -4631,7 +4556,7 @@ async fn loses_its_link_no_disconnect_on_an_acknowledgement_of_a_reason_code_und
         );
     }
 
-    // * before its CONNACK, in the same write: its start failed, no down
+    // * before its CONNACK, in the same write: another packet first, its code unread, no down
     let starting = adapter.start(BrokerStart::default());
     let link = script.link(PATIENCE).await.unwrap();
     let mut bytes = unsuback(0x7777, 0x01);
@@ -4645,9 +4570,10 @@ async fn loses_its_link_no_disconnect_on_an_acknowledgement_of_a_reason_code_und
         .unwrap()
         .unwrap_err();
 
-    assert!(
-        message_of(&failed).contains("an UNSUBACK of 0x01"),
-        "its start failed: {failed}"
+    assert_eq!(
+        message_of(&failed),
+        "the link of ada ended before its CONNACK: its broker sent another packet first",
+        "its start failed"
     );
     rest(Duration::from_millis(50)).await;
     assert_eq!(heard.downs().len(), cases.len(), "no down");
@@ -4973,14 +4899,21 @@ async fn fails_its_start_on_a_connack_that_refuses_says_session_present_1_or_say
                 ..Connack::default()
             }),
             "CONNACK 0x86, Bad User Name or Password",
+            vec![Kind::Connect],
         ),
-        (vec![0x20, 0x03, 0x01, 0x00, 0x00], "Session Present 1"),
+        // * alone told to its broker
+        (
+            vec![0x20, 0x03, 0x01, 0x00, 0x00],
+            "Session Present 1",
+            vec![Kind::Connect, Kind::Disconnect],
+        ),
         (
             connack(&Connack {
                 maximum_qos: Some(0),
                 ..Connack::default()
             }),
             "Maximum QoS 0",
+            vec![Kind::Connect],
         ),
     ];
     // * the PUBREL comes first: an adapter that stalled at the PUBLISH would never reach it
@@ -4989,7 +4922,7 @@ async fn fails_its_start_on_a_connack_that_refuses_says_session_present_1_or_say
     behind.extend_from_slice(b"bead/i/ada");
     behind.extend_from_slice(&[0x00, 0x07, 0x00, 0xff]);
 
-    for (answer, named) in answers {
+    for (answer, named, kinds) in answers {
         let adapter = adapter_of(&options);
         let heard = Arc::new(Settling::default());
 
@@ -5017,7 +4950,7 @@ async fn fails_its_start_on_a_connack_that_refuses_says_session_present_1_or_say
         );
         assert!(heard.downs.lock().unwrap().is_empty(), "no down");
         assert!(!adapter.is_linked(), "never up");
-        assert_eq!(link.kinds(), vec![Kind::Connect], "nothing acknowledged");
+        assert_eq!(link.kinds(), kinds, "nothing acknowledged");
         adapter.stop().await;
     }
 
@@ -6920,6 +6853,7 @@ async fn ends_its_connection_over_mqtt_over_tcp_at_its_connect_timeout_where_its
             None,
             Some(vec![0, 0]),
             Some(puback(1, 1)),
+            Some(vec![0xE0, 1, 0x8E]),
             Some(message_to_its_inbox(9)),
         ] {
             let mut link = RawLink::up(is_tls, AT_MOST_ONCE).await;
@@ -6948,8 +6882,15 @@ async fn ends_its_connection_over_mqtt_over_tcp_at_its_connect_timeout_where_its
             }
 
             settled(stopping).await;
+
+            let told = if loss.as_ref().is_some_and(|loss| loss[0] == 0xE0) {
+                "was taken over"
+            } else {
+                "went down"
+            };
+
             assert!(
-                failure_of(unwritten).await.contains("went down"),
+                failure_of(unwritten).await.contains(told),
                 "failed with its link"
             );
             assert_taken_read(&mut link.peer, (taken, unclean(is_tls))).await;
@@ -7055,23 +6996,25 @@ async fn loses_its_link_at_once_at_its_broker_s_end_over_mqtt_a_write_its_broker
     websocket::loses_its_link_at_its_broker_s_end().await;
 }
 
-/// What ends a link, sent by its peer: its end, a reset, or a packet its client cannot read, its
-/// connection left open.
+/// What ends a link, sent by its peer: its end, a reset, or, its connection left open, a packet of a
+/// first byte its client does not read or its DISCONNECT of 0x8E.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Loss {
     End,
     Reset,
     Unreadable,
+    TakenOver,
 }
 
 impl Loss {
-    const ALL: [Self; 3] = [Self::End, Self::Reset, Self::Unreadable];
+    const ALL: [Self; 4] = [Self::End, Self::Reset, Self::Unreadable, Self::TakenOver];
 
     /// The peer, kept open but where it reset.
     async fn of(self, mut peer: Peer) -> Option<Peer> {
         match self {
             Self::End => peer.end().await,
-            Self::Unreadable => peer.write(&[0, 0]).await,
+            Self::Unreadable => peer.write(&[0x36]).await,
+            Self::TakenOver => peer.write(&disconnect(0x8E)).await,
             Self::Reset => {
                 peer.reset();
 
@@ -7133,12 +7076,15 @@ async fn ends_its_mqtt_stop_at_once_where_its_link_is_lost_while_it_waits_for_a_
         let _peer = loss.of(peer).await;
 
         settled(stopping).await;
-        assert!(
-            failure_of(publishing)
-                .await
-                .starts_with("the link of ada went down: "),
-            "{loss:?}: failed with its loss"
-        );
+
+        let said = if loss == Loss::TakenOver {
+            "the link of ada was taken over"
+        } else {
+            "the link of ada went down: "
+        };
+        let failed = failure_of(publishing).await;
+
+        assert!(failed.starts_with(said), "{loss:?}: {failed}");
         rest(LATE).await;
         assert!(heard.downs().is_empty(), "{loss:?}: no down for its stop");
     }

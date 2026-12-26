@@ -53,7 +53,9 @@ impl Queued {
     fn read(&mut self) -> Vec<String> {
         core::iter::from_fn(|| self.0.try_recv().ok())
             .map(|queued| match queued {
-                Outgoing::Packet { packet, .. } => format!("{:02X}", packet[0]),
+                Outgoing::Packet { packet, .. } | Outgoing::Last(packet) => {
+                    format!("{:02X}", packet[0])
+                }
                 Outgoing::Pong(_) => "pong".to_owned(),
                 Outgoing::Close(_) => "close".to_owned(),
                 Outgoing::Shutdown => "end".to_owned(),

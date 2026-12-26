@@ -155,6 +155,8 @@ pub(crate) enum Writer {
 pub(crate) enum Incoming {
     /// Bytes of its packets, in their order: over a WebSocket, a binary message's, as they came.
     Bytes(Bytes),
+    /// Over a WebSocket, a text message, which MQTT never sends.
+    Text,
     /// Over a WebSocket, a ping, its payload.
     Ping(Bytes),
     /// Over a WebSocket, its broker's close, its body as it came.
@@ -189,6 +191,7 @@ impl Reader {
                     Ok(Some(MqttFrameEvent::Bytes(bytes))) => {
                         return Ok(Some(Incoming::Bytes(bytes)));
                     }
+                    Ok(Some(MqttFrameEvent::Text)) => return Ok(Some(Incoming::Text)),
                     Ok(Some(MqttFrameEvent::Ping(payload))) => {
                         return Ok(Some(Incoming::Ping(payload)));
                     }
