@@ -93,6 +93,7 @@ EnvelopeHeader	EnvelopeHeader [choice]	IEnvelopeHeader [record]	EnvelopeHeader [
 EnvelopeKind	EnvelopeKind [choice]	EnvelopeKind [choice]	EnvelopeKind [choice]	same
 EnvelopeLayout	-	EnvelopeLayout [choice]	EnvelopeLayout [choice]	same
 EnvelopeListener	-	-	EnvelopeListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
+errorLineOf	errorLineOf [function]	ErrorLine.Of [function]	error_line_of [function]	rendered: of (0007, 0044)
 ErrorListener	-	-	ErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 escapedOf	escapedOf [function]	Escaped.Of [function]	escaped_of [function]	rendered: of (0007, 0044)
 Failure	IFailure [record]	Failure [record]	Failure [record]	same

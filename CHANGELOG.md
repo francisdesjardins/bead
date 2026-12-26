@@ -172,6 +172,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `from: must be less than or equal to 10 (int32.lte)`, each piece escaped once, where it gave the
   detail's JSON escaped (spec 7.7, 7.8). A detail with no closing line says `the count not given`. A
   program reads the violations from the detail, as before.
+- `errorLineOf`, `ErrorLine.Of` and `error_line_of` give any error's message as one line a terminal can
+  take. The projects `beadc init` writes use them in place of a function of their own.
 
 ### Added
 

@@ -110,6 +110,7 @@ crate
   use envelope::NotificationHeader
   use envelope::RequestHeader
   use envelope::ResultHeader
+  use failures::error_line::error_line_of
   use failures::errors::CallError
   use failures::errors::CapacityError
   use failures::errors::ConnectError
@@ -120,10 +121,10 @@ crate
   use failures::errors::Refusal
   use failures::errors::ResolverError
   use failures::errors::TransportError
+  use failures::escaped::escaped_of
   use failures::failure::Failure
   use failures::failure::FailureOrigin
   use failures::failure::ProcedureAddress
-  use failures::failure::escaped_of
   use failures::violations::CLOSING_BYTES
   use failures::violations::Judged
   use failures::violations::ReadViolations
@@ -1113,6 +1114,8 @@ crate::envelope::payloads
   struct JsonOf<T>
     fn new() -> Self
     implements Clone, Debug, Default, PayloadCodec
+crate::failures::error_line
+  fn error_line_of(error: &dyn Error) -> String
 crate::failures::errors
   enum Refusal #[non_exhaustive]
     Duration(DurationRefusal)
@@ -1177,6 +1180,8 @@ crate::failures::errors
     fn cancelled_by<M: Into<String>>(message: M, source: Arc<dyn Error + Send + Sync>) -> Self
     implements Display, Error, From
     derives Clone, Debug
+crate::failures::escaped
+  fn escaped_of(text: &str) -> Cow<'_, str>
 crate::failures::failure
   enum FailureOrigin #[non_exhaustive]
     Local
@@ -1215,7 +1220,6 @@ crate::failures::failure
     fn record(&self) -> FailureRecord
     implements Display, Error
     derives Clone, Debug
-  fn escaped_of(text: &str) -> Cow<'_, str>
 crate::failures::violations
   struct Violation
     pub bounds: Option<Map<String, Value>>
