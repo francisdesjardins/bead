@@ -34,6 +34,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   one. The guides, each language's README and beadc's are shorter. The `BEADC-TODO.md` that `beadc init` writes names the new install guide.
 - The documents are brought to 0.20.0: the records, their index, the matrix and the READMEs state what
   0.20.0 carries as what holds, and the index keeps ahead what this release leaves.
+- The guides for teams take 0.20.0's image, tarball and packages, and their scenario is built and run
+  again against them. The getting-started guide gives the C# server's project file whole, where its
+  `dotnet add package` failed for want of one. A check that fails in the archives' block no longer
+  closes the reader's shell.
 - **Breaking:** on the Rust side, `SessionManager`'s `touch`, its two `update_*_inactivity_timeout`
   and its two `reset_*_inactivity_timeout` give a `CallError::Refused` when the clock refuses their
   timer, and the timer before it runs on. An update gave `None`, as for a connection with no session,

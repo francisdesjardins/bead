@@ -2,7 +2,7 @@
 
 These recipes pick up where [the getting-started project](getting-started.md) ends: who may call, how a
 resolver signs someone in, whom to notify, what happens when a connection drops, how to test a resolver, how
-to watch the server, and how to see a page's calls. They use Bead 0.19.0. Most build on the project's
+to watch the server, and how to see a page's calls. They use Bead 0.20.0. Most build on the project's
 `StationService` and its C# server over WebSocket. The recipes on sessions and roles use an
 [office's service](#the-offices-service), and the one on tests uses [`examples/hello`](../../examples/hello).
 
@@ -21,7 +21,7 @@ A client outside a browser can also write an `Authorization` header on its WebSo
 `ELSEWHERE` stands for a credential the transport carries like that, beside the envelope.
 
 **The server verifies.** `ServerOptions.Credentials` holds the keys and the audience. This
-compiles against the 0.19.0 packages, beside the getting-started project's `MetricsRegistry`:
+compiles against the 0.20.0 packages, beside the getting-started project's `MetricsRegistry`:
 
 ```csharp
     public static ServerOptions Options(JsonElement jwk, MetricsRegistry metrics)
@@ -85,7 +85,7 @@ its wiring takes, `Options = HelloResolversOf.ServerOptions(dependencies)`:
 
 **A hook reads the call's session.** A hook is synchronous: it sees the request's connection and
 header, never its payload, and its call's session, `request.Session`. A `JWT`'s session data is
-its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.19.0
+its claims set, a `JsonElement`, so a hook admits on a claim. This one compiles against the 0.20.0
 packages too:
 
 ```csharp
@@ -1277,7 +1277,7 @@ The release attaches no extension. To run the panel of the same release as the p
 build it from Bead's sources at the release's tag:
 
 ```sh
-git clone --branch v0.19.0 https://github.com/francisdesjardins/bead bead-source
+git clone --branch v0.20.0 https://github.com/francisdesjardins/bead bead-source
 cd bead-source/implementations/typescript
 node .yarn/releases/yarn-4.18.1.cjs install --immutable
 node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/dist/
@@ -1285,7 +1285,7 @@ node .yarn/releases/yarn-4.18.1.cjs devtools:build   # unpacked, into devtools/d
 
 Yarn 4 is vendored under `.yarn/releases/`; where `yarn` is installed, `yarn install --immutable`
 and `yarn devtools:build` are the same. The extension's manifest names the package's version,
-0.19.0. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
+0.20.0. Then, in Chrome, open `chrome://extensions`, turn on developer mode, choose
 **Load unpacked**, and pick `devtools/dist/`.
 
 The panel shows what came after it opened, and the getting-started page makes its calls as it
