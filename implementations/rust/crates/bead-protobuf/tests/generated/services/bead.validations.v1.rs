@@ -5133,4 +5133,4 @@ fn rules_of_patterns_long(message: &super::super::super::super::messages::bead::
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;
