@@ -2443,16 +2443,17 @@ own: one port for two transports comes from a proxy in front of them.
 
 _Vectors: `connectTargets`, `connectTargetRefusals`._
 
-15.15. A client's connect ends in one of four ways: its connection opens; it is cancelled; its time,
-`transportClient.connectTimeout`, runs out; or its application disposes of its client, ending the
-attempt under way. Each of the last three ends what it awaits at once: its credential, its server's
-answer, what sends its requests or its upgrade, its own or one its application supplies. The connect
-fails, told apart as cancelled, timed out or disposed, and its client is closed.
-The first of these ends to come is the one it fails by. A dispose or a timeout that finds the signal
-already ended comes second to it. A refusal the connect already read is what it fails with, and an
-end that comes after it replaces nothing. A reconnection's
-attempt so ended leaves the reconnection to go on, unless the reconnection's own signal ends it, or
-its client's dispose, which ends it as that signal does. The attempt's end is told to what it
+15.15. A client's connect ends in one of five ways: its connection opens; it is cancelled; its time,
+`transportClient.connectTimeout`, runs out; its application disposes of its client, ending the attempt
+under way; or, over a broker, its participant stops (section 15.21). Each of the last four ends what
+it awaits at once: its credential, its server's answer, what sends its requests or its upgrade, its
+own or one its application supplies. The connect fails, told apart as cancelled, timed out, disposed
+or stopped, and its client is closed. The first of these ends to come is the one it fails by. A
+dispose, a timeout or a stop that finds the signal already ended comes second to it. A refusal the
+connect already read is what it fails with, and an end that comes after it replaces nothing. A
+reconnection's attempt so ended leaves the reconnection to go on, unless the reconnection's own
+signal ends it, or its client's dispose or its participant's stop, each of which ends it as that
+signal does. The attempt's end is told to what it
 awaits: its credential's ask hears it by the signal it is asked with, whether the attempt opened or
 not, and what that telling throws or holds reaches neither the connect nor its refusal. What the
 connect draws as it ends, or after it ends, is let go, and its server told where the transport can
@@ -2652,16 +2653,18 @@ RESET, at once, unclean, whatever its order. A parcel of a pair its receiver doe
 dropped in silence, but an ACCEPT, answered as section 15.18 says. A parcel its broker refuses, or
 says no subscriber takes, ends its connection, unclean, as a dropped socket does: its peer's inbox
 is gone. One its broker or its adapter refuses is reported, naming the refusal; one no subscriber
-takes, or one failed by its participant's stop or its link's loss, is not (section 15.1). What ends
-a client's connection while its connect is under way fails that connect and is not reported. A
+takes, or one failed by its participant's stop or its link's loss, is not (section 15.1). What ends a client's connection while its connect is under way is an end of that connect like
+those of section 15.15: the first to come fails it, and it is not reported. A REFUSE, or its link's
+loss, that comes while the connect awaits its answer is one too. Its broker's own answer to its OPEN,
+a refusal or that no subscriber takes it, is none: an end that comes before the connect fails by it
+is the one that connect fails by. A
 refusal or a loss of its own fails it in its own words, its cause; its link's loss or its takeover
 fails it as it fails a connect still awaiting its answer; and its server's CLOSE or RESET, its
 peer's GONE, or a parcel no subscriber takes fails it as its server's close. Of a client's
 connections, a refusal is reported only of the one its connect returned open last, whether its
 client holds it or let it go. A refusal of any other is dropped whenever it comes: one of a
 connection whose connect is under way or ended without opening, or of one that a later
-connection's opening replaced. An ACCEPT that comes as its connect gives up is let go by a RESET of
-its pair. Its client sends that RESET when the ACCEPT came first, and drops its refusal; otherwise
+connection's opening replaced. An ACCEPT that comes as its connect gives up is let go by a RESET of its pair. It says nothing to a connect its client made since. Its client sends that RESET when the ACCEPT came first, and drops its refusal; otherwise
 its participant sends it, holding no connection of that pair, and reports its refusal as it reports
 any parcel of no connection (section 15.1). Each end PINGs a connection once
 nothing of it has come for `heartbeat` — 30 seconds by default, or never — and closes it with 4001
@@ -2702,8 +2705,7 @@ its incarnation, telling nothing, so that its next link holds no subscription a 
 the OPENs its server's transports hold stay held for the next link. A takeover heard then fences it,
 as at any other time, unless its stop is under way, which ends the link itself. Its reconnection is
 its application's to bound, by its attempts, by a signal, or not at all, and ends at once when the
-participant stops, in a wait or once its attempt under way failed, no wait told after it, the stop
-its cause; once it ends, the participant reports it, and its next start or connect links it anew. A
+participant stops, in a wait or once its attempt under way failed, no wait told after it, the stop its cause unless its signal ended first. Once it ends, the participant reports it, and its next start or connect links it anew. A
 reconnection its participant's stop ends is reported before that stop tells `stopped`, and the stop
 settles after both. A participant's stop ends its link in place, and with it what is under way as it
 is called: if its link is up, it lets go of each name its broker holds or was asked to hold on the
@@ -2733,12 +2735,11 @@ attempt of its reconnection, fails that link, stopped as it started, though it h
 before its stop: it lets go of no name itself, gives up its adapter's start under way and ends its
 link once that start settled, never while it runs, so that nothing that start linked or subscribed
 outlives the stop, nor meets its id's next link. A stop called again settles with the first, and a
-start made while a stop is under way is its application's misuse. A client's connect made before its
-participant's stop settles fails at once, stopped as it connected, whether it awaits its answer or
-its participant's link; a client's
-reconnection under way, or called, before the stop settles ends as its own signal ends it (section
-15.15), at once, in a wait or once its attempt under way failed, no wait told after it, the stop
-its cause. What a stop ended is told as that stop's, though a start follows it at once. Once its
+start made while a stop is under way is its application's misuse. A client's connect made before its participant's stop settles fails at once, stopped as it connected
+unless another of its ends came first (section 15.15), whether it awaits its participant's link, its
+answer or its opening. A client's reconnection under way, or called, before the stop settles ends
+as its own signal ends it (section 15.15), at once, in a wait or once its attempt under way failed,
+no wait told after it, the stop its cause unless its signal or its client's dispose ended it first. What a stop ended is told as that stop's, though a start follows it at once. Once its
 stop settled, its broker hands the participant nothing: a parcel to its inbox, or to a name no other
 participant serves, finds no subscriber, except an OPEN a name's queue holds through the stop
 (section 15.38), by the word of the broker its link reached, whatever another node of a cluster

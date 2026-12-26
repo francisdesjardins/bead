@@ -17,6 +17,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Over MQTT 5, a start lets a name go before it serves it alone where its broker holds it in its
   group, or the reverse. The start fails where the broker refuses the let-go. The participant's
   stop frees such a name.
+- On the C# side, a broker client's connect cancelled or timed out before its participant stops
+  throws the `OperationCanceledException` or `TimeoutException` of that end.
+- On the C# and Rust sides, a broker client's connect whose broker refused its OPEN or said that
+  no participant serves the name can fail by an end that arrives before the connect reads that
+  answer, as on the TypeScript side.
 - On the C# side, `HttpCaller` refuses a null value with an `ArgumentNullException` that names it,
   whatever its payload's encoding. A `json` or a `raw` one threw a `NullReferenceException`.
 - **Breaking:** the TypeScript side's optional peers start at the version its tests run: `ws`
@@ -267,9 +272,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   credential it presents. It failed as `UNREACHABLE` or `SESSION_REQUIRED` for some.
 - On the TypeScript side, a client's `activity` tells a notification that does not decode, as the
   other sides do.
-- A connect ended twice before it settles fails by the first end on every side: its cancel, its
-  dispose or its timeout. Over a broker, where a participant's stop or a server's close
-  is one of the two, the end named may be the second: `docs/support.md` says which, as an open row.
+- A connect ended twice before it settles fails by the first end on every side. Over a broker, its
+  participant's stop, its server's refusal and its server's close count among those ends (spec 15.15,
+  15.21).
+- A connect cancelled as it opens fails cancelled over every transport.
+- A reconnection over a broker names its participant's stop as its cause when the stop comes first.
 - On the C# side, the exception of a cancelled connect, or of a broker client's cancelled
   reconnection, carries the token its caller cancelled. A connect ended by a dispose says the same
   words over every transport, with no inner exception. Over HTTP, and over WebSocket with a `Tls` of

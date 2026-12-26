@@ -230,8 +230,10 @@ before that word is answered, never acknowledged by an adapter that takes no pub
 A name its broker refuses to let go, or does not let go within that bound, is reported unless its
 link was lost meanwhile, a down its adapter tells during the stop noted for it, and stays held until
 the link ends. What is under way as the stop is called ends with it: a link's start, stopped as it started; a client's connect awaiting its answer or its
-participant's link, stopped as it connected, at once; the participant's own reconnection and a
-client's, at once, cancelled, as a client's dispose ends one, the stop their cause. Each operation
+participant's link, stopped as it connected, at once unless another of its ends came first
+([0063](0063-a-transport-client-behaves-alike-whatever-its-transport.md)); the participant's own
+reconnection and a client's, at once, cancelled, as a client's dispose ends one, the stop their
+cause unless their own signal ended first. Each operation
 reads the stop it met, never a later one, so what a stop ended is told as that stop's though a start
 follows it at once. What is called once the stop settled links the participant anew, another
 incarnation, as over one whose reconnection ended: its start, a server's start over it, or a
