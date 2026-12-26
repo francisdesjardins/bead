@@ -1,7 +1,7 @@
 // ── Proto records ─────────────────────────────────────────────────────────────
 
 // A `proto` payload's records, read against its message before protobuf-es reads them (decision
-// 0028): what protobuf refuses where the library reads on, what spec 17.9.5 and 17.9.6 level, and
+// 0028): what protobuf refuses where the library reads on, what spec 17.9.5 levels, what 17.9.6 keeps out of a map, and
 // a singular closed enum's undeclared number, dropped (17.9.8). Its shape is the descriptor's,
 // by type alone: no protobuf code loads here.
 

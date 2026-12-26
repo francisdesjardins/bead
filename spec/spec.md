@@ -3713,9 +3713,10 @@ generator writes for the message. What is Bead's:
    its message, so every side refuses it. A repeated scalar of a numeric type takes its own wire
    type and the length-delimited, packed or not
    ([Encoding](https://protobuf.dev/programming-guides/encoding/), "Packed Repeated Fields").
-6. A map's entry with a field other than its key and its value does not read (section 17.2), where
-   protobuf's reference parsers skip it: one stock library reads such an entry apart, so every side
-   refuses it.
+6. A map's entry with a field other than its key and its value does not read (section 17.2).
+   protobuf's own parsers part on one: C++, Java and Go skip the field and keep the entry, and upb, by
+   which Python, Ruby and PHP read, keeps the whole entry out of the map, among the message's unknown
+   fields. So every side refuses it, and no two readers act on different maps.
 7. A message that leaves a field of `LEGACY_REQUIRED` presence unset — proto2's `required`, an
    edition's `features.field_presence = LEGACY_REQUIRED` — does not read (section 17.2), and a
    writer MUST refuse to write it. protobuf has such a field "required for parsing and
