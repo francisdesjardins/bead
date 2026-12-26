@@ -47,7 +47,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   no participant serves the name can fail by an end that arrives before the connect reads that
   answer, as on the TypeScript side.
 - A WebSocket waits for the echo of its ping from the last read of a message. The heartbeat ends
-  when the closing handshake begins, and the close timeout bounds the connection from then on.
+  when the closing handshake begins, and the close timeout bounds the connection from then on. On the
+  C# side, a peer that has not read what waited by then loses it, as on the other sides.
 - The OpenAPI document beadc writes refuses a day its month does not have, such as `2026-02-30`.
   The schema and the gateway apply the same calendar rule.
 
