@@ -2922,7 +2922,7 @@ type is `BROKER`, and it never leaves the process, so it is secure.
 
 ### MQTT 5
 
-_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttConnect`._
+_Vectors: `mqttPublishBounds`, `mqttAcknowledgementCodes`, `mqttFirstBytes`, `mqttConnect`._
 
 15.25. A broker of MQTT 5.0
 ([OASIS MQTT 5.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)) carries a
@@ -2935,8 +2935,11 @@ packets it holds ([MQTT 5.0 §6](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/m
 It reads the bytes of each binary message its broker sends, in their order, as one stream of
 packets as its frames come, a packet across messages or across a message's fragments read whole
 and several in one frame each read, each held to its own Maximum Packet Size alone (section
-15.29), with no bound on a message of its own; a message of any other type closes its network
-connection ([MQTT-6.0.0-1], [MQTT-6.0.0-2]). Its upgrade offers no extension. A platform that
+15.29), with no bound on a message of its own; a message of any other type, an empty one too, closes
+its network connection ([MQTT-6.0.0-1], [MQTT-6.0.0-2]) before any of its bytes is read as a packet,
+at its first fragment, or once it is whole on a platform that hands one on only so. Its upgrade
+offers no extension, and an answer to it that does not name `mqtt` in one field line, byte for byte
+(section 15.2), fails its start before its CONNECT goes. A platform that
 hands a message on only once it is whole bounds it
 ([RFC 6455 §10.4](https://www.rfc-editor.org/rfc/rfc6455#section-10.4);
 [`docs/support.md`](../docs/support.md), "Differences").
@@ -2948,43 +2951,47 @@ whose CONNACK says Shared Subscription Available 0, or that answers a shared sub
 0x9E, offers no group: its adapter refuses one, and a name over it is served by one participant
 alone (section 15.18). Its connections' handles' type is `MQTT` (section 15.1).
 
-15.26. A participant's link is one network connection. Its CONNECT carries Protocol Version 5;
-Clean Start 1 and a Session Expiry Interval of 0, left out as its default, so that its
-broker keeps no session past it and each link is a new incarnation (section 15.21); its
-participant's id as its Client Identifier, whatever its URL's query names; the deployment's authentication, a User Name, the id,
-with its password as its Password, or without one where its adapter is given neither a password nor
-a TLS client certificate, or none where its client certificate authenticates it; a Receive Maximum
-of 65,535; a Topic Alias Maximum of 0, left out as its default, so that its broker sends
-no alias; its `maximumPacketSize` as its Maximum Packet Size; its `keepAlive`, in whole seconds
-rounded up, as its Keep Alive. Where its adapter leaves a will, the will is its participant's GONE
-to its departure, of QoS 1, RETAIN 0 and a Will Delay Interval of 0, left out as its default, so that its broker publishes it as it sees the link close without a clean end, a takeover
-by another link of its Client Identifier among them. What its CONNECT carries for one fixture is
-the group `mqttConnect` of `spec/vectors.json`. A link is established once its CONNACK's Reason Code
-is 0x00, its Session Present 0 and its Maximum QoS not 0, as that CONNACK is read, its packets
-judged in the order they came
-([MQTT 5.0 §4.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A CONNACK of
-any other Reason Code, of Session Present 1 or of Maximum QoS 0 fails its start whatever comes after
-it, as does no CONNACK within `connectTimeout` of its start, and its adapter reads nothing of its
-network connection past such a CONNACK. Under Clean Start 1 its broker keeps no session for it, and
-a client without a session closes its network connection on a Session Present of 1 ([MQTT-3.2.2-4],
-[MQTT 5.0 §3.2.2.1.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A start
-that fails once its network connection opened closes it and sends no DISCONNECT. At a Session
-Present of 1 under Clean Start 1, a Protocol Error ([MQTT-3.2.2-2]), that departs from
-[MQTT 5.0 §4.13.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html), which asks a
-client to send a DISCONNECT of 0x82 before it closes. Once established, a link that ends other than
-by its stop is lost, its down told once, before or after its start settles, and its start succeeds
-all the same; its stop ends it as it ends any link established. A subscription or a publication its
-application gives up once its packet may have gone and before its outcome came, a SUBSCRIBE or a
-PUBLISH of QoS 1 sent, or a PUBLISH of QoS 0 not yet written (section 15.28), loses its link, no
-DISCONNECT, since what was asked may take effect yet, and what else that link awaits fails with it;
-a publication given up while it waits on the Receive Maximum leaves unsent, its link kept. Its
-password is one its adapter is given, or one a provider it is given answers, asked anew at each
-link's start, outside its application's call to start, before its network connection opens, under
-that start's signal and its stop, and within the same
-`connectTimeout`: an ask that outlives it, or that a stop meets, fails that start whether or not its
-provider hears its signal, a later answer serving nothing, and its provider's signal is aborted once
-that start ends, linked or not. A password is UTF-8 text, never empty and holding no NUL
-([`docs/support.md`](../docs/support.md), "Leveled down"): its adapter is refused as it is built
+15.26. A participant's link is one network connection. Its CONNECT carries Protocol Version 5; Clean
+Start 1 and a Session Expiry Interval of 0, left out as its default, so that its broker keeps no
+session past it and each link is a new incarnation (section 15.21); its participant's id as its
+Client Identifier, whatever its URL's query names; the deployment's authentication, a User Name, the
+id, with its password as its Password, or without one where its adapter is given neither a password
+nor a TLS client certificate, or none where its client certificate authenticates it; a Receive
+Maximum of 65,535; a Topic Alias Maximum of 0, left out as its default, so that its broker sends no
+alias; its `maximumPacketSize` as its Maximum Packet Size; its `keepAlive`, in whole seconds rounded
+up, as its Keep Alive. Where its adapter leaves a will, the will is its participant's GONE to its
+departure, of QoS 1, RETAIN 0 and a Will Delay Interval of 0, left out as its default, so that its
+broker publishes it as it sees the link close without a clean end, a takeover by another link of its
+Client Identifier among them. What its CONNECT carries for one fixture is the group `mqttConnect` of
+`spec/vectors.json`. A link is established once its CONNACK's Reason Code is 0x00, its Session
+Present 0 and its Maximum QoS not 0, as that CONNACK is read, its packets judged in the order they
+came ([MQTT 5.0 §4.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A CONNACK
+of any other Reason Code, of Session Present 1 or of Maximum QoS 0 fails its start whatever comes
+after it, as does no CONNACK within `connectTimeout` of its start, and its adapter hands on and
+acknowledges nothing past such a CONNACK. A start also fails on a first packet its client reads that
+is no CONNACK ([MQTT-3.2.0-1]), once it came whole: a DISCONNECT is named by its Reason Code, any
+other as another packet, its body not judged. A CONNACK whose reserved flags are not 0
+([MQTT-3.2.2-1]) is a packet its client cannot read (section 15.29), whatever its Session Present
+and its Reason Code. Under Clean Start 1 its broker keeps no session for it, and a client without a
+session closes its network connection on a Session Present of 1 ([MQTT-3.2.2-4], [MQTT 5.0
+§3.2.2.1.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A start that fails
+once its network connection opened closes it. At a Session Present of 1 under Clean Start 1, a
+Protocol Error ([MQTT-3.2.2-2]), it sends a DISCONNECT of 0x82 before it closes ([MQTT 5.0
+§4.13.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), its failure told at
+once. Any other start that fails sends no DISCONNECT ([`docs/support.md`](../docs/support.md),
+"Leveled down"). Once established, a link that ends other than by its stop is lost, its down told
+once, before or after its start settles, and its start succeeds all the same; its stop ends it as it
+ends any link established. A subscription or a publication its application gives up once its packet
+may have gone and before its outcome came, a SUBSCRIBE or a PUBLISH of QoS 1 sent, or a PUBLISH of
+QoS 0 not yet written (section 15.28), loses its link, no DISCONNECT, since what was asked may take
+effect yet, and what else that link awaits fails with it; a publication given up while it waits on
+the Receive Maximum leaves unsent, its link kept. Its password is one its adapter is given, or one a
+provider it is given answers, asked anew at each link's start, outside its application's call to
+start, before its network connection opens, under that start's signal and its stop, and within the
+same `connectTimeout`: an ask that outlives it, or that a stop meets, fails that start whether or
+not its provider hears its signal, a later answer serving nothing, and its provider's signal is
+aborted once that start ends, linked or not. A password is UTF-8 text, never empty and holding no
+NUL ([`docs/support.md`](../docs/support.md), "Leveled down"): its adapter is refused as it is built
 given one that is not, a password and a provider both, or either beside a TLS client certificate,
 and its start fails on a provider's answer that is not. Its password crosses off the machine under
 TLS, or over a leg its application says is secured elsewhere ([RFC 4616
@@ -3008,34 +3015,38 @@ leading C0 controls, spaces, U+00A0 and U+FEFF are set aside, and opens the text
 §4.2](https://www.rfc-editor.org/rfc/rfc3986#section-4.2). Each span starts past the run of `/` and
 `\` that opens it and ends before the next `/`, `?` or `#`. Its Keep Alive in force is the shorter
 of its CONNECT's Keep Alive and its CONNACK's Server Keep Alive, its CONNECT's where its CONNACK
-names none or 0: a client may send a PINGREQ at any time, and
-one that sends within the shorter never passes the Server Keep Alive it uses ([MQTT-3.1.2-21],
-[MQTT-3.2.2-21],
-[MQTT 5.0 §3.1.2.10](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). It sends a
-packet within each Keep Alive in force, a PINGREQ once nothing else went for that long, and a
-PINGREQ whose PINGRESP has not come within half the Keep Alive in force loses its link, no
-DISCONNECT, its will going. Its broker counts its link lost silent for half again as long as the
-Server Keep Alive its CONNACK names, or as its CONNECT's Keep Alive where it names none, and counts
-nothing under a Server Keep Alive of 0 ([MQTT-3.1.2-22], [MQTT-3.2.2-22]): its will then goes on no
-silence, and its peers find it gone by their heartbeat (section 15.21). A participant's stop takes
-no new publication; once what it was handed has gone, each
-PUBACK come, it sends an UNSUBSCRIBE for each filter its link asked or holds, its inbox, its names
-and its peers' departures, one whose SUBSCRIBE went with no SUBACK yet among them, all at once, and
-awaits their UNSUBACKs together, then the settle of each message it handed on, what it was handed,
-those UNSUBACKs and those settles within one `connectTimeout` of its call. The PUBACK of each of
-those settles goes before its DISCONNECT ([MQTT-4.3.2-4], [MQTT-4.5.0-2]), as its broker completes
-what it began to deliver ([MQTT-3.10.4-3]). What it hands on meanwhile it waits for too, so a broker
-that keeps sending holds its stop to that bound. It then ends its link with a DISCONNECT of Reason
-Code 0x00, within a `connectTimeout` of its own, so that no will goes, an UNSUBACK that refuses, or
-none within that time, ending it all the same. Its stop settles within two `connectTimeout`s of its
-call. A link lost before that DISCONNECT is written ends its stop at once, no down told, and a
-DISCONNECT not begun by then never goes ([`docs/support.md`](../docs/support.md), "Differences"). A
-stop asked again while it is under way settles with it. The stop of a link that is down sends
-nothing. A DISCONNECT its broker sends of Reason Code 0x8E is its link taken over (section 15.21);
-any other end of its network connection, over a WebSocket its broker's close among them, is its link
-lost. Nothing of a link reaches another: no library reconnects it, subscribes again for it, holds
-what it publishes while it is down, or keeps its aliases, and what is asked of a link that is down
-is refused at once.
+names none or 0: a client may send a PINGREQ at any time, and one that sends within the shorter
+never passes the Server Keep Alive it uses ([MQTT-3.1.2-21], [MQTT-3.2.2-21], [MQTT 5.0
+§3.1.2.10](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). It sends a packet
+within each Keep Alive in force, a PINGREQ once nothing else went for that long, and a PINGREQ whose
+PINGRESP has not come within half the Keep Alive in force loses its link, no DISCONNECT, its will
+going. Its broker counts its link lost silent for half again as long as the Server Keep Alive its
+CONNACK names, or as its CONNECT's Keep Alive where it names none, and counts nothing under a Server
+Keep Alive of 0 ([MQTT-3.1.2-22], [MQTT-3.2.2-22]): its will then goes on no silence, and its peers
+find it gone by their heartbeat (section 15.21). A participant's stop takes no new publication; once
+what it was handed has gone, each PUBACK come, it sends an UNSUBSCRIBE for each filter its link
+asked or holds, its inbox, its names and its peers' departures, one whose SUBSCRIBE went with no
+SUBACK yet among them, all at once, and awaits their UNSUBACKs together, then the settle of each
+message it handed on, what it was handed, those UNSUBACKs and those settles within one
+`connectTimeout` of its call. The PUBACK of each of those settles goes before its DISCONNECT
+([MQTT-4.3.2-4], [MQTT-4.5.0-2]), as its broker completes what it began to deliver
+([MQTT-3.10.4-3]). What it hands on meanwhile it waits for too, so a broker that keeps sending holds
+its stop to that bound. It then ends its link with a DISCONNECT of Reason Code 0x00, within a
+`connectTimeout` of its own, so that no will goes, an UNSUBACK that refuses, or none within that
+time, ending it all the same. Its stop settles within two `connectTimeout`s of its call. A link lost
+before that DISCONNECT is written ends its stop at once, no down told, and a DISCONNECT not begun by
+then never goes ([`docs/support.md`](../docs/support.md), "Differences"). A stop asked again while
+it is under way settles with it. The stop of a link that is down sends nothing. A DISCONNECT its
+broker sends of Reason Code 0x8E is its link taken over (section 15.21); any other end of its
+network connection, over a WebSocket its broker's close among them, is its link lost. A DISCONNECT
+its broker sends ends its link once it came whole, by its Reason Code alone, 0x00 where it holds
+none, whatever else it carries, whether or not its broker closes behind it ([MQTT 5.0
+§3.14.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A message its
+application has not settled holds none of that back, and nothing after that DISCONNECT is handed on
+or acknowledged. Read before its stop's own DISCONNECT is written, it ends that stop at once, no
+down told. Nothing of a link reaches another: no library reconnects it, subscribes again for it,
+holds what it publishes while it is down, or keeps its aliases, and what is asked of a link that is
+down is refused at once.
 
 Nothing it reads once its DISCONNECT is asked is handed on or acknowledged, and a message its
 participant settles after then is not acknowledged. Its acknowledgements already under way go first,
@@ -3049,7 +3060,9 @@ its stop hold that wait. Once its DISCONNECT is written, it drops what it reads,
 read among it, and reads on to its broker's end ([`docs/support.md`](../docs/support.md),
 "Differences").
 
-Over a WebSocket, it sends one close once its 101 was read. Its stop sends it after its DISCONNECT,
+Over a WebSocket, it sends one close once its 101 was read. An upgrade its adapter refuses at its
+answer opens no WebSocket and has no close, but in a page whose browser opened it. Its stop sends it
+after its DISCONNECT,
 with status code 1000 ([RFC 6455 §7.4.1](https://www.rfc-editor.org/rfc/rfc6455#section-7.4.1)), and
 so does every other end it makes: a start that fails, a link lost on what it read or on its Keep
 Alive, a subscription or a publication given up once its packet may have gone, and a DISCONNECT from
@@ -3076,13 +3089,15 @@ no down told. At its other ends, a link's down and a start's failure are told at
 Over TCP, its stop ends its own writing once its DISCONNECT is written, under TLS its `close_notify`
 first ([RFC 8446 §6.1](https://www.rfc-editor.org/rfc/rfc8446#section-6.1)), then reads on to its
 broker's end of the connection, handing nothing on and acknowledging nothing, so that what its
-broker sends meanwhile does not reset the connection and drop what it wrote
-([RFC 9293 §3.6.1](https://www.rfc-editor.org/rfc/rfc9293#section-3.6.1)). That wait lasts at most 5
-seconds from the moment its DISCONNECT is written, as over a WebSocket; past it, its connection ends
-all the same. Its stop settles when that wait ends, or once its DISCONNECT's `connectTimeout` runs
-out, its connection then ended at once, no down told. Every other end closes its connection at once
-and writes nothing it had not begun to write, no `close_notify` among it: a lost link's down is told
-as it is lost, but at its stop, and a start's failure as it fails. A link whose TLS sends no
+broker sends meanwhile does not reset the connection and drop what it wrote ([RFC 9293
+§3.6.1](https://www.rfc-editor.org/rfc/rfc9293#section-3.6.1)). That wait lasts at most 5 seconds
+from the moment its DISCONNECT is written, as over a WebSocket; past it, its connection ends all the
+same. Its stop settles when that wait ends, or once its DISCONNECT's `connectTimeout` runs out, its
+connection then ended at once, no down told. A start that fails at a Session Present of 1 ends its
+connection the same way behind its DISCONNECT, at most 5 seconds from its failure, which a stop
+asked meanwhile neither awaits nor shortens. Every other end closes its connection at once and
+writes nothing it had not begun to write, no `close_notify` among it: a lost link's down is told as
+it is lost, but at its stop, and a start's failure as it fails. A link whose TLS sends no
 `close_notify` at its end of writing ends it without one ([`docs/support.md`](../docs/support.md),
 "Differences").
 
@@ -3158,14 +3173,22 @@ sent.
 
 15.29. A participant acknowledges a PUBLISH of QoS 1 with a PUBACK of Reason Code 0x00 once its core
 took its parcel (section 15.19), never with one of 0x80 or more. It drops in silence, and
-acknowledges, a PUBLISH whose RETAIN is 1. A packet past its own Maximum Packet Size, counted from
-its fixed header's Remaining Length as section 15.30 counts one, is a Protocol Error
+acknowledges, a PUBLISH whose RETAIN is 1. It asks for no message of QoS 2 (section 15.27). One that
+comes all the same it drops in silence too, its link kept, and completes its exchange: a PUBREC of
+Reason Code 0x00 answers its PUBLISH, and a PUBCOMP of 0x00 its PUBREL ([MQTT 5.0
+§4.3.3](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). A packet past its own
+Maximum Packet Size, counted from its fixed header's Remaining Length as section 15.30 counts one,
+is a Protocol Error
 ([MQTT 5.0 §3.1.2.11.4, §4.13.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html));
 so is a PUBACK, a SUBACK or an UNSUBACK of a Reason Code under 0x80 that its packet's table does not
 name, the tables `mqttAcknowledgementCodes` holds ([MQTT-3.4.2-1], [MQTT-3.9.3-2], [MQTT-3.11.3-2]),
 and a SUBACK or an UNSUBACK whose count of Reason Codes is not one, its SUBSCRIBE's or its
 UNSUBSCRIBE's one filter ([MQTT-3.8.4-6], [MQTT-3.11.3-2]), whether or not a request of its link
-awaits it; any other packet its client cannot read is a Malformed Packet or a Protocol Error that
+awaits it. A packet whose first byte, its type and its flags, is not one the group `mqttFirstBytes`
+of `spec/vectors.json` has a client read, an AUTH among them, is a Malformed Packet or a Protocol
+Error ([MQTT-2.1.3-1], [MQTT-3.3.1-2], [MQTT-3.3.1-4], [MQTT-4.12.0-6], [MQTT 5.0
+§2.1.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), judged as that byte is
+read. Any other packet its client cannot read is a Malformed Packet or a Protocol Error that
 client finds
 ([MQTT 5.0 §4.13.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)).
 On each it closes its network connection, reading nothing more of it, one past its bound as it reads

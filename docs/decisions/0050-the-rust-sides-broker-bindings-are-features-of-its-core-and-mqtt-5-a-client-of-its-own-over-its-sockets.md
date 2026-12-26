@@ -211,18 +211,19 @@ of subprotocol `mqtt`. It writes CONNECT (Clean Start 1, Session Expiry 0, Recei
 Topic Alias Maximum 0, its Maximum Packet Size, its Keep Alive, User Name and Password as 0041 has
 them, the will of GONE at QoS 1, RETAIN 0, Delay 0), PUBLISH (QoS 0 or 1, RETAIN 0, a Message Expiry
 Interval alone), PUBACK (0x00), SUBSCRIBE (one filter, QoS 1, No Local 0, Retain As Published 0,
-Retain Handling 2), UNSUBSCRIBE (one filter), PINGREQ and DISCONNECT (0x00); it reads CONNACK,
-PUBLISH, PUBACK, SUBACK, UNSUBACK, PINGRESP and DISCONNECT, each property in any order §2.2.2
-allows, and refuses AUTH; it refuses a PUBACK, a SUBACK or an UNSUBACK of a Reason Code under 0x80
-its table does not name as it reads it, and its adapter a SUBACK or an UNSUBACK of more than one
-code, before it looks for what awaits it (15.29). Eleven packets, which the other sides' libraries
+Retain Handling 2), UNSUBSCRIBE (one filter), PINGREQ, PUBREC and PUBCOMP (0x00, for a PUBLISH of
+QoS 2 it drops) and DISCONNECT (0x00, and 0x82 at a Session Present of 1); it reads CONNACK,
+PUBLISH, PUBACK, PUBREL, SUBACK, UNSUBACK, PINGRESP and DISCONNECT, each property in any order
+§2.2.2 allows, a DISCONNECT by its Reason Code alone, and refuses any other at its first byte, by
+the group `mqttFirstBytes`; it refuses a PUBACK, a PUBREL, a SUBACK or an UNSUBACK of a Reason Code
+under 0x80 its table does not name as it reads it, and its adapter a SUBACK or an UNSUBACK of more
+than one code, before it looks for what awaits it (15.29). Fourteen packets, which the other sides' libraries
 write and read; `mqtt/packets.ts` and `MqttPackets.cs` count a PUBLISH as `packets.rs` does (15.30).
 
 What it holds by construction: its quota per incarnation, **no other packet delayed for it**
 ([MQTT-3.3.4-8]). Each packet is counted as `S = 1 + v(R) + R` before it goes and refused past its
 CONNACK's bound (15.30). A packet past its own bound or one it cannot read loses the MQTT link
-without a DISCONNECT (15.29). The matrix's "Leveled down" names the bound and its Differences give
-the C# exception for AUTH.
+without a DISCONNECT (15.29). The matrix's "Leveled down" names the bound.
 
 Over a WebSocket, it judges the upgrade as
 [RFC 6455 §4.1](https://www.rfc-editor.org/rfc/rfc6455#section-4.1) asks and offers no extension.
@@ -313,13 +314,14 @@ Windows leg runs every scripted twin; the fixture's twins and the cases skip the
   `transcoding` and `gateway` alone, and with all.
 - **Three serve `interop-both`**, the TypeScript, C# and Rust servers.
 - **The Rust side keeps to every leveled row the MQTT 5 binding holds**: no DISCONNECT of 0x95, 0x81
-  or 0x82, and none at its stop after a packet it cannot read, each WebSocket message one frame, a
+  or 0x82 on a packet it refuses, and none at its stop after one, a close of 1000 on a text WebSocket
+  message, each WebSocket message one frame, a
   Password as text. The first is
   [0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md)'s,
   its reason Mosquitto's will handling. It parts from the other sides in the rows of Differences
   `What dates an MQTT 5 link's Keep Alive, and what answers its PINGREQ`,
   `An MQTT 5 WebSocket message, read as its frames come or once whole` and
-  `An MQTT 5 WebSocket message of text`.
+  `An MQTT 5 WebSocket message of text that is not UTF-8`.
 - **The `mqtt` job builds from the `rust` job's cache**, beside it, not behind it.
 - **Ahead**: AMQP 1.0's binding, `Rust's AMQP 1.0 binding`, its client by one of the three branches
   above, its fuzz target, its cases, its groups `amqpMessages` and `amqpPublishBounds`, its places

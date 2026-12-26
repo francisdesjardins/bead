@@ -46,6 +46,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# and Rust sides, a broker client's connect whose broker refused its OPEN or said that
   no participant serves the name can fail by an end that arrives before the connect reads that
   answer, as on the TypeScript side.
+- Over MQTT 5, every side ends its link on the same packets: one whose first byte no broker sends a
+  client, an AUTH among them, its broker's DISCONNECT as it is read, and a WebSocket message of text.
+  It fails its start on a packet before the CONNACK, on a CONNACK whose reserved flags are set, and on
+  an upgrade that does not name the subprotocol `mqtt`, each named by the same words.
+- Over MQTT 5, every side drops a message of QoS 2, completes its exchange and keeps its link. The
+  TypeScript and C# sides handed it on, and the Rust side lost its link and linked again without end.
+- Over MQTT 5, a start that fails on a CONNACK of Session Present 1 sends a DISCONNECT of 0x82.
 
 ### Fixed
 
@@ -64,6 +71,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   those ends (spec 15.15, 15.21).
 - On the TypeScript side, a connect cancelled as it opens fails cancelled over every transport.
 - A reconnection over a broker names its participant's stop as its cause when the stop comes first.
+- Over MQTT 5, on the TypeScript side, an adapter's link taken over while its application holds a
+  message unsettled is told taken over, where it was told lost.
+- On the C# side, an MQTT 5 link whose broker has stopped reading ends at once on a DISCONNECT behind
+  a PUBREL, told taken over on a 0x8E. It stayed up until its connection closed or its Keep Alive ran
+  out, then was told lost.
+- On the C# side, an empty binary WebSocket message no longer ends an MQTT 5 link.
+- Over MQTT 5, a stop answers no PUBREL read once its DISCONNECT is asked. The C# side wrote a PUBCOMP
+  behind that DISCONNECT, and the TypeScript side could end its stop with no DISCONNECT, its will
+  published.
 
 ## [0.20.0] - 2026-12-26
 

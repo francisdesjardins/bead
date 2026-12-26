@@ -7859,6 +7859,177 @@
       "packetBytes": null
     }
   ],
+  "mqttFirstBytes": [
+    {
+      "name": "a packet of the reserved type 0, type 0: read under no flags",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "a packet of the reserved type 0",
+      "type": 0,
+      "flags": []
+    },
+    {
+      "name": "a CONNECT, type 1: read under no flags",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "a CONNECT",
+      "type": 1,
+      "flags": []
+    },
+    {
+      "name": "a CONNACK, type 2: read under 20",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "a CONNACK",
+      "type": 2,
+      "flags": [
+        0
+      ]
+    },
+    {
+      "name": "a PUBLISH, type 3: read under 30, 31, 32, 33, 34, 35, 3A, 3B, 3C, 3D",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "a PUBLISH",
+      "type": 3,
+      "flags": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        10,
+        11,
+        12,
+        13
+      ]
+    },
+    {
+      "name": "a PUBACK, type 4: read under 40",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "a PUBACK",
+      "type": 4,
+      "flags": [
+        0
+      ]
+    },
+    {
+      "name": "a PUBREC, type 5: read under no flags",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "a PUBREC",
+      "type": 5,
+      "flags": []
+    },
+    {
+      "name": "a PUBREL, type 6: read under 62",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "a PUBREL",
+      "type": 6,
+      "flags": [
+        2
+      ]
+    },
+    {
+      "name": "a PUBCOMP, type 7: read under no flags",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "a PUBCOMP",
+      "type": 7,
+      "flags": []
+    },
+    {
+      "name": "a SUBSCRIBE, type 8: read under no flags",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "a SUBSCRIBE",
+      "type": 8,
+      "flags": []
+    },
+    {
+      "name": "a SUBACK, type 9: read under 90",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "a SUBACK",
+      "type": 9,
+      "flags": [
+        0
+      ]
+    },
+    {
+      "name": "an UNSUBSCRIBE, type 10: read under no flags",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "an UNSUBSCRIBE",
+      "type": 10,
+      "flags": []
+    },
+    {
+      "name": "an UNSUBACK, type 11: read under B0",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "an UNSUBACK",
+      "type": 11,
+      "flags": [
+        0
+      ]
+    },
+    {
+      "name": "a PINGREQ, type 12: read under no flags",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "a PINGREQ",
+      "type": 12,
+      "flags": []
+    },
+    {
+      "name": "a PINGRESP, type 13: read under D0",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "a PINGRESP",
+      "type": 13,
+      "flags": [
+        0
+      ]
+    },
+    {
+      "name": "a DISCONNECT, type 14: read under E0",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "a DISCONNECT",
+      "type": 14,
+      "flags": [
+        0
+      ]
+    },
+    {
+      "name": "an AUTH, type 15: read under no flags",
+      "clauses": [
+        "15.29"
+      ],
+      "packet": "an AUTH",
+      "type": 15,
+      "flags": []
+    }
+  ],
   "mqttAcknowledgementCodes": [
     {
       "name": "a PUBACK's Reason Codes, its table's",
