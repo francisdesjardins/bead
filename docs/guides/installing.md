@@ -9,8 +9,8 @@ include the libraries and `SHA256SUMS`, and put it in place of `X.Y.Z` below.
 
 `beadc`, the generator, is a container image.
 [The image and its wrappers](../../builder/README.md#the-image-and-its-wrappers) shows how to verify it
-and pin it. If you are starting from an empty folder, [Getting started](getting-started.md) takes you
-through all of this with a working service at the end.
+and pin it. If you are starting from an empty folder, follow [Your first service](first-service.md), then
+[Getting started](getting-started.md), which goes through all of this in a complete project.
 
 ## Check the release's archives
 

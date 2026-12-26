@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A first guide, `docs/guides/first-service.md`: what `beadc init` writes for a TypeScript server and
+  client, run as it is, then a call of the reader's own. The READMEs and the page link it first, then the
+  getting-started guide.
+
 ### Changed
 
 - `beadc init` writes a TypeScript project without `skipLibCheck`: its compiler checks the

@@ -1,8 +1,9 @@
 # Getting started: a C# server and a TypeScript client
 
-Follow this guide to go from an empty folder to a C# (.NET 10) server and a TypeScript client that talk,
-in Node and in a browser page. It uses Bead 0.20.0. The files are those of a project built and run this
-way outside the repository, and the outputs are what it printed.
+If you have never used Bead, start with [Your first service](first-service.md). This guide is the complete
+project that follows it. From an empty folder, you build a C# (.NET 10) server and a TypeScript client that
+talk, in Node and in a browser page. It uses Bead 0.20.0. The files are those of a project built and run
+this way outside the repository, and the outputs are what it printed.
 
 > Bead's libraries come from its GitHub release and `beadc` from GitHub's container registry. Nothing is
 > on npm, NuGet or crates.io yet ([Installing Bead](installing.md)). Bead has not run in production, and
