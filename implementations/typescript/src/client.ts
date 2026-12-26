@@ -5,6 +5,7 @@
 import { createRouterClient, DisconnectError } from './router/router-client';
 import { createServiceManager } from './service/service-manager';
 import { clockOf } from './runtime/clock';
+import { ProgrammerError } from './transport/errors';
 import { announceToDevtools } from './debug/devtools-hook';
 import type { IClient, IClientLayers, IClientOptions, IClientTransportLike } from './client-types';
 
@@ -118,22 +119,37 @@ export const createClient = <Transport extends IClientTransportLike>(
     lifetime.abort(new DisconnectError('the client was disposed'));
     withdraw?.();
 
-    // * the reverse of the order they were built in, the services holding nothing of their own:
-    // its transport closes once its router's own dispose ran, behind what was made before it
-    // (spec 9.1)
-    const failures: unknown[] = [];
+    const holds = transport.isOpen() || transport.isClosing();
 
-    for (const layer of [router, transport]) {
+    const endRouter = async (): Promise<void> => {
+      await router[Symbol.asyncDispose]();
+    };
+    const endTransport = async (): Promise<void> => {
+      await transport[Symbol.asyncDispose]();
+    };
+
+    const ending = endRouter();
+    if (holds) {
+      // * a held connection stays available for calls made before the router's dispose (spec 9.1)
       try {
-        await layer[Symbol.asyncDispose]();
+        await ending;
       } catch (reason) {
-        failures.push(reason);
+        await Promise.allSettled([endTransport()]);
+        throw reason;
       }
+      await endTransport();
+      return;
     }
 
-    if (failures.length > 0) {
-      throw failures[0];
-    }
+    // * end a connect under way within the call, then wait for both layers (spec 15.15)
+    const ended = endTransport();
+    await Promise.allSettled([ending, ended]);
+    await ending;
+    await ended;
+  };
+
+  const refused = (): Promise<never> => {
+    return Promise.reject(new ProgrammerError('the client is disposed'));
   };
 
   return {
@@ -142,12 +158,16 @@ export const createClient = <Transport extends IClientTransportLike>(
     transport,
 
     connect: (...[options]) => {
-      return transport.connect(options);
+      return disposed === undefined ? transport.connect(options) : refused();
     },
     disconnect: (options) => {
       return transport.disconnect(options);
     },
     reconnect: (options) => {
+      if (disposed !== undefined) {
+        return refused();
+      }
+
       const signal = options?.signal;
 
       return transport.reconnect({

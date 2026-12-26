@@ -105,8 +105,15 @@ export interface IClientOptions {
  * package's. The options are the transport's own: {@link IClient} reads them back from it.
  */
 export interface IClientTransportLike extends IRouterClientTransportLike {
-  connect(options?: unknown): Promise<void>;
+  connect(options: never): Promise<void>;
   disconnect(options?: unknown): Promise<void>;
+  /** Whether it closes, waiting on its server: as {@link IClientTransportLike.isOpen}. */
+  isClosing(): boolean;
+  /**
+   * Whether it is open. A client's dispose lets a call made before it go over a connection its
+   * transport holds, open or closing, and ends a transport that holds none within its call.
+   */
+  isOpen(): boolean;
   reconnect(options?: { signal?: AbortSignal | undefined }): Promise<void>;
   /**
    * Ends it for good: a reconnection under way is cancelled, as its signal's abort does; an open

@@ -38,3 +38,6 @@ export const GENERATED_CODE_SUPPORTS_VERSION_8 = true;
  * void GENERATED_CODE_SUPPORTS_VERSION_11;
  */
 export const GENERATED_CODE_SUPPORTS_VERSION_11 = true;
+
+/** Generated code can connect a client over its own transport. */
+export const GENERATED_CODE_SUPPORTS_VERSION_12 = true;
