@@ -186,7 +186,8 @@ cannot. A peer's detail holds none (7.3), nor a violation's words (17.5). It is 
 `\udxxx`, which System.Text.Json refuses.
 
 **A program prints an error through `errorLineOf`, `ErrorLine.Of` or `error_line_of`, and any other
-piece of text through `escapedOf` or its twin.** The projects `beadc init` writes do so.
+piece of text through `escapedOf` or its twin.** The projects `beadc init` writes do so, and so does
+`examples/hello`.
 
 - An error's line is the outermost error's message, each character 7.7 names written as `escapedOf`
   writes it but `"` and `\`, which stay as they are. It tests no type, and a second pass changes
@@ -222,18 +223,20 @@ it gives any.
   application's `fetch` may name one too. The Rust side's clients take no proxy. The cause the error
   keeps is the platform's, unchanged.
 
-`examples/hello` prints a `PAYLOAD_INVALID`'s violations through the side's reader, each its field
-path, its words and its rule, on one line:
-`countDown from 11: PAYLOAD_INVALID, from: must be less than or equal to 10 (int32.lte)`.
+`examples/hello` prints the message of a failure the library names, which holds a `PAYLOAD_INVALID`'s
+violations:
+`countDown from 11: server protocol failure 52 PAYLOAD_INVALID: from: must be less than or equal to 10 (int32.lte)`.
+For a failure of its own catalogue, it prints the name and the detail, escaped.
 
-**The run's last error is a line of the program.** The main of a project `beadc init` writes stops its
-wiring, then writes `<name>: <line>` of the run's own error, through the library's function, and exits 1
+**The run's last error is a line of the program.** The main of a project `beadc init` writes, and
+each of `examples/hello`, stops its wiring, then writes `<name>: <line>` of the run's own error, through
+the library's function, and exits 1
 ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)):
 the TypeScript side in the write's callback, so that the line is not lost on a pipe, and the C# side by
 `Environment.ExitCode = 1`. The Rust side's `run` gives the error, and `main` writes its line. The C#
-side's calls catch `Exception`, as the TypeScript and Rust sides' write every error. In `examples/hello`,
-the C# half ends by `return 1`, and the Rust half turns each error into its line while its type is known,
-which `exit_of` and `main` print as it is.
+side's calls in such a project catch `Exception`, as the TypeScript and Rust sides' write every error.
+Those of `examples/hello` catch the failures they expect by their code or their name, and let any other
+error end the run.
 
 **`vectors.json` writes the characters no reader of it sees as their escapes**, from a fixed table:
 U+007F to U+009F, U+061C, U+200B to U+200F, U+2028 to U+202E, U+2060 to U+206F and U+FEFF. Its

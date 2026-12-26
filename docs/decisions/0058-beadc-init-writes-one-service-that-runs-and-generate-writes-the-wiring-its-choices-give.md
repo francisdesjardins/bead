@@ -32,7 +32,7 @@ classes, its descriptors and its catalogue
 ([0022](0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md)). What
 joins them is the application's own: each transport made by its factory, the join, the server, each
 service class with each resolver registered and offered, and each client connected. That code is
-the same for every contract, and `examples/hello`'s three halves each write it by hand.
+the same for every contract, and each application would write it by hand.
 
 **A forgotten resolver fails late.** Where a server registers its resolvers by `on`, one at a time
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)),
