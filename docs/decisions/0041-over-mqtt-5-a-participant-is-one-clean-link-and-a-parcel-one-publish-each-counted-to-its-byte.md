@@ -345,9 +345,9 @@ is dropped (spec 15.29). A broker that answers each SUBSCRIBE so never keeps a l
 participant's reconnection bounding the attempts.
 
 **At its adapter's stop, a packet its client cannot read, or one past its bound, ends the link with
-no DISCONNECT while that stop's is unwritten**, its will going: MQTTnet closes its channel on a
-packet it cannot decode before the stop's DISCONNECT could go, and every side keeps to it, a row of
-"Leveled down".
+no DISCONNECT while that stop's is unwritten**, its will going. A DISCONNECT of 0x00 would withdraw
+the will and say a normal end. One of the error's reason costs the will on Mosquitto. On the C# side
+MQTTnet closes its channel before either could go. A row of "Leveled down".
 
 **A participant can end another's link through Mosquitto's undercount**, publishing a packet of
 its own past the other's bound: a deployment's access control lets only its participants publish
@@ -1100,3 +1100,15 @@ form, with their differences; `spec/spec.md` (15.26); this record; `docs/support
 `MqttChannelAdapter.cs`; RFC 9293 §3.6.1; probes of the three sides on Windows and Linux over TCP,
 TLS and a WebSocket, of bare sockets, and the MQTT suites with Mosquitto 2.1.2 on Windows. The
 dissent was `claude-opus-5-6` at xhigh effort.
+
+### On an MQTT 5 stop's DISCONNECT after a packet its client cannot read
+
+A lift of the leveled row was weighed. The behaviour stays, and the two rows on such a packet become one. One
+objection, verified before it was answered, accepted.
+
+| Objection                                                                                                                                                                                                                                                                                                     | Answer                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The lever "a Mosquitto that keeps the will, every side then sending it" is false for the C# side, and folding the row on the stop erases the only one that says why: MQTTnet closes its channel on a packet it cannot decode, and a DISCONNECT asked of it then never goes, the call returning with no error. | **Accepted.** Verified on MQTTnet 5.2.0: 10 runs of 10. The row keeps both reasons, Mosquitto's will and MQTTnet's channel. Its lever names both halves, the C# one being Bead's own adapter, which would hold the failed read until the DISCONNECT went. The behaviour stays. |
+
+Judged: `docs/support.md`, records 0041 and 0050, spec 15.26 and 15.29, `mqtt-broker-adapter.ts`,
+`MqttBrokerAdapter.cs`, `MqttPacketGuard.cs`, `mqtt/adapter.rs`; the dissent on Opus 5.6, xhigh.
