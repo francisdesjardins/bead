@@ -56,7 +56,9 @@ export type {
 } from '../failures/violations';
 export type { IPayloadCodec, JsonValue } from '../envelope/payloads';
 export { ProcedureKind } from '../envelope/constants';
-export { escapedOf, FailureError } from '../failures/errors';
+export { FailureError } from '../failures/errors';
+export { errorLineOf } from '../failures/error-line';
+export { escapedOf } from '../failures/escaped';
 export { ProgrammerError } from '../transport/errors';
 export type {
   AdmissionFailure,

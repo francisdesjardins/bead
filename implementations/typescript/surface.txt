@@ -101,7 +101,8 @@
   TimeoutId	src/runtime/clock.ts
   createClient	src/client.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
 ./http-client
   CLIENT_FAILURES	src/envelope/constants.ts
   CancelError	src/transport/errors.ts
@@ -147,7 +148,8 @@
   createClient	src/client.ts
   createHTTPClient	src/http/http-client.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
 ./http-gateway
   DOCUMENT_PATH	src/transcoding/http-gateway.ts
   HTTPGatewayEventMap	src/transcoding/http-gateway.ts
@@ -234,7 +236,8 @@
   createHTTPServer	src/http/http-server.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServer	src/server.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   requireCredential	src/credentials/admissions.ts
   requireSession	src/credentials/admissions.ts
   shareLegBSession	src/credentials/admissions.ts
@@ -468,7 +471,8 @@
   TimeoutId	src/runtime/clock.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createRouterClient	src/router/router-client.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   filterEnvelopeDebug	src/debug/filter.ts
   parseDebugFilter	src/debug/filter.ts
 ./router-server
@@ -565,7 +569,8 @@
   TransportServerConnectionHandle	src/transport/server-types.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createRouterServer	src/router/router-server.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   filterEnvelopeDebug	src/debug/filter.ts
   parseDebugFilter	src/debug/filter.ts
   requireCredential	src/credentials/admissions.ts
@@ -636,7 +641,8 @@
   createServiceClient	src/service/client.ts
   createServiceServer	src/service/server.ts
   detailBoundOf	src/failures/violations.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   failuresOf	src/service/failures.ts
   payloadCodecOf	src/envelope/payloads.ts
   requestOf	src/service/descriptors.ts
@@ -751,7 +757,8 @@
   SessionToken	src/router/types.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServiceManager	src/service/service-manager.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   filterDebug	src/debug/filter.ts
   parseDebugFilter	src/debug/filter.ts
 ./session-manager
@@ -850,7 +857,8 @@
   WARNING_RATIO	src/health.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServer	src/server.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   requireCredential	src/credentials/admissions.ts
   requireSession	src/credentials/admissions.ts
   shareLegBSession	src/credentials/admissions.ts
@@ -1009,7 +1017,8 @@
   createClient	src/client.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createWebSocketClient	src/websocket/websocket-client.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
 ./websocket-server
   AccessRefusalStage	src/router/types.ts
   AdmissionFailure	src/router/types.ts
@@ -1079,7 +1088,8 @@
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServer	src/server.ts
   createWebSocketServer	src/websocket/websocket-server.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   requireCredential	src/credentials/admissions.ts
   requireSession	src/credentials/admissions.ts
   shareLegBSession	src/credentials/admissions.ts
@@ -1176,7 +1186,8 @@
   createClient	src/client.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createWorkerClient	src/worker/worker-client.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
 ./worker-server
   AccessRefusalStage	src/router/types.ts
   AdmissionFailure	src/router/types.ts
@@ -1246,7 +1257,8 @@
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServer	src/server.ts
   createWorkerServer	src/worker/worker-server.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   requireCredential	src/credentials/admissions.ts
   requireSession	src/credentials/admissions.ts
   shareLegBSession	src/credentials/admissions.ts
@@ -1601,6 +1613,8 @@ src/envelope/payloads.ts PAYLOAD_CODECS
   const PAYLOAD_CODECS: Readonly<{json: IPayloadCodec<JsonValue, unknown>; raw: IPayloadCodec<Uint8Array>; text: IPayloadCodec<string>}>
 src/envelope/payloads.ts payloadCodecOf
   const payloadCodecOf<Value, Given = Value>(codec: IPayloadCodec<Value, Given>): IPayloadCodec<Value, Given>
+src/failures/error-line.ts errorLineOf
+  const errorLineOf(error: unknown): string
 src/failures/errors.ts FailureError
   class FailureError extends GenericError
     name: string
@@ -1617,7 +1631,7 @@ src/failures/errors.ts FailureError
     constructor(failure: IFailure & {mayOvertake?: boolean | undefined; origin?: FailureOrigin | undefined; relays?: number | undefined; side?: RouterSide | undefined}, options?: IFailureErrorOptions)
     isApplication(codes?: number | readonly number[]): boolean
     isProtocol(codes: ProtocolCode | readonly ProtocolCode[], side?: RouterSide): boolean
-src/failures/errors.ts escapedOf
+src/failures/escaped.ts escapedOf
   const escapedOf(text: string): string
 src/failures/violations.ts IJudged
   interface IJudged
