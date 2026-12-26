@@ -13,13 +13,14 @@ internal sealed class BrokerStopRecord : IDisposable
     // ! never disposed while an operation may hold it: its tokens read once, as it is made, since a
     // disposed source's Token throws
     private readonly CancellationTokenSource _starting = new();
-    private readonly CancellationTokenSource _ending = new();
+    private readonly Lock _gate = new();
+    // what its stop is told to within its call, each with what it throws for it
+    private readonly Dictionary<ConnectEnd, Exception> _told = [];
     private volatile bool _isMarked;
 
     public BrokerStopRecord()
     {
         Starting = _starting.Token;
-        Ending = _ending.Token;
     }
 
     /// <summary>Whether its stop came.</summary>
@@ -34,20 +35,50 @@ internal sealed class BrokerStopRecord : IDisposable
     /// <summary>What its adapter's start under way gives up on (spec 15.21).</summary>
     public CancellationToken Starting { get; }
 
-    /// <summary>What a reconnection, its participant's own or a client's, and a connect awaiting its link or its answer end at (spec 15.15, 15.21).</summary>
-    public CancellationToken Ending { get; }
-
-    /// <summary>Marks its stop come: every read of it from now on says so.</summary>
+    /// <summary>Marks its stop come, each end it is told to recording it first: every read of the mark from now on finds it recorded.</summary>
     public void Mark()
     {
-        _isMarked = true;
+        lock (_gate)
+        {
+            foreach (var (end, reason) in _told)
+            {
+                end.Come(reason);
+            }
+
+            _told.Clear();
+            _isMarked = true;
+        }
+    }
+
+    /// <summary>Tells <paramref name="end"/> of its stop within the stop's call, <paramref name="reason"/> what it throws for it; at once where that stop came.</summary>
+    public void Tell(ConnectEnd end, Exception reason)
+    {
+        lock (_gate)
+        {
+            if (!_isMarked)
+            {
+                _told.Add(end, reason);
+
+                return;
+            }
+        }
+
+        end.Come(reason);
+    }
+
+    /// <summary>Tells <paramref name="end"/> nothing more: what it is of settled.</summary>
+    public void Forget(ConnectEnd end)
+    {
+        lock (_gate)
+        {
+            _told.Remove(end);
+        }
     }
 
     /// <summary>Cancels its two signals, its adapter's start's first; once marked, outside any gate, so no callback runs under one.</summary>
     public async Task Cancel()
     {
         await _starting.CancelAsync();
-        await _ending.CancelAsync();
     }
 
     /// <summary>What its stop is carried as, inside the cancel it makes: the stop of the participant <paramref name="id"/>.</summary>
@@ -59,6 +90,5 @@ internal sealed class BrokerStopRecord : IDisposable
     public void Dispose()
     {
         _starting.Dispose();
-        _ending.Dispose();
     }
 }

@@ -401,7 +401,7 @@ impl KeptDispose {
 }
 
 /// What ends a connect before it settles.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) enum ConnectEnd {
     /// Its signal.
     Cancelled,
@@ -409,6 +409,8 @@ pub(crate) enum ConnectEnd {
     Disposed,
     /// Its timeout.
     TimedOut,
+    /// Any other, in the words it fails its connect with.
+    Failed(TransportError),
 }
 
 /// The first of a connect's ends to come, which it fails by (spec 15.15).
@@ -444,6 +446,7 @@ impl FirstEnd {
             ConnectEnd::Cancelled => TransportError::cancelled(CONNECT_CANCELLED),
             ConnectEnd::Disposed => TransportError::Connect(ConnectError::new(CONNECT_DISPOSED)),
             ConnectEnd::TimedOut => TransportError::TimedOut(self.timeout),
+            ConnectEnd::Failed(error) => error.clone(),
         }
     }
 
@@ -642,8 +645,8 @@ impl ClientLife {
         options: &TransportClientReconnectOptions,
     ) -> BoxFuture<Result<(), TransportError>>
     where
-        C: FnOnce(TransportClientReconnectOptions) -> F + Send + 'static,
-        F: Future<Output = Result<(), TransportError>> + Send,
+        C: FnOnce(TransportClientReconnectOptions) -> F,
+        F: Future<Output = Result<(), TransportError>> + Send + 'static,
     {
         let (reply, outcome) = oneshot::channel();
         // * its own signal joined with its dispose, which ends it as that signal does
@@ -653,11 +656,13 @@ impl ClientLife {
             ..options.clone()
         };
 
+        let running = course(options);
+
         (self.cover)(Box::pin(async move {
             // ! cancelled as it ends, which lets its life forget it
             let _ended = signal.drop_guard();
 
-            reply.send(course(options).await).ok();
+            reply.send(running.await).ok();
         }));
 
         Box::pin(async move {

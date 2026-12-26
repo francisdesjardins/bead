@@ -72,6 +72,8 @@ import { TLS_FIXTURE } from '../../net/__tests__/tls-fixture';
 import {
   countsOf,
   type IPlayed,
+  playCancelledAsItOpens,
+  twoTurns,
   playCrossing,
   playFirstEnd,
   playReconnectDisposed,
@@ -5922,25 +5924,51 @@ test('fails a connect by the first of its ends to come, cancelled, disposed or t
   await playEach(playFirstEnd);
 });
 
-test('a dispose as its connect opens leaves no connection open behind it', async () => {
-  await playCrossing(() => {
-    const { FakeWebSocket, sockets } = createFakeWebSocket();
-    const client = createWebSocketTransportClient({ WebSocket: FakeWebSocket });
+const crossing = () => {
+  const { FakeWebSocket, sockets } = createFakeWebSocket();
+  const client = createWebSocketTransportClient({ WebSocket: FakeWebSocket });
 
-    return Promise.resolve({
-      answer: () => {
-        sockets[0]?.fireOpen();
-      },
-      clean: [1000],
-      client,
-      connect: () => {
-        return client.connect({ host: 'h', port: 1 });
-      },
-      heard: () => {
-        return sockets[0]?.closeCodes;
-      },
-    });
+  return Promise.resolve({
+    answer: () => {
+      sockets[0]?.fireOpen();
+    },
+    clean: [1000],
+    cancelled: [undefined],
+    client,
+    connect: (signal?: AbortSignal) => {
+      return client.connect({ host: 'h', port: 1, signal });
+    },
+    heard: () => {
+      return sockets[0]?.closeCodes;
+    },
   });
+};
+
+test('a dispose as its connect opens leaves no connection open behind it', async () => {
+  await playCrossing(crossing);
+});
+
+test('fails a connect cancelled as it opens, its client closed, and never opens past its cancel', async () => {
+  await playCancelledAsItOpens(crossing);
+
+  const { FakeWebSocket, sockets } = createFakeWebSocket();
+  const giving = new AbortController();
+  await using client = createWebSocketTransportClient({ WebSocket: FakeWebSocket });
+  let closes = 0;
+
+  client.on('close', () => {
+    closes += 1;
+    giving.abort();
+  });
+
+  const connecting = client.connect({ host: 'h', port: 1, signal: giving.signal });
+
+  await twoTurns();
+  sockets[0]?.fireOpen();
+  sockets[0]?.fireClose({ code: 1001, reason: '' });
+  await connecting;
+  expect(client.isClosed()).toBe(true);
+  expect(closes).toBe(1);
 });
 
 test('refuses a text message before it goes, its connection kept (spec 15.2)', async () => {

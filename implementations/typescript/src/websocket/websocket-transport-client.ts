@@ -21,6 +21,7 @@ import {
   ConnectError,
   credentialRefusal,
   firstEndOf,
+  toCancelError,
   notOpenOf,
   ProgrammerError,
   ReadyStateError,
@@ -870,6 +871,10 @@ export const createWebSocketTransportClient = (
 
             // * a dispose between the open and here fails the connect in its own words (spec 15.15),
             // its socket reading on to its server's Close
+            if (signal?.aborted === true && !attempt.isClosedEarly) {
+              attempt.endedBy ??= toCancelError(signal);
+            }
+
             if (attempt.endedBy !== undefined) {
               opened?.resume?.();
 

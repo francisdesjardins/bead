@@ -678,6 +678,62 @@ async fn keeps_the_refusal_a_connect_already_read_when_its_client_is_disposed_af
     assert_eq!(client.ready_state(), ReadyState::Closed, "closed");
 }
 
+#[tokio::test]
+async fn fails_a_connect_cancelled_as_it_opens_its_client_closed_and_never_opens_past_its_cancel() {
+    let kit = Kit::started().await;
+    let signal = CancellationToken::new();
+
+    kit.ends
+        .server
+        .listen(Arc::new(client_life::CancelAsDrawn(signal.clone())));
+    client_life::is_cancelled_as_it_opens(&kit, signal).await;
+    kit.ends.server.stop().await.expect("stopped");
+
+    for end in ["cancel", "dispose", "server"] {
+        let kit = Kit::started().await;
+        let client = kit.client();
+        let heard = client_life::Heard::of(&client);
+        let signal = CancellationToken::new();
+
+        kit.ends
+            .server
+            .listen(Arc::new(ClosesAtOnce(kit.ends.server.clone())));
+        kit.ends.server.listen(Arc::new(EndsAtClose {
+            client: client.clone(),
+            signal: signal.clone(),
+            end,
+        }));
+
+        let outcome = client_life::within(kit.connect(
+            &client,
+            ConnectWith {
+                signal: Some(signal),
+                ..ConnectWith::default()
+            },
+        ))
+        .await;
+
+        kit.rested().await;
+        assert_eq!(client.ready_state(), ReadyState::Closed);
+        assert_eq!(heard.events(), Vec::<String>::new());
+        assert_eq!(kit.held(), 0);
+        let failed = outcome.expect_err("the connection did not open");
+
+        match end {
+            "cancel" => assert!(matches!(failed, TransportError::Cancelled { .. })),
+            "dispose" => assert_eq!(
+                failed.to_string(),
+                "the transport client was disposed as it connected"
+            ),
+            _ => assert_eq!(
+                failed.to_string(),
+                "the in-memory transport server closed the connection as it opened"
+            ),
+        }
+        kit.ends.server.stop().await.expect("stopped");
+    }
+}
+
 // ! met by chance alone: a round's dispose crosses the opening or it does not, and none may fail
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dispose_as_its_connect_opens_leaves_no_connection_open_behind_it() {
@@ -731,6 +787,22 @@ async fn reads_closed_as_its_server_hears_its_close_never_closing() {
     ends.clock.settle().await;
     assert_eq!(*locked(&read), [ReadyState::Closed], "as its server heard");
     assert_eq!(client.ready_state(), ReadyState::Closed, "closed still");
+}
+
+struct EndsAtClose {
+    client: MemoryTransportClient,
+    signal: CancellationToken,
+    end: &'static str,
+}
+
+impl ServerListener for EndsAtClose {
+    fn on_close(&self, _clean: bool, _handle: &ConnectionHandle) {
+        match self.end {
+            "cancel" => self.signal.cancel(),
+            "dispose" => drop(self.client.dispose()),
+            _ => {}
+        }
+    }
 }
 
 // closes each connection as it comes

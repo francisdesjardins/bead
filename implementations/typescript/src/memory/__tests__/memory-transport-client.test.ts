@@ -34,6 +34,7 @@ import {
   countsOf,
   createRefusingClock,
   type IPlayed,
+  playCancelledAsItOpens,
   playCrossing,
   playFirstEnd,
   playReconnectDisposed,
@@ -1354,33 +1355,108 @@ test('keeps the refusal a connect already read when its client is disposed after
   expect([client.isClosed(), closes, held.closes]).toEqual([true, [], []]);
 });
 
+const crossing = (server: MemoryTransportServer) => {
+  const client = createMemoryTransportClient();
+  const heard: boolean[] = [];
+  let draws = 0;
+  const hear = (wasClean: boolean): void => {
+    heard.push(wasClean);
+  };
+
+  (server as ITransportServerInternal & MemoryTransportServer).removeAllListeners('close');
+  (server as ITransportServerInternal & MemoryTransportServer).removeAllListeners('connection');
+  server.on('close', hear);
+  server.on('connection', () => {
+    draws += 1;
+  });
+
+  return Promise.resolve({
+    // its server draws it by itself, in a microtask
+    answer: () => {},
+    clean: [true],
+    cancelled: [false],
+    isDrawn: () => {
+      return draws > 0;
+    },
+    client,
+    connect: (signal?: AbortSignal) => {
+      return client.connect({ server, signal });
+    },
+    heard: () => {
+      return heard;
+    },
+  });
+};
+
 test('a dispose as its connect opens leaves no connection open behind it', async () => {
   await using server = createMemoryTransportServer();
 
   await server.start();
   await playCrossing(() => {
-    const client = createMemoryTransportClient();
-    const heard: boolean[] = [];
-    const hear = (wasClean: boolean): void => {
-      heard.push(wasClean);
-    };
-
-    (server as ITransportServerInternal & MemoryTransportServer).removeAllListeners('close');
-    server.on('close', hear);
-
-    return Promise.resolve({
-      // its server draws it by itself, in a microtask
-      answer: () => {},
-      clean: [true],
-      client,
-      connect: () => {
-        return client.connect({ server });
-      },
-      heard: () => {
-        return heard;
-      },
-    });
+    return crossing(server);
   });
+});
+
+test('fails a connect cancelled as it opens, its client closed, and never opens past its cancel', async () => {
+  await using server = createMemoryTransportServer();
+
+  await server.start();
+  await playCancelledAsItOpens(() => {
+    return crossing(server);
+  });
+
+  for (const end of ['cancel', 'dispose', 'server'] as const) {
+    for (let depth = 0; depth <= 4; depth += 1) {
+      await using server = createMemoryTransportServer();
+      await using client = createMemoryTransportClient();
+      const giving = new AbortController();
+      const ended = Promise.withResolvers<void>();
+      const cause = new Error('let go');
+
+      server.on('connection', (...[, handle]) => {
+        void server.close(handle);
+      });
+      const ending = async (): Promise<void> => {
+        for (let hop = 0; hop < depth; hop += 1) {
+          await Promise.resolve();
+        }
+        if (end === 'cancel') {
+          giving.abort(cause);
+        } else if (end === 'dispose') {
+          await client[Symbol.asyncDispose]();
+        }
+        ended.resolve();
+      };
+      server.on('close', () => {
+        void ending();
+      });
+
+      await server.start();
+      const failed = await client
+        .connect({ server, signal: giving.signal })
+        .catch((reason: unknown) => {
+          return reason;
+        });
+
+      await ended.promise;
+      expect(client.isClosed()).toBe(true);
+      if (end === 'cancel') {
+        expect(failed).toMatchObject({
+          name: 'CancelError',
+          message: 'the connect was cancelled',
+          cause,
+        });
+      } else {
+        expect(failed).toMatchObject({
+          name: 'ConnectError',
+          message:
+            end === 'dispose'
+              ? 'the transport client was disposed as it connected'
+              : 'the in-memory transport server closed the connection as it opened',
+        });
+      }
+    }
+  }
 });
 
 // decision 0063

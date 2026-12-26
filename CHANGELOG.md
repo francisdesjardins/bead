@@ -11,12 +11,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `beadc init` writes a TypeScript project without `skipLibCheck`: its compiler checks the
   declarations of the packages the project installs.
+- A broker server transport's dispose gives its names back to its participant as it settles. Another
+  server transport of that participant may take them. A stop keeps them.
+- An OPEN to a name its broker did not let go is dropped if the server transport is disposed,
+  stopped or unstarted. It asks the let-go again. The client waits for another participant's answer
+  or for its connect timeout.
+- Over MQTT 5, a start lets a name go before it serves it alone where its broker holds it in its
+  group, or the reverse. The start fails where the broker refuses the let-go. The participant's
+  stop frees such a name.
+- On the C# side, a broker client's connect cancelled or timed out before its participant stops
+  throws the `OperationCanceledException` or `TimeoutException` of that end.
+- On the C# and Rust sides, a broker client's connect whose broker refused its OPEN or said that
+  no participant serves the name can fail by an end that arrives before the connect reads that
+  answer, as on the TypeScript side.
 
 ### Fixed
 
 - The TypeScript package's declarations compile in a project whose `lib` leaves out `DOM`. Three of
   them named its types, `JsonWebKey`, `TextDecoder` and `BodyInit`, so such a project had to set
   `skipLibCheck`.
+- On the Rust side, a name taken again after its transport was dropped is served in the group the
+  new transport asks for.
+- On the C# and Rust sides, a server's start made while its participant connects anew settles, and
+  that link serves its names, as on the TypeScript side.
+- Over a broker, a connect ended twice before it settles fails by the first end, as it does over the
+  other transports: its participant's stop, its server's refusal and its server's close count among
+  those ends (spec 15.15, 15.21).
+- On the TypeScript side, a connect cancelled as it opens fails cancelled over every transport.
+- A reconnection over a broker names its participant's stop as its cause when the stop comes first.
 
 ## [0.20.0] - 2026-12-26
 

@@ -171,7 +171,7 @@ export interface IBrokerParticipantOptions {
    * default; `signal` read before each attempt and during each wait, an attempt under way not cut
    * short; `tap` told each wait. A delay of 0 waits a later task of the platform, which fake timers
    * on the globals hold, as they hold its timers. A stop ends it at once, in a wait or during an
-   * attempt, the stop its cause. Once it ends it is reported on `error`, what ended it the `cause`,
+   * attempt, the stop its cause unless its signal ended first. Once it ends it is reported on `error`, what ended it the `cause`,
    * and the next start or connect links it anew.
    */
   reconnect?: ITransportClientReconnectOptions | undefined;
@@ -246,7 +246,10 @@ export interface IBrokerParticipant {
   stop(): Promise<void>;
   /** A client's transport over it, one connection at a time through a server's name. */
   client(options?: IBrokerTransportClientOptions): BrokerTransportClient;
-  /** A server's transport over it, serving the names it is given. */
+  /**
+   * A server's transport over it, serving the names it is given, its own until its dispose
+   * settles (spec 15.16). A name its broker refuses to let go is freed by this participant's stop.
+   */
   server(options: IBrokerTransportServerOptions): BrokerTransportServer;
   /**
    * Stops it, then ends it for good: its adapter's listeners let go, its DevTools announcement
@@ -290,6 +293,7 @@ interface INameLeaving extends INameReleasing {
 // it, whether held only because a let-go of it failed, and its operations under way (spec 15.21)
 interface INameEntry {
   group: string | undefined;
+  wantedGroup: string | undefined;
   isHeld: boolean;
   /** Held only because a let-go of it failed: a residual, asked again once wanted. */
   isResidual: boolean;
@@ -664,6 +668,16 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     }
   };
 
+  const isHeldOtherwise = (entry: INameEntry): boolean => {
+    return entry.isHeld && entry.group !== entry.wantedGroup;
+  };
+
+  const heldOtherwise = (name: string, { group }: INameEntry): GenericError => {
+    return new GenericError(
+      `the name ${name} is still held ${group === undefined ? 'alone' : 'in its group'}, its let-go having failed`
+    );
+  };
+
   // * a subscription that waits asked once nothing of its name is under way, if its name is wanted
   // and not held but as a residual; settled otherwise, held or not, never failing (spec 15.21)
   const drain = (name: string, entry: INameEntry): void => {
@@ -675,7 +689,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
     entry.waiting = undefined;
 
-    if ((isLinked || isDrawn) && entry.isWanted && (!entry.isHeld || entry.isResidual)) {
+    if ((isLinked || isDrawn) && entry.isWanted && isHeldOtherwise(entry)) {
+      waiting.reject(heldOtherwise(name, entry));
+    } else if ((isLinked || isDrawn) && entry.isWanted && (!entry.isHeld || entry.isResidual)) {
       subscribe(name, entry).then(waiting.resolve, waiting.reject);
     } else {
       waiting.resolve();
@@ -696,6 +712,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     };
     let refusal: Error | undefined;
 
+    entry.group = entry.wantedGroup;
     entry.subscribing = subscribing;
 
     try {
@@ -893,6 +910,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
   ): Promise<void> => {
     const entry = names.get(name) ?? {
       group,
+      wantedGroup: group,
       isHeld: false,
       isResidual: false,
       isWanted,
@@ -907,6 +925,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       return letGo(name, entry, {});
     }
 
+    entry.wantedGroup = group;
+
     if (isLettingAll) {
       return Promise.resolve();
     }
@@ -920,6 +940,13 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
     if ((!isLinked && !isDrawn) || (entry.isHeld && !entry.isResidual)) {
       return Promise.resolve();
+    }
+
+    if (isHeldOtherwise(entry)) {
+      void letGo(name, entry, { isQuiet: true });
+      entry.waiting = Promise.withResolvers<void>();
+
+      return entry.waiting.promise;
     }
 
     return subscribe(name, entry);
@@ -1003,7 +1030,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     /** Its peer's id and incarnation, which a GONE names. */
     readonly peer: IBrokerPeer;
     /** Closed with a CLOSE of `code`, as its connection's `close`: whether its broker took it. */
-    closeWith(code: number): Promise<boolean>;
+    closeWith(code: number, why?: ConnectError): Promise<boolean>;
     /**
      * Dropped as its link went down, its peer gone or its participant stopped: unclean, unreported,
      * nothing sent; `why` handed to its owner, what a connect under way fails with.
@@ -1127,14 +1154,14 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     };
 
     // closed with a CLOSE of `code`: whether its broker took it, or none went
-    const closeWith = (code: number): Promise<boolean> => {
+    const closeWith = (code: number, why?: ConnectError): Promise<boolean> => {
       if (isEnded) {
         return Promise.resolve(true);
       }
 
       const sent = published({ code, kind: ParcelKind.CLOSE });
 
-      end(code === CloseCode.NORMAL_CLOSURE);
+      end(code === CloseCode.NORMAL_CLOSURE, why);
 
       return (
         sent?.then((outcome) => {
@@ -1665,6 +1692,20 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     });
   };
 
+  const isLeft = (name: string): boolean => {
+    const entry = names.get(name);
+
+    return entry !== undefined && entry.isResidual && !entry.isWanted;
+  };
+
+  const release = (name: string): void => {
+    const entry = names.get(name);
+
+    if (entry !== undefined && isLeft(name) && (isLinked || isDrawn)) {
+      void letGo(name, entry, { isQuiet: true });
+    }
+  };
+
   const takeAtName = (name: string, payload: Uint8Array): void => {
     const read = readParcel(payload);
 
@@ -1690,7 +1731,10 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
 
     const server = serving.get(name);
 
-    if (server === undefined) {
+    if (server === undefined && isLeft(name)) {
+      // ! its transport never started, its name left held by a former one
+      release(name);
+    } else if (server === undefined) {
       refuse(read.parcel, 503);
     } else {
       server.offer(read.parcel, name);
@@ -1759,6 +1803,9 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
             bytes: payload.length,
             verdict: isRetained === true ? 'retained' : 'off-topic',
           });
+        }
+        if (isRetained !== true && first === root && topic.length === 3 && kind === 's') {
+          release(token);
         }
         return;
       }
@@ -1900,7 +1947,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
           }
 
           try {
-            await want(name, { group: entry.group, isWanted: entry.isWanted });
+            await want(name, { group: entry.wantedGroup, isWanted: entry.isWanted });
           } catch (reason) {
             report(notServedOf(name, reason));
           }
@@ -2309,7 +2356,7 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
         const { connection, peer } = each;
         const pair = { acceptor: connection.acceptor, opener: connection.opener, peer: peer.id };
 
-        return each.closeWith(CloseCode.GOING_AWAY).then((isTaken) => {
+        return each.closeWith(CloseCode.GOING_AWAY, stoppedAsItConnected()).then((isTaken) => {
           return isTaken ? undefined : pair;
         });
       });
@@ -2463,13 +2510,8 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
     refuse,
     // * a residual its server does not want, which an OPEN reached: asked one at a time, its
     // failure reported once already (spec 15.21)
-    release: (name) => {
-      const entry = names.get(name);
-
-      if (entry !== undefined && entry.isResidual && !entry.isWanted && (isLinked || isDrawn)) {
-        void letGo(name, entry, { isQuiet: true });
-      }
-    },
+    release,
+    isLeft,
     report,
     reset: ({ acceptor, opener, peer }) => {
       resetEach([{ acceptor, opener, peer: peer.id }]);
@@ -2486,6 +2528,17 @@ export const createBrokerParticipant = (options: IBrokerParticipantOptions): IBr
       for (const name of given) {
         reserved.add(name);
       }
+
+      let isHeld = true;
+
+      return () => {
+        for (const name of isHeld ? given : []) {
+          reserved.delete(name);
+          serving.delete(name);
+        }
+
+        isHeld = false;
+      };
     },
     serve: (name, server) => {
       serving.set(name, server);

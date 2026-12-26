@@ -29,6 +29,7 @@ import {
 import {
   countsOf,
   type IPlayed,
+  playCancelledAsItOpens,
   playCrossing,
   playFirstEnd,
   playReconnectDisposed,
@@ -850,26 +851,32 @@ test('fails a connect by the first of its ends to come, cancelled, disposed or t
   await playFirstEnd(startPlayed);
 });
 
-test('a dispose as its connect opens leaves no connection open behind it', async () => {
-  await playCrossing(() => {
-    const { ports, posted, ScriptedChannel } = createScriptedChannel();
-    const client = createWorkerTransportClient({
-      MessageChannel: ScriptedChannel,
-      worker: { postMessage: noop },
-    });
-
-    return Promise.resolve({
-      answer: () => {
-        ports[0]?.fire(WORKER_MESSAGES.OPEN);
-      },
-      clean: [WORKER_MESSAGES.CLOSE],
-      client,
-      connect: () => {
-        return client.connect();
-      },
-      heard: () => {
-        return posted;
-      },
-    });
+const crossing = () => {
+  const { ports, posted, ScriptedChannel } = createScriptedChannel();
+  const client = createWorkerTransportClient({
+    MessageChannel: ScriptedChannel,
+    worker: { postMessage: noop },
   });
+
+  return Promise.resolve({
+    answer: () => {
+      ports[0]?.fire(WORKER_MESSAGES.OPEN);
+    },
+    clean: [WORKER_MESSAGES.CLOSE],
+    client,
+    connect: (signal?: AbortSignal) => {
+      return client.connect({ signal });
+    },
+    heard: () => {
+      return posted;
+    },
+  });
+};
+
+test('a dispose as its connect opens leaves no connection open behind it', async () => {
+  await playCrossing(crossing);
+});
+
+test('fails a connect cancelled as it opens, its client closed, and never opens past its cancel', async () => {
+  await playCancelledAsItOpens(crossing);
 });

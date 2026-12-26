@@ -231,7 +231,9 @@ export const createBrokerTransportServer = (
   const taken = proceduresTakenOf(procedures, TRANSPORT);
   const takenByName = takenByNameOf(proceduresByName, names);
 
-  port.reserve(names);
+  const giveBack = port.reserve(names);
+  let isGivenBack = false;
+  let unlisten = (): void => {};
 
   const served: ReadonlySet<string> = new Set(names);
   // * its own leg, as its application says of its own, or its participant's (spec 15.22)
@@ -251,9 +253,14 @@ export const createBrokerTransportServer = (
       };
 
       // * what its participant reports of its own names no connection: a message that is no parcel
-      participant.on('error', (error) => {
+      const hear = (error: Error): void => {
         report(error, undefined);
-      });
+      };
+
+      participant.on('error', hear);
+      unlisten = () => {
+        participant.off('error', hear);
+      };
 
       // every connection it holds, half-open ones among them, by its opener's id and half
       const held = new Map<string, IHeld>();
@@ -480,6 +487,13 @@ export const createBrokerTransportServer = (
       // stop, then its place; its id a token, since one that is no token does not read (15.17);
       // then held unanswered while its participant's link is not up (15.21)
       const offer = (open: IParcel, name: string): void => {
+        // ! closed, its name left held: another may serve it, whose ACCEPT a refusal would beat
+        if (!isServing && server.isClosed() && port.isLeft(name)) {
+          port.release(name);
+
+          return;
+        }
+
         if (open.layout !== PARCEL_LAYOUT) {
           refuse(open, 426);
 
@@ -635,7 +649,7 @@ export const createBrokerTransportServer = (
               largestPartsBytes,
               largestUnsentBytes,
               names: [...port.names].filter((name) => {
-                return served.has(name);
+                return !isGivenBack && served.has(name);
               }).length,
               partsBytes: counts['partsBytes'] ?? 0,
               unsentBytes,
@@ -715,7 +729,19 @@ export const createBrokerTransportServer = (
     }
   );
 
+  const dispose = transport[Symbol.asyncDispose].bind(transport);
+  let disposed: Promise<void> | undefined;
+
   return Object.assign(transport, {
+    [Symbol.asyncDispose]: (): Promise<void> => {
+      disposed ??= Promise.resolve(dispose()).finally(() => {
+        isGivenBack = true;
+        giveBack();
+        unlisten();
+      });
+
+      return disposed;
+    },
     // a connection secure while its own leg and its peer's are, its application saying otherwise
     // of its own leg alone (spec 15.22)
     isSecure: (connectionHandle: TransportServerConnectionHandle): boolean => {

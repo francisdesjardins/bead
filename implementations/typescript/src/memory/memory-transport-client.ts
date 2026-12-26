@@ -8,6 +8,7 @@ import {
   ConnectError,
   credentialRefusal,
   firstEndOf,
+  toCancelError,
   notOpenOf,
   ProgrammerError,
   ReadyStateError,
@@ -234,6 +235,10 @@ export const createMemoryTransportClient = ({
 
             // given up on as its connection was drawn, which the catch below closes; or closed by
             // its server
+            if (signal?.aborted === true) {
+              attempt.endedBy ??= toCancelError(signal);
+            }
+
             if (attempt.endedBy !== undefined) {
               throw attempt.endedBy;
             }

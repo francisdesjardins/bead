@@ -5,6 +5,7 @@ use super::*;
 use crate::http::peer::Started;
 use crate::testing::client_life::{self, Clients, ConnectWith, REFUSAL, ToldClock, spun};
 use crate::testing::platform_clock;
+use crate::transport::ServerTransport;
 
 // clients that do not listen, beside a server that takes as many as a test asks
 #[derive(Clone)]
@@ -224,6 +225,20 @@ async fn fails_a_connect_by_the_first_of_its_ends_to_come_cancelled_disposed_or_
     };
 
     client_life::fails_disposed_by_its_clock(&kit, &told).await;
+    kit.stop().await;
+}
+
+#[tokio::test]
+async fn fails_a_connect_cancelled_as_it_opens_its_client_closed_and_never_opens_past_its_cancel() {
+    let kit = Kit::started().await;
+    let signal = CancellationToken::new();
+
+    kit.server
+        .as_ref()
+        .expect("a server")
+        .server
+        .listen(Arc::new(client_life::CancelAsDrawn(signal.clone())));
+    client_life::is_cancelled_as_it_opens(&kit, signal).await;
     kit.stop().await;
 }
 

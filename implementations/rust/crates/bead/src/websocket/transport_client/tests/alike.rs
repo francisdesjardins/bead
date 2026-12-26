@@ -236,6 +236,17 @@ async fn fails_a_connect_by_the_first_of_its_ends_to_come_cancelled_disposed_or_
     kit.stop().await;
 }
 
+#[tokio::test]
+async fn fails_a_connect_cancelled_as_it_opens_its_client_closed_and_never_opens_past_its_cancel() {
+    let kit = Kit::started().await;
+    let signal = CancellationToken::new();
+
+    kit.server
+        .listen(Arc::new(client_life::CancelAsDrawn(signal.clone())));
+    client_life::is_cancelled_as_it_opens(&kit, signal).await;
+    kit.stop().await;
+}
+
 // ! met by chance alone: a round's dispose crosses the opening or it does not, and none may fail
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dispose_as_its_connect_opens_leaves_no_connection_open_behind_it() {
