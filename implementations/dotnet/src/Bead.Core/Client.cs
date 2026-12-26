@@ -3,17 +3,17 @@ namespace Bead;
 /// <summary>
 /// A client over the transport it is given: its three layers, bottom up — the transport, the router
 /// built on it, the services built on the router — all on its transport's clock. The TypeScript
-/// side's <c>createClient</c>. Its transport connects as its own options say, through
-/// <see cref="Transport"/>.
+/// side's <c>createClient</c>. <see cref="ClientExtensions.Connect"/> connects it, with its
+/// transport's own options.
 /// </summary>
 /// <example>
 /// <code>
 /// await using var client = new Client&lt;BrokerTransportClient&gt;(participant.Client());
 ///
-/// await client.Transport.Connect(new BrokerTransportClientConnectOptions { Server = name });
+/// await client.Connect(new BrokerTransportClientConnectOptions { Server = name });
 /// </code>
 /// </example>
-public sealed class Client<TTransport> : IClient
+public sealed class Client<TTransport> : IClient<TTransport>, IClientLife
     where TTransport : IClientTransport
 {
     // ends with the client: a reconnection it started must not outlive it
@@ -48,6 +48,17 @@ public sealed class Client<TTransport> : IClient
     /// <summary>Its services.</summary>
     public IServiceManagerClient Services { get; }
 
+    bool IClientLife.IsDisposed
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _disposed is not null;
+            }
+        }
+    }
+
     /// <summary>Closes its transport's connection, as its transport's <see cref="IRouterClientTransport.CloseConnection"/> does.</summary>
     public Task Disconnect(TransportClientDisconnectOptions? options = null)
     {
@@ -60,6 +71,8 @@ public sealed class Client<TTransport> : IClient
     /// </summary>
     public async Task Reconnect(TransportClientReconnectOptions? options = null)
     {
+        ClientExtensions.ThrowIfDisposed(this);
+
         var reconnect = options ?? new TransportClientReconnectOptions();
 
         using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, reconnect.CancellationToken);
@@ -99,24 +112,38 @@ public sealed class Client<TTransport> : IClient
     {
         try
         {
-            await Steps.AwaitEach(
-            [
-                EndLifetime,
-                () =>
-                {
-                    return Router.DisposeAsync().AsTask();
-                },
-                () =>
-                {
-                    return Transport.DisposeAsync().AsTask();
-                },
-            ]);
+            await Steps.AwaitEach([EndLifetime, DisposeLayers]);
             disposed.SetResult();
         }
         catch (Exception reason)
         {
             disposed.SetException(reason);
         }
+    }
+
+    private Task DisposeLayers()
+    {
+        var holds = Transport.ReadyState is ReadyState.Open or ReadyState.Closing;
+
+        if (holds)
+        {
+            return Steps.AwaitEach([DisposeRouter, DisposeTransport]);
+        }
+
+        var router = DisposeRouter();
+        var transport = DisposeTransport();
+
+        return Steps.AwaitEach([() => { return router; }, () => { return transport; }]);
+    }
+
+    private async Task DisposeRouter()
+    {
+        await Router.DisposeAsync();
+    }
+
+    private async Task DisposeTransport()
+    {
+        await Transport.DisposeAsync();
     }
 
     // ! within the dispose's call, never posted: a reconnection it started makes no attempt after it

@@ -140,6 +140,7 @@ Bead.Subscriber.Session.get -> Bead.CallSession?
 Bead.Subscriber.Session.init -> void
 *REMOVED*const Bead.GeneratedCode.SupportsVersion10 = true -> bool
 const Bead.GeneratedCode.SupportsVersion11 = true -> bool
+const Bead.GeneratedCode.SupportsVersion12 = true -> bool
 *REMOVED*const Bead.GeneratedCode.SupportsVersion6 = true -> bool
 *REMOVED*const Bead.GeneratedCode.SupportsVersion7 = true -> bool
 *REMOVED*const Bead.GeneratedCode.SupportsVersion9 = true -> bool
@@ -158,3 +159,10 @@ static Bead.Recipients.ToOthers(string! connectionHandle) -> Bead.Recipients!
 virtual Bead.Command<TRequest, TResponse>.Invoke(TRequest payload, Bead.CommandOptions? options = null) -> System.Threading.Tasks.Task<TResponse>!
 *REMOVED*virtual Bead.Registrar.Invoke(Bead.RegistrationOptions? options = null) -> System.Threading.Tasks.Task<Bead.INotificationRegistration!>!
 virtual Bead.Request<TRequest, TResponse>.Invoke(TRequest payload, Bead.RequestOptions? options = null) -> System.Threading.Tasks.Task<TResponse>!
+Bead.ClientExtensions
+Bead.IClient<TTransport>
+Bead.IClient<TTransport>.Transport.get -> TTransport
+Bead.IClientTransport<TConnectOptions>
+Bead.IClientTransport<TConnectOptions>.Connect(TConnectOptions options) -> System.Threading.Tasks.Task!
+static Bead.ClientExtensions.Connect<TConnectOptions>(this Bead.IClient<Bead.IClientTransport<TConnectOptions>!>! client, TConnectOptions options) -> System.Threading.Tasks.Task!
+Bead.IClientTransport.ReadyState.get -> Bead.ReadyState

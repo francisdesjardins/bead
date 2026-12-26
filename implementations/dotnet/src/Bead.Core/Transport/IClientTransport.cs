@@ -19,4 +19,25 @@ public interface IClientTransport : IRouterClientTransport, IAsyncDisposable
     /// as it starts.
     /// </summary>
     new Task Reconnect(TransportClientReconnectOptions? options = null);
+
+    /// <summary>
+    /// Where it stands: a client's dispose lets a call made before it go over a connection it holds,
+    /// open or closing, and ends one that holds none within its call.
+    /// </summary>
+    ReadyState ReadyState { get; }
+}
+
+/// <summary>
+/// A client's transport that connects with <typeparamref name="TConnectOptions"/>, its own options:
+/// what <see cref="ClientExtensions.Connect"/> connects a client through. A transport implements it
+/// once.
+/// </summary>
+/// <typeparam name="TConnectOptions">Where it connects, and how.</typeparam>
+public interface IClientTransport<TConnectOptions> : IClientTransport
+{
+    /// <summary>
+    /// Connects, its task settling once it is open. A connect made after its dispose is refused with
+    /// an <see cref="ObjectDisposedException"/>, before anything moves (spec 15.15).
+    /// </summary>
+    Task Connect(TConnectOptions options);
 }

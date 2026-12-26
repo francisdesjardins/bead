@@ -162,7 +162,7 @@ public sealed record HttpTransportClientConnectOptions
 /// read still brings, handing it on once resumed, then listening again (spec 15.12).
 /// </para>
 /// </remarks>
-public sealed class HttpTransportClient : IClientTransport
+public sealed class HttpTransportClient : IClientTransport<HttpTransportClientConnectOptions>
 {
     private const int LengthBytes = 4;
 
