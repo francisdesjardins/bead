@@ -5,7 +5,6 @@
 // ! its default export alone: MQTT.js's browser build names no other, and Node's CJS one has it
 import mqtt, {
   type IClientOptions,
-  type IDisconnectPacket,
   type IPublishPacket,
   type IStream,
   type KeepaliveManager,
@@ -218,8 +217,12 @@ interface IIncarnation {
   inFlight: number;
   /** Its WebSocket's close held, where it links over `ws` or `wss`. */
   hold: IClosingHold | undefined;
+  /** Its start failed on a Protocol Error its DISCONNECT of 0x82 tells: its client ends by that. */
+  isDisconnecting: boolean;
   /** Up, its CONNACK read, and not ended. */
   isLinked: boolean;
+  /** Nothing it reads from then on is handed on, its connection read to its end. */
+  isRefused: boolean;
   isRetired: boolean;
   /**
    * Its stop asked for its DISCONNECT: nothing read is handed on or acknowledged from then on, and
@@ -241,6 +244,13 @@ interface IIncarnation {
   readonly refusals: Map<string, number[]>;
   /** Its CONNACK's Receive Maximum, its send quota. */
   receiveMaximum: number;
+  /**
+   * Its end by its broker's DISCONNECT, read and not yet made: once MQTT.js handled what came before
+   * it, each message it holds let go meanwhile.
+   */
+  over: (() => void) | undefined;
+  /** Its end on a message or an answer its client refuses, by what is told of it. */
+  refuse: { failed: (what: string) => void; lost: (what: string) => void } | undefined;
   /** Told, while its stop awaits the settles of what it handed on, each time one comes or it ends. */
   settled: (() => void) | undefined;
   /** Its start under way, failed as its WebSocket's close goes before its CONNACK. */
@@ -257,9 +267,15 @@ interface IClosingSocket {
   addEventListener(type: 'close', listener: () => void, options: { once: boolean }): void;
   close(code?: number, reason?: string | Uint8Array): void;
   /** Node's `ws` alone: its upgrade's answer, by the socket its link runs on. */
-  on?:
-    | ((type: 'upgrade', listener: (response: { readonly socket: IEndingSocket }) => void) => void)
-    | undefined;
+  on?(
+    type: 'upgrade',
+    listener: (response: {
+      readonly headers: Readonly<Record<string, string | string[] | undefined>>;
+      readonly socket: IEndingSocket;
+    }) => void
+  ): void;
+  /** Node's `ws` alone: each message, whole, and whether it is binary. */
+  on?(type: 'message', listener: (...message: [data: unknown, isBinary: boolean]) => void): void;
   /** Node's `ws` alone: its reads stopped, which its stream does on each message it refuses. */
   pause?: (() => void) | undefined;
   /** Node's `ws` alone: its reads taken up again. */
@@ -307,6 +323,13 @@ const RECEIVE_MAXIMUM = 65_535;
 
 // the Packet Identifiers of a link, 1 to 65,535 (MQTT 5.0 §2.2.1)
 const PACKET_IDENTIFIERS = 65_535;
+
+// the subprotocol of MQTT over a WebSocket ([MQTT-6.0.0-3])
+const SUBPROTOCOL = 'mqtt';
+
+// what a link's start or its loss says of its WebSocket (spec 15.25)
+const NO_SUBPROTOCOL = `its broker's upgrade answered no subprotocol ${SUBPROTOCOL}`;
+const TEXT_MESSAGE = 'a text WebSocket message, which MQTT never sends';
 
 const NO_IDENTIFIER_FREE = 'every Packet Identifier of its link awaits an answer';
 
@@ -561,6 +584,33 @@ const bareOf = (host: string): string => {
   return host.replace(/^\[(.*)\]$/u, '$1');
 };
 
+// * the messages of QoS 2 MQTT.js answered, each dropped, so that none is kept; each PUBREL then
+// meets its `handleMessage`, one of no message among them; a bump of MQTT.js re-reads its
+// handlers/pubrel.js
+const droppingStoreOf = (): InstanceType<typeof mqtt.Store> => {
+  const store = new mqtt.Store();
+
+  store.put = (_packet, callback) => {
+    callback();
+
+    return store;
+  };
+  store.get = (_packet, callback) => {
+    callback(undefined, {
+      cmd: 'publish',
+      dup: false,
+      payload: '',
+      qos: 2,
+      retain: false,
+      topic: '',
+    });
+
+    return store;
+  };
+
+  return store;
+};
+
 /**
  * A client of MQTT.js over `mqtt` or `mqtts` whose stream Bead connects, for a host on the loopback:
  * a localhost name over `raced`, the socket its race of the loopback won, asking no resolver, and
@@ -633,6 +683,19 @@ const reasonOf = (code: number): string => {
   return `0x${code.toString(16).padStart(2, '0').toUpperCase()}`;
 };
 
+// a DISCONNECT's Reason Code as its link's end names it (MQTT 5.0 §2.4, §3.14.2.1); one MQTT 5 does
+// not name, by its code alone
+const disconnectOf = (code: number): string => {
+  const name =
+    code === REASON.SUCCESS
+      ? 'Normal disconnection'
+      : code >= FIRST_FAILURE
+        ? (mqtt.ReasonCodes as Readonly<Record<number, string | undefined>>)[code]
+        : undefined;
+
+  return `DISCONNECT ${reasonOf(code)}${name === undefined ? '' : `, ${name}`}`;
+};
+
 // an acknowledgement's refusal, noted by its guard, as its packet passes it
 const refusalKeyOf = (type: AcknowledgementType, identifier: number): string => {
   return `${String(type)}/${String(identifier)}`;
@@ -678,14 +741,19 @@ const IN_THE_CLEAR =
  * alike, its stop ended, no DISCONNECT, while its DISCONNECT is unwritten; read once that is
  * written, the packet is dropped and ends nothing; a PUBACK, a SUBACK or an UNSUBACK of a Reason
  * Code under 0x80 its table does not name, or a SUBACK or an UNSUBACK of a count of codes other than
- * one, is one, awaited or not. Its link is up
+ * one, is one, awaited or not, and so is a packet of a type or of flags no broker sends, an AUTH among
+ * them, and a WebSocket message of text. Its link is up
  * as MQTT.js reads a CONNACK of 0x00 whose Session Present is 0 and Maximum QoS is not 0,
  * whatever comes after it; any other CONNACK fails its start, naming its code or the property that
- * fails it, reads nothing past it and sends nothing. Its leg is secure under TLS or to the
+ * fails it, hands on nothing past it, and sends a DISCONNECT of 0x82 on a Session Present of 1 alone;
+ * so does another packet before it, a DISCONNECT among them, named, with none. Its broker's
+ * DISCONNECT ends its link as it is read, whether or not its broker closes behind it. A message of
+ * QoS 2, which it subscribes to none of, is acknowledged and handed on to nobody, its
+ * link kept. Its leg is secure under TLS or to the
  * loopback. It is refused as it is built given a URL that holds user information, before its scheme
  * is judged and naming nothing of it; and given a password or its provider over `mqtt` or `ws` to a
  * host off the loopback, unless `securedElsewhere` says its leg is secured elsewhere (spec 15.26).
- * Over a WebSocket, it sends one close once its 101 was read: its broker's own code and reason
+ * Over a WebSocket, whose upgrade names its subprotocol or fails its start, it sends one close once its 101 was read: its broker's own code and reason
  * where its broker closed first, 1000 otherwise. Its link is lost as its broker's close is read,
  * and its stop waits for its broker's close and its end of the connection, at most 5 seconds from
  * its DISCONNECT's write and within its connectTimeout (RFC 6455 §7.1.1, spec 15.26). Over TCP, its
@@ -871,6 +939,10 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
     // ! a client whose network connection never opened has no stream to end
     const end = (): void => {
+      if (incarnation.isDisconnecting) {
+        return;
+      }
+
       try {
         incarnation.client.end(true);
       } catch {
@@ -895,6 +967,33 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     if (wasLinked) {
       emitter.emit('down', { isTakenOver: incarnation.isTakenOver });
     }
+  };
+
+  // its connection ended at once, no reset asked, whatever it had yet to write
+  const endConnection = (incarnation: IIncarnation): void => {
+    try {
+      if (incarnation.hold === undefined) {
+        incarnation.client.stream.destroy();
+      } else {
+        incarnation.hold.end();
+      }
+    } catch {
+      // its stream ended
+    }
+  };
+
+  // * a start failed on a Protocol Error of its broker's CONNACK of 0x00: its DISCONNECT of 0x82,
+  // then its connection closed in stages, as a stop's is, within the same bound (spec 15.26)
+  const disconnectAfter = (incarnation: IIncarnation): void => {
+    const { client } = incarnation;
+    const bound = platform.setTimeout(() => {
+      endConnection(incarnation);
+    }, MQTT_CLOSE_TIMEOUT);
+
+    client.stream.once('close', () => {
+      platform.clearTimeout(bound);
+    });
+    client.end(false, { reasonCode: REASON.PROTOCOL_ERROR });
   };
 
   // * a call MQTT.js failed with an error and no acknowledgement, its incarnation not retired: its
@@ -1127,16 +1226,7 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           resolve();
         };
         const end = (): void => {
-          try {
-            if (incarnation.hold === undefined) {
-              incarnation.client.stream.destroy();
-            } else {
-              incarnation.hold.end();
-            }
-          } catch {
-            // its stream ended
-          }
-
+          endConnection(incarnation);
           settle();
         };
         const timer = afterConnectTimeout(end);
@@ -1165,6 +1255,14 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     // ! only now, so that a stop asked again settles with this one and a start is refused until then
     if (current === incarnation) {
       current = undefined;
+    }
+  };
+
+  // * MQTT.js reads on past each message it holds, and writes no PUBACK of it
+  const letHeldGo = (incarnation: IIncarnation): void => {
+    for (const drop of incarnation.held) {
+      incarnation.held.delete(drop);
+      drop(DROPPED);
     }
   };
 
@@ -1202,6 +1300,11 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       },
       topic: Object.freeze(packet.topic.split('/')),
     });
+
+    // * its broker's DISCONNECT read behind it
+    if (incarnation.over !== undefined) {
+      letHeldGo(incarnation);
+    }
   };
 
   const linkWith = async (
@@ -1271,6 +1374,19 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
     const hooked: { incarnation?: IIncarnation | undefined } = {};
     // * its WebSocket's close held, built as its client connects, its incarnation known by then
     const heldClose = <Socket extends IClosingSocket>(socket: Socket): Socket => {
+      // ! both before `ws`'s own check of its answer and MQTT.js's stream listen: `ws` joins two field
+      // lines by a comma, which is no `mqtt`; a bump of `ws` re-reads its req.on('upgrade')
+      socket.on?.('upgrade', ({ headers }) => {
+        if (headers['sec-websocket-protocol'] !== SUBPROTOCOL) {
+          hooked.incarnation?.refuse?.failed(NO_SUBPROTOCOL);
+        }
+      });
+      socket.on?.('message', (_data, isBinary) => {
+        if (!isBinary) {
+          hooked.incarnation?.refuse?.lost(TEXT_MESSAGE);
+        }
+      });
+
       const hold = holdClose(socket, {
         closing: (cause) => {
           if (hooked.incarnation !== undefined) {
@@ -1329,7 +1445,24 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           }
         : {
             createWebsocket: (webSocketUrl: string, protocols: string[]) => {
-              return heldClose(withSlicedSends(new WebSocket(webSocketUrl, protocols)));
+              const socket = new WebSocket(webSocketUrl, protocols);
+
+              // ! before MQTT.js's own listeners: WebKit opens one whose answer names no
+              // subprotocol, where the WHATWG's standard fails it, and MQTT.js's CONNECT would go
+              socket.addEventListener('open', (event) => {
+                if (socket.protocol !== SUBPROTOCOL) {
+                  event.stopImmediatePropagation();
+                  hooked.incarnation?.refuse?.failed(NO_SUBPROTOCOL);
+                }
+              });
+              socket.addEventListener('message', (event) => {
+                if (typeof event.data === 'string') {
+                  event.stopImmediatePropagation();
+                  hooked.incarnation?.refuse?.lost(TEXT_MESSAGE);
+                }
+              });
+
+              return heldClose(withSlicedSends(socket));
             },
           }),
       // * handed on before its PUBACK, each QoS 1 message
@@ -1346,15 +1479,27 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
           return;
         }
 
+        // ! one of QoS 2, which none of its subscriptions asks: dropped, its exchange completed, since
+        // a broker may send its PUBREL behind a PUBREC that refuses, or keep that one counted
+        // against its send quota (spec 15.29)
+        if (packet.qos === 2) {
+          done(REASON.SUCCESS);
+
+          return;
+        }
+
         incarnation.held.add(drop);
         handOn(incarnation, {
           done: (code) => {
-            incarnation.held.delete(drop);
-            done(code);
+            // * one let go already is answered no more
+            if (incarnation.held.delete(drop)) {
+              done(code);
+            }
           },
           packet,
         });
       },
+      incomingStore: droppingStoreOf(),
       keepalive: Math.ceil(keepAlive / 1_000),
       ...(platform === PLATFORM_CLOCK ? {} : { timerVariant: timerVariantOf(platform) }),
       manualConnect: true,
@@ -1424,14 +1569,18 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
       hold: undefined,
       identifiers,
       inFlight: 0,
+      isDisconnecting: false,
       isLinked: false,
+      isRefused: false,
       isRetired: false,
       isSharedRefused: false,
       isStopping: false,
       isTakenOver: false,
       maximumPacketSize: LARGEST_PACKET_SIZE,
+      over: undefined,
       reasons: new Map(),
       refusals: new Map(),
+      refuse: undefined,
       receiveMaximum: RECEIVE_MAXIMUM,
       settled: undefined,
       unlinked: undefined,
@@ -1484,10 +1633,15 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
         handOn(held, { done: undefined, packet });
       }
     });
-    client.on('disconnect', (packet: IDisconnectPacket) => {
-      if (packet.reasonCode === REASON.SESSION_TAKEN_OVER && held.isLinked) {
-        held.isTakenOver = true;
-      }
+    // ! MQTT.js answers a PUBREL behind this hook, its own to override: none once its link ended or
+    // its stop asked its DISCONNECT, or that PUBCOMP, written past the end of its writing, would end
+    // it before its DISCONNECT goes (spec 15.26)
+    client.handleMessage = (packet, callback) => {
+      callback(packet.qos === 2 && held.isRetired ? DROPPED : undefined);
+    };
+    // * its guard's mark, in the place of its broker's DISCONNECT: what came before it is handled
+    client.on('disconnect', () => {
+      held.over?.();
     });
 
     // * a packet its client cannot read ends its link, no DISCONNECT, its start failed before its
@@ -1617,11 +1771,13 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
           // * Clean Start 1 leaves no session to resume ([MQTT-3.2.2-4])
           if (packet.sessionPresent) {
-            // ! MQTT.js refuses a CONNACK by its code, after this listener: given one that fails,
-            // it reads nothing more of its stream and destroys it, no DISCONNECT, its _onConnect
-            // never called; the code goes nowhere else, and a bump of MQTT.js re-reads
-            // handlers/connack.js (spec 15.26)
-            packet.reasonCode = UNSPECIFIED_ERROR;
+            // ! MQTT.js writes a DISCONNECT only once it says it connected, in a page a microtask
+            // later than this event: marked here, or its start's failure would end its client first
+            held.isRefused = true;
+            held.isDisconnecting = true;
+            client.once('connect', () => {
+              disconnectAfter(held);
+            });
             fail(
               new GenericError(`the broker of ${id} says Session Present 1 under Clean Start 1`)
             );
@@ -1631,6 +1787,10 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
 
           // * its subscriptions and its will are of QoS 1, which a broker of Maximum QoS 0 refuses
           if (properties.maximumQoS === 0) {
+            // ! MQTT.js refuses a CONNACK by its code, after this listener: given one that fails,
+            // it reads nothing more of its stream and destroys it, no DISCONNECT, its _onConnect
+            // never called; the code goes nowhere else, and a bump of MQTT.js re-reads
+            // handlers/connack.js (spec 15.26)
             packet.reasonCode = UNSPECIFIED_ERROR;
             fail(
               new GenericError(`the broker of ${id} says Maximum QoS 0, and its link is of QoS 1`)
@@ -1692,28 +1852,68 @@ export const createMqttBrokerAdapter = (options: IMqttBrokerAdapterOptions): IMq
             retire(held, new GenericError(`the link of ${id} went down`));
           }
         });
+        const failWith = (error: Error): void => {
+          fail(error);
+          retire(held, error);
+          cutShort(held);
+        };
+
+        held.refuse = {
+          failed: (what) => {
+            failWith(new GenericError(`the link of ${id} ended before its CONNACK: ${what}`));
+          },
+          // * in every phase: its start failed where no CONNACK put its link up, its link lost once
+          // one did, its stop ended once it began, while its DISCONNECT is unwritten, no down told
+          lost: (what) => {
+            held.isRefused = true;
+            failWith(new GenericError(`the link of ${id} went down: its broker sent ${what}`));
+          },
+        };
         guardPackets(client.stream, {
           // ! nothing read once its DISCONNECT is written ends its stop, where MQTT.js would destroy
           // its stream on a packet it refuses (spec 15.29)
           isDropping: () => {
-            return held.isStopping && isWritten(client);
+            return held.isRefused || (held.isStopping && isWritten(client));
           },
           maximumPacketSize,
+          onEnded: ({ code, isFirst }) => {
+            if (isFirst) {
+              held.refuse?.failed(
+                code === undefined ? 'its broker sent another packet first' : disconnectOf(code)
+              );
+
+              return;
+            }
+
+            held.isTakenOver = code === REASON.SESSION_TAKEN_OVER;
+
+            const error = new GenericError(
+              held.isTakenOver
+                ? `the link of ${id} was taken over`
+                : `the link of ${id} was lost: ${disconnectOf(code ?? 0)}`
+            );
+
+            held.over = () => {
+              held.over = undefined;
+              retire(held, error);
+              cutShort(held);
+            };
+
+            // ! once its stop asked its own, nothing read is handed on, so nothing is waited for;
+            // before that, MQTT.js reads nothing behind a message it holds, this DISCONNECT neither
+            if (held.isStopping) {
+              held.over();
+            } else {
+              letHeldGo(held);
+            }
+          },
           onRefusal: ({ code, identifier, type }) => {
             const key = refusalKeyOf(type, identifier);
 
             held.refusals.set(key, [...(held.refusals.get(key) ?? []), code]);
           },
-          // * in every phase: its start failed where no CONNACK put its link up, its link lost once
-          // one did, its stop ended once it began, while its DISCONNECT is unwritten, no down told
           onTripped: (reason) => {
-            const error = new GenericError(
-              `the link of ${id} went down: its broker sent ${reason}`
-            );
-
-            fail(error);
-            retire(held, error);
-            cutShort(held);
+            held.refuse?.lost(reason);
           },
         });
       });
