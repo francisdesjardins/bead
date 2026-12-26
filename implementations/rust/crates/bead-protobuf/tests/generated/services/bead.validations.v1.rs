@@ -650,6 +650,29 @@ impl ValidationsServer {
         self.outbound.to_others(connection_handle)
     }
 
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: ValidationsResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.judge_numbers, resolvers.judge_numbers)?;
+        self.service.on(&self.procedures.judge_floats, resolvers.judge_floats)?;
+        self.service.on(&self.procedures.judge_strings, resolvers.judge_strings)?;
+        self.service.on(&self.procedures.judge_bytes, resolvers.judge_bytes)?;
+        self.service.on(&self.procedures.judge_enums, resolvers.judge_enums)?;
+        self.service.on(&self.procedures.judge_repeated, resolvers.judge_repeated)?;
+        self.service.on(&self.procedures.judge_maps, resolvers.judge_maps)?;
+        self.service.on(&self.procedures.judge_presence, resolvers.judge_presence)?;
+        self.service.on(&self.procedures.judge_wrappers, resolvers.judge_wrappers)?;
+        self.service.on(&self.procedures.judge_oneofs, resolvers.judge_oneofs)?;
+        self.service.on(&self.procedures.judge_nested, resolvers.judge_nested)?;
+        self.service.on(&self.procedures.judge_order, resolvers.judge_order)?;
+        self.service.on(&self.procedures.judge_patterns, resolvers.judge_patterns)?;
+
+        Ok(())
+    }
+
     /// Registers the resolver of `judgeNumbers`, before or after the offer.
     ///
     /// # Errors

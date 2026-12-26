@@ -5,6 +5,7 @@
 
 // dependencies
 
+import { resolversTaken } from './resolver-set';
 import type { IServer } from '../server-types';
 import { FailureScope, ProcedureKind } from '../envelope/constants';
 import { recipientsTo, recipientsToEach, recipientsToOthers } from '../notifications/recipients';
@@ -87,10 +88,14 @@ export interface IServiceServer<S extends ServiceProcedures> extends IServiceOut
    * Registers a procedure's resolver, before or after `offer`; twice for one procedure, or a name
    * the service does not answer, is a {@link ProgrammerError}.
    */
-  on: <Name extends AnsweredName<S>>(
+  on<Name extends AnsweredName<S>>(
+    this: void,
     name: Name,
     callback: ServiceResolverCallback<S[Name]>
-  ) => void;
+  ): void;
+  /** Registers every resolver of a set, an object or a class's instance, each as `on` of its name would. */
+  // ! a method, as the one above: a property's overloads lose IServiceServer<ServiceProcedures>
+  on(this: void, resolvers: ServiceResolvers<S> & object): void;
   /** The procedures a client calls that no `on` answers: the router answers them PROCEDURE_UNKNOWN. */
   proceduresWithoutResolver: () => readonly IProcedure[];
 }
@@ -367,6 +372,9 @@ export const createServiceServer = <const S extends ServiceProcedures>(
   const hooks = hooksOf(procedures, given?.admissions);
   const { failFast, validates = false } = given ?? {};
   const callbacks = new Map<string, AnyCallback>();
+  const answered = Object.keys(procedures).filter((name) => {
+    return procedures[name]?.procedure.procedureKind !== ProcedureKind.COMMAND;
+  });
   // what the offer made: the requester of each command, and the resolver of each procedure that
   // notifies, once registered
   const commands = new Map<
@@ -569,7 +577,7 @@ export const createServiceServer = <const S extends ServiceProcedures>(
         bind(name, callback);
       }
     },
-    on: (name: string, callback: AnyCallback) => {
+    on: resolversTaken(answered, (name: string, callback: AnyCallback) => {
       const procedureKind = descriptorOf(name)?.procedure.procedureKind;
 
       if (procedureKind !== ProcedureKind.REQUEST && procedureKind !== ProcedureKind.NOTIFIES) {
@@ -585,7 +593,7 @@ export const createServiceServer = <const S extends ServiceProcedures>(
       if (offered !== undefined) {
         bind(name, callback);
       }
-    },
+    }),
     proceduresWithoutResolver: () => {
       return Object.freeze(
         Object.entries(procedures)

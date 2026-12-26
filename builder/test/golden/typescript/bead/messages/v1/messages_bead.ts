@@ -3,7 +3,7 @@
 // Messages: protoc-gen-es 2.17.0, for @bufbuild/protobuf 2.13.0 or later.
 /* eslint-disable */
 
-import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
+import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
 import { commandOf, createServiceClient, createServiceServer, definersOf, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
 import { protoCodecOf } from "@francisdesjardins/bead/proto";
 import { Farewell_ReplySchema, FarewellSchema, Greeting_ReplySchema, GreetingSchema } from "./messages_pb.ts";
@@ -128,7 +128,7 @@ export class GreeterServer {
    */
   public readonly offer: IServiceServer<typeof GreeterProcedures>['offer'];
   /**
-   * Registers a procedure's resolver by its name, before or after the offer.
+   * Registers one resolver by its procedure's name, or a service's whole set, before or after the offer.
    */
   public readonly on: {
     /**
@@ -190,7 +190,7 @@ export class GreeterClient {
      *
      * @deprecated No replacement is named.
      */
-    <Name extends 'name'>(name: Name, callback: ServiceResolverCallback<(typeof GreeterProcedures)[Name], Parameters<Parameters<IServiceClient<typeof GreeterProcedures>['on']>[1]>[0]['connectionHandle']>): void;
+    <Name extends 'name'>(name: Name, callback: ServiceCommandResolvers<typeof GreeterProcedures>[Name]): void;
   } & IServiceClient<typeof GreeterProcedures>['on'];
 
   /**

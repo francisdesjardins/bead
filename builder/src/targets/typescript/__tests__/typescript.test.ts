@@ -702,7 +702,7 @@ test('puts the header above the imports', () => {
     `// Messages: protoc-gen-es ${protocGenEsVersion()}, for @bufbuild/protobuf ${PROTOBUF_FLOOR} or later.`,
     '/* eslint-disable */',
     '',
-    `import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "${DEFAULT_RUNTIME}";`,
+    `import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "${DEFAULT_RUNTIME}";`,
   ]);
   expect(content.split('eslint-disable')).toHaveLength(2);
 });

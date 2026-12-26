@@ -153,7 +153,7 @@ export class CommentsServer {
    */
   public readonly offer: IServiceServer<typeof CommentsProcedures>['offer'];
   /**
-   * Registers a procedure's resolver by its name, before or after the offer.
+   * Registers one resolver by its procedure's name, or a service's whole set, before or after the offer.
    */
   public readonly on: {
     /**
@@ -353,7 +353,7 @@ export class OldCommentsServer {
    */
   public readonly offer: IServiceServer<typeof OldCommentsProcedures>['offer'];
   /**
-   * Registers a procedure's resolver by its name, before or after the offer.
+   * Registers one resolver by its procedure's name, or a service's whole set, before or after the offer.
    */
   public readonly on: {
     /**

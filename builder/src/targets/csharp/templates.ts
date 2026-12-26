@@ -843,6 +843,21 @@ export const printService = (model: IServiceModel, options: ICSharpTemplateOptio
       `${INDENT}${INDENT}_service.On(procedure, callback);`,
       `${INDENT}}`,
       '',
+      ...(servedSide.answered.length === 0
+        ? []
+        : [
+            `${INDENT}/// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>`,
+            `${INDENT}public void On(${name}Resolvers resolvers)`,
+            `${INDENT}{`,
+            `${INDENT}${INDENT}global::System.ArgumentNullException.ThrowIfNull(resolvers);`,
+            ...servedSide.answered.map((procedure) => {
+              const rpc = upperFirst(procedure.procedureName);
+
+              return `${INDENT}${INDENT}_service.On(${procedures}.${rpc}, resolvers.${rpc});`;
+            }),
+            `${INDENT}}`,
+            '',
+          ]),
       `${INDENT}/// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>`,
       `${INDENT}public void Offer(global::Bead.IBeadServer server)`,
       `${INDENT}{`,
@@ -923,6 +938,21 @@ export const printService = (model: IServiceModel, options: ICSharpTemplateOptio
       `${INDENT}/// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>`,
       `${INDENT}public ${name}Notifications Notifications { get; }`,
       '',
+      ...(calledSide.commands.length === 0
+        ? []
+        : [
+            `${INDENT}/// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>`,
+            `${INDENT}public void On(${name}CommandResolvers resolvers)`,
+            `${INDENT}{`,
+            `${INDENT}${INDENT}global::System.ArgumentNullException.ThrowIfNull(resolvers);`,
+            ...calledSide.commands.map((procedure) => {
+              const rpc = upperFirst(procedure.procedureName);
+
+              return `${INDENT}${INDENT}_service.On(${procedures}.${rpc}, resolvers.${rpc});`;
+            }),
+            `${INDENT}}`,
+            '',
+          ]),
       `${INDENT}/// <summary>Registers the resolver of a command it answers.</summary>`,
       `${INDENT}public void On<TRequest, TResult, TFailure>(`,
       `${INDENT}${INDENT}global::Bead.CommandProcedure<${procedures}, TRequest, TResult, TFailure> procedure,`,

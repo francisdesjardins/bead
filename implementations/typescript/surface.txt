@@ -2754,7 +2754,8 @@ src/service/client.ts IServiceClient
   interface IServiceClient<S extends ServiceProcedures>
     readonly notifications: {readonly [Name in keyof S as Name extends NotifyingName<S> ? Name : never]: INotification<GivenOf<S[Name]['request']>, ValueOf<NonNullable<S[Name]['notification']>>>}
     readonly request: {readonly [Name in keyof S as Name extends AnsweredName<S> ? Name : never]: IRequest<GivenOf<S[Name]['request']>, ValueOf<S[Name]['result']>>}
-    on: <Name extends CommandName<S>>(name: Name, callback: ServiceResolverCallback<S[Name], RouterClientConnectionHandle>) => void
+    on<Name extends CommandName<S>>(this: void, name: Name, callback: ServiceResolverCallback<S[Name], RouterClientConnectionHandle>): void
+    on(this: void, resolvers: ServiceCommandResolvers<S> & object): void
 src/service/client.ts IServiceClientOptions
   interface IServiceClientOptions<S extends ServiceProcedures> extends IJudgingOptions
     readonly windows?: | {readonly [Name in keyof S as Name extends NotifyingName<S> ? Name : never]?: | number | undefined} | undefined
@@ -2883,7 +2884,8 @@ src/service/server.ts IServiceResponse
 src/service/server.ts IServiceServer
   interface IServiceServer<S extends ServiceProcedures> extends IServiceOutbound<S>
     offer: (server: OfferedServer) => void
-    on: <Name extends AnsweredName<S>>(name: Name, callback: ServiceResolverCallback<S[Name]>) => void
+    on<Name extends AnsweredName<S>>(this: void, name: Name, callback: ServiceResolverCallback<S[Name]>): void
+    on(this: void, resolvers: ServiceResolvers<S> & object): void
     proceduresWithoutResolver: () => readonly IProcedure[]
     readonly notify: ServiceNotifiers<S>
     readonly to: (connectionHandle: TransportServerConnectionHandle) => IServiceConnection<S>

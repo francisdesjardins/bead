@@ -174,6 +174,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   program reads the violations from the detail, as before.
 - `errorLineOf`, `ErrorLine.Of` and `error_line_of` give any error's message as one line a terminal can
   take. The projects `beadc init` writes use them in place of a function of their own.
+- `on` takes a service's whole set of resolvers, on the server and on a client that answers commands,
+  for an application that wires itself: `hello.on(resolvers)`. The wirings beadc writes call it too.
 
 ### Added
 
@@ -400,6 +402,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   start could exit 1. A program with no handler now ends at once on these signals, its connections cut
   and `ProcessExit` not raised. To close them first, hear the signal by `PosixSignalRegistration` and
   call `Stop`. A server inside an application's own ASP.NET host behaves as before.
+- On the TypeScript side, a resolver that is no function is refused by its procedure's name.
 
 ### Security
 

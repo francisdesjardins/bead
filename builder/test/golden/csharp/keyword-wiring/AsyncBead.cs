@@ -219,6 +219,13 @@ public sealed class AsyncServer
         _service.On(procedure, callback);
     }
 
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(AsyncResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(AsyncProcedures.Report, resolvers.Report);
+    }
+
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
     public void Offer(global::Bead.IBeadServer server)
     {

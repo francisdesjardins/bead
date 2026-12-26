@@ -378,6 +378,25 @@ public sealed class ValidationsServer
         _service.On(procedure, callback);
     }
 
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(ValidationsResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(ValidationsProcedures.JudgeNumbers, resolvers.JudgeNumbers);
+        _service.On(ValidationsProcedures.JudgeFloats, resolvers.JudgeFloats);
+        _service.On(ValidationsProcedures.JudgeStrings, resolvers.JudgeStrings);
+        _service.On(ValidationsProcedures.JudgeBytes, resolvers.JudgeBytes);
+        _service.On(ValidationsProcedures.JudgeEnums, resolvers.JudgeEnums);
+        _service.On(ValidationsProcedures.JudgeRepeated, resolvers.JudgeRepeated);
+        _service.On(ValidationsProcedures.JudgeMaps, resolvers.JudgeMaps);
+        _service.On(ValidationsProcedures.JudgePresence, resolvers.JudgePresence);
+        _service.On(ValidationsProcedures.JudgeWrappers, resolvers.JudgeWrappers);
+        _service.On(ValidationsProcedures.JudgeOneofs, resolvers.JudgeOneofs);
+        _service.On(ValidationsProcedures.JudgeNested, resolvers.JudgeNested);
+        _service.On(ValidationsProcedures.JudgeOrder, resolvers.JudgeOrder);
+        _service.On(ValidationsProcedures.JudgePatterns, resolvers.JudgePatterns);
+    }
+
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
     public void Offer(global::Bead.IBeadServer server)
     {

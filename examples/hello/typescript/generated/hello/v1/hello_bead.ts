@@ -132,7 +132,7 @@ export class HelloServer {
    */
   public readonly offer: IServiceServer<typeof HelloProcedures>['offer'];
   /**
-   * Registers a procedure's resolver by its name, before or after the offer.
+   * Registers one resolver by its procedure's name, or a service's whole set, before or after the offer.
    */
   public readonly on: IServiceServer<typeof HelloProcedures>['on'];
   /**

@@ -34,9 +34,9 @@ joins them is the application's own: each transport made by its factory, the joi
 service class with each resolver registered and offered, and each client connected. That code is
 the same for every contract, and `examples/hello`'s three halves each write it by hand.
 
-**A forgotten resolver fails late.** A server registers each resolver by `on`, one at a time
-([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
-A procedure with no resolver is answered `PROCEDURE_UNKNOWN` at run time (spec 9.2), and nothing
+**A forgotten resolver fails late.** Where a server registers its resolvers by `on`, one at a time
+([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)),
+a procedure with no resolver is answered `PROCEDURE_UNKNOWN` at run time (spec 9.2), and nothing
 fails the build. A record of every resolver, whose members the compiler requires, makes the
 omission a compile error on every side: C# 11's `required` members (CS9035), TypeScript's
 `satisfies` (TS2741), and Rust's struct literal (E0063).
@@ -485,7 +485,8 @@ takes a trailing `_`, as a reserved word does.
   `ServiceCommandResolvers<typeof <Name>Procedures>`, a type of the runtime's, each member the
   callback `on` takes; on the C# and Rust sides, as above, over the commands.
 
-Registration by `on` stays.
+`on` takes the record whole, and stays for one resolver
+([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
 
 **The wiring** is one file for an output with `wiring`, under beadc's header: `bead_wiring.ts` at
 the output's root; `BeadWiring.cs` in the first service's namespace, beside `BeadServed.cs`; and
@@ -501,11 +502,10 @@ order, it:
 3. joins the server transports, a broker kind's one transport as one (spec 15.14);
 4. makes the server, asks each service, by its function of that server, for its options and the
    factory of its resolvers, makes its class of those options, hands the factory the class's
-   `<Name>Outbound`, registers each resolver of the record it gives, one line a procedure, and
-   offers the service;
+   `<Name>Outbound`, registers the record it gives by `on`, and offers the service;
 5. where the output holds a gateway and a server, makes the gateway over the in-memory transport;
-6. makes one client per client key, each service's client class over it, and registers its
-   command resolvers from the record. A broker key's client is made over its kind's client link,
+6. makes one client per client key, each service's client class over it, and registers the record of
+   its command resolvers by `on`. A broker key's client is made over its kind's client link,
    and connects to `client.<key>.connect`, whose `server` is the name it calls.
 
 Two broker keys given one name are refused by the runtime: a broker's server transport refuses a

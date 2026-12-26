@@ -797,11 +797,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
       if (server.answered.length > 0) {
         f.print(`  const ${key}Resolvers = ${key}Offer.resolvers(${key}Service);`);
         f.print();
-        f.print('  // * one line a procedure: the compiler holds the record whole');
-
-        for (const { procedureName } of server.answered) {
-          f.print(`  ${key}Service.on('${procedureName}', ${key}Resolvers.${procedureName});`);
-        }
+        f.print(`  ${key}Service.on(${key}Resolvers);`);
       }
 
       f.print(`  ${key}Service.offer(server);`);
@@ -863,9 +859,7 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
         f.print(`  const ${held}Commands = services.${key}.commands(${held});`);
         f.print();
 
-        for (const { procedureName } of client.commands) {
-          f.print(`  ${held}.on('${procedureName}', ${held}Commands.${procedureName});`);
-        }
+        f.print(`  ${held}.on(${held}Commands);`);
       }
     }
   }

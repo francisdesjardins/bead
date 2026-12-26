@@ -57,7 +57,10 @@ const SERVER_MEMBERS: readonly (readonly [string, string])[] = [
   ['toEach', 'Its notifications to each connection of a list of handles, once each.'],
   ['toOthers', 'Its notifications to every connection but the one a handle names.'],
   ['offer', 'Offers every resolver, now and later, on one Bead server, once.'],
-  ['on', "Registers a procedure's resolver by its name, before or after the offer."],
+  [
+    'on',
+    "Registers one resolver by its procedure's name, or a service's whole set, before or after the offer.",
+  ],
   ['proceduresWithoutResolver', 'The procedures a client calls that no resolver answers yet.'],
 ];
 
@@ -594,10 +597,8 @@ export const printService = (
         // the layer's `on`, which the runtime names under no export of its own
         f.print(
           `    <Name extends ${named}>(name: Name, callback: `,
-          fromRuntime('ServiceResolverCallback', true),
-          `<(typeof ${called})[Name], Parameters<Parameters<`,
-          client,
-          `['on']>[1]>[0]['connectionHandle']>): void;`
+          fromRuntime('ServiceCommandResolvers', true),
+          `<typeof ${called}>[Name]): void;`
         );
       }
 

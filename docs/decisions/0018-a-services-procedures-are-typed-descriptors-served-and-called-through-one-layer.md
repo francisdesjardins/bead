@@ -319,10 +319,11 @@ the word _server_ is the role, as gRPC-Go's `GreeterServer` is registered on a `
 other way: _API_ the service, 0003 gaining it as a word Bead owns, and the aggregate taking another
 name.
 
-What the server side does: `on` registers a resolver, before or after `offer`; `offer` binds every
-resolver, now and later, to one Bead server, once; `notify` notifies each procedure's subscribers;
-`to`, `toEach` and `toOthers` name the connections it goes to, and `to` gives each command as well
-(item 12); `proceduresWithoutResolver` lists what no `on` answered, which the router answers
+What the server side does: `on` registers a resolver, or a service's whole set (item 14), before or
+after `offer`; `offer` binds every resolver, now and later, to one Bead server, once; `notify`
+notifies each procedure's subscribers; `to`, `toEach` and `toOthers` name the connections it goes to,
+and `to` gives each command as well (item 12); `proceduresWithoutResolver` lists what no `on`
+answered, which the router answers
 `PROCEDURE_UNKNOWN` (spec 9.2, step 5). The server side gives a handle of each procedure on every
 side, before its offer: the TypeScript side's `notify[name]` and `to(connectionHandle).command[name]`,
 the C# side's `NotifierOf(procedure, recipients)` and `CommandOf(procedure, connectionHandle)`, the
@@ -529,6 +530,24 @@ rows "A missing handle given to a helper" and "A fake of what a service sends".
   C# and Rust sides state them in the function's signature, which `beadc init` writes.
 
 _Conformance:_ none. _Matrix:_ the row "A resolver's types".
+
+**14. A service's resolvers given at once.**
+
+- One `on` a procedure alone. beadc writes the type of the whole set, and each caller takes the set
+  apart. A resolver left out is known only once `proceduresWithoutResolver` is read.
+- A set registered whole or not at all: a check ahead of the walk on each side, for a mistake that ends
+  the program at its start.
+- A name of its own, `onAll` or `answer`: in a generated class it would take a name a procedure may
+  have, where `on` is taken already.
+- On the TypeScript side, a class's instance refused in words. The walk by the contract's names takes it
+  with nothing more.
+- **`on` takes one resolver or the set, beside each other. Chosen.** No standard asks that a service be
+  registered whole. gRPC on Node does it by
+  [`server.addService`](https://grpc.io/docs/languages/node/basics/), and Connect by
+  [`router.service`](https://connectrpc.com/docs/node/implementing-services), which takes a class's
+  instance as well as an object.
+
+_Conformance:_ none. _Matrix:_ none.
 
 ## Decision
 
@@ -1324,6 +1343,46 @@ The dependencies are made where the server is known, so that a resolver that sig
 the server's sessions: a service of a wiring is one function of the server, which gives the
 service's options and its resolvers
 ([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)).
+
+**`on` takes one resolver, or a service's whole set.** A server takes its `HelloResolvers`, and a client
+that answers commands its `HelloCommandResolvers`:
+
+```ts
+hello.on(helloResolversOf(dependencies, hello));
+```
+
+```csharp
+hello.On(HelloResolversOf.Of(dependencies, hello.Outbound));
+```
+
+```rust
+hello.on(resolvers(&dependencies, &hello.outbound()))?;
+```
+
+- The single `on`, `On` and `on_<procedure>` stay beside it, and it is taken before `offer` and after
+  it, as they are.
+- It registers in the contract's order, whatever order the set was written in.
+- A procedure registered already is refused with the single `on`'s error, where the walk meets it. Those
+  before it stay registered.
+- A set that leaves a procedure out does not compile.
+
+A TypeScript set is an object, so it has more rules:
+
+- A class's instance is a set: the walk reads each name of the contract on it, its prototype included,
+  and calls each resolver on the instance.
+- An object literal that names a procedure the service does not answer is refused by the single `on`'s
+  error, before any resolver is registered. A class's fields of its own are not looked at.
+- A member left out, `undefined`, or inherited from `Object.prototype` is not registered, and
+  `proceduresWithoutResolver` tells it.
+- A set that is no object is refused by a `ProgrammerError` before any resolver is registered:
+  `a service's resolvers are given by an object`. So is a member that is no function:
+  `sayHello's resolver is no function`. The single `on` refuses such a member by the same words.
+- `on` is two methods with `this: void`, its set typed `ServiceResolvers<S> & object`, or
+  `ServiceCommandResolvers<S> & object` on the client, so code generic over `S` can call it. As a
+  property of two call signatures, `IServiceServer<S>` would no longer pass as
+  `IServiceServer<ServiceProcedures>`.
+
+`on({})` compiles on a service with nothing to register, and registers nothing.
 
 **A notify filter takes one argument.**
 
