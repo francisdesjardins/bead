@@ -21,6 +21,10 @@ Each script says the rules of its own stages. These hold for all of them.
 - C#, a new test: twenty times on Linux before it is called done, since CI runs the C# side there alone.
 - TypeScript, a test: it waits for what it reads, never for a count of turns. One that states what Node
   itself does also runs on the oldest Node that `package.json` allows.
+- A test names what it waits for before it lets it happen. "The last one", read afterwards, may be a later
+  one that nothing answers.
+- A process a test starts takes its own port, 0, and says which. Where it must be given one, the port comes
+  from `tools/free-port.mjs`, never from a `listen(0)` closed again.
 - A doc comment that the page quotes: `node site/build.mjs`, and `site/dist` goes with the change.
 - `tools/names.tsv` is written by hand. `tools/twins.tsv` ends with no `pending` row.
 - `CHANGELOG.md` goes through no formatter.
