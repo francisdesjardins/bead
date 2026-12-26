@@ -509,7 +509,7 @@ public sealed partial class HttpTransportServer
                     _port.Drop((connection, ServerBounds.LateOf((_bounds.MinimumSendBytesPerSecond, _bounds.SendGracePeriod))));
                 }
 
-                if (await WritePaced(context, (ending.Bytes, Lost, (_bounds.MinimumSendBytesPerSecond, _bounds.SendGracePeriod, _bounds.Platform))))
+                if (await WritePaced(context, new PacedAnswer { Bytes = ending.Bytes, Lost = Lost, BytesPerSecond = _bounds.MinimumSendBytesPerSecond, Grace = _bounds.SendGracePeriod, Platform = _bounds.Platform }))
                 {
                     return null;
                 }

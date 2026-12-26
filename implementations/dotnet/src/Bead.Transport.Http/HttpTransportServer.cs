@@ -1384,9 +1384,9 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
     // socket that takes nothing may hold until its session ends. A rate of 0 holds none. Kestrel
     // drops a write to a client gone without a word, before its abort is told: a flush that finds
     // nothing reading says the answer never went out whole, an IOException
-    private static async Task<bool> WritePaced(HttpContext context, (ReadOnlyMemory<byte> Bytes, Action Lost, (int BytesPerSecond, TimeSpan Grace, TimeProvider Platform) Pace) answer)
+    private static async Task<bool> WritePaced(HttpContext context, PacedAnswer answer)
     {
-        var (bytes, lost, (bytesPerSecond, grace, platform)) = answer;
+        var bytes = answer.Bytes;
         var isLate = false;
         long unsent = bytes.Length;
 
@@ -1395,7 +1395,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             Volatile.Write(ref isLate, true);
             context.Abort();
             context.Features.Get<SessionHold>()?.End();
-            lost();
+            answer.Lost();
         }
 
         long Unsent()
@@ -1403,7 +1403,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
             return Interlocked.Read(ref unsent);
         }
 
-        var pace = new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = bytesPerSecond, SendGracePeriod = grace, Clock = platform, Queue = QueueOf(context) });
+        var pace = new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = answer.BytesPerSecond, SendGracePeriod = answer.Grace, Clock = answer.Platform, Queue = QueueOf(context) });
 
         pace.Hand(bytes.Length);
 
@@ -2252,7 +2252,7 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
                     Drop((connection, ServerBounds.LateOf((_options.MinimumSendBytesPerSecond, _options.SendGracePeriod))));
                 }
 
-                if (await WritePaced(context, (ending.Bytes, Lost, (_options.MinimumSendBytesPerSecond, _options.SendGracePeriod, _platform))))
+                if (await WritePaced(context, new PacedAnswer { Bytes = ending.Bytes, Lost = Lost, BytesPerSecond = _options.MinimumSendBytesPerSecond, Grace = _options.SendGracePeriod, Platform = _platform }))
                 {
                     return;
                 }
@@ -2582,6 +2582,21 @@ public sealed partial class HttpTransportServer : IServerTransport, IAsyncDispos
         // * its gate: the envelopes read whole while its router paused it, each handed on once
         // resumed, in order, or told it is gone with it (spec 15.12); under its own lock
         public TransportHold<Gated> Gate { get; } = new();
+    }
+
+    // an answer's bytes, the pace they are held to on their platform's clock, and what is told once
+    // they are past it
+    private sealed record PacedAnswer
+    {
+        public required ReadOnlyMemory<byte> Bytes { get; init; }
+
+        public required int BytesPerSecond { get; init; }
+
+        public required TimeSpan Grace { get; init; }
+
+        public required TimeProvider Platform { get; init; }
+
+        public required Action Lost { get; init; }
     }
 
     // an envelope at its connection's gate, and what its hand-on came to, once it came
