@@ -1598,11 +1598,10 @@ details.more {
   background: var(--app-paper);
 }
 
+/* a block and not a flex row, where a name of code would be a column of its own */
 details.more > summary {
-  display: flex;
-  align-items: baseline;
-  gap: var(--app-space-2);
-  padding: 10px 14px;
+  display: block;
+  padding: 10px 14px 10px 32px;
   font-weight: 600;
   list-style: none;
   cursor: pointer;
@@ -1614,6 +1613,9 @@ details.more > summary::-webkit-details-marker {
 
 details.more > summary::before {
   content: '▸';
+  display: inline-block;
+  width: 18px;
+  margin-left: -18px;
   color: var(--app-text-tertiary);
   font-size: 12px;
 }

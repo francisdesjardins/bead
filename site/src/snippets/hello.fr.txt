@@ -1,6 +1,6 @@
 // le serveur : un résolveur dans son fichier, qui demande quelque chose à son appelant
 // avant de répondre
-export const sayHello = resolver.sayHello(({ greeted }, { to }) => {
+export const sayHello = helloDefiners<IDependencies>().sayHello(({ greeted }, { to }) => {
   return async ({ connectionHandle, payload }, response) => {
     const caller = to(connectionHandle);
     const name =

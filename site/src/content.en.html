@@ -74,8 +74,11 @@
   </ul>
   <p class="space">
     Once <code>beadc</code> has <a href="#implantations-beadc">generated</a> a service's server and
-    client, what is left to write is the resolvers, the admissions and the calls, here abridged from
-    <a href="{{tree path="examples/hello"}}"><code>examples/hello</code></a>:
+    client, what is left to write is the resolvers, the admissions, the calls and a
+    <code>main</code>. The code below is adapted from
+    <a href="{{tree path="examples/hello"}}"><code>examples/hello</code></a>. It joins the server and
+    the client to their transports by hand, where the example uses the wiring <code>beadc</code>
+    writes.
   </p>
   {{code of="hello"}}
   <p class="space">The questions a team asks before it adopts Bead, each answered below:</p>
@@ -125,15 +128,14 @@
     <li>
       <strong>The spec's conformance files are its executable form</strong
       ><span>Each side plays those files, not a copy of its own. Where a side does not play an
-        entry, a row of the support matrix says why. The Rust side's AMQP 1.0 binding is ahead, and
-        the files' AMQP 1.0 cases with it.</span>
+        entry, a row of the support matrix says why.</span>
     </li>
   </ul>
   <p class="space">
     The architecture guide sets Bead
     <a href="{{blob path="docs/guides/architecture-overview.md"}}#bead-beside-grpc-web-connect-and-signalr">beside gRPC-Web, Connect and SignalR</a>.
-    Its table quotes or sums up the other three projects' own pages. Among what Bead lacks beside
-    them: no package registry carries its libraries, and it speaks fewer languages than Connect. Each
+    Its table quotes or sums up the other three projects' own pages. Bead lacks some of what
+    they have. No package registry carries its libraries, and it speaks fewer languages than Connect. Each
     release attaches the TypeScript and C# libraries to its GitHub Release, and the Rust side is taken
     by its Git tag. After a dropped connection, the application asks for the reconnection, then
     subscribes again; SignalR's client can reconnect on its own.
@@ -148,7 +150,8 @@
     procedures, and what is its own: who may call them, its keys and its deployment.
   </p>
   <p>
-    A team writes the <code>.proto</code> with Bead's options, a <code>beadc.yaml</code>, the resolvers, the admissions and the calls. To start, <code>beadc init</code> writes, in the
+    A team writes the <code>.proto</code> with Bead's options, a <code>beadc.yaml</code>, the resolvers,
+    the admissions, the calls and a <code>main</code>. To start, <code>beadc init</code> writes, in the
     language and over the transport it is given, a service that compiles, starts and answers. The contract it writes has one procedure, <code>Echo</code>, which answers
     with its request's text. For any other procedure, such as those of a contract the team names
     with <code class="flag">--contract</code>, it writes a resolver that fails its call until the team writes it.
@@ -164,7 +167,7 @@
   <p>
     <a href="{{tree path="examples/hello"}}"><code>examples/hello</code></a> is the same program in
     TypeScript, C# and Rust. In CI each client calls each server, and every client writes the same
-    lines. To start one outside this repository,
+    lines. To start a project of your own,
     <a href="{{blob path="docs/guides/getting-started.md"}}">the getting-started guide</a> builds a
     C# server and a TypeScript client from an empty folder.
   </p>
@@ -320,10 +323,10 @@
   </details>
   <h3 id="transcodage-client">The client beadc writes</h3>
   <p>
-    For an output with <code>gateway</code>, <code>beadc</code> also writes a typed client of the
-    default routes of the procedures that <code>gateway</code> selects: over <code>fetch</code> on
-    the TypeScript side, over <code>HttpClient</code> on the C# side, and over hyper on the Rust
-    side. The client reads each problem as a Bead failure, and a stream as an async sequence. The interop calls each side's gateway with
+    For an output with <code>gateway</code>, <code>beadc</code> also writes a typed HTTP client. It
+    calls the default route of each procedure that <code>gateway</code> selects, over
+    <code>fetch</code> on the TypeScript side, <code>HttpClient</code> on the C# side and hyper on the
+    Rust side. The client reads each problem as a Bead failure, and a stream as an async sequence. The interop calls each side's gateway with
     the client of each other side.
   </p>
 </section>
@@ -342,7 +345,8 @@
     breaks: a procedure deleted, a message switched, an admission tightened, a route shadowed. Under
     <code>WIRE</code>, a peer built from the earlier release must still talk with one built from the
     current. Under <code>API</code>, the default, every <code>WIRE</code> rule holds, and code
-    written against the earlier generated API must also still compile and mean the same.
+    written against the earlier generated API must also still compile and mean the same. Under either,
+    a client of the earlier release's HTTP routes must still reach each of them.
   </p>
   <p>
     Ids are for life. A release keeps a service's id and a procedure's, or reserves the id of one
@@ -402,6 +406,9 @@
     In a page or in Node, the TypeScript side depends on no package. A project
     adds the optional peers it uses: protobuf-es, MQTT.js, rhea or undici. A WebSocket server in
     Node also needs <code>ws</code>, which its application installs and the server loads by itself.
+    A WebSocket client in Node needs it too for the option <code>tls</code>, a credential on its
+    handshake or a heartbeat of its own. Its application then gives it <code>ws</code>'s
+    <code>WebSocket</code>.
   </p>
 </section>
 
@@ -465,7 +472,7 @@
       <li><strong>The limits</strong>: {{fact of="limits"}} cases of the {{fact of="limitRanges"}}
         byte bounds and counts a router is built with: each one's range, the order a router checks
         them in, the rules that hold them together, the message bound of a WebSocket side, and the
-        limits an HTTP side sets, where a payload is what one envelope holds.</li>
+        limits an HTTP side sets.</li>
       <li><strong>The payloads</strong>: {{fact of="payloads"}} payloads read and
         {{fact of="values"}} values written, in <code>raw</code>, <code>text</code>,
         <code>json</code> and <code>proto</code>.</li>
@@ -481,8 +488,8 @@
         does as a test advances it.</li>
       <li><strong>Debugging</strong>: {{fact of="debugFilters"}} debug filters, each with what it
         keeps or why it is refused; for the metrics, {{fact of="expositions"}} expositions, the text
-        a registry writes, byte for byte, and {{fact of="exits"}} exits of a call, with the series
-        each moves.</li>
+        a registry writes, byte for byte, and {{fact of="exits"}} exits of a call, a
+        notification or a subscription, with the series each moves.</li>
       <li><strong>Fuzzing</strong>: each suite fuzzes its readers on mutations of the vectors.</li>
     </ul>
   </details>
@@ -504,7 +511,8 @@
     <summary>Time passed in</summary>
     <p>
       Each side takes a call's timeout, and most of what the specification times, from a clock it is
-      given. A heartbeat runs on the platform's clock instead. So do the bounds on a close, and the
+      given. The heartbeat of a connection over WebSocket or over a broker runs on the platform's clock
+      instead. So do the bounds on a close, and the
       bounds the specification sets on a platform's socket and parser. <code>spec/clocks.json</code> holds what every side's test clock does. The
       TypeScript side's clock is the part of the globals it calls, so a test gives it a clock it
       advances by hand, and a timeout fires when the test says so:
@@ -545,8 +553,9 @@
   </p>
   <p>
     The service manager's <code>debug</code> event tells each step of a call: <code>tx</code> for a
-    step out, <code>rx</code> for a step in. Each step gives its type, its procedure, its callId,
-    what went out and came in, decoded, and its duration. Each router's <code>debug</code> tells each
+    step out, <code>rx</code> for a step in. Each step gives its type, its procedure, and what
+    went out and came in, decoded. A call's steps also give its callId, once it has one, and the step
+    that ends the call gives its duration. Each router's <code>debug</code> tells each
     envelope, its header copied without its credential. A broker participant's <code>debug</code>
     tells its parcels, its link's transitions, its names and its reports.
   </p>
@@ -661,8 +670,10 @@
     </p>
     {{exposition}}
     <ul class="space">
-      <li>A filter never fails the call it traces. A direction, a type or a kind that does not exist
-        is refused, never forgotten in silence.</li>
+      <li>A filter never fails the call it traces. One that names a direction, a type or a kind that
+        does not exist is refused as its listener is made. A filter given as a function is asked
+        again at each event: if what it gives no longer holds, the last filter that held stays, and
+        nothing reports it.</li>
       <li>Each series exists at 0 as soon as its procedure is declared, so an alert reads it from its
         start.</li>
       <li>No label is a connection, a session, a callId or a credential: a peer does not grow the
@@ -1054,7 +1065,8 @@
     (<code>0x02</code>) names a relay's target in 4 bytes. TRANSFER (<code>0x04</code>) gives a
     transfer's total in 8 bytes. CREDENTIAL (<code>0x08</code>) comes last, and it is the only
     block whose length varies. It is laid out as a TLS extension is: a scheme on 2 bytes, a length
-    on 2, the bytes, then zeros up to the next word. The flags of the high nibble add nothing:
+    on 2, then the bytes. If the bytes end inside a word, zeros fill the rest of it. The flags of the
+    high nibble add nothing:
     SUBSCRIPTION (<code>0x10</code>), PACED (<code>0x20</code>) and MORE (<code>0x40</code>). The
     bit <code>0x01</code> is kept for a block to come, and <code>0x80</code> for a flag to come. A
     header holds 1,020
@@ -1160,7 +1172,7 @@
   <p>
     By default, at most 64 of a peer's calls wait for their answer at once on a connection:
     <code>maximumAnsweringCalls</code>. HTTP/2 also bounds the streams a peer opens, and
-    announces that bound in a SETTINGS frame. Nothing announces Bead's: both ends set it alike. The requester keeps to it. The receiver
+    announces that bound in a SETTINGS frame. Nothing announces Bead's: both ends set it alike. The requester keeps to it: one more call fails before it goes. The receiver
     refuses one more request with <code>CAPACITY_EXCEEDED</code> once its header reads, before it
     looks at its route, its credential or its payload (§9.2). A resolver that still runs once its
     call was answered or cancelled counts until it settles. Together, the calls being answered and
@@ -1194,8 +1206,8 @@
   <p class="space">
     The protocol's codes go in blocks of 16, by the stage reached: the envelope, the route, the
     admission, the payload, the procedure. A peer that does not know a code knows its stage at
-    least. A failure has five possible fates. A code marked with several meets one of them, or is
-    both answered and reported, according to the side that raises it and what it refuses.
+    least. A failure has five possible fates. A code can have several: the side that raises it and what
+    it refuses decide which. Some failures are both answered and reported.
   </p>
   <ul class="fates" aria-label="A failure's fate">
     <li><span class="fate fate-answered">answered</span>sent to the peer, on the request's callId</li>
@@ -1305,7 +1317,7 @@
   </p>
   {{bytes of="cancel"}}
   <p class="space">
-    It sends one when its timeout expires, when its signal aborts it, when it drops a
+    The requester sends one when its timeout expires, when its signal aborts it, when it drops a
     subscription, or when it cannot take the answer: one that does not read, or a transfer it
     refuses. The other end forgets the call, undoes the subscription and aborts its resolver's
     signal. The requester reserves the callId as it sends the CANCEL. The reservation lasts the
@@ -1338,7 +1350,7 @@
     With PACED beside SUBSCRIPTION, the server sends only the notifications the client has
     granted. The client grants as its callbacks finish. An asynchronous callback finishes once its
     work is done. With a window of one, the client grants the next notification once its callbacks
-    are done with the previous one. With a wider window, it grants as far as the window reaches past what they finished, and
+    are done with the previous one. With a wider window, it grants a whole window past what they finished. It
     grants again each time they finish half a window more. It grants with a CREDIT that carries PACED.
     That credit counts notifications, and it is absolute, as a transfer's credit is.
   </p>
@@ -1349,8 +1361,8 @@
     under the article's key. The first change goes out at once. Its callback fetches the article's
     data while the other forty-four come, and only the last of them is kept. The client receives two
     notifications: the first change, then the last. Without a key, every event is kept, in order. A
-    full queue, 64 notifications or 1 MiB by default, ends the subscription with
-    <code>CAPACITY_EXCEEDED</code>. Nothing is lost in silence: the client's application subscribes
+    notification that takes the queue past its bounds, 64 notifications or 1 MiB by default, ends
+    the subscription with <code>CAPACITY_EXCEEDED</code>. Nothing is lost in silence: the client's application subscribes
     again and reads the state anew.
   </p>
   <figure class="figure">
@@ -1537,8 +1549,8 @@
     The client reads the host and checks that it is a host name. It judges the loopback by that
     name alone. It connects a <code>localhost</code> name to the loopback itself, asking no resolver, and
     reaches a host on the loopback through no proxy. In a page, the browser makes that connection.
-    In Node without undici, the TypeScript side's WebSocket and HTTP clients leave that connection
-    to Node. Node then asks the platform's resolver for a <code>localhost</code> name. Under
+    In Node without undici, the TypeScript side's HTTP client and its default WebSocket client leave
+    that connection to Node. Node then asks the platform's resolver for a <code>localhost</code> name. Under
     <code>NODE_USE_ENV_PROXY</code>, it sends every host to the environment's proxy. The client
     still judges the host by its name.
   </p>
@@ -1603,7 +1615,7 @@
   <details class="more" id="limites">
     <summary>The limits, and what a transport owes Bead</summary>
     <p>
-      Nothing announces the limits: both ends of a connection set them alike, but the last row's,
+      Nothing announces the limits. Both ends of a connection set them alike, except the last row's,
       which each side sets for itself (§12.2, §15.12).
     </p>
     <div class="table-wrap" tabindex="0">
@@ -1779,7 +1791,8 @@
     Where its platform lets it, each end of a WebSocket sends a ping on a connection silent for
     30 s, and drops it if no pong echoes the ping. So a peer gone without a word is dropped.
     The global <code>WebSocket</code>, a page's or Node's, sends none, and the
-    server's pings stand for it. A client over its platform's <code>WebSocket</code>, including a page or the default Node client, uses the platform's message and frame limits.
+    server's pings stand for it. A client over its platform's <code>WebSocket</code>, in a page or by default in Node, keeps to
+    that platform's limits on messages and frames.
     Where Bead applies its own limits, a message past <code>maximumMessageBytes</code> closes the connection with code 1009 (RFC 6455), one past <code>maximumMessageFrames</code> with 1008, and a frame RFC 6455 forbids with 1002. Where its platform shows it a frame's head, a side judges the frame then, before its payload comes.
   </p>
   <p>
@@ -1824,7 +1837,7 @@
   <p class="space">
     A client that does not listen receives no subscription, no command and no relayed request. HTTP
     carries no transfer: a request's body arrives before its response goes, and no credit could come
-    back. Under TLS, the server serves HTTP/1.1 and HTTP/2 on one port.
+    back. Under TLS, the server can serve HTTP/1.1 and HTTP/2 on one port.
   </p>
   <details class="more">
     <summary>A request's timeouts, and WebSocket's handshake</summary>
@@ -1864,8 +1877,8 @@
     TypeScript side, and <code>JoinedTransportServer</code> on the C# and Rust sides. Each connection
     stays its transport's. That is how the <a href="#transcodage">HTTP/JSON gateway</a> calls its
     application's server. Each transport takes the procedures it is given, every one by default. A
-    request to any other is answered as one to no procedure, <code>SERVICE_UNKNOWN</code> or
-    <code>PROCEDURE_UNKNOWN</code>, before its credential is read (§9.11).
+    request to any other gets the answer given for a procedure that does not exist,
+    <code>SERVICE_UNKNOWN</code> or <code>PROCEDURE_UNKNOWN</code>, before its credential is read (§9.11).
   </p>
   <figure class="figure">
     <figcaption>A server, its connections from two joined transports</figcaption>
