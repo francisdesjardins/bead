@@ -9,11 +9,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bead::internal::{hold_finite, session_key_of};
 use bead::{
-    AdmissionHook, BoxFuture, CallSession, Client, CommandOptions, ConnectionHandle, Descriptor,
-    DescriptorInit, DestinationOptions, DestinationRegistration, Failure, JsonCodec, NotifyOptions,
-    ProgrammerError, ProtocolCode, RelayTarget, RequestProps, RequestResolverDependencies,
-    ResolverCallback, ResolverError, Response, RouterSide, Schedule, Server, ServiceProcedure,
-    ServiceServer, ServiceServerOptions, SessionIdentifier, request_of,
+    AdmissionHook, BoxFuture, CallSession, Client, ClientTransport, CommandOptions,
+    ConnectionHandle, Descriptor, DescriptorInit, DestinationOptions, DestinationRegistration,
+    Failure, JsonCodec, NotifyOptions, ProgrammerError, ProtocolCode, RelayTarget, RequestProps,
+    RequestResolverDependencies, ResolverCallback, ResolverError, Response, RouterSide, Schedule,
+    Server, ServiceProcedure, ServiceServer, ServiceServerOptions, SessionIdentifier, request_of,
 };
 use bead_protobuf::{RuleValue, ViolationRule, ViolationSink, code_point_length, validator_of};
 use serde_json::{Map, Value, json};
@@ -950,7 +950,9 @@ pub fn offer_interop(server: &Server) -> Result<OfferedInterop, ProgrammerError>
 /// # Errors
 ///
 /// A [`ProgrammerError`] its services refuse the resolver with.
-pub fn offer_interop_client(client: &Client) -> Result<(), ProgrammerError> {
+pub fn offer_interop_client<T: ClientTransport + ?Sized>(
+    client: &Client<T>,
+) -> Result<(), ProgrammerError> {
     let procedures = InteropProcedures::get()?;
 
     client

@@ -637,20 +637,6 @@ impl BrokerTransportClient {
         })
     }
 
-    /// Connects through a server's name, started as it is called: open once the first ACCEPT naming
-    /// its half came, its third leg sent, its participant linked first where it is not, anew once
-    /// its stop settled. It fails naming the REFUSE it read, or `no-subscriber` when its broker says
-    /// nothing serves the name, or its broker's refusal of its OPEN, its cause, or what ended its
-    /// connection as it opened, in its words (spec 15.21), or a dispose that gave up on it; past its
-    /// timeout; once its signal is cancelled; at once as its participant stops before it opened,
-    /// stopped as it connected, whether it awaits its answer, its participant's link or its
-    /// opening. The first of these ends is the one it fails by (spec 15.15). Each leaves it closed.
-    /// Its participant disposed, it is refused, a [`TransportError::Refused`], after its options' own checks and
-    /// before anything moves, its state and its target kept (spec 15.21).
-    pub fn connect(&self, options: &BrokerTransportClientConnectOptions) -> Connect {
-        Connect::started(self.start_connect((options, false)))
-    }
-
     fn start_connect(
         &self,
         (options, is_attempt): (&BrokerTransportClientConnectOptions, bool),
@@ -1062,6 +1048,22 @@ impl RouterClientTransport for BrokerTransportClient {
 }
 
 impl ClientTransport for BrokerTransportClient {
+    type ConnectOptions = BrokerTransportClientConnectOptions;
+
+    /// Connects through a server's name, started as it is called: open once the first ACCEPT naming
+    /// its half came, its third leg sent, its participant linked first where it is not, anew once
+    /// its stop settled. It fails naming the REFUSE it read, or `no-subscriber` when its broker says
+    /// nothing serves the name, or its broker's refusal of its OPEN, its cause, or what ended its
+    /// connection as it opened, in its words (spec 15.21), or a dispose that gave up on it; past its
+    /// timeout; once its signal is cancelled; at once as its participant stops before it opened,
+    /// stopped as it connected, whether it awaits its answer, its participant's link or its
+    /// opening. The first of these ends is the one it fails by (spec 15.15). Each leaves it closed.
+    /// Its participant disposed, it is refused, a [`TransportError::Refused`], after its options' own checks and
+    /// before anything moves, its state and its target kept (spec 15.21).
+    fn connect(&self, options: &BrokerTransportClientConnectOptions) -> Connect {
+        Connect::started(self.start_connect((options, false)))
+    }
+
     /// Connects again through the name of the last connect let through, a pair drawn anew,
     /// replacing an open connection without a close, started as it is called. Called once its
     /// participant's stop settled, it links its participant anew.

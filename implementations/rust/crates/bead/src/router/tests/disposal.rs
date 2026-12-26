@@ -3,6 +3,7 @@
 //! made after it fails unsent; and a router nobody holds, its transport gone, ends with its owner,
 //! as the other sides collect one nothing references.
 
+use crate::transport::ClientTransport as _;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 

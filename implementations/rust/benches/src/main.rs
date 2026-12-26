@@ -212,7 +212,7 @@ fn double_of(count: usize) -> f64 {
 struct Stand {
     memory: MemoryTransportServer,
     server: Server,
-    client: Client,
+    client: Client<MemoryTransportClient>,
     echo: Procedure,
 }
 
@@ -241,13 +241,15 @@ async fn stand() -> Result<Stand, String> {
 }
 
 // a client of `memory`, connected, which owns its transport
-async fn connected(memory: &MemoryTransportServer) -> Result<Client, String> {
+async fn connected(
+    memory: &MemoryTransportServer,
+) -> Result<Client<MemoryTransportClient>, String> {
     let transport = MemoryTransportClient::new(&MemoryTransportClientOptions::default())
         .map_err(|error| error.to_string())?;
-    let client = Client::new(Arc::new(transport.clone()), &ClientOptions::default())
+    let client = Client::new(Arc::new(transport), &ClientOptions::default())
         .map_err(|error| error.to_string())?;
 
-    transport
+    client
         .connect(&MemoryTransportClientConnectOptions::new(memory.clone()))
         .await
         .map_err(|error| error.to_string())?;
@@ -255,7 +257,10 @@ async fn connected(memory: &MemoryTransportServer) -> Result<Client, String> {
     Ok(client)
 }
 
-async fn echo_on(client: &Client, (echo, body): (&Procedure, &str)) -> Result<(), String> {
+async fn echo_on(
+    client: &Client<MemoryTransportClient>,
+    (echo, body): (&Procedure, &str),
+) -> Result<(), String> {
     client
         .services()
         .get_request(

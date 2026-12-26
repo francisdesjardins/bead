@@ -326,7 +326,7 @@ impl ClassClient {
     /// # Errors
     ///
     /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service; for a window of 0, a second client side over one client at another window, or a procedure its router refuses to declare.
-    pub fn new(client: &::bead::Client, options: &ClassClientOptions) -> Result<Self, ::bead::ProgrammerError> {
+    pub fn new<T: ::bead::ClientTransport + ?Sized>(client: &::bead::Client<T>, options: &ClassClientOptions) -> Result<Self, ::bead::ProgrammerError> {
         let procedures = ClassProcedures::get()?;
         let mut layer = ::bead::ServiceClientOptions::default();
 
@@ -685,7 +685,7 @@ impl ClientClient {
     /// # Errors
     ///
     /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service; for a window of 0, a second client side over one client at another window, or a procedure its router refuses to declare.
-    pub fn new(client: &::bead::Client, options: &ClientClientOptions) -> Result<Self, ::bead::ProgrammerError> {
+    pub fn new<T: ::bead::ClientTransport + ?Sized>(client: &::bead::Client<T>, options: &ClientClientOptions) -> Result<Self, ::bead::ProgrammerError> {
         let procedures = ClientProcedures::get()?;
         let mut layer = ::bead::ServiceClientOptions::default();
 
@@ -1044,7 +1044,7 @@ impl OptionsClient {
     /// # Errors
     ///
     /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service; for a window of 0, a second client side over one client at another window, or a procedure its router refuses to declare.
-    pub fn new(client: &::bead::Client, options: &OptionsClientOptions) -> Result<Self, ::bead::ProgrammerError> {
+    pub fn new<T: ::bead::ClientTransport + ?Sized>(client: &::bead::Client<T>, options: &OptionsClientOptions) -> Result<Self, ::bead::ProgrammerError> {
         let procedures = OptionsProcedures::get()?;
         let mut layer = ::bead::ServiceClientOptions::default();
 
@@ -1403,7 +1403,7 @@ impl AsyncClient {
     /// # Errors
     ///
     /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service; for a window of 0, a second client side over one client at another window, or a procedure its router refuses to declare.
-    pub fn new(client: &::bead::Client, options: &AsyncClientOptions) -> Result<Self, ::bead::ProgrammerError> {
+    pub fn new<T: ::bead::ClientTransport + ?Sized>(client: &::bead::Client<T>, options: &AsyncClientOptions) -> Result<Self, ::bead::ProgrammerError> {
         let procedures = AsyncProcedures::get()?;
         let mut layer = ::bead::ServiceClientOptions::default();
 
@@ -1762,7 +1762,7 @@ impl ObjectClient {
     /// # Errors
     ///
     /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service; for a window of 0, a second client side over one client at another window, or a procedure its router refuses to declare.
-    pub fn new(client: &::bead::Client, options: &ObjectClientOptions) -> Result<Self, ::bead::ProgrammerError> {
+    pub fn new<T: ::bead::ClientTransport + ?Sized>(client: &::bead::Client<T>, options: &ObjectClientOptions) -> Result<Self, ::bead::ProgrammerError> {
         let procedures = ObjectProcedures::get()?;
         let mut layer = ::bead::ServiceClientOptions::default();
 
@@ -2121,7 +2121,7 @@ impl ServerClient {
     /// # Errors
     ///
     /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service; for a window of 0, a second client side over one client at another window, or a procedure its router refuses to declare.
-    pub fn new(client: &::bead::Client, options: &ServerClientOptions) -> Result<Self, ::bead::ProgrammerError> {
+    pub fn new<T: ::bead::ClientTransport + ?Sized>(client: &::bead::Client<T>, options: &ServerClientOptions) -> Result<Self, ::bead::ProgrammerError> {
         let procedures = ServerProcedures::get()?;
         let mut layer = ::bead::ServiceClientOptions::default();
 
@@ -2544,7 +2544,7 @@ impl ToClient {
     /// # Errors
     ///
     /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service; for a window of 0, a second client side over one client at another window, or a procedure its router refuses to declare.
-    pub fn new(client: &::bead::Client, options: &ToClientOptions) -> Result<Self, ::bead::ProgrammerError> {
+    pub fn new<T: ::bead::ClientTransport + ?Sized>(client: &::bead::Client<T>, options: &ToClientOptions) -> Result<Self, ::bead::ProgrammerError> {
         let procedures = ToProcedures::get()?;
         let mut layer = ::bead::ServiceClientOptions::default();
 
@@ -3253,7 +3253,7 @@ impl MqttClient {
     /// # Errors
     ///
     /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service; for a window of 0, a second client side over one client at another window, or a procedure its router refuses to declare.
-    pub fn new(client: &::bead::Client, options: &MqttClientOptions) -> Result<Self, ::bead::ProgrammerError> {
+    pub fn new<T: ::bead::ClientTransport + ?Sized>(client: &::bead::Client<T>, options: &MqttClientOptions) -> Result<Self, ::bead::ProgrammerError> {
         let procedures = MqttProcedures::get()?;
         let mut layer = ::bead::ServiceClientOptions::default();
 
@@ -3377,4 +3377,4 @@ impl MqttClient {
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;

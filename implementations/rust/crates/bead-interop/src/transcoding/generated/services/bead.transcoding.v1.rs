@@ -1540,7 +1540,7 @@ impl TranscodingClient {
     /// # Errors
     ///
     /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service; for a window of 0, a second client side over one client at another window, or a procedure its router refuses to declare.
-    pub fn new(client: &::bead::Client, options: &TranscodingClientOptions) -> Result<Self, ::bead::ProgrammerError> {
+    pub fn new<T: ::bead::ClientTransport + ?Sized>(client: &::bead::Client<T>, options: &TranscodingClientOptions) -> Result<Self, ::bead::ProgrammerError> {
         let procedures = TranscodingProcedures::get()?;
         let mut layer = ::bead::ServiceClientOptions::default();
 

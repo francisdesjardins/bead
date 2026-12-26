@@ -18,9 +18,10 @@ use crate::testing::SteppingClock;
 use crate::testing::acting::{
     self, ActingClient, ITS_OWN, RefusingClock, UNANSWERED, UNCLEARED, call_of_client, settled,
 };
-use crate::testing::scripted::{Disposing, ScriptedClient, envelope_of};
+use crate::testing::client_life::within;
+use crate::testing::scripted::{Disposing, ScriptedClient, ScriptedConnectOptions, envelope_of};
 use crate::transport::{
-    ClientListener, ClientTransport, ReadyState, RouterClientTransport, ServerListener,
+    ClientListener, ClientTransport, Connect, ReadyState, RouterClientTransport, ServerListener,
     ServerTransport, TransportClientDisconnectOptions, TransportClientReconnectOptions,
 };
 
@@ -67,7 +68,7 @@ fn serve_echo(pair: &crate::testing::pair::Pair) {
 }
 
 // what echo answers `text` through `client`'s services, or the failure's detail
-async fn echoed(client: &Client, text: &str) -> Result<String, String> {
+async fn echoed<T: ClientTransport>(client: &Client<T>, text: &str) -> Result<String, String> {
     use crate::envelope::payloads::TextCodec;
     use crate::failures::errors::CallError;
     use crate::service::manager::{RequestDependencies, RequestOptions};
@@ -103,10 +104,10 @@ async fn builds_its_router_on_its_transport_and_its_services_on_its_router() {
     .await
     .expect("a pair connected");
     serve_echo(&pair);
-    let transport: Arc<dyn RouterClientTransport> = pair.client.transport();
+    let transport = pair.client.router().transport();
 
     assert!(
-        Arc::ptr_eq(&pair.client.router().transport(), &transport),
+        core::ptr::addr_eq(Arc::as_ptr(&transport), pair.client.transport()),
         "its router's transport is its own"
     );
     assert_eq!(echoed(&pair.client, "hello").await, Ok("hello".to_owned()));
@@ -146,7 +147,11 @@ async fn builds_its_router_with_the_limits_given_its_own_or_the_factory_given_fo
 // ── Its dispose (spec 9.0, 9.1, 15.15; decision 0059) ─────────────────────────────────────────
 
 // a client over a scripted transport, on a stepping clock
-fn scripted() -> (Arc<SteppingClock>, Arc<ScriptedClient>, Client) {
+fn scripted() -> (
+    Arc<SteppingClock>,
+    Arc<ScriptedClient>,
+    Client<ScriptedClient>,
+) {
     let clock = SteppingClock::new(crate::testing::instants::new_year());
     let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
     let transport = ScriptedClient::new(shared);
@@ -160,7 +165,10 @@ fn scripted() -> (Arc<SteppingClock>, Arc<ScriptedClient>, Client) {
 }
 
 // what a call made through `client`'s services settles with, or its failure in words
-fn echo_call(client: &Client, text: &str) -> crate::service::manager::ServiceCall<String> {
+fn echo_call<T: ClientTransport>(
+    client: &Client<T>,
+    text: &str,
+) -> crate::service::manager::ServiceCall<String> {
     use crate::envelope::payloads::TextCodec;
     use crate::service::manager::{RequestDependencies, RequestOptions};
     use crate::testing::pair::echo;
@@ -219,7 +227,7 @@ struct Served {
     clock: Arc<SteppingClock>,
     server: MemoryTransportServer,
     heard: Arc<Heard>,
-    client: Client,
+    client: Client<MemoryTransportClient>,
     transport: MemoryTransportClient,
 }
 
@@ -244,8 +252,7 @@ impl Served {
         .expect("a transport");
         let client =
             Client::new(Arc::new(transport.clone()), &ClientOptions::default()).expect("a client");
-        let connecting =
-            transport.connect(&MemoryTransportClientConnectOptions::new(server.clone()));
+        let connecting = client.connect(&MemoryTransportClientConnectOptions::new(server.clone()));
 
         clock.settle().await;
         connecting.await.expect("connected");
@@ -539,6 +546,12 @@ impl RouterClientTransport for PanickingDispose {
 }
 
 impl ClientTransport for PanickingDispose {
+    type ConnectOptions = ScriptedConnectOptions;
+
+    fn connect(&self, options: &ScriptedConnectOptions) -> Connect {
+        self.0.connect(options)
+    }
+
     fn reconnect(
         &self,
         options: &TransportClientReconnectOptions,
@@ -608,6 +621,12 @@ async fn connects_disconnects_and_reconnects_through_its_transport_with_the_opti
         ..TransportClientDisconnectOptions::default()
     };
 
+    let host = ScriptedConnectOptions {
+        host: Some("h".to_owned()),
+    };
+
+    client.connect(&host).await.expect("connected");
+    assert_eq!(transport.connects(), [host], "the options given");
     transport.ready_as(ReadyState::Open);
     client.disconnect(&unclean).expect("disconnected").await;
     assert_eq!(transport.disconnections(), [unclean], "the options given");
@@ -652,6 +671,116 @@ async fn connects_disconnects_and_reconnects_through_its_transport_with_the_opti
         "each with a signal its dispose cancels"
     );
     client.dispose().await.expect("disposed");
+}
+
+// spec 15.15: its application's misuse, refused by the client itself whatever its transport holds
+#[tokio::test]
+async fn refuses_a_connect_or_a_reconnect_made_once_its_dispose_was_called_its_transport_never_asked()
+ {
+    for ready in [ReadyState::Closed, ReadyState::Open] {
+        let (_clock, transport, client) = scripted();
+
+        transport.ready_as(ready);
+
+        let refused = async || {
+            let connected = client.connect(&ScriptedConnectOptions::default()).await;
+            let reconnected = client
+                .reconnect(&TransportClientReconnectOptions::default())
+                .map(drop);
+
+            for refused in [connected, reconnected] {
+                assert!(
+                    matches!(&refused, Err(TransportError::Refused(refusal)) if refusal.to_string() == "the client is disposed"),
+                    "{refused:?}"
+                );
+            }
+        };
+        let disposing = client.dispose();
+
+        refused().await;
+        disposing.await.expect("disposed");
+        refused().await;
+        assert_eq!(transport.connects(), [], "its transport never asked");
+        assert_eq!(
+            transport.reconnections().len(),
+            0,
+            "its transport never asked"
+        );
+    }
+}
+
+// spec 15.15: nothing opens once its dispose was called
+#[tokio::test]
+async fn a_dispose_ends_a_transport_that_holds_no_connection_within_its_call_a_connect_under_way_with_it()
+ {
+    for ready in [
+        ReadyState::Uninitialized,
+        ReadyState::Connecting,
+        ReadyState::Reconnecting,
+        ReadyState::Closed,
+    ] {
+        let (_clock, transport, client) = scripted();
+
+        transport.ready_as(ready);
+
+        let disposing = client.dispose();
+
+        assert_eq!(transport.disposes().len(), 1, "{ready:?}, within the call");
+        disposing.await.expect("disposed");
+        assert_eq!(transport.disposes().len(), 1, "{ready:?}, once");
+    }
+
+    let server =
+        MemoryTransportServer::new(&MemoryTransportServerOptions::default()).expect("a server");
+
+    server.start().await.expect("started");
+
+    let transport =
+        MemoryTransportClient::new(&MemoryTransportClientOptions::default()).expect("a transport");
+    let client = Client::new(Arc::new(transport), &ClientOptions::default()).expect("a client");
+    let connecting = client.connect(&MemoryTransportClientConnectOptions::new(server.clone()));
+    let disposing = client.dispose();
+
+    assert_ne!(client.transport().ready_state(), ReadyState::Connecting);
+    disposing.await.expect("disposed");
+
+    // * it opened before the call, or never does
+    if let Err(failed) = connecting.await {
+        assert_eq!(
+            failed.to_string(),
+            "the transport client was disposed as it connected"
+        );
+    }
+
+    assert_eq!(client.transport().ready_state(), ReadyState::Closed);
+    server.stop().await.expect("stopped");
+}
+
+// an application's transport, whose connect is a future that starts nothing until it is polled
+#[tokio::test]
+async fn a_connect_dropped_as_it_is_made_goes_on_over_a_transport_its_application_writes() {
+    let (_clock, transport, client) = scripted();
+
+    drop(client.connect(&ScriptedConnectOptions::default()));
+    within(async {
+        while transport.opened() == 0 {
+            crate::runtime::platform::yield_now().await;
+        }
+    })
+    .await;
+    client.dispose().await.expect("disposed");
+}
+
+// decision 0059: one type for the clients of several transports, which does all but connect
+#[tokio::test]
+async fn is_held_as_a_client_of_any_transport_which_disposes_of_its_own() {
+    let (_clock, transport, client) = scripted();
+    let held: Client = client.clone().into();
+
+    held.dispose().await.expect("disposed");
+    assert_eq!(transport.disposes().len(), 1, "its transport's, once");
+    client.dispose().await.expect("settled with the first");
+    assert_eq!(transport.disposes().len(), 1, "one life for both");
 }
 
 // decision 0059
@@ -813,4 +942,18 @@ async fn a_client_disposes_of_all_it_holds_though_its_transport_throws_as_it_is_
 
         assert_eq!(transport.disposed.asked(), 1, "disposed once, {said}");
     }
+}
+
+#[test]
+fn takes_its_own_transport_s_connect_options_alone() {
+    let consumer = crate::testing::surface::Consumer::new();
+    consumer.accepts("pub fn check(client: &bead::Client<bead::MemoryTransportClient>, options: &bead::MemoryTransportClientConnectOptions) { drop(client.connect(options)); }");
+    consumer.refuses(
+        "pub fn check(client: &bead::Client<bead::MemoryTransportClient>, options: &bead::BrokerTransportClientConnectOptions) { drop(client.connect(options)); }",
+        ("E0308", "mismatched types"),
+    );
+    consumer.refuses(
+        "pub fn check(client: &bead::Client, options: &bead::MemoryTransportClientConnectOptions) { drop(client.connect(options)); }",
+        ("E0599", "method"),
+    );
 }
