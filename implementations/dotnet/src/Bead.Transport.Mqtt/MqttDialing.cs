@@ -1194,13 +1194,8 @@ internal sealed class WebSocketWire(Stream inner) : Stream
 
         try
         {
-            if (DropsPong(buffer.AsSpan(offset, count)))
-            {
-                return;
-            }
-
             RefuseSealed(buffer.AsSpan(offset, count));
-            RefuseClosed();
+            RefuseClosed(buffer.AsSpan(offset, count));
             Broken(() =>
             {
                 inner.Write(buffer, offset, count);
@@ -1226,13 +1221,8 @@ internal sealed class WebSocketWire(Stream inner) : Stream
 
         try
         {
-            if (DropsPong(buffer.Span))
-            {
-                return;
-            }
-
             RefuseSealed(buffer.Span);
-            RefuseClosed();
+            RefuseClosed(buffer.Span);
             await Broken(inner.WriteAsync(buffer, cancellationToken).AsTask()).ConfigureAwait(false);
             Closed(buffer.Span);
         }
@@ -1314,13 +1304,6 @@ internal sealed class WebSocketWire(Stream inner) : Stream
         return read;
     }
 
-    // ClientWebSocket answers pings while the drain reads. Drop its Pong after our close so
-    // the drain can reach the broker's close without sending anything.
-    private bool DropsPong(ReadOnlySpan<byte> frame)
-    {
-        return _isClosed && frame is [var first, ..] && (first & 0x0F) == PongOpcode;
-    }
-
     // ! refused before its write, so never a write that breaks it: a broken wire sends no close
     private void RefuseSealed(ReadOnlySpan<byte> frame)
     {
@@ -1330,11 +1313,12 @@ internal sealed class WebSocketWire(Stream inner) : Stream
         }
     }
 
-    private void RefuseClosed()
+    private void RefuseClosed(ReadOnlySpan<byte> frame)
     {
-        if (_isClosed)
+        // ClientWebSocket answers a ping read before the broker's close (RFC 6455 section 5.5.2).
+        if (_isClosed && frame is [var first, ..] && (first & 0x0F) != PongOpcode)
         {
-            throw new IOException("the link's WebSocket sent its close: no frame goes after it (RFC 6455 §5.5.1)");
+            throw new IOException("the link's WebSocket sent its close: only a pong can go after it");
         }
     }
 }

@@ -3057,7 +3057,8 @@ connection as its platform ends it
 DISCONNECT is still unwritten when its `connectTimeout` runs out. Once its close has gone, it reads
 on to its broker's close and its broker's end of the TCP connection, handing nothing on, and ends
 its own writing first where its platform lets it
-([RFC 6455 §7.1.1](https://www.rfc-editor.org/rfc/rfc6455#section-7.1.1)). That wait, with the frame
+([RFC 6455 §7.1.1](https://www.rfc-editor.org/rfc/rfc6455#section-7.1.1)). A ping read between its close
+and its broker's is answered as section 15.3 says. That wait, with the frame
 it is writing before its close, lasts at most 5 seconds from its link's loss or its start's failure,
 or, at its stop, from the moment its DISCONNECT is written, a bound no option changes. Past it, its
 connection ends all the same, with no close where that frame is still unwritten. Its stop, its
