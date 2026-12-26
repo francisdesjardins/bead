@@ -4438,6 +4438,37 @@ const upgradeOn = async (port: number, head: string) => {
   return { socket, status: text.split('\r\n')[0], text };
 };
 
+test("ends its answer to its peer's close at its close timeout, its peer reading nothing, the close told as the peer said", async () => {
+  await using started = await startDated({
+    heartbeat: Infinity,
+    closeTimeout: 1_000,
+    maximumUnsentBytes: 67_108_864,
+    minimumSendBytesPerSecond: 0,
+  });
+  const { port, server } = started;
+  const connection = nextServerEvent(server, 'connection');
+  const { socket, status } = await upgradeOn(port, upgradeRequest());
+  try {
+    expect(status).toContain('101');
+    const [, handle] = await connection;
+    const closed = nextServerEvent(server, 'close');
+    const errors: unknown[] = [];
+    server.on('error', (error) => {
+      errors.push(error);
+    });
+    socket.pause();
+    const data = new Uint8Array(65_536);
+    for (let index = 0; index < 480; index += 1) {
+      void server.send({ data }, handle);
+    }
+    socket.write(frameOf({ fin: true, opcode: OPCODES.CLOSE, payload: Uint8Array.of(3, 232) }));
+    await expect(closed).resolves.toEqual([true, handle]);
+    expect(errors).toEqual([]);
+  } finally {
+    socket.destroy();
+  }
+});
+
 test.describe('WebSocketTransportServer, its bounds', () => {
   test('bounds its connections, and those of one address, refusing an upgrade past them 503 busy before its 101, with Retry-After, and takes one once a connection closes', async () => {
     await using started = await startDated({

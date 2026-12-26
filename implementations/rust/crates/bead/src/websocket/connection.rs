@@ -667,7 +667,10 @@ impl<S: Wire> Connection<S> {
             Step::Drained(false) => self.is_done = true,
             Step::TimedOut => {
                 // ! marked before it ends: this side's own drop, no error
-                self.is_ended_here = true;
+                self.is_ended_here |= self.peer_code.is_none();
+                if !self.is_ended_here {
+                    self.socket.get_ref().abort();
+                }
                 self.is_done = true;
             }
         }
@@ -793,6 +796,7 @@ impl<S: Wire> Connection<S> {
             Some(Ok(Message::Close(frame))) => {
                 if self.closing == Closing::No {
                     self.closing = Closing::ByUs;
+                    self.arm_close_timeout();
                 }
 
                 // ! tungstenite reads a status no end sends, 1005 or 1006 say, as its own 1002 of a

@@ -1505,11 +1505,12 @@ the same. What a socket throws
 before a connection holds it is reported nowhere, but a client's upgrade's, which fails its connect,
 its cause. A transport reports no peer that drops without its closing handshake, its TCP connection
 ended or reset, nor, over a broker, a RESET, a GONE or its participant's link lost (section 15.21),
-nor one its heartbeat drops, nor its own drop of a peer that never answered a close within its close
-timeout, but for what its socket throws as it drops either, nor, over HTTP, a server gone, a refusal
+nor one its heartbeat drops, nor its own drop of a peer at its close timeout, but for what its socket
+throws as it drops either, nor, over HTTP, a server gone, a refusal
 of its own, an answer of another type, an exchange lost or a listen given up past its inactivity
 timeout: each one's close tells it, unclean, but for a client's own `disconnect` left unanswered,
-whose close is told as the `disconnect` asked.
+whose close is told as the `disconnect` asked, and for a server's peer that had closed first with
+1000, whose close is told clean (section 15.3).
 A server's transport tells each refusal it judges of its own: a request it refuses as it arrives,
 in section 15.6's order, or whose body it refuses as it comes, marked in `bead-refusal`. It never
 tells the 404 that ends an exchange or a listen it had taken as their connection closes (section
@@ -1684,10 +1685,13 @@ browser does. A text message that is not UTF-8 fails the connection with 1007
 ([RFC 6455 §8.1](https://www.rfc-editor.org/rfc/rfc6455#section-8.1),
 [§7.4.1](https://www.rfc-editor.org/rfc/rfc6455#section-7.4.1)), and never reaches its router
 (section 15.2); a page's `WebSocket` fails it as its browser does. A side's close timeout,
-5 seconds by default, bounds each closing handshake it begins, its 1009 among them: a peer that
-has not answered by then is dropped, and a server tells its
-close unclean. A client SHOULD hold one where its platform lets it: a page's `WebSocket` bounds its
-close as its platform does. A side MUST, where its platform can send a ping, ping a connection once
+5 seconds by default, or never, bounds each closing handshake. It runs from the moment the side begins
+its close, fails the connection, its 1009 among them, or reads its peer's close, whatever still waits
+ahead of its own close frame. Once it passes, the side drops the connection, and what still waits is
+lost. A server then tells the close unclean if it had not read its peer's, or if it had failed the
+connection. One whose peer had closed with 1000 is told clean, this side's own close gone or not. A
+client SHOULD hold a close timeout where its platform lets it: a page's `WebSocket` bounds its close
+as its platform does. A side MUST, where its platform can send a ping, ping a connection once
 nothing of it has been read for `heartbeat` — 30 seconds by default, or never — a part of a frame as
 its platform reads it, a control frame and an unsolicited pong each counting. Its ping carries data
 of its own, never empty and never an earlier ping's on that connection, and goes ahead of what the

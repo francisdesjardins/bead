@@ -84,7 +84,8 @@ pub struct WebSocketTransportServerOptions {
     pub clock: Option<SharedClock>,
     /// The tokio runtime it runs on, its time and IO drivers enabled: the current one when none.
     pub runtime: Option<Handle>,
-    /// How long a close it begins waits for its peer's answer before it drops the socket:
+    /// How long a close handshake lasts from its beginning, whichever side begins it. The socket is
+    /// dropped and what still waits is lost as it passes.
     /// [`CLOSE_TIMEOUT`] when none; [`crate::NEVER`] waits without end, arming no timer.
     pub close_timeout: Option<Duration>,
     /// How long a request's head may take to come whole, past which it is answered 408:

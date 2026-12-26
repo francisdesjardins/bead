@@ -451,6 +451,8 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
         /// <summary>Whether its abort throws, leaving the socket it wraps as it was.</summary>
         public bool RefusesAbort { get; init; }
 
+        public Task? HeldCloseOutput { get; init; }
+
         public override WebSocketCloseStatus? CloseStatus
         {
             get
@@ -500,7 +502,9 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
 
         public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
         {
-            return Closes ? socket.CloseOutputAsync(closeStatus, statusDescription, cancellationToken) : Task.FromException(new WebSocketException("the close cannot go out"));
+            return HeldCloseOutput ?? (Closes
+                ? socket.CloseOutputAsync(closeStatus, statusDescription, cancellationToken)
+                : Task.FromException(new WebSocketException("the close cannot go out")));
         }
 
         public override void Dispose()
@@ -3387,6 +3391,75 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
             foreach (var socket in sockets)
             {
                 socket.Dispose();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Ends_its_answer_to_its_peer_s_close_at_its_close_timeout_its_peer_reading_nothing_the_close_told_as_the_peer_said()
+    {
+        await Start(new WebSocketTransportServerOptions
+        {
+            Heartbeat = Timeout.InfiniteTimeSpan,
+            CloseTimeout = TimeSpan.FromSeconds(1),
+            MaximumUnsentBytes = 67_108_864,
+            MinimumSendBytesPerSecond = 0,
+        });
+
+        var told = Told();
+        var (tcp, _) = await Upgraded(UpgradeRequest());
+        using (tcp)
+        {
+            var connectionHandle = await Next(_connections);
+            QueueMessages(connectionHandle);
+            await tcp.GetStream().WriteAsync(FrameOf((0x88, new byte[] { 0x03, 0xe8 })), Cancelled);
+            Assert.Equal((true, connectionHandle), await Next(_closes, TimeSpan.FromSeconds(5)));
+            Assert.Equal([("clean close", connectionHandle)], NamesOf(told));
+        }
+    }
+
+    private void QueueMessages(string connectionHandle)
+    {
+        var message = new TransportMessage(new byte[65_536], false);
+        for (var index = 0; index < 480; index += 1)
+        {
+            _ = _server.Send(message, connectionHandle);
+        }
+    }
+
+    [Fact]
+    public async Task Ends_a_connection_whose_drop_throws_at_the_close_timeout_of_its_answer_to_its_peer_s_close_telling_what_it_threw_once_and_its_close_unclean()
+    {
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Start(new WebSocketTransportServer(new WebSocketTransportServerOptions
+        {
+            Heartbeat = Timeout.InfiniteTimeSpan,
+            CloseTimeout = TimeSpan.FromMilliseconds(200),
+            MaximumUnsentBytes = 67_108_864,
+            MinimumSendBytesPerSecond = 0,
+        })
+        {
+            Accepted = (socket, connectionHandle) =>
+            {
+                return (new StubbornWebSocket(socket) { HeldCloseOutput = held.Task, RefusesAbort = true }, connectionHandle);
+            },
+        });
+
+        var told = Told();
+        var (tcp, _) = await Upgraded(UpgradeRequest());
+        using (tcp)
+        {
+            var connectionHandle = await Next(_connections);
+            try
+            {
+                await tcp.GetStream().WriteAsync(FrameOf((0x88, new byte[] { 0x03, 0xe8 })), Cancelled);
+                Assert.Equal((false, connectionHandle), await Next(_closes, TimeSpan.FromSeconds(5)));
+                Assert.Equal([("error", connectionHandle), ("close", connectionHandle)], NamesOf(told));
+                Assert.Equal("abort refused", told.First().Reason?.Message);
+            }
+            finally
+            {
+                held.TrySetResult();
             }
         }
     }

@@ -40,7 +40,8 @@ public sealed record WebSocketTransportClientOptions
     public TimeSpan Heartbeat { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// How long a close handshake may take: a server that never answers is dropped after it. From 1
+    /// How long a close handshake may take from its beginning, whichever side begins it. What still
+    /// waits for the peer is lost when the timeout passes. From 1
     /// to 2³¹ − 1 milliseconds, rounded to the nearest whole one, or
     /// <see cref="Timeout.InfiniteTimeSpan"/> to wait without end; the transport refuses any other,
     /// zero among them, with an <see cref="ArgumentOutOfRangeException"/> as it is built. It bounds

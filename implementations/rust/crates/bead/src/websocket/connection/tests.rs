@@ -275,6 +275,25 @@ async fn drops_a_connection_that_never_answers_its_close_once_close_timeout_has_
 }
 
 #[tokio::test]
+async fn ends_its_answer_to_its_peer_s_close_at_its_close_timeout_its_peer_reading_nothing_the_close_told_as_the_peer_said()
+ {
+    let (connection, commands, mut peer) =
+        opened(bounds_of(None, Duration::from_millis(50)), 16).await;
+    commands.send(Bytes::from_static(&[1; 64]));
+    peer.write_all(&masked_frame(0x8, (&NORMAL_CLOSURE.to_be_bytes(), true)))
+        .await
+        .unwrap();
+
+    let ended = patience(PATIENCE, connection.run(hooks_of(&Delivered::default())))
+        .await
+        .unwrap();
+
+    assert!(ended.is_clean(), "its peer's normal close was read");
+    assert_eq!(ended.failure, None, "no failure");
+    assert_eq!(commands.unsent_bytes(), 0, "nothing held");
+}
+
+#[tokio::test]
 async fn drops_a_server_s_connection_whose_peer_reads_nothing_but_pings_once_its_pongs_fill_what_waits_for_its_socket()
  {
     let bounds = ConnectionBounds {

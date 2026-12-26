@@ -420,16 +420,20 @@ internal sealed class WebSocketConnection
         }
     }
 
-    // sends a close behind what was sent before it, and drops the socket should the peer not
-    // answer it within its timeout: on its platform's clock, since it bounds the platform's own
-    // close against a peer that does not answer, never what Bead times
+    // sends a close behind what was sent before it and bounds the handshake from this call
     public async Task Close(WebSocketCloseStatus status)
     {
         // ! a connection this side closes reads on to its peer's Close, whatever its router paused:
         // its close handshake never waits on its own pause
         OpenGate(true);
-        await Answer(status);
+        var bounded = Within();
+        _ = Answer(status);
+        await bounded;
+    }
 
+    // what bounds a close, begun here or its peer's answered, from its beginning, its frame gone or not
+    private async Task Within()
+    {
         // the wait is cancelled once the connection's end wins it: nothing lingers until the
         // timeout fires, and an endless timeout lingers nowhere
         using var elapsed = new CancellationTokenSource();
@@ -440,7 +444,7 @@ internal sealed class WebSocketConnection
             // marked before the abort the pending read meets: this side's own, no error
             lock (_gate)
             {
-                _isAbandoned = true;
+                _isAbandoned |= Socket.CloseStatus is null;
             }
 
             Abort();
@@ -499,7 +503,10 @@ internal sealed class WebSocketConnection
                 {
                     if (Socket.State == WebSocketState.CloseReceived)
                     {
-                        await Answer(Socket.CloseStatus ?? WebSocketCloseStatus.NormalClosure);
+                        var bounded = Within();
+                        var answering = Answer(Socket.CloseStatus ?? WebSocketCloseStatus.NormalClosure);
+                        // ! a throwing abort may leave the write pending, but the connection still ends
+                        await Task.WhenAny(answering, bounded);
                     }
 
                     return;
