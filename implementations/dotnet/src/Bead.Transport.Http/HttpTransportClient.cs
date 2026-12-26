@@ -1160,6 +1160,12 @@ public sealed class HttpTransportClient : IClientTransport
             {
                 throw connecting.Failure(static (words) => { return new HttpRequestException(words); });
             }
+            catch (HttpRequestException reason) when (ConnectFailure.CauseOf(reason) != reason.Message)
+            {
+                // * a certificate it does not trust, say, which the platform's message leaves to its
+                // inner exception
+                throw new HttpRequestException(reason.HttpRequestError, ConnectFailure.CauseOf(reason), reason, reason.StatusCode);
+            }
 
             using (response)
             {

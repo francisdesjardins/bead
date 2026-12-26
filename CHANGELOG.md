@@ -390,6 +390,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and what they hold, a resolver still running as it ends. The dispose does not wait for them to drop.
   A destructor that panics there is reported on `error`, maybe after the dispose settled: close what
   may fail or wait by a method of its own, before you dispose.
+- A connect that fails says its cause, a host not found and a certificate not trusted among them: in
+  TypeScript and in C#, over WebSocket and HTTP. Rust says it already. Node's global `WebSocket`, the
+  TypeScript default for a host off the machine, tells no cause: give the client `ws` to read one.
+- The error of a connect no longer names the user and the password of a URL. In C#, over HTTP to an
+  `https` server, a proxy that refused was named with both.
 
 ### Security
 
