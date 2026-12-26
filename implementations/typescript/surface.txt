@@ -1489,7 +1489,7 @@ src/credentials/jwt-verifier.ts IJwtKey
     readonly issuer: string
     readonly jwk: Jwk
 src/credentials/jwt-verifier.ts Jwk
-  type Jwk = JsonWebKey & {readonly kid?: string}
+  type Jwk = {alg?: string; crv?: string; d?: string; dp?: string; dq?: string; e?: string; ext?: boolean; k?: string; key_ops?: string[]; readonly kid?: string; kty?: string; n?: string; oth?: {d?: string; r?: string; t?: string}[]; p?: string; q?: string; qi?: string; use?: string; x?: string; y?: string}
 src/credentials/jwt-verifier.ts JwtAlgorithm
   type JwtAlgorithm = (typeof JwtAlgorithm)[keyof typeof JwtAlgorithm]
 src/credentials/session-manager.ts DEFAULTS
@@ -3092,7 +3092,7 @@ src/transport/client-types.ts ICloseEventLike
     reason: string
 src/transport/client-types.ts IFetchInit
   interface IFetchInit
-    body?: BodyInit | undefined
+    body?: Uint8Array<ArrayBuffer> | undefined
     headers: Record<string, string>
     keepalive?: boolean | undefined
     method: 'DELETE' | 'GET' | 'POST'

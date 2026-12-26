@@ -183,7 +183,7 @@ test.describe('createHTTPClient', () => {
         return responseOf({ headers: { [CONNECTION_TOKEN_HEADER]: 'T'.repeat(22) }, status: 201 });
       }
 
-      const request = readEnvelope(bytesOf(init.body as Uint8Array), {
+      const request = readEnvelope(bytesOf(init.body), {
         failures: SERVER_FAILURES,
         maximumEnvelopeBytes: LIMIT_DEFAULTS.maximumEnvelopeBytes,
       });

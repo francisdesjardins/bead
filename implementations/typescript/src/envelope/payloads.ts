@@ -42,7 +42,10 @@ export type JsonValue =
  * UTF-8, read strictly: a byte no sequence takes, an overlong form, a surrogate's code point or a
  * sequence cut short throws; a leading U+FEFF stays a character of the text, never stripped.
  */
-export const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+export const STRICT_UTF8: InstanceType<typeof TextDecoder> = new TextDecoder('utf-8', {
+  fatal: true,
+  ignoreBOM: true,
+});
 
 const ENCODER = new TextEncoder();
 

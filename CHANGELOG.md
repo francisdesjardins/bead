@@ -7,6 +7,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `beadc init` writes a TypeScript project without `skipLibCheck`: its compiler checks the
+  declarations of the packages the project installs.
+
+### Fixed
+
+- The TypeScript package's declarations compile in a project whose `lib` leaves out `DOM`. Three of
+  them named its types, `JsonWebKey`, `TextDecoder` and `BodyInit`, so such a project had to set
+  `skipLibCheck`.
+
 ## [0.20.0] - 2026-12-26
 
 ### Changed

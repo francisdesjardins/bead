@@ -31,8 +31,31 @@ export interface IVerifyJwtProps {
 export type JwtAlgorithm = (typeof JwtAlgorithm)[keyof typeof JwtAlgorithm];
 export type JwtRefusal = (typeof JwtRefusal)[keyof typeof JwtRefusal];
 
-/** A JWK as a key set writes it: Web Crypto's, with the `kid` it leaves out (RFC 7517 §4.5). */
-export type Jwk = JsonWebKey & { readonly kid?: string };
+/**
+ * A JWK as a key set writes it: the members of Web Crypto's `JsonWebKey`, with the `kid` it leaves
+ * out (RFC 7517 §4.5). They are listed here so that a project without the DOM's types reads them.
+ */
+export type Jwk = {
+  alg?: string;
+  crv?: string;
+  d?: string;
+  dp?: string;
+  dq?: string;
+  e?: string;
+  ext?: boolean;
+  k?: string;
+  key_ops?: string[];
+  readonly kid?: string;
+  kty?: string;
+  n?: string;
+  oth?: { d?: string; r?: string; t?: string }[];
+  p?: string;
+  q?: string;
+  qi?: string;
+  use?: string;
+  x?: string;
+  y?: string;
+};
 
 /** A `JWT`'s claims set, frozen to its depth. */
 export type JwtClaims = Readonly<Record<string, unknown>>;

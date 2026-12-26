@@ -3231,7 +3231,7 @@ const followingFetch: FetchLike = (url, init) => {
 
   return fetch(url, {
     ...init,
-    ...(body instanceof Uint8Array ? { body: new Blob([body as BlobPart]) } : {}),
+    ...(body instanceof Uint8Array ? { body: new Blob([body]) } : {}),
     redirect: 'follow',
   } as RequestInit);
 };
