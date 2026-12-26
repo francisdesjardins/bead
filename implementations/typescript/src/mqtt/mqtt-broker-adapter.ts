@@ -1,4 +1,3 @@
-import { closingPongOf, type IClosingPongSocket } from '../websocket/closing-pong';
 // ── MQTT broker adapter ───────────────────────────────────────────────────────
 
 // dependencies
@@ -85,6 +84,7 @@ import type {
   ITlsOptions,
 } from '../transport/types';
 import { writtenOf } from '../runtime/written-of';
+import { closingPongOf, type IClosingPongSocket } from '../websocket/closing-pong';
 
 export { BROKER_DELIVERIES, BROKER_PUBLISHED, TRANSPORT_MQTT } from '../transport/constants';
 export { MAXIMUM_PACKET_SIZE } from './packets';

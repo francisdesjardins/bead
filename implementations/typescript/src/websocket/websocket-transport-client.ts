@@ -748,8 +748,6 @@ export const createWebSocketTransportClient = (
                     };
 
                     socket.onclose = closed;
-                    // ! a heartbeat's drop that throws is the connection's error, and its end is
-                    // told here, since that socket may never close: what it does after goes unheard
                     socket.on?.(
                       'ping',
                       closingPongOf(socket, {
@@ -760,6 +758,8 @@ export const createWebSocketTransportClient = (
                         },
                       })
                     );
+                    // ! a heartbeat's drop that throws is the connection's error, and its end is
+                    // told here, since that socket may never close: what it does after goes unheard
                     beating = beatOf({ raw, socket }, (reason) => {
                       failure ??= toError(reason);
                       socket.onerror = noop;

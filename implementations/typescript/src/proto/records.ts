@@ -1,7 +1,8 @@
 // ── Proto records ─────────────────────────────────────────────────────────────
 
-// Checks a `proto` payload's records against its message before protobuf-es reads them (0028).
-// Spec 17.9.5 holds the leveling and 17.9.6 refuses unknown fields in map entries.
+// A `proto` payload's records, read against its message before protobuf-es reads them (decision
+// 0028): what protobuf refuses and the library reads, and spec 17.9.5, 17.9.6 and 17.9.8. The
+// descriptor is taken by type alone: no protobuf code loads here.
 
 // dependencies
 

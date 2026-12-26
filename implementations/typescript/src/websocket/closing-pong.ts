@@ -1,3 +1,7 @@
+// ── WebSocket closing pong ────────────────────────────────────────────────────
+
+// dependencies
+
 import { ReadyState } from '../transport/ready-state';
 
 /** The raw socket methods that send a pong while `ws` is closing. */

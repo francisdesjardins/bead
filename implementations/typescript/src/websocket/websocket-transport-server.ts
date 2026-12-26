@@ -1,4 +1,3 @@
-import { closingPongOf } from './closing-pong';
 // ── WebSocket transport server ────────────────────────────────────────────────
 
 // dependencies
@@ -38,6 +37,7 @@ import { createHold, type IHold } from '../transport/hold';
 import { noop } from '../runtime/noop';
 import { ReadyState } from '../transport/ready-state';
 import { bytesOf, createSendQueue, type ISendQueue } from './send-queue';
+import { closingPongOf } from './closing-pong';
 import type { Data, ITransportMessage } from '../transport/types';
 import {
   ABNORMAL_CLOSURE,
