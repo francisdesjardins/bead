@@ -13,6 +13,7 @@ export {
   CLIENT_FAILURES,
   CredentialScheme,
   DisconnectError,
+  errorLineOf,
   escapedOf,
   FailureError,
   FailureScope,

@@ -171,8 +171,8 @@
       "bead.interop": {
         "type": "Project",
         "dependencies": {
-          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
-          "FrancisDesjardins.Bead.Protobuf": "[0.19.0, )"
+          "FrancisDesjardins.Bead.Core": "[0.20.0, )",
+          "FrancisDesjardins.Bead.Protobuf": "[0.20.0, )"
         }
       },
       "FrancisDesjardins.Bead.Core": {
@@ -181,14 +181,14 @@
       "FrancisDesjardins.Bead.Protobuf": {
         "type": "Project",
         "dependencies": {
-          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Core": "[0.20.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
       "FrancisDesjardins.Bead.Transport.Mqtt": {
         "type": "Project",
         "dependencies": {
-          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Core": "[0.20.0, )",
           "MQTTnet": "[5.2.0.1603, )"
         }
       },

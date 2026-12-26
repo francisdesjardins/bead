@@ -11,8 +11,8 @@ import { type IPayloadCodec, PAYLOAD_CODECS } from '../../envelope/payloads';
 import type { IDebugEvent, IProcedure } from '../../router/types';
 import { violationsOf } from '../../failures/violations';
 import { ProgrammerError } from '../../transport/errors';
-import { commandOf, requestOf } from '../descriptors';
-import { createServiceClient } from '../client';
+import { commandOf, requestOf, type ServiceProcedures } from '../descriptors';
+import { createServiceClient, type IServiceClient, type ServiceCommandResolvers } from '../client';
 import { createServiceServer } from '../server';
 import {
   at,
@@ -559,6 +559,45 @@ test.describe('createServiceClient', () => {
         'a window is given for gone, which is no procedure of this service that notifies'
       )
     );
+  });
+
+  test("registers every command's resolver of a set", async () => {
+    await using connected = await connectWorker();
+    const greeter = createServiceServer(GreeterProcedures, { admissions: { loud } });
+    const client = createServiceClient(GreeterProcedures, connected.client);
+    const register = <S extends ServiceProcedures>(
+      side: IServiceClient<S>,
+      set: ServiceCommandResolvers<S>
+    ): IServiceClient<ServiceProcedures> => {
+      side.on(set);
+
+      return side;
+    };
+
+    greeter.offer(connected.server);
+    register(client, {
+      clock: (_request, response) => {
+        return response('noon');
+      },
+      guarded: (_request, response) => {
+        return response('guarded');
+      },
+    });
+    await expect(greeter.to(CONNECTION).command.clock('')).resolves.toBe('noon');
+    expect(() => {
+      client.on('clock', (_request, response) => {
+        return response('late');
+      });
+    }).toThrow(new ProgrammerError('clock is already a registered resolver'));
+
+    const typed = (): void => {
+      // @ts-expect-error a set gives every command its resolver
+      client.on({});
+      // @ts-expect-error a name goes with its resolver
+      client.on('clock');
+    };
+
+    expect(typed).toBeInstanceOf(Function);
   });
 
   test("sends a command's unlisted code as written, and reports it", async () => {

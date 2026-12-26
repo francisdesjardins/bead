@@ -2,8 +2,8 @@
 
 // dependencies
 
-import { HelloFailures } from '../../../generated/hello/v1/hello_bead.ts';
-import { resolver } from '../hello.resolver.ts';
+import { helloDefiners, HelloFailures } from '../../../generated/hello/v1/hello_bead.ts';
+import type { IDependencies } from '../../dependencies.ts';
 
 // constants
 
@@ -13,7 +13,7 @@ const QUESTION = 'What is your name?';
 // definition
 
 /** Greets a name, asking its caller's by `askName` when it is given none. */
-export const sayHello = resolver.sayHello(({ greeted }, { to }) => {
+export const sayHello = helloDefiners<IDependencies>().sayHello(({ greeted }, { to }) => {
   return async ({ connectionHandle, payload }, response) => {
     const caller = to(connectionHandle);
     const name =

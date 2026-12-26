@@ -67,8 +67,6 @@ Bead.BeforeRequest
 Bead.BeforeRequest.Admits(Bead.AdmissionRequest request) -> bool
 Bead.BeforeRequest.BeforeRequest(System.Func<Bead.AdmissionRequest, bool>! admits, Bead.Failure? refusal = null) -> void
 Bead.BeforeRequest.Refusal.get -> Bead.Failure?
-Bead.BoundCall<TResponse>
-Bead.BoundCommand<TResponse>
 Bead.BrokerCapabilities
 Bead.BrokerCapabilities.Expiry = 8 -> Bead.BrokerCapabilities
 Bead.BrokerCapabilities.Groups = 1 -> Bead.BrokerCapabilities
@@ -224,7 +222,7 @@ Bead.BrokerTransportServer.Close -> System.Action<bool, string!>?
 Bead.BrokerTransportServer.CloseConnection(string! connectionHandle) -> System.Threading.Tasks.Task<bool>!
 Bead.BrokerTransportServer.Connection -> System.Action<string!>?
 Bead.BrokerTransportServer.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Bead.BrokerTransportServer.Error -> System.Action<System.Exception!, string!>?
+Bead.BrokerTransportServer.Error -> System.Action<System.Exception!, string?>?
 Bead.BrokerTransportServer.Gauges() -> Bead.Gauges!
 Bead.BrokerTransportServer.IsSecure(string! connectionHandle) -> bool
 Bead.BrokerTransportServer.Message -> System.Action<Bead.TransportMessage, string!>?
@@ -322,6 +320,7 @@ Bead.ClientOptions.Limits.init -> void
 Bead.ClientOptions.MetricsRegistry.get -> Bead.MetricsRegistry?
 Bead.ClientOptions.MetricsRegistry.init -> void
 Bead.Clocks
+Bead.Command<TRequest, TResponse>
 Bead.CommandOptions
 Bead.CommandOptions.<Clone>$() -> Bead.CommandOptions!
 Bead.CommandOptions.CancellationToken.get -> System.Threading.CancellationToken
@@ -329,8 +328,6 @@ Bead.CommandOptions.CancellationToken.init -> void
 Bead.CommandOptions.CloseOnTimeout.get -> bool?
 Bead.CommandOptions.CloseOnTimeout.init -> void
 Bead.CommandOptions.CommandOptions() -> void
-Bead.CommandOptions.ConnectionHandle.get -> string!
-Bead.CommandOptions.ConnectionHandle.init -> void
 Bead.CommandOptions.Credential.get -> Bead.Credential?
 Bead.CommandOptions.Credential.init -> void
 Bead.CommandOptions.DestinationId.get -> uint?
@@ -343,6 +340,8 @@ Bead.CommandProcedure<TService, TRequest, TResult, TFailure>.Admission.get -> Be
 Bead.CommandProcedure<TService, TRequest, TResult, TFailure>.Bindings.get -> Bead.ProcedureBindings<TRequest, TResult>!
 Bead.CommandProcedure<TService, TRequest, TResult, TFailure>.CommandProcedure(Bead.Procedure! procedure, Bead.ProcedureBindings<TRequest, TResult>! bindings) -> void
 Bead.CommandProcedure<TService, TRequest, TResult, TFailure>.Procedure.get -> Bead.Procedure!
+Bead.CommandRequester<TRequest, TResponse>
+Bead.CommandRequester<TRequest, TResponse>.To(string! connectionHandle) -> Bead.Command<TRequest, TResponse>!
 Bead.ConnectException
 Bead.ConnectException.ConnectException(string! message) -> void
 Bead.ConnectException.ConnectException(string! message, System.Exception! innerException) -> void
@@ -366,6 +365,13 @@ Bead.CredentialScheme.Elsewhere = 3 -> Bead.CredentialScheme
 Bead.CredentialScheme.Jwt = 2 -> Bead.CredentialScheme
 Bead.CredentialScheme.None = 0 -> Bead.CredentialScheme
 Bead.CredentialScheme.Opaque = 1 -> Bead.CredentialScheme
+Bead.CredentialSource
+Bead.CredentialSource.<Clone>$() -> Bead.CredentialSource!
+Bead.CredentialSource.CredentialSource(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string!>>! provider) -> void
+Bead.CredentialSource.CredentialSource(string! value) -> void
+Bead.CredentialSource.Equals(Bead.CredentialSource? other) -> bool
+Bead.CredentialSource.Provider.get -> System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string!>>?
+Bead.CredentialSource.Value.get -> string?
 Bead.Credentials
 Bead.Credentials.<Clone>$() -> Bead.Credentials!
 Bead.Credentials.Audience.get -> string?
@@ -499,6 +505,7 @@ Bead.EnvelopeKind.Request = 16 -> Bead.EnvelopeKind
 Bead.EnvelopeKind.Result = 17 -> Bead.EnvelopeKind
 Bead.EnvelopeLayout
 Bead.EnvelopeLayout.First = 161 -> Bead.EnvelopeLayout
+Bead.ErrorLine
 Bead.Escaped
 Bead.Failure
 Bead.Failure.<Clone>$() -> Bead.Failure!
@@ -654,16 +661,17 @@ Bead.HttpPolicyOptions.UnnamedProxies.get -> int?
 Bead.HttpPolicyOptions.UnnamedProxies.init -> void
 Bead.IApplicationFailure
 Bead.IApplicationFailure.Code.get -> ushort
+Bead.IBeadServer
+Bead.IBeadServer.Gauges() -> System.Threading.Tasks.Task<Bead.ServerGauges!>!
+Bead.IBeadServer.Health() -> System.Threading.Tasks.Task<Bead.Health!>!
+Bead.IBeadServer.RequireCredential.get -> Bead.BeforeRequest!
+Bead.IBeadServer.RequireSession.get -> Bead.BeforeRequest!
+Bead.IBeadServer.Router.get -> Bead.RouterServer!
+Bead.IBeadServer.Services.get -> Bead.IServiceManagerServer!
+Bead.IBeadServer.ShareLegBSession.get -> Bead.BeforeRequest!
+Bead.IBeadServer.Transport.get -> Bead.IServerTransport!
 Bead.IBeadServer<TData>
-Bead.IBeadServer<TData>.Gauges() -> System.Threading.Tasks.Task<Bead.ServerGauges!>!
-Bead.IBeadServer<TData>.Health() -> System.Threading.Tasks.Task<Bead.Health!>!
-Bead.IBeadServer<TData>.RequireCredential.get -> Bead.BeforeRequest!
-Bead.IBeadServer<TData>.RequireSession.get -> Bead.BeforeRequest!
-Bead.IBeadServer<TData>.Router.get -> Bead.RouterServer!
-Bead.IBeadServer<TData>.Services.get -> Bead.IServiceManagerServer!
 Bead.IBeadServer<TData>.Sessions.get -> Bead.SessionManager<TData>!
-Bead.IBeadServer<TData>.ShareLegBSession.get -> Bead.BeforeRequest!
-Bead.IBeadServer<TData>.Transport.get -> Bead.IServerTransport!
 Bead.IBrokerAdapter
 Bead.IBrokerAdapter.Capabilities.get -> Bead.BrokerCapabilities
 Bead.IBrokerAdapter.Delivery.get -> Bead.BrokerDelivery
@@ -690,7 +698,7 @@ Bead.IEnvelopeHeader
 Bead.IEnvelopeHeader.CallId.get -> uint
 Bead.IEnvelopeHeader.Kind.get -> Bead.EnvelopeKind
 Bead.INotification<TRequest, TNotification>
-Bead.INotification<TRequest, TNotification>.Register(TRequest payload, System.Func<TNotification, System.Threading.Tasks.Task!>! callback) -> Bead.Registrar!
+Bead.INotification<TRequest, TNotification>.Register(TRequest payload, System.Func<TNotification, System.Threading.Tasks.Task!>! callback, Bead.RegistrationOptions? options = null) -> System.Threading.Tasks.Task<Bead.INotificationRegistration!>!
 Bead.INotificationLike
 Bead.INotificationLike.Drop(Bead.Failure? failure) -> void
 Bead.INotificationLike.Procedure.get -> Bead.Procedure!
@@ -701,6 +709,9 @@ Bead.INotificationRegistration.Unregister() -> System.Threading.Tasks.Task!
 Bead.INotificationResolver
 Bead.INotificationResolver<TNotification>
 Bead.INotificationResolver<TNotification>.Notify(TNotification notification, Bead.NotifyOptions? options = null) -> System.Threading.Tasks.Task!
+Bead.INotificationResolver<TNotification>.To(string! connectionHandle) -> Bead.Notifier<TNotification>!
+Bead.INotificationResolver<TNotification>.ToEach(System.Collections.Generic.IEnumerable<string!>! connectionHandles) -> Bead.Notifier<TNotification>!
+Bead.INotificationResolver<TNotification>.ToOthers(string! connectionHandle) -> Bead.Notifier<TNotification>!
 Bead.INotificationResponse<TPayload>
 Bead.INotificationResponse<TPayload>.RegisterNotification() -> System.Threading.Tasks.Task<uint>!
 Bead.INotificationSerializerClient<TRequest, TResponse, TNotification>
@@ -773,7 +784,7 @@ Bead.IRouterTarget.Limits.get -> Bead.RouterLimits!
 Bead.IRouterTarget.Request(System.ReadOnlyMemory<byte> payload, Bead.RouterRequest! request) -> System.Threading.Tasks.Task<Bead.RouterResult!>!
 Bead.IServerTransport
 Bead.IServerTransport.CloseConnection(string! connectionHandle) -> System.Threading.Tasks.Task<bool>!
-Bead.IServerTransport.Error -> System.Action<System.Exception!, string!>?
+Bead.IServerTransport.Error -> System.Action<System.Exception!, string?>?
 Bead.IServerTransport.Gauges() -> Bead.Gauges?
 Bead.IServerTransport.Listen -> System.Action<bool, string!>?
 Bead.IServerTransport.Refusal -> System.Action<Bead.TransportServerRefusal!>?
@@ -787,12 +798,12 @@ Bead.IServiceManagerClient.Deprecated -> System.Action<Bead.Procedure!>?
 Bead.IServiceManagerClient.Dropped -> System.Action<Bead.Procedure!, Bead.Failure?>?
 Bead.IServiceManagerClient.GetCommandResolver<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestResolverDependencies<TRequest, TResponse>! dependencies) -> System.Func<Bead.RequestResolverCallback<TRequest, TResponse>!, Bead.IRequestResolver!>!
 Bead.IServiceManagerClient.GetNotification<TRequest, TResponse, TNotification>(Bead.Procedure! procedure, Bead.NotificationDependencies<TRequest, TResponse, TNotification>! dependencies) -> Bead.INotification<TRequest, TNotification>!
-Bead.IServiceManagerClient.GetRequest<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> System.Func<TRequest, Bead.BoundCall<TResponse>!>!
+Bead.IServiceManagerClient.GetRequest<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> Bead.Request<TRequest, TResponse>!
 Bead.IServiceManagerClient.IsDebugging.get -> bool
 Bead.IServiceManagerServer
 Bead.IServiceManagerServer.Debug -> System.Action<System.Exception?, Bead.DebugEvent!>?
 Bead.IServiceManagerServer.Deprecated -> System.Action<Bead.Procedure!>?
-Bead.IServiceManagerServer.GetCommand<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> System.Func<TRequest, Bead.BoundCommand<TResponse>!>!
+Bead.IServiceManagerServer.GetCommand<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> Bead.CommandRequester<TRequest, TResponse>!
 Bead.IServiceManagerServer.GetNotificationResolver<TRequest, TResponse, TNotification>(Bead.Procedure! procedure, Bead.NotificationResolverDependencies<TRequest, TResponse, TNotification>! dependencies) -> System.Func<Bead.NotificationResolverCallback<TRequest, TResponse>!, Bead.INotificationResolver<TNotification>!>!
 Bead.IServiceManagerServer.GetRequestResolver<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestResolverDependencies<TRequest, TResponse>! dependencies) -> System.Func<Bead.RequestResolverCallback<TRequest, TResponse>!, Bead.IRequestResolver!>!
 Bead.IServiceManagerServer.IsDebugging.get -> bool
@@ -816,29 +827,29 @@ Bead.IntakeLimits.MaximumUntakenBytes.init -> void
 Bead.IntakeLimits.MaximumUntakenEnvelopes.get -> int
 Bead.IntakeLimits.MaximumUntakenEnvelopes.init -> void
 Bead.IntakeLimits.Validate() -> Bead.IntakeLimits!
-Bead.JoinedServerTransport
-Bead.JoinedServerTransport.CarriesCredential(string! connectionHandle) -> bool
-Bead.JoinedServerTransport.Clock.get -> System.TimeProvider!
-Bead.JoinedServerTransport.Close -> System.Action<bool, string!>?
-Bead.JoinedServerTransport.CloseConnection(string! connectionHandle) -> System.Threading.Tasks.Task<bool>!
-Bead.JoinedServerTransport.Connection -> System.Action<string!>?
-Bead.JoinedServerTransport.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Bead.JoinedServerTransport.Error -> System.Action<System.Exception!, string!>?
-Bead.JoinedServerTransport.Gauges() -> Bead.Gauges!
-Bead.JoinedServerTransport.IsSecure(string! connectionHandle) -> bool
-Bead.JoinedServerTransport.IsTwoWay(string! connectionHandle) -> bool
-Bead.JoinedServerTransport.JoinedServerTransport(System.Collections.Generic.IReadOnlyList<Bead.IServerTransport!>! transports) -> void
-Bead.JoinedServerTransport.Listen -> System.Action<bool, string!>?
-Bead.JoinedServerTransport.Message -> System.Action<Bead.TransportMessage, string!>?
-Bead.JoinedServerTransport.NamesProcedures() -> bool
-Bead.JoinedServerTransport.Pause(string! connectionHandle) -> void
-Bead.JoinedServerTransport.Refusal -> System.Action<Bead.TransportServerRefusal!>?
-Bead.JoinedServerTransport.Resume(string! connectionHandle) -> void
-Bead.JoinedServerTransport.Send(Bead.TransportMessage message, string! connectionHandle) -> System.Threading.Tasks.Task!
-Bead.JoinedServerTransport.Shutdown() -> System.Threading.Tasks.Task!
-Bead.JoinedServerTransport.TakesProcedure(string! connectionHandle, Bead.ProcedureAddress address) -> bool
-Bead.JoinedServerTransport.Transports.get -> System.Collections.Generic.IReadOnlyList<Bead.IServerTransport!>!
-Bead.JoinedServerTransport.Type.get -> string?
+Bead.JoinedTransportServer
+Bead.JoinedTransportServer.CarriesCredential(string! connectionHandle) -> bool
+Bead.JoinedTransportServer.Clock.get -> System.TimeProvider!
+Bead.JoinedTransportServer.Close -> System.Action<bool, string!>?
+Bead.JoinedTransportServer.CloseConnection(string! connectionHandle) -> System.Threading.Tasks.Task<bool>!
+Bead.JoinedTransportServer.Connection -> System.Action<string!>?
+Bead.JoinedTransportServer.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Bead.JoinedTransportServer.Error -> System.Action<System.Exception!, string?>?
+Bead.JoinedTransportServer.Gauges() -> Bead.Gauges!
+Bead.JoinedTransportServer.IsSecure(string! connectionHandle) -> bool
+Bead.JoinedTransportServer.IsTwoWay(string! connectionHandle) -> bool
+Bead.JoinedTransportServer.JoinedTransportServer(System.Collections.Generic.IReadOnlyList<Bead.IServerTransport!>! transports) -> void
+Bead.JoinedTransportServer.Listen -> System.Action<bool, string!>?
+Bead.JoinedTransportServer.Message -> System.Action<Bead.TransportMessage, string!>?
+Bead.JoinedTransportServer.NamesProcedures() -> bool
+Bead.JoinedTransportServer.Pause(string! connectionHandle) -> void
+Bead.JoinedTransportServer.Refusal -> System.Action<Bead.TransportServerRefusal!>?
+Bead.JoinedTransportServer.Resume(string! connectionHandle) -> void
+Bead.JoinedTransportServer.Send(Bead.TransportMessage message, string! connectionHandle) -> System.Threading.Tasks.Task!
+Bead.JoinedTransportServer.Shutdown() -> System.Threading.Tasks.Task!
+Bead.JoinedTransportServer.TakesProcedure(string! connectionHandle, Bead.ProcedureAddress address) -> bool
+Bead.JoinedTransportServer.Transports.get -> System.Collections.Generic.IReadOnlyList<Bead.IServerTransport!>!
+Bead.JoinedTransportServer.Type.get -> string?
 Bead.Judged
 Bead.Judged.<Clone>$() -> Bead.Judged!
 Bead.Judged.Equals(Bead.Judged? other) -> bool
@@ -996,7 +1007,7 @@ Bead.MemoryTransportServer.CloseConnection(string! connectionHandle) -> System.T
 Bead.MemoryTransportServer.Connection -> System.Action<string!>?
 Bead.MemoryTransportServer.ConnectionHandles.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
 Bead.MemoryTransportServer.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Bead.MemoryTransportServer.Error -> System.Action<System.Exception!, string!>?
+Bead.MemoryTransportServer.Error -> System.Action<System.Exception!, string?>?
 Bead.MemoryTransportServer.Gauges() -> Bead.Gauges!
 Bead.MemoryTransportServer.IsSecure(string! connectionHandle) -> bool
 Bead.MemoryTransportServer.MemoryTransportServer(Bead.MemoryTransportServerOptions? options = null) -> void
@@ -1073,8 +1084,6 @@ Bead.Notifier<TNotification>
 Bead.NotifyOptions
 Bead.NotifyOptions.<Clone>$() -> Bead.NotifyOptions!
 Bead.NotifyOptions.Equals(Bead.NotifyOptions? other) -> bool
-Bead.NotifyOptions.Exclude.get -> string?
-Bead.NotifyOptions.Exclude.init -> void
 Bead.NotifyOptions.Filter.get -> System.Func<Bead.Subscriber, bool>?
 Bead.NotifyOptions.Filter.init -> void
 Bead.NotifyOptions.Key.get -> object?
@@ -1090,6 +1099,8 @@ Bead.NotifyRequest.Key.init -> void
 Bead.NotifyRequest.NotifyRequest() -> void
 Bead.NotifyRequest.Procedure.get -> Bead.ProcedureAddress
 Bead.NotifyRequest.Procedure.init -> void
+Bead.NotifyRequest.Recipients.get -> Bead.Recipients!
+Bead.NotifyRequest.Recipients.init -> void
 Bead.PacingLimits
 Bead.PacingLimits.<Clone>$() -> Bead.PacingLimits!
 Bead.PacingLimits.Equals(Bead.PacingLimits? other) -> bool
@@ -1284,9 +1295,9 @@ Bead.ReadyStateException
 Bead.ReadyStateException.Expected.get -> Bead.ReadyState
 Bead.ReadyStateException.Got.get -> Bead.ReadyState
 Bead.ReadyStateException.ReadyStateException(Bead.ReadyState got, Bead.ReadyState expected) -> void
+Bead.Recipients
 Bead.ReconnectException
 Bead.ReconnectException.ReconnectException(string! message, System.Exception! innerException) -> void
-Bead.Registrar
 Bead.RegistrationOptions
 Bead.RegistrationOptions.<Clone>$() -> Bead.RegistrationOptions!
 Bead.RegistrationOptions.CancellationToken.get -> System.Threading.CancellationToken
@@ -1307,6 +1318,7 @@ Bead.RelayOptions.Timeout.get -> System.TimeSpan
 Bead.RelayOptions.Timeout.init -> void
 Bead.RelayOptions.Verifies.get -> bool
 Bead.RelayOptions.Verifies.init -> void
+Bead.Request<TRequest, TResponse>
 Bead.RequestDefaults
 Bead.RequestDefaults.<Clone>$() -> Bead.RequestDefaults!
 Bead.RequestDefaults.CloseOnTimeout.get -> bool?
@@ -1653,8 +1665,8 @@ Bead.ServerOptions.Sessions.init -> void
 Bead.ServiceClient<TService>
 Bead.ServiceClient<TService>.NotificationOf<TRequest, TResult, TNotification, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TNotification, TFailure>! procedure) -> Bead.INotification<TRequest, TNotification>!
 Bead.ServiceClient<TService>.On<TRequest, TResult, TFailure>(Bead.CommandProcedure<TService, TRequest, TResult, TFailure>! procedure, Bead.ServiceResolverCallback<TRequest, TResult, TFailure>! callback) -> void
-Bead.ServiceClient<TService>.RequesterOf<TRequest, TResult, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TFailure>! procedure) -> System.Func<TRequest, Bead.BoundCall<TResult>!>!
-Bead.ServiceClient<TService>.RequesterOf<TRequest, TResult, TNotification, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TNotification, TFailure>! procedure) -> System.Func<TRequest, Bead.BoundCall<TResult>!>!
+Bead.ServiceClient<TService>.RequesterOf<TRequest, TResult, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TFailure>! procedure) -> Bead.Request<TRequest, TResult>!
+Bead.ServiceClient<TService>.RequesterOf<TRequest, TResult, TNotification, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TNotification, TFailure>! procedure) -> Bead.Request<TRequest, TResult>!
 Bead.ServiceClient<TService>.ServiceClient(System.Collections.Generic.IReadOnlyList<Bead.IServiceProcedure<TService>!>! procedures, Bead.IClient! client, Bead.ServiceClientOptions<TService>? options = null) -> void
 Bead.ServiceClientOptions<TService>
 Bead.ServiceClientOptions<TService>.<Clone>$() -> Bead.ServiceClientOptions<TService>!
@@ -1666,15 +1678,25 @@ Bead.ServiceClientOptions<TService>.Validates.get -> bool
 Bead.ServiceClientOptions<TService>.Validates.init -> void
 Bead.ServiceClientOptions<TService>.Windows.get -> Bead.IServiceWindows<TService>?
 Bead.ServiceClientOptions<TService>.Windows.init -> void
+Bead.ServiceConnection<TCommands, TNotifiers>
+Bead.ServiceConnection<TCommands, TNotifiers>.Command.get -> TCommands
+Bead.ServiceConnection<TCommands, TNotifiers>.Command.init -> void
+Bead.ServiceConnection<TCommands, TNotifiers>.Notify.get -> TNotifiers
+Bead.ServiceConnection<TCommands, TNotifiers>.Notify.init -> void
+Bead.ServiceConnection<TCommands, TNotifiers>.ServiceConnection() -> void
+Bead.ServiceConnections<TNotifiers>
+Bead.ServiceConnections<TNotifiers>.Notify.get -> TNotifiers
+Bead.ServiceConnections<TNotifiers>.Notify.init -> void
+Bead.ServiceConnections<TNotifiers>.ServiceConnections() -> void
 Bead.ServiceManager
 Bead.ServiceManager.Debug -> System.Action<System.Exception?, Bead.DebugEvent!>?
 Bead.ServiceManager.Deprecated -> System.Action<Bead.Procedure!>?
 Bead.ServiceManager.Dropped -> System.Action<Bead.Procedure!, Bead.Failure?>?
-Bead.ServiceManager.GetCommand<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> System.Func<TRequest, Bead.BoundCommand<TResponse>!>!
+Bead.ServiceManager.GetCommand<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> Bead.CommandRequester<TRequest, TResponse>!
 Bead.ServiceManager.GetCommandResolver<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestResolverDependencies<TRequest, TResponse>! dependencies) -> System.Func<Bead.RequestResolverCallback<TRequest, TResponse>!, Bead.IRequestResolver!>!
 Bead.ServiceManager.GetNotification<TRequest, TResponse, TNotification>(Bead.Procedure! procedure, Bead.NotificationDependencies<TRequest, TResponse, TNotification>! dependencies) -> Bead.INotification<TRequest, TNotification>!
 Bead.ServiceManager.GetNotificationResolver<TRequest, TResponse, TNotification>(Bead.Procedure! procedure, Bead.NotificationResolverDependencies<TRequest, TResponse, TNotification>! dependencies) -> System.Func<Bead.NotificationResolverCallback<TRequest, TResponse>!, Bead.INotificationResolver<TNotification>!>!
-Bead.ServiceManager.GetRequest<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> System.Func<TRequest, Bead.BoundCall<TResponse>!>!
+Bead.ServiceManager.GetRequest<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestDependencies<TRequest, TResponse>! dependencies) -> Bead.Request<TRequest, TResponse>!
 Bead.ServiceManager.GetRequestResolver<TRequest, TResponse>(Bead.Procedure! procedure, Bead.RequestResolverDependencies<TRequest, TResponse>! dependencies) -> System.Func<Bead.RequestResolverCallback<TRequest, TResponse>!, Bead.IRequestResolver!>!
 Bead.ServiceManager.IsDebugging.get -> bool
 Bead.ServiceManager.ServiceManager(Bead.IRouterLike! router, Bead.ServiceManagerOptions? options = null) -> void
@@ -1690,15 +1712,15 @@ Bead.ServiceManagerOptions.Equals(Bead.ServiceManagerOptions? other) -> bool
 Bead.ServiceManagerOptions.ServiceManagerOptions() -> void
 Bead.ServiceNotificationResolverCallback<TRequest, TResult, TFailure>
 Bead.ServiceResolverCallback<TRequest, TResult, TFailure>
-Bead.ServiceServer<TService, TData>
-Bead.ServiceServer<TService, TData>.CommandOf<TRequest, TResult, TFailure>(Bead.CommandProcedure<TService, TRequest, TResult, TFailure>! procedure) -> System.Func<TRequest, Bead.BoundCommand<TResult>!>!
-Bead.ServiceServer<TService, TData>.NotifierOf<TRequest, TResult, TNotification, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TNotification, TFailure>! procedure) -> Bead.Notifier<TNotification>!
-Bead.ServiceServer<TService, TData>.Offer(Bead.IBeadServer<TData>! server) -> void
-Bead.ServiceServer<TService, TData>.On<TRequest, TResult, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TFailure>! procedure, Bead.ServiceResolverCallback<TRequest, TResult, TFailure>! callback) -> void
-Bead.ServiceServer<TService, TData>.On<TRequest, TResult, TNotification, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TNotification, TFailure>! procedure, Bead.ServiceNotificationResolverCallback<TRequest, TResult, TFailure>! callback) -> void
-Bead.ServiceServer<TService, TData>.ProceduresWithoutResolver() -> System.Collections.Generic.IReadOnlyList<Bead.Procedure!>!
-Bead.ServiceServer<TService, TData>.ServiceServer(System.Collections.Generic.IReadOnlyList<Bead.IServiceProcedure<TService>!>! procedures) -> void
-Bead.ServiceServer<TService, TData>.ServiceServer(System.Collections.Generic.IReadOnlyList<Bead.IServiceProcedure<TService>!>! procedures, Bead.ServiceServerOptions<TService>! options) -> void
+Bead.ServiceServer<TService>
+Bead.ServiceServer<TService>.CommandOf<TRequest, TResult, TFailure>(Bead.CommandProcedure<TService, TRequest, TResult, TFailure>! procedure, string! connectionHandle) -> Bead.Command<TRequest, TResult>!
+Bead.ServiceServer<TService>.NotifierOf<TRequest, TResult, TNotification, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TNotification, TFailure>! procedure, Bead.Recipients? recipients = null) -> Bead.Notifier<TNotification>!
+Bead.ServiceServer<TService>.Offer(Bead.IBeadServer! server) -> void
+Bead.ServiceServer<TService>.On<TRequest, TResult, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TFailure>! procedure, Bead.ServiceResolverCallback<TRequest, TResult, TFailure>! callback) -> void
+Bead.ServiceServer<TService>.On<TRequest, TResult, TNotification, TFailure>(Bead.RequestProcedure<TService, TRequest, TResult, TNotification, TFailure>! procedure, Bead.ServiceNotificationResolverCallback<TRequest, TResult, TFailure>! callback) -> void
+Bead.ServiceServer<TService>.ProceduresWithoutResolver() -> System.Collections.Generic.IReadOnlyList<Bead.Procedure!>!
+Bead.ServiceServer<TService>.ServiceServer(System.Collections.Generic.IReadOnlyList<Bead.IServiceProcedure<TService>!>! procedures) -> void
+Bead.ServiceServer<TService>.ServiceServer(System.Collections.Generic.IReadOnlyList<Bead.IServiceProcedure<TService>!>! procedures, Bead.ServiceServerOptions<TService>! options) -> void
 Bead.ServiceServerOptions<TService>
 Bead.ServiceServerOptions<TService>.<Clone>$() -> Bead.ServiceServerOptions<TService>!
 Bead.ServiceServerOptions<TService>.Admissions.get -> Bead.IServiceAdmissions<TService>?
@@ -1807,8 +1829,8 @@ Bead.Subscriber
 Bead.Subscriber.ConnectionHandle.get -> string!
 Bead.Subscriber.ConnectionHandle.init -> void
 Bead.Subscriber.Equals(Bead.Subscriber other) -> bool
-Bead.Subscriber.Identifier.get -> Bead.SessionIdentifier?
-Bead.Subscriber.Identifier.init -> void
+Bead.Subscriber.Session.get -> Bead.CallSession?
+Bead.Subscriber.Session.init -> void
 Bead.Subscriber.Subscriber() -> void
 Bead.TlsOptions
 Bead.TlsOptions.<Clone>$() -> Bead.TlsOptions!
@@ -1952,12 +1974,9 @@ Bead.Violation.Value.init -> void
 Bead.Violation.Violation() -> void
 Bead.Violations
 const Bead.BrokerRefusal.NoSubscriber = "no-subscriber" -> string!
-const Bead.GeneratedCode.SupportsVersion10 = true -> bool
+const Bead.GeneratedCode.SupportsVersion11 = true -> bool
 const Bead.GeneratedCode.SupportsVersion5 = true -> bool
-const Bead.GeneratedCode.SupportsVersion6 = true -> bool
-const Bead.GeneratedCode.SupportsVersion7 = true -> bool
 const Bead.GeneratedCode.SupportsVersion8 = true -> bool
-const Bead.GeneratedCode.SupportsVersion9 = true -> bool
 const Bead.Health.WarningRatio = 0.8 -> double
 const Bead.LimitDefaults.ChunkBytes = 1048576 -> int
 const Bead.LimitDefaults.MaximumAnsweringCalls = 64 -> int
@@ -2038,6 +2057,9 @@ override Bead.ConnectionTarget.GetHashCode() -> int
 override Bead.ConnectionTarget.ToString() -> string!
 override Bead.Credential.GetHashCode() -> int
 override Bead.Credential.ToString() -> string!
+override Bead.CredentialSource.Equals(object? obj) -> bool
+override Bead.CredentialSource.GetHashCode() -> int
+override Bead.CredentialSource.ToString() -> string!
 override Bead.Credentials.Equals(object? obj) -> bool
 override Bead.Credentials.GetHashCode() -> int
 override Bead.Credentials.ToString() -> string!
@@ -2340,6 +2362,9 @@ static Bead.Credential.Opaque(Bead.SessionToken token) -> Bead.Credential
 static Bead.Credential.implicit operator Bead.Credential(Bead.SessionToken token) -> Bead.Credential
 static Bead.Credential.operator !=(Bead.Credential left, Bead.Credential right) -> bool
 static Bead.Credential.operator ==(Bead.Credential left, Bead.Credential right) -> bool
+static Bead.CredentialSource.implicit operator Bead.CredentialSource?(string? value) -> Bead.CredentialSource?
+static Bead.CredentialSource.operator !=(Bead.CredentialSource? left, Bead.CredentialSource? right) -> bool
+static Bead.CredentialSource.operator ==(Bead.CredentialSource? left, Bead.CredentialSource? right) -> bool
 static Bead.Credentials.operator !=(Bead.Credentials? left, Bead.Credentials? right) -> bool
 static Bead.Credentials.operator ==(Bead.Credentials? left, Bead.Credentials? right) -> bool
 static Bead.CreditHeader.operator !=(Bead.CreditHeader? left, Bead.CreditHeader? right) -> bool
@@ -2363,6 +2388,7 @@ static Bead.DestinationOptions.operator !=(Bead.DestinationOptions? left, Bead.D
 static Bead.DestinationOptions.operator ==(Bead.DestinationOptions? left, Bead.DestinationOptions? right) -> bool
 static Bead.ElsewhereSession.operator !=(Bead.ElsewhereSession? left, Bead.ElsewhereSession? right) -> bool
 static Bead.ElsewhereSession.operator ==(Bead.ElsewhereSession? left, Bead.ElsewhereSession? right) -> bool
+static Bead.ErrorLine.Of(System.Exception! reason) -> string!
 static Bead.Escaped.Of(string! text) -> string!
 static Bead.Failure.OfApplication(ushort code, string! detail = "") -> Bead.Failure!
 static Bead.Failure.OfProtocol(Bead.ProtocolCode code, string! detail = "") -> Bead.Failure!
@@ -2450,6 +2476,10 @@ static Bead.ProcedureDeprecation.operator ==(Bead.ProcedureDeprecation? left, Be
 static Bead.ReadViolations.None.get -> Bead.ReadViolations!
 static Bead.ReadViolations.operator !=(Bead.ReadViolations? left, Bead.ReadViolations? right) -> bool
 static Bead.ReadViolations.operator ==(Bead.ReadViolations? left, Bead.ReadViolations? right) -> bool
+static Bead.Recipients.Every.get -> Bead.Recipients!
+static Bead.Recipients.To(string! connectionHandle) -> Bead.Recipients!
+static Bead.Recipients.ToEach(System.Collections.Generic.IEnumerable<string!>! connectionHandles) -> Bead.Recipients!
+static Bead.Recipients.ToOthers(string! connectionHandle) -> Bead.Recipients!
 static Bead.RegistrationOptions.operator !=(Bead.RegistrationOptions? left, Bead.RegistrationOptions? right) -> bool
 static Bead.RegistrationOptions.operator ==(Bead.RegistrationOptions? left, Bead.RegistrationOptions? right) -> bool
 static Bead.RelayOptions.operator !=(Bead.RelayOptions? left, Bead.RelayOptions? right) -> bool
@@ -2546,11 +2576,10 @@ static Bead.Violations.Of(Bead.Failure! failure) -> Bead.ReadViolations!
 static Bead.Violations.Read(string! detail) -> Bead.ReadViolations!
 static Bead.Violations.WordsOf(Bead.Violation! violation) -> string?
 static readonly Bead.Clocks.LongestTimer -> System.TimeSpan
-virtual Bead.BoundCall<TResponse>.Invoke(Bead.RequestOptions? options = null) -> System.Threading.Tasks.Task<TResponse>!
-virtual Bead.BoundCommand<TResponse>.Invoke(Bead.CommandOptions! options) -> System.Threading.Tasks.Task<TResponse>!
+virtual Bead.Command<TRequest, TResponse>.Invoke(TRequest payload, Bead.CommandOptions? options = null) -> System.Threading.Tasks.Task<TResponse>!
 virtual Bead.NotificationResolverCallback<TRequest, TResponse>.Invoke(Bead.RequestProps<TRequest>! request, Bead.INotificationResponse<TResponse>! response) -> System.Threading.Tasks.Task!
 virtual Bead.Notifier<TNotification>.Invoke(TNotification notification, Bead.NotifyOptions? options = null) -> System.Threading.Tasks.Task!
-virtual Bead.Registrar.Invoke(Bead.RegistrationOptions? options = null) -> System.Threading.Tasks.Task<Bead.INotificationRegistration!>!
+virtual Bead.Request<TRequest, TResponse>.Invoke(TRequest payload, Bead.RequestOptions? options = null) -> System.Threading.Tasks.Task<TResponse>!
 virtual Bead.RequestResolverCallback<TRequest, TResponse>.Invoke(Bead.RequestProps<TRequest>! request, Bead.IResponse<TResponse>! response) -> System.Threading.Tasks.Task!
 virtual Bead.RequestValidator<TRequest>.Invoke(TRequest request, Bead.ValidateOptions! options) -> Bead.Judged!
 virtual Bead.ServiceNotificationResolverCallback<TRequest, TResult, TFailure>.Invoke(Bead.RequestProps<TRequest>! request, Bead.IServiceNotificationResponse<TResult, TFailure>! response) -> System.Threading.Tasks.Task!

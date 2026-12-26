@@ -503,11 +503,14 @@ public sealed partial class HttpTransportServer
                 }
 
                 // * at its pace: past it, its exchange is lost, its connection dropped, reported
-                if (await WritePaced(context, (ending.Bytes, (_bounds.MinimumSendBytesPerSecond, _bounds.SendGracePeriod, _bounds.Platform))))
+                void Lost()
                 {
                     waiting.Written.TrySetException(new IOException("the exchange's socket held its answer past its deadline"));
                     _port.Drop((connection, ServerBounds.LateOf((_bounds.MinimumSendBytesPerSecond, _bounds.SendGracePeriod))));
+                }
 
+                if (await WritePaced(context, new PacedAnswer { Bytes = ending.Bytes, Lost = Lost, BytesPerSecond = _bounds.MinimumSendBytesPerSecond, Grace = _bounds.SendGracePeriod, Platform = _bounds.Platform }))
+                {
                     return null;
                 }
 

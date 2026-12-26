@@ -19,10 +19,11 @@ packages and their sums, then checks each file twice: its sum, and the attestati
 workflow built it, from which tag.
 
 ```sh
-set -eu
-gh release download vX.Y.Z --repo francisdesjardins/bead \
-  --pattern '*.tgz' --pattern '*.nupkg' --pattern SHA256SUMS --dir bead-release-X.Y.Z
 (
+  # stops at the first check that fails, and leaves your shell open
+  set -eu
+  gh release download vX.Y.Z --repo francisdesjardins/bead \
+    --pattern '*.tgz' --pattern '*.nupkg' --pattern SHA256SUMS --dir bead-release-X.Y.Z
   cd bead-release-X.Y.Z
   sha256sum --check SHA256SUMS
   for archive in *.tgz *.nupkg SHA256SUMS; do

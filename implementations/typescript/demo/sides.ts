@@ -1,7 +1,7 @@
 // ── Demo sides ───────────────────────────────────────────────────────────────
 
-// The same service in TypeScript, C# and Rust: examples/hello's resolvers, server and client, as
-// `samples.ts` holds them from the repository, one file shown at a time. The role is a tablist, as
+// The same service in TypeScript, C# and Rust: a resolver of examples/hello, its calls and its main,
+// as `samples.ts` holds them from the repository, one file shown at a time. The role is a tablist, as
 // `tabs.ts` lays it out; the language a radio group beside it, as the WAI-ARIA radio group pattern
 // lays it out. Each choice keeps the other, and this browser remembers the language. The file is
 // coloured as the page colours code, its tokens written as spans of text, never as HTML.

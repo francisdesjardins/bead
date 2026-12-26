@@ -583,6 +583,34 @@ public sealed class TranscodingServer
         _service.On(procedure, callback);
     }
 
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(TranscodingResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(TranscodingProcedures.Echo, resolvers.Echo);
+        _service.On(TranscodingProcedures.EchoEdges, resolvers.EchoEdges);
+        _service.On(TranscodingProcedures.GetBook, resolvers.GetBook);
+        _service.On(TranscodingProcedures.ListBooks, resolvers.ListBooks);
+        _service.On(TranscodingProcedures.UpdateBook, resolvers.UpdateBook);
+        _service.On(TranscodingProcedures.ArchiveBook, resolvers.ArchiveBook);
+        _service.On(TranscodingProcedures.ListOperations, resolvers.ListOperations);
+        _service.On(TranscodingProcedures.GetOperation, resolvers.GetOperation);
+        _service.On(TranscodingProcedures.Judge, resolvers.Judge);
+        _service.On(TranscodingProcedures.Ticks, resolvers.Ticks);
+        _service.On(TranscodingProcedures.Watch, resolvers.Watch);
+        _service.On(TranscodingProcedures.Raw, resolvers.Raw);
+        _service.On(TranscodingProcedures.Text, resolvers.Text);
+        _service.On(TranscodingProcedures.Json, resolvers.Json);
+        _service.On(TranscodingProcedures.Fail, resolvers.Fail);
+        _service.On(TranscodingProcedures.WhoAmI, resolvers.WhoAmI);
+        _service.On(TranscodingProcedures.Ask, resolvers.Ask);
+        _service.On(TranscodingProcedures.Hang, resolvers.Hang);
+        _service.On(TranscodingProcedures.Cancels, resolvers.Cancels);
+        _service.On(TranscodingProcedures.Require, resolvers.Require);
+        _service.On(TranscodingProcedures.GetNeeds, resolvers.GetNeeds);
+        _service.On(TranscodingProcedures.UpdateNeeds, resolvers.UpdateNeeds);
+    }
+
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
     public void Offer(global::Bead.IBeadServer server)
     {
@@ -711,6 +739,13 @@ public sealed class TranscodingClient
 
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public TranscodingNotifications Notifications { get; }
+
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(TranscodingCommandResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(TranscodingProcedures.Answer, resolvers.Answer);
+    }
 
     /// <summary>Registers the resolver of a command it answers.</summary>
     public void On<TRequest, TResult, TFailure>(

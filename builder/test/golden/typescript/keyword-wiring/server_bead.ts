@@ -2,7 +2,7 @@
 // Do not edit: regenerate with beadc.
 
 import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf, resolversOf } from "@francisdesjardins/bead/service";
+import { createServiceClient, createServiceServer, definersOf, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
 
 
 /**
@@ -83,7 +83,7 @@ export class ServerServer {
    */
   public readonly offer: IServiceServer<typeof ServerProcedures>['offer'];
   /**
-   * Registers a procedure's resolver by its name, before or after the offer.
+   * Registers one resolver by its procedure's name, or a service's whole set, before or after the offer.
    */
   public readonly on: IServiceServer<typeof ServerProcedures>['on'];
   /**
@@ -139,8 +139,8 @@ export class ServerClient {
 /**
  * A definer per procedure of `Server`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.
  */
-export const serverResolvers = <Dependencies extends object = object>(): ServiceDefiners<typeof ServerProcedures, Dependencies, ServerClient> => {
-  return resolversOf<Dependencies, ServerClient>()(ServerProcedures);
+export const serverDefiners = <Dependencies extends object = object>(): ServiceDefiners<typeof ServerProcedures, Dependencies, ServerClient> => {
+  return definersOf<Dependencies, ServerClient>()(ServerProcedures);
 };
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here

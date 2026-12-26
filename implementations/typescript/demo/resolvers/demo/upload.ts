@@ -2,7 +2,9 @@
 
 // dependencies
 
-import { resolver } from '../demo.resolver';
+import { definersOf } from '../../../src/service/service';
+import type { IDemoDependencies } from '../../dependencies';
+import { DemoProcedures } from '../../procedures';
 
 // helpers
 
@@ -25,7 +27,7 @@ const digestOf = async (bytes: Uint8Array): Promise<string> => {
  * Answers the digest of what it received. A session that cannot write is refused at the opening:
  * over WebSocket, its bulk never crosses.
  */
-export const upload = resolver.upload(() => {
+export const upload = definersOf<IDemoDependencies>()(DemoProcedures).upload(() => {
   return async ({ payload }, response) => {
     return response(await digestOf(payload));
   };

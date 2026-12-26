@@ -458,6 +458,19 @@ impl ShopServer {
         self.outbound.to_others(connection_handle)
     }
 
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: ShopResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.place_order, resolvers.place_order)?;
+        self.service.on(&self.procedures.cancel_order, resolvers.cancel_order)?;
+        self.service.on_notifying(&self.procedures.watch_orders, resolvers.watch_orders)?;
+
+        Ok(())
+    }
+
     /// Registers the resolver of `placeOrder`, before or after the offer.
     ///
     /// # Errors
@@ -603,6 +616,17 @@ impl ShopClient {
     #[must_use]
     pub const fn notifications(&self) -> &ShopNotifications {
         &self.notifications
+    }
+
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: ShopCommandResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.refresh_catalogue, resolvers.refresh_catalogue)?;
+
+        Ok(())
     }
 
     /// Registers the resolver of the command `refreshCatalogue`, which it answers.

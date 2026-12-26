@@ -296,7 +296,7 @@ own; `on_<name>`, one registration typed by its procedure, 0044's "an overload a
 `get()`, a lazily made static, Rust's form of a static object. `HelloResolvers` and
 `HelloCommandResolvers`, the records of a service's resolvers, are
 [0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)'s.
-The definers, `helloResolvers<Dependencies>()`, are TypeScript's alone: a Rust resolver states its
+The definers, `helloDefiners<Dependencies>()`, are TypeScript's alone: a Rust resolver states its
 parameters, and the core's `resolver_of` makes its callback
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)).
 

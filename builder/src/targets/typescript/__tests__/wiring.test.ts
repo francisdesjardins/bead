@@ -17,6 +17,7 @@ import { pathToFileURL } from 'node:url';
 
 import { expect, test } from '@playwright/test';
 
+import { freePortOf } from '../../../../../tools/free-port.mjs';
 import {
   disposed,
   type IListener,
@@ -59,28 +60,10 @@ interface IPorts {
 
 const LOOPBACK = '127.0.0.1';
 
+// the ports this file drew, none given twice
+const TAKEN = new Set<number>();
+
 // helpers
-
-// a port nothing listens on once it settles: drawn by binding port 0, then let go
-const portOf = async (): Promise<number> => {
-  const server = createServer();
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, LOOPBACK, () => {
-      resolve();
-    });
-  });
-
-  const address = server.address();
-
-  await new Promise<void>((resolve) => {
-    server.close(() => {
-      resolve();
-    });
-  });
-
-  return typeof address === 'object' && address !== null ? address.port : 0;
-};
 
 // whether `port` binds on the loopback now
 const binds = async (port: number): Promise<boolean> => {
@@ -221,10 +204,10 @@ const wiringOf = async (
 
 const portsOf = async (): Promise<IPorts> => {
   return {
-    webSocket: await portOf(),
-    http: await portOf(),
-    gateway: await portOf(),
-    nothing: await portOf(),
+    webSocket: await freePortOf(TAKEN),
+    http: await freePortOf(TAKEN),
+    gateway: await freePortOf(TAKEN),
+    nothing: await freePortOf(TAKEN),
   };
 };
 

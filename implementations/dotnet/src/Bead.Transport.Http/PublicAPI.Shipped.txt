@@ -110,7 +110,7 @@ Bead.Transport.Http.HttpTransportServer.CloseConnection(string! connectionHandle
 Bead.Transport.Http.HttpTransportServer.Connection -> System.Action<string!>?
 Bead.Transport.Http.HttpTransportServer.ConnectionHandles.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
 Bead.Transport.Http.HttpTransportServer.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Bead.Transport.Http.HttpTransportServer.Error -> System.Action<System.Exception!, string!>?
+Bead.Transport.Http.HttpTransportServer.Error -> System.Action<System.Exception!, string?>?
 Bead.Transport.Http.HttpTransportServer.Gauges() -> Bead.Gauges!
 Bead.Transport.Http.HttpTransportServer.HttpTransportServer(Bead.Transport.Http.HttpTransportServerOptions? options = null) -> void
 Bead.Transport.Http.HttpTransportServer.IsSecure(string! connectionHandle) -> bool

@@ -436,6 +436,22 @@ impl CommentsServer {
         self.outbound.to_others(connection_handle)
     }
 
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: CommentsResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.escapes, resolvers.escapes)?;
+        self.service.on(&self.procedures.trailing, resolvers.trailing)?;
+        self.service.on(&self.procedures.detached, resolvers.detached)?;
+        self.service.on(&self.procedures.block, resolvers.block)?;
+        self.service.on(&self.procedures.indented, resolvers.indented)?;
+        self.service.on(&self.procedures.empty, resolvers.empty)?;
+
+        Ok(())
+    }
+
     /// Registers the resolver of `escapes`, before or after the offer.
     ///
     /// # Errors
@@ -914,6 +930,17 @@ impl OldCommentsServer {
     #[must_use]
     pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<OldCommentsNotifiers> {
         self.outbound.to_others(connection_handle)
+    }
+
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: OldCommentsResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.escapes, resolvers.escapes)?;
+
+        Ok(())
     }
 
     /// Registers the resolver of `escapes`, before or after the offer.

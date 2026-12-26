@@ -1131,6 +1131,14 @@ async fn keeps_the_error_the_implementation_reported_as_the_connect_error_cause(
         Some(io::ErrorKind::ConnectionRefused),
         "the system's"
     );
+
+    // * and says it, where the system told why no socket opened
+    let said = error.source().map(ToString::to_string).unwrap_or_default();
+
+    assert!(
+        !said.is_empty() && error.to_string().contains(&said),
+        "{error}: {said}"
+    );
 }
 
 #[tokio::test]

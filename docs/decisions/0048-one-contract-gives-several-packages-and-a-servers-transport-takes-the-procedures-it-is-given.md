@@ -147,7 +147,7 @@ outputs:
   notifications and the resolvers of the commands it answers, holds what `procedures` selects.
   `client.transports` maps each key to `{ kind }` alone: a client transport the wiring makes, which
   carries every procedure the client class holds.
-- **`wiring: {}`**, on one output of a file (`WIRING_TWICE`): beadc writes that output's wiring,
+- **`wiring: {}`**, on any output of a file: beadc writes that output's wiring,
   its transports made, joined and started, its resolvers registered and its clients connected
   (0058). Under it, two server keys of `websocket`, or two of `http`, are refused
   (`WIRING_KIND_TWICE`), since one join takes one transport of a type (spec 15.14).

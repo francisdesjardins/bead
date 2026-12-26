@@ -788,6 +788,10 @@ for (const [label, TrackedWebSocket] of IMPLEMENTATIONS satisfies readonly (read
             ? expect.objectContaining({ code: 'ECONNREFUSED' })
             : expect.objectContaining({ message: '', name: 'TypeError' })
         );
+        // * and says it, where the implementation told why no socket opened
+        await expect(connecting).rejects.toThrow(
+          label === 'ws' ? /^1006: connect ECONNREFUSED / : /^1006$/
+        );
       });
 
       test('rejects with a ProgrammerError when connecting twice', async () => {
@@ -5528,8 +5532,10 @@ test.describe('WebSocketTransportClient, on the loopback', () => {
       });
 
       expect(refused).toBeInstanceOf(ConnectError);
+      // * its cause, then where it went
+      expect((refused as ConnectError).message).toMatch(/^1006: connect ECONNREFUSED /);
       expect((refused as ConnectError).message).toContain(
-        `${PROBE} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked`
+        `; ${PROBE} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked`
       );
     }
 

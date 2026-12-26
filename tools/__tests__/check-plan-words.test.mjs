@@ -16,7 +16,8 @@ describe('check-plan-words', () => {
       'Read `.claude/local/plan.md`.',
       'See `_scratch/round/design.md` and `handoff/report.md`.',
       'A plan item, its stop condition, a Codex queue.',
-      'A plan line, a plan box; `verify/probe.out` and `verified.md`.',
+      'A plan line, a plan box; `verify/a` and `verified.md`.',
+      'Measured (`tenth/cs/race`, `revise/keys.mjs`), as `linux.out.txt` and `race.jsonl` show.',
     ].join('\n');
 
     assert.deepEqual(
@@ -36,6 +37,10 @@ describe('check-plan-words', () => {
         'spec/b.md:5: "plan box"',
         'spec/b.md:5: "verify/"',
         'spec/b.md:5: "verified.md"',
+        'spec/b.md:6: "tenth/"',
+        'spec/b.md:6: "revise/"',
+        'spec/b.md:6: "linux.out.txt"',
+        'spec/b.md:6: "race.jsonl"',
       ]
     );
   });

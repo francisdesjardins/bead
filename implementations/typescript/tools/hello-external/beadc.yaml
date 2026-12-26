@@ -10,6 +10,13 @@ outputs:
     importExtension: ts
     messages: external
     messagesOut: .work/messages
+    server:
+      transports:
+        webSocket: { kind: websocket }
+    client:
+      transports:
+        webSocket: { kind: websocket }
     gateway: {}
+    wiring: {}
 openapi:
   out: .work/openapi.json

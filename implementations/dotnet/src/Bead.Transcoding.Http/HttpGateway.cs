@@ -8,6 +8,7 @@ using Bead.Protobuf;
 using Google.Protobuf;
 using Google.Protobuf.Reflection;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -226,6 +227,9 @@ public sealed class HttpGateway : IAsyncDisposable
     /// What a listener throws goes no further, and the exchange answers on.
     /// </summary>
     public event Action<Exception>? Error;
+
+    /// <summary>Each application a start builds, as it is built: the tests' way to read what it set on its host.</summary>
+    internal event Action<WebApplication>? Built;
 
     // how long a call waits for its answer, as its options' duration is held (spec 1.4), which the
     // durations' harness reads back
@@ -1704,16 +1708,20 @@ public sealed class HttpGateway : IAsyncDisposable
     // whether this exchange has told its one drop, even when a host recycles its context
     private sealed class DropState
     {
+        private readonly Lock _own = new();
         // one report shared by every write of the exchange
         private int _told;
-        private int _over;
+        private bool _isOver;
 
         // whether its exchange returned: a write after that is a timer's late one, never a host's bug
         public bool IsOver
         {
             get
             {
-                return Volatile.Read(ref _over) == 1;
+                lock (_own)
+                {
+                    return _isOver;
+                }
             }
         }
 
@@ -1722,9 +1730,25 @@ public sealed class HttpGateway : IAsyncDisposable
             return Interlocked.Exchange(ref _told, 1) == 0;
         }
 
+        // ! a stream's exchange returns while a drop of its writes still runs, and its host then
+        // disposes of the context or gives it to the next request
+        public void Abort(HttpContext context)
+        {
+            lock (_own)
+            {
+                if (!_isOver)
+                {
+                    context.Abort();
+                }
+            }
+        }
+
         public void Over()
         {
-            Volatile.Write(ref _over, 1);
+            lock (_own)
+            {
+                _isOver = true;
+            }
         }
     }
 
@@ -1740,7 +1764,7 @@ public sealed class HttpGateway : IAsyncDisposable
         if (_drops.TryGetValue(context, out var current) && current == failure.State && failure.State.Take())
         {
             Report(failure.Reason);
-            context.Abort();
+            failure.State.Abort(context);
         }
     }
 
@@ -1776,7 +1800,7 @@ public sealed class HttpGateway : IAsyncDisposable
             return Interlocked.Read(ref unsent);
         }
 
-        var pace = new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = _options.MinimumSendBytesPerSecond, SendGracePeriod = _options.SendGracePeriod });
+        var pace = new SendPace((Late, Unsent), new SendPaceOptions { MinimumSendBytesPerSecond = _options.MinimumSendBytesPerSecond, SendGracePeriod = _options.SendGracePeriod, Queue = QueueOf(context) });
 
         pace.Hand(bytes.Length);
         var body = context.Response.Body;
@@ -1801,8 +1825,18 @@ public sealed class HttpGateway : IAsyncDisposable
         finally
         {
             Interlocked.Exchange(ref unsent, 0);
-            pace.Stop();
+
+            // ! a drop its timer began reads the request, which Kestrel disposes of as the exchange
+            // returns: a timer that throws there ends the process. A stream's exchange returns
+            // without waiting for this, and DropState keeps the drop off its context
+            await pace.End();
         }
+    }
+
+    // the answers its connection carries: over HTTP/1.1 Kestrel serves one at a time
+    private static SendQueue? QueueOf(HttpContext context)
+    {
+        return context.Features.Get<IConnectionItemsFeature>() is { } connection ? SendQueue.Of(connection) : null;
     }
 
     // what every response a gateway writes carries but its document's (6.2)
@@ -2087,6 +2121,7 @@ public sealed class HttpGateway : IAsyncDisposable
         {
             var builder = WebApplication.CreateSlimBuilder();
 
+            builder.Services.AddSingleton<IHostLifetime, QuietHostLifetime>();
             builder.Logging.ClearProviders();
             builder.Services.Configure<HostOptions>((host) =>
             {
@@ -2115,6 +2150,7 @@ public sealed class HttpGateway : IAsyncDisposable
                 }
             });
             application = builder.Build();
+            Built?.Invoke(application);
             application.Run(AnswerOwn);
             await application.StartAsync(cancellationToken);
 

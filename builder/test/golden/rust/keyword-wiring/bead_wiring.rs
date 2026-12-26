@@ -505,60 +505,49 @@ impl Wiring {
         let class_service = super::services::ClassServer::new(&class_service_offer.options)?;
         let class_service_resolvers = (class_service_offer.resolvers)(&class_service.outbound());
 
-        // * one line a procedure, each closure taking its own field of the record
-        class_service.on_report(move |request, response| (class_service_resolvers.report)(request, response))?;
+        class_service.on(class_service_resolvers)?;
         class_service.offer(&server)?;
         let client_service_offer = (options.services.client.server)(&server);
         let client_service = super::services::ClientServer::new(&client_service_offer.options)?;
         let client_service_resolvers = (client_service_offer.resolvers)(&client_service.outbound());
 
-        // * one line a procedure, each closure taking its own field of the record
-        client_service.on_report(move |request, response| (client_service_resolvers.report)(request, response))?;
+        client_service.on(client_service_resolvers)?;
         client_service.offer(&server)?;
         let options_service_offer = (options.services.options.server)(&server);
         let options_service = super::services::OptionsServer::new(&options_service_offer.options)?;
         let options_service_resolvers = (options_service_offer.resolvers)(&options_service.outbound());
 
-        // * one line a procedure, each closure taking its own field of the record
-        options_service.on_report(move |request, response| (options_service_resolvers.report)(request, response))?;
+        options_service.on(options_service_resolvers)?;
         options_service.offer(&server)?;
         let async_service_offer = (options.services.r#async.server)(&server);
         let async_service = super::services::AsyncServer::new(&async_service_offer.options)?;
         let async_service_resolvers = (async_service_offer.resolvers)(&async_service.outbound());
 
-        // * one line a procedure, each closure taking its own field of the record
-        async_service.on_report(move |request, response| (async_service_resolvers.report)(request, response))?;
+        async_service.on(async_service_resolvers)?;
         async_service.offer(&server)?;
         let object_service_offer = (options.services.object.server)(&server);
         let object_service = super::services::ObjectServer::new(&object_service_offer.options)?;
         let object_service_resolvers = (object_service_offer.resolvers)(&object_service.outbound());
 
-        // * one line a procedure, each closure taking its own field of the record
-        object_service.on_report(move |request, response| (object_service_resolvers.report)(request, response))?;
+        object_service.on(object_service_resolvers)?;
         object_service.offer(&server)?;
         let server_service_offer = (options.services.server.server)(&server);
         let server_service = super::services::ServerServer::new(&server_service_offer.options)?;
         let server_service_resolvers = (server_service_offer.resolvers)(&server_service.outbound());
 
-        // * one line a procedure, each closure taking its own field of the record
-        server_service.on_report(move |request, response| (server_service_resolvers.report)(request, response))?;
+        server_service.on(server_service_resolvers)?;
         server_service.offer(&server)?;
         let to_service_offer = (options.services.to.server)(&server);
         let to_service = super::services::ToServer::new(&to_service_offer.options)?;
         let to_service_resolvers = (to_service_offer.resolvers)(&to_service.outbound());
 
-        // * one line a procedure, each closure taking its own field of the record
-        to_service.on_to(move |request, response| (to_service_resolvers.to)(request, response))?;
+        to_service.on(to_service_resolvers)?;
         to_service.offer(&server)?;
         let mqtt_service_offer = (options.services.mqtt.server)(&server);
         let mqtt_service = super::services::MqttServer::new(&mqtt_service_offer.options)?;
         let mqtt_service_resolvers = (mqtt_service_offer.resolvers)(&mqtt_service.outbound());
 
-        // * one line a procedure, each closure taking its own field of the record
-        mqtt_service.on_offer(move |request, response| (mqtt_service_resolvers.offer)(request, response))?;
-        mqtt_service.on_to(move |request, response| (mqtt_service_resolvers.to)(request, response))?;
-        mqtt_service.on_notify(move |request, response| (mqtt_service_resolvers.notify)(request, response))?;
-        mqtt_service.on_command(move |request, response| (mqtt_service_resolvers.command)(request, response))?;
+        mqtt_service.on(mqtt_service_resolvers)?;
         mqtt_service.offer(&server)?;
 
         let web_socket_client = ::bead::WebSocketClient::new(&transports.client.web_socket.client)?;
@@ -570,12 +559,10 @@ impl Wiring {
         let web_socket_server_service = super::services::ServerClient::new(web_socket_client.client(), &options.services.server.client)?;
         let web_socket_to_service = super::services::ToClient::new(web_socket_client.client(), &options.services.to.client)?;
         let web_socket_to_service_commands = (options.services.to.commands)(&web_socket_to_service);
-        web_socket_to_service.on_notify(move |request, response| (web_socket_to_service_commands.notify)(request, response))?;
+        web_socket_to_service.on(web_socket_to_service_commands)?;
         let web_socket_mqtt_service = super::services::MqttClient::new(web_socket_client.client(), &options.services.mqtt.client)?;
         let web_socket_mqtt_service_commands = (options.services.mqtt.commands)(&web_socket_mqtt_service);
-        web_socket_mqtt_service.on_to_each(move |request, response| (web_socket_mqtt_service_commands.to_each)(request, response))?;
-        web_socket_mqtt_service.on_to_others(move |request, response| (web_socket_mqtt_service_commands.to_others)(request, response))?;
-        web_socket_mqtt_service.on_outbound(move |request, response| (web_socket_mqtt_service_commands.outbound)(request, response))?;
+        web_socket_mqtt_service.on(web_socket_mqtt_service_commands)?;
 
         Ok(Self {
             server,

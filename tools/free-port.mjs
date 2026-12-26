@@ -47,3 +47,11 @@ export const freePortOf = async (taken) => {
     `no free port of the loopback between ${String(LOWEST)} and ${String(HIGHEST)} in ${String(DRAWS)} draws`
   );
 };
+
+// whether what a process wrote says that a port it was given was taken meanwhile, on any platform and
+// in any of the three languages: its harness draws others and starts it again
+export const isPortTaken = (text) => {
+  return /\bEADDRINUSE\b|\bSocketException \((?:98|48|10048)\)|\bAddress already in use\b|\bos error (?:98|48|10048)\b/iu.test(
+    text
+  );
+};

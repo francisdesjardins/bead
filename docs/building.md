@@ -136,13 +136,65 @@ how to build it.
 ## The example
 
 [`examples/hello`](../examples/hello/README.md) is a small service written the way a project outside this
-repository would write it, in the three languages. Its README says how to generate, build and run it.
-[`pairs.mjs`](../examples/hello/pairs.mjs) plays each client against each server, nine pairs, and what
-they print is held to [`transcript.txt`](../examples/hello/transcript.txt) byte for byte.
+repository would write it, in the three languages. Its README says what it shows and how to run it.
+
+The TypeScript half needs Node 24.9 or later, the C# half the .NET SDK that `dotnet/global.json` names, and the
+Rust half the toolchain that `rust/rust-toolchain.toml` pins. From `examples/hello`:
+
+```sh
+cd typescript
+yarn install --immutable
+yarn check                # types, under the side's rules then under a consumer's, lint, format
+yarn build                # dist/hello.mjs
+cd ../dotnet
+dotnet format Hello.csproj --verify-no-changes --exclude generated
+dotnet build              # bin/Debug/net10.0/Hello.dll
+cd ../rust
+cargo fmt --check
+cargo clippy --all-targets --locked
+cargo build --locked      # target/debug/hello
+```
+
+Once the three are built, `node tools/hello-pairs.mjs`, from the root, starts each half as a server and calls
+it with each half's client: nine pairs. It holds what they print, and what each server's gateway answers, to
+[`tools/hello-transcript.txt`](../tools/hello-transcript.txt) byte for byte. It also cuts the connection
+each half's client opens as the half starts, which must end the half with exit 1. On Linux every half is stopped by SIGTERM
+and must exit 0 within 15 seconds; Windows gives a child no SIGTERM, so there the tool ends the process and
+does not read its exit. The Rust half is read from `rust/target/debug/`, or from `CARGO_TARGET_DIR` where it is
+set. `HELLO_RUST`, set to anything but `built`, leaves it out.
 
 `node tools/hello-external.mjs build` builds the three halves again with the messages each platform's own
 build writes, and `node tools/hello-external.mjs pairs` plays all six against each other: thirty-six pairs.
 Build hello's own halves first.
+
+After a change to hello's `.proto`, its `beadc.yaml` or a target, write its generated code again, from
+`examples/hello`. With beadc on Node, and the two programs it runs as [above](#the-builder):
+
+```sh
+(cd ../../builder && yarn install --immutable)
+export BEADC_PROTOC="$(node ../../builder/tools/fetch-protoc.mjs)"
+export BEADC_PROTOC_GEN_BUFFA="$(node ../../builder/tools/fetch-protoc-gen-buffa.mjs)"
+node ../../builder/src/cli.ts generate
+node ../../builder/src/cli.ts generate --check
+```
+
+In PowerShell 7.6:
+
+```powershell
+Push-Location ../../builder; yarn install --immutable; Pop-Location
+$env:BEADC_PROTOC = node ../../builder/tools/fetch-protoc.mjs
+$env:BEADC_PROTOC_GEN_BUFFA = node ../../builder/tools/fetch-protoc-gen-buffa.mjs
+node ../../builder/src/cli.ts generate
+node ../../builder/src/cli.ts generate --check
+```
+
+`beadc.sh` and `beadc.ps1` run beadc's image instead, of the release they name. `BEADC_IMAGE` gives them
+another, such as one built here:
+
+```sh
+docker build -f ../../builder/Dockerfile -t beadc:local ../..
+BEADC_IMAGE=beadc:local ./beadc.sh generate       # $env:BEADC_IMAGE = 'beadc:local'; ./beadc.ps1 generate
+```
 
 ## The interop
 

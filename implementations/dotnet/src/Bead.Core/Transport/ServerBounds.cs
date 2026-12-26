@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace Bead;
 
@@ -131,6 +132,64 @@ internal sealed record SendPaceOptions
 #pragma warning disable RS0030 // the unit's default, for a server that holds no platform's clock
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 #pragma warning restore RS0030
+
+    /// <summary>The answers its socket carries beside what it judges, over HTTP; none otherwise.</summary>
+    public SendQueue? Queue { get; init; }
+}
+
+/// <summary>
+/// The answers one socket carries at once, as an HTTP/2 session does, in the order it was handed
+/// them: the time one waits behind another counts against that other alone (spec 15.12), as
+/// Kestrel holds a session's responses to one <c>MinResponseDataRate</c>.
+/// </summary>
+internal sealed class SendQueue
+{
+    // ! by the connection itself, never in its items: Kestrel makes those at their first read, without
+    // a lock, so two streams that ask at once may each be given items of their own
+    private static readonly ConditionalWeakTable<object, SendQueue> Queues = [];
+
+    private readonly Lock _gate = new();
+    private readonly SortedSet<long> _waiting = [];
+    private long _last;
+
+    /// <summary>The queue of a connection, one for as long as it lives, made by the first who asks.</summary>
+    public static SendQueue Of(object connection)
+    {
+        return Queues.GetValue(connection, (_) =>
+        {
+            return new SendQueue();
+        });
+    }
+
+    /// <summary>An answer handed to the socket: its place, behind each that waits still.</summary>
+    public long Enter()
+    {
+        lock (_gate)
+        {
+            _last += 1;
+            _waiting.Add(_last);
+
+            return _last;
+        }
+    }
+
+    /// <summary>The answer of a place waits no more.</summary>
+    public void Leave(long place)
+    {
+        lock (_gate)
+        {
+            _waiting.Remove(place);
+        }
+    }
+
+    /// <summary>Whether an answer handed before that of a place still waits.</summary>
+    public bool IsBehind(long place)
+    {
+        lock (_gate)
+        {
+            return _waiting.Count > 0 && _waiting.Min < place;
+        }
+    }
 }
 
 /// <summary>
@@ -138,16 +197,23 @@ internal sealed record SendPaceOptions
 /// <c>MinResponseDataRate</c> (spec 15.12): each envelope of <i>S</i> bytes handed moves the deadline
 /// to the later of now plus the longer of the grace and <i>S</i> at the rate, and the deadline
 /// before plus that time. While what it is told waits is more than none, it is judged each second,
-/// and it hears, once, that what waits is past its deadline; nothing waiting, no deadline runs. A
-/// rate of 0 holds none.
+/// and it hears, once, that what waits is past its deadline; nothing waiting, no deadline runs. The
+/// time it waits behind another of its queue moves its deadline as much. A rate of 0 holds none.
 /// </summary>
 internal sealed class SendPace
 {
     private readonly (Action Late, Func<long> Unsent) _hooks;
     private readonly SendPaceOptions _options;
     private readonly Lock _gate = new();
+    // the envelopes handed so far: one handed as a tick read that nothing waits keeps its check
+    private long _handed;
     private long? _deadline;
+    private long _judged;
+    private long? _place;
+    private bool _isBehind;
     private ITimer? _timer;
+    // the drop it began, settled once its late hook returned
+    private TaskCompletionSource? _dropping;
 
     /// <summary>A pace that hears <c>Late</c> once what <c>Unsent</c> says waits is past its deadline.</summary>
     public SendPace((Action Late, Func<long> Unsent) hooks, SendPaceOptions options)
@@ -173,7 +239,16 @@ internal sealed class SendPace
 
         lock (_gate)
         {
+            _handed += 1;
             _deadline = _deadline is { } before ? Math.Max(earliest, Later(before, takes)) : earliest;
+
+            if (_timer is null)
+            {
+                _judged = now;
+                _place = _options.Queue?.Enter();
+                _isBehind = IsBehind();
+            }
+
             _timer ??= clock.CreateTimer(
                 (_) =>
                 {
@@ -193,7 +268,33 @@ internal sealed class SendPace
             _timer?.Dispose();
             _timer = null;
             _deadline = null;
+
+            if (_place is { } place)
+            {
+                _options.Queue?.Leave(place);
+                _place = null;
+            }
         }
+    }
+
+    /// <summary>
+    /// Stops it, and settles once the drop it began, if any, is done: what that drop touches, a request
+    /// say, lives until then.
+    /// </summary>
+    public Task End()
+    {
+        Stop();
+
+        lock (_gate)
+        {
+            return _dropping?.Task ?? Task.CompletedTask;
+        }
+    }
+
+    // whether another of its queue waits before it, under its lock
+    private bool IsBehind()
+    {
+        return _place is { } place && _options.Queue is { } queue && queue.IsBehind(place);
     }
 
     // a timestamp of the pace's clock, a span later
@@ -205,24 +306,64 @@ internal sealed class SendPace
     // each second while it runs: nothing waiting, it stops; what waits past its deadline is late
     private void Judge()
     {
+        long handed;
+
+        lock (_gate)
+        {
+            handed = _handed;
+        }
+
+        // ! never read under its lock: a WebSocket's connection takes one of its own to tell
         if (_hooks.Unsent() == 0)
         {
-            Stop();
+            lock (_gate)
+            {
+                if (_handed == handed)
+                {
+                    Stop();
+                }
+            }
 
             return;
         }
 
-        bool isLate;
+        TaskCompletionSource? dropping = null;
 
         lock (_gate)
         {
-            isLate = _deadline is { } deadline && _options.Clock.GetTimestamp() > deadline;
+            var now = _options.Clock.GetTimestamp();
+
+            // * the time since it was last judged is not its own where it waited behind another, the
+            // second in which that other ended included
+            if (_isBehind)
+            {
+                _deadline += now - _judged;
+            }
+
+            _judged = now;
+            _isBehind = IsBehind();
+
+            if (_deadline is { } deadline && now > deadline)
+            {
+                // ! its deadline goes under this lock: a timer's ticks overlap where one is held up, and
+                // the next would begin a second drop
+                _deadline = null;
+                _dropping = dropping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
         }
 
-        if (isLate)
+        if (dropping is not null)
         {
             Stop();
-            _hooks.Late();
+
+            try
+            {
+                _hooks.Late();
+            }
+            finally
+            {
+                dropping.SetResult();
+            }
         }
     }
 }

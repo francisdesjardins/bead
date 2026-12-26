@@ -613,6 +613,7 @@ public sealed class WebSocketTransportServer : IServerTransport, IAsyncDisposabl
             {
                 sockets.MaxReadBufferSize = ServerBounds.SocketReadBufferBytes;
             });
+            builder.Services.AddSingleton<IHostLifetime, QuietHostLifetime>();
             builder.Logging.ClearProviders();
             builder.Services.Configure<HostOptions>((host) =>
             {

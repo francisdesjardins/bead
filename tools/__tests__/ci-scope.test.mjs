@@ -476,7 +476,9 @@ const CASES = [
   ['builder/Dockerfile', ['builder']],
   ['beadc.yaml', ['commits', 'builder']],
   ['examples/hello/rust/src/main.rs', ['examples', 'builder', 'rust']],
-  ['examples/hello/pairs.mjs', ['examples', 'builder']],
+  ['examples/hello/beadc.yaml', ['examples', 'builder']],
+  ['tools/hello-pairs.mjs', ['commits', 'examples']],
+  ['tools/hello-transcript.txt', ['commits', 'examples']],
   ['implementations/typescript/README.md', ['commits', 'typescript', 'examples']],
   [
     'implementations/typescript/demo/proto/demo/v1/sign_up.proto',

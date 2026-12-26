@@ -180,22 +180,22 @@
       "FrancisDesjardins.Bead.Protobuf": {
         "type": "Project",
         "dependencies": {
-          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Core": "[0.20.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
       "FrancisDesjardins.Bead.Transcoding": {
         "type": "Project",
         "dependencies": {
-          "FrancisDesjardins.Bead.Core": "[0.19.0, )",
-          "FrancisDesjardins.Bead.Protobuf": "[0.19.0, )",
+          "FrancisDesjardins.Bead.Core": "[0.20.0, )",
+          "FrancisDesjardins.Bead.Protobuf": "[0.20.0, )",
           "Google.Protobuf": "[3.36.2, )"
         }
       },
       "FrancisDesjardins.Bead.Transcoding.Http": {
         "type": "Project",
         "dependencies": {
-          "FrancisDesjardins.Bead.Transcoding": "[0.19.0, )"
+          "FrancisDesjardins.Bead.Transcoding": "[0.20.0, )"
         }
       }
     }

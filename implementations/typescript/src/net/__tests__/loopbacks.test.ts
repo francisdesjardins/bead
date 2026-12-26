@@ -449,8 +449,10 @@ test.describe('loopback', () => {
 
     expect([failure instanceof Error, resolver.asked]).toEqual([true, []]);
     expect([said instanceof TypeError, said.cause]).toEqual([true, fetchFailure]);
-    expect(said.message).toBe(
-      `fetch failed; ${PROBE} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked`
+    // its cause's words, then where it went
+    expect(said.message).toMatch(/^fetch failed: connect ECONNREFUSED /);
+    expect(said.message.slice(said.message.indexOf(';'))).toBe(
+      `; ${PROBE} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked`
     );
 
     // another host, a reason of another type, and the reason of a signal that aborted are kept

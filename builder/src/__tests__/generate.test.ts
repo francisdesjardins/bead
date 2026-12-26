@@ -1642,13 +1642,9 @@ test('an output with wiring writes it beside the procedures served, and clean ta
 
   const wiring = textOf(folder, 'gen/ts/bead_wiring.ts');
 
-  // * one line a resolver of the server's pick, a command's of the client's, and the contract 11
-  expect(wiring).toContain("shopService.on('placeOrder', shopResolvers.placeOrder);");
-  expect(wiring).toContain("shopService.on('watchOrders', shopResolvers.watchOrders);");
-  expect(wiring).not.toContain("shopService.on('listOrders'");
-  expect(wiring).toContain(
-    "webSocketShop.on('refreshCatalogue', webSocketShopCommands.refreshCatalogue);"
-  );
+  // * one call a set: the resolvers of the server's pick, the commands of the client's
+  expect(wiring).toContain('shopService.on(shopResolvers);');
+  expect(wiring).toContain('webSocketShop.on(webSocketShopCommands);');
   expect(wiring).toContain('void GENERATED_CODE_SUPPORTS_VERSION_11;');
   expect(findingsOf(folder)).toEqual([]);
 

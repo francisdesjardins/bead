@@ -285,6 +285,15 @@ public sealed class GreeterServer
         _service.On(procedure, callback);
     }
 
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(GreeterResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(GreeterProcedures.SayHello, resolvers.SayHello);
+        _service.On(GreeterProcedures.Watch, resolvers.Watch);
+        _service.On(GreeterProcedures.SayGoodbye, resolvers.SayGoodbye);
+    }
+
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
     public void Offer(global::Bead.IBeadServer server)
     {
@@ -336,6 +345,13 @@ public sealed class GreeterClient
 
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public GreeterNotifications Notifications { get; }
+
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(GreeterCommandResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(GreeterProcedures.Name, resolvers.Name);
+    }
 
     /// <summary>Registers the resolver of a command it answers.</summary>
     public void On<TRequest, TResult, TFailure>(

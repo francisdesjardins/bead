@@ -31,9 +31,9 @@ judges every file, and a version is held once.
   carries it was not installed; oxlint, its type-aware half on tsgolint, and oxfmt; TypeScript for
   the types; Playwright's runner for the tests, and c8 for their coverage. An install script is code
   of a dependency's author, run on every machine and every runner that installs, so every Yarn
-  project of the repository sets the same line, the builder's naming buf's alone, an example's
-  TypeScript half buf's and esbuild's, and each fuzz project's, the TypeScript side's and the
-  builder's under their `tools/fuzz/`, none; no tool fails when the line goes, so review holds it
+  project of the repository sets the same line. The builder names buf's alone, and an example's
+  TypeScript half esbuild's alone. The page names none, nor do the fuzz projects under `tools/fuzz/`,
+  the TypeScript side's and the builder's. No tool fails when the line goes, so review holds it
   ([0006](0006-a-rule-has-its-gate.md)).
 - **One Node floor**: beadc, the services `beadc init` writes, each example's TypeScript half
   and the page declare the TypeScript side's floor, so the repository runs on one Node.
@@ -119,11 +119,14 @@ the builder and the examples are by
   `dotnet` and `rust` jobs run it after their tests, each side held to its floor, which names its
   measures, and a floor on a measure no report measured fails ([0006](0006-a-rule-has-its-gate.md));
   a clone runs the same commands.
-- Four lockfile formats: a `yarn.lock` for the TypeScript side, one for the builder, one for each
-  example's TypeScript half and one for each fuzz project, at the TypeScript side's pins and locked
-  versions where they share a package, a `packages.lock.json` per C# project, an example's among
-  them, a `Cargo.lock` for the Rust workspace and one for its fuzz project, and
-  `spec/requirements.txt`, so an upgrade is made side by side, never by one command.
+- Four lockfile formats, so an upgrade is made side by side, never by one command:
+  - a `yarn.lock` for the TypeScript side, the builder, the page, each example's TypeScript half and
+    the fuzz projects of the TypeScript side and the builder. A package that the TypeScript side's
+    manifest names has the same pin and the same locked version in each of the others that name it;
+  - a `packages.lock.json` per C# project, an example's among them;
+  - a `Cargo.lock` for the Rust workspace, its fuzz project, each project under its `tools/` and an
+    example's Rust half;
+  - `spec/requirements.txt`.
 
 ## The Tenth Man
 

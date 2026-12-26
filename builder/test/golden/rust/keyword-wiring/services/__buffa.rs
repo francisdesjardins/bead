@@ -273,6 +273,17 @@ impl ClassServer {
         self.outbound.to_others(connection_handle)
     }
 
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: ClassResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.report, resolvers.report)?;
+
+        Ok(())
+    }
+
     /// Registers the resolver of `report`, before or after the offer.
     ///
     /// # Errors
@@ -630,6 +641,17 @@ impl ClientServer {
     #[must_use]
     pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ClientNotifiers> {
         self.outbound.to_others(connection_handle)
+    }
+
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: ClientResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.report, resolvers.report)?;
+
+        Ok(())
     }
 
     /// Registers the resolver of `report`, before or after the offer.
@@ -991,6 +1013,17 @@ impl OptionsServer {
         self.outbound.to_others(connection_handle)
     }
 
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: OptionsResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.report, resolvers.report)?;
+
+        Ok(())
+    }
+
     /// Registers the resolver of `report`, before or after the offer.
     ///
     /// # Errors
@@ -1348,6 +1381,17 @@ impl AsyncServer {
     #[must_use]
     pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<AsyncNotifiers> {
         self.outbound.to_others(connection_handle)
+    }
+
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: AsyncResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.report, resolvers.report)?;
+
+        Ok(())
     }
 
     /// Registers the resolver of `report`, before or after the offer.
@@ -1709,6 +1753,17 @@ impl ObjectServer {
         self.outbound.to_others(connection_handle)
     }
 
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: ObjectResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.report, resolvers.report)?;
+
+        Ok(())
+    }
+
     /// Registers the resolver of `report`, before or after the offer.
     ///
     /// # Errors
@@ -2066,6 +2121,17 @@ impl ServerServer {
     #[must_use]
     pub fn to_others(&self, connection_handle: &::bead::ConnectionHandle) -> ::bead::ServiceConnections<ServerNotifiers> {
         self.outbound.to_others(connection_handle)
+    }
+
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: ServerResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.report, resolvers.report)?;
+
+        Ok(())
     }
 
     /// Registers the resolver of `report`, before or after the offer.
@@ -2491,6 +2557,17 @@ impl ToServer {
         self.outbound.to_others(connection_handle)
     }
 
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: ToResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on_notifying(&self.procedures.to, resolvers.to)?;
+
+        Ok(())
+    }
+
     /// Registers the resolver of `to`, which notifies, before or after the offer.
     ///
     /// # Errors
@@ -2585,6 +2662,17 @@ impl ToClient {
     #[must_use]
     pub const fn notifications(&self) -> &ToNotifications {
         &self.notifications
+    }
+
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: ToCommandResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.notify, resolvers.notify)?;
+
+        Ok(())
     }
 
     /// Registers the resolver of the command `notify`, which it answers.
@@ -3134,6 +3222,20 @@ impl MqttServer {
         self.outbound.to_others(connection_handle)
     }
 
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: MqttResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.offer, resolvers.offer)?;
+        self.service.on_notifying(&self.procedures.to, resolvers.to)?;
+        self.service.on_notifying(&self.procedures.notify, resolvers.notify)?;
+        self.service.on_notifying(&self.procedures.command, resolvers.command)?;
+
+        Ok(())
+    }
+
     /// Registers the resolver of `offer`, before or after the offer.
     ///
     /// # Errors
@@ -3307,6 +3409,19 @@ impl MqttClient {
     #[must_use]
     pub const fn notifications(&self) -> &MqttNotifications {
         &self.notifications
+    }
+
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: MqttCommandResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.to_each, resolvers.to_each)?;
+        self.service.on(&self.procedures.to_others, resolvers.to_others)?;
+        self.service.on(&self.procedures.outbound, resolvers.outbound)?;
+
+        Ok(())
     }
 
     /// Registers the resolver of the command `toEach`, which it answers.

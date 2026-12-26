@@ -1,8 +1,8 @@
-countDown before sayHello: ACCESS_DENIED, say hello first
+countDown before sayHello: server protocol failure 33 ACCESS_DENIED: say hello first
 sayHello Bead: Hello, Bead!
 sayHello, nameless: Hello, Ada!
-countDown from 11: PAYLOAD_INVALID, from: must be less than or equal to 10 (int32.lte)
-countDown from 3: 3 2 1 0, one at a time
+countDown from 11: server protocol failure 52 PAYLOAD_INVALID: from: must be less than or equal to 10 (int32.lte)
+countDown from 3: 3 2 1 0
 sayHello, nameless again: NAMELESS, nobody to greet
 POST /api/Hello/sayHello {"name":"Ada"}: 200 application/json, {"greeting":"Hello, Ada!"}
 POST /api/Hello/sayHello {}: 500 application/problem+json, {"code":64,"scope":"protocol","status":500,"title":"PROCEDURE_FAILED","type":"tag:francisdesjardins.ca,2026:bead/PROCEDURE_FAILED"}

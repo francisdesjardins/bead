@@ -14,7 +14,7 @@
 
 use core::fmt::Write as _;
 
-use crate::failures::failure::escaped_of;
+use crate::failures::escaped::escaped_of;
 
 #[cfg(test)]
 mod tests;

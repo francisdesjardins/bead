@@ -57,7 +57,10 @@ const SERVER_MEMBERS: readonly (readonly [string, string])[] = [
   ['toEach', 'Its notifications to each connection of a list of handles, once each.'],
   ['toOthers', 'Its notifications to every connection but the one a handle names.'],
   ['offer', 'Offers every resolver, now and later, on one Bead server, once.'],
-  ['on', "Registers a procedure's resolver by its name, before or after the offer."],
+  [
+    'on',
+    "Registers one resolver by its procedure's name, or a service's whole set, before or after the offer.",
+  ],
   ['proceduresWithoutResolver', 'The procedures a client calls that no resolver answers yet.'],
 ];
 
@@ -142,10 +145,10 @@ const printDefiners = (
   const { model, served, called, fromRuntime, doc } = details;
   const { service, server, client } = model;
   const own = client === undefined ? '' : `, ${service.serviceName}Client`;
-  const definersOf = (constant: string): Printable => {
+  const typeOf = (constant: string): Printable => {
     return [fromRuntime('ServiceDefiners', true), `<typeof ${constant}, Dependencies${own}>`];
   };
-  const definers: Printable = [fromRuntime('resolversOf'), `<Dependencies${own}>()`];
+  const definers: Printable = [fromRuntime('definersOf'), `<Dependencies${own}>()`];
   const held = new Set(server?.held);
   const alone = (client?.held ?? []).some((procedure) => {
     return !held.has(procedure);
@@ -158,20 +161,20 @@ const printDefiners = (
   f.print();
   f.print(f.jsDoc(doc));
   f.print(
-    f.export('const', `${lowerFirst(service.serviceName)}Resolvers`),
+    f.export('const', `${lowerFirst(service.serviceName)}Definers`),
     ' = <Dependencies extends object = object>(): ',
     ...(server === undefined
-      ? [definersOf(called)]
+      ? [typeOf(called)]
       : alone
-        ? [definersOf(served), ' & Omit<', definersOf(called), `, keyof typeof ${served}>`]
-        : [definersOf(served)]),
+        ? [typeOf(served), ' & Omit<', typeOf(called), `, keyof typeof ${served}>`]
+        : [typeOf(served)]),
     ' => {'
   );
 
   if (server !== undefined && alone) {
-    f.print('  const definersOf = ', definers, ';');
+    f.print('  const typed = ', definers, ';');
     f.print();
-    f.print(`  return Object.freeze({ ...definersOf(${called}), ...definersOf(${served}) });`);
+    f.print(`  return Object.freeze({ ...typed(${called}), ...typed(${served}) });`);
   } else {
     f.print('  return ', definers, `(${server === undefined ? called : served});`);
   }
@@ -594,10 +597,8 @@ export const printService = (
         // the layer's `on`, which the runtime names under no export of its own
         f.print(
           `    <Name extends ${named}>(name: Name, callback: `,
-          fromRuntime('ServiceResolverCallback', true),
-          `<(typeof ${called})[Name], Parameters<Parameters<`,
-          client,
-          `['on']>[1]>[0]['connectionHandle']>): void;`
+          fromRuntime('ServiceCommandResolvers', true),
+          `<typeof ${called}>[Name]): void;`
         );
       }
 

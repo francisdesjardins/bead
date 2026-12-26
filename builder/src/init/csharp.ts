@@ -8,10 +8,10 @@
 // each service's resolvers, a record of `required` delegates over those dependencies and what the
 // service sends, in `Resolvers.cs`, or in `Resolvers/<Service>ResolversOf.cs` and a static class a
 // procedure in the folder `<Service>/` beside it; its commands' resolvers in `Commands.cs`, or
-// files alike; and its calls, `Calls.cs`. A resolver not written
-// yet fails its call, `TODO: answer <procedure>`, but init's own contract's `echo`; a hook refuses
-// every call until it is written. No `global.json`: the project states its floor, its target
-// framework, and pins no SDK.
+// files alike; and its calls, `Calls.cs`, with what they print of an answer, `Lines.cs`. A resolver
+// not written yet fails its call, `TODO: answer <procedure>`, but init's own contract's `echo`; a
+// hook refuses every call until it is written. No `global.json`: the project states its floor, its
+// target framework, and pins no SDK.
 
 // dependencies
 
@@ -65,19 +65,12 @@ const NATIVE: Readonly<Record<string, string>> = Object.freeze({
   json: 'System.Text.Json.JsonElement',
 });
 
-// * what a line of Program's or the calls' shows (spec 7.7): an error, a failure's message as the
-// library wrote it, escaped already, any other escaped once; a value, a text as it is, any other as
-// its ToString writes it, escaped
+// * what a call answered, as a line shows it, escaped (spec 7.7): a text as it is, any other as its
+// ToString writes it
 const LINES = [
-  '/// <summary>What a line shows: an error, or what a call answered.</summary>',
+  '/// <summary>What a line shows of an answer.</summary>',
   'internal static class Lines',
   '{',
-  "    /// <summary>An error's line: a failure's message as it is, any other escaped.</summary>",
-  '    public static string Of(Exception reason)',
-  '    {',
-  '        return reason is FailureException ? reason.Message : Escaped.Of(reason.Message);',
-  '    }',
-  '',
   "    /// <summary>A value's line, escaped: a text as it is, any other as its ToString writes it.</summary>",
   '    public static string Shown(object? value)',
   '    {',
@@ -426,8 +419,18 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
     }
   }
 
-  // * the calls
+  // * the calls, and what they print of an answer in its own file: a second init adds both
   if (calling.length > 0) {
+    files.set(
+      'Lines.cs',
+      [
+        '// What a call answered, as the calls print it.',
+        ...usings,
+        `namespace ${root};`,
+        '',
+        ...LINES,
+      ].join('\n')
+    );
     files.set(
       'Calls.cs',
       [
@@ -459,7 +462,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
                 '        }',
                 '        catch (Exception exception)',
                 '        {',
-                `            Say($"${procedure.procedureName}: {Lines.Of(exception)}");`,
+                `            Say($"${procedure.procedureName}: {ErrorLine.Of(exception)}");`,
                 '        }',
                 '',
               ];
@@ -483,7 +486,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
                   '        }',
                   '        catch (Exception exception)',
                   '        {',
-                  `            Say($"${procedure.procedureName} notifies: {Lines.Of(exception)}");`,
+                  `            Say($"${procedure.procedureName} notifies: {ErrorLine.Of(exception)}");`,
                   '        }',
                   '',
                 ];
@@ -520,6 +523,29 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
   const brokers = brokerKindsOf(project);
   const listening = sockets.length > 0 || project.gateway;
 
+  // what main does once each report is heard: the start, its addresses printed, then the calls
+  const started = [
+    ...(listening
+      ? [
+          'var addresses = await wiring.Start();',
+          '',
+          ...sockets.map((transport) => {
+            return `Console.Out.Write($"${transport.key} listens at {addresses.Server.${upperFirst(transport.key)}.Address}:{addresses.Server.${upperFirst(transport.key)}.Port}\\n");`;
+          }),
+          ...(project.gateway
+            ? [
+                'Console.Out.Write($"gateway listens at {addresses.Gateway.Address}:{addresses.Gateway.Port}\\n");',
+              ]
+            : []),
+        ]
+      : ['await wiring.Start();']),
+    ...client.flatMap((transport) => {
+      return calling.map((service) => {
+        return `await Calls.Call${service.name}(wiring.Clients.${upperFirst(transport.key)}.${csharpClientMemberOf(service.name)});`;
+      });
+    }),
+  ];
+
   files.set(
     'Program.cs',
     [
@@ -540,7 +566,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
               `var commandDependencies = new ${dependencies}();`,
             ]
           : []),
-        `await using var wiring = new ${wiring}${data}(new ${wiring}Options${data}`,
+        `var wiring = new ${wiring}${data}(new ${wiring}Options${data}`,
         '{',
         `    Services = new ${wiring}Services${data}`,
         '    {',
@@ -684,7 +710,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           return [
             `wiring.Clients.${upperFirst(transport.key)}.Client.Router.Error += (reason) =>`,
             '{',
-            `    Console.Error.Write($"${transport.key}: {Lines.Of(reason)}\\n");`,
+            `    Console.Error.Write($"${transport.key}: {ErrorLine.Of(reason)}\\n");`,
             '};',
             '',
           ];
@@ -693,7 +719,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           return [
             `wiring.Clients.${upperFirst(transport.key)}.Client.Transport.Error += (reason) =>`,
             '{',
-            `    Console.Error.Write($"${transport.key}: {Lines.Of(reason)}\\n");`,
+            `    Console.Error.Write($"${transport.key}: {ErrorLine.Of(reason)}\\n");`,
             '};',
             '',
           ];
@@ -706,7 +732,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
             return [
               `wiring.Participants.${kind === 'mqtt' ? 'Mqtt' : 'Amqp'}.Client.Error += (reason) =>`,
               '{',
-              `    Console.Error.Write($"${kind} client participant: {Lines.Of(reason)}\\n");`,
+              `    Console.Error.Write($"${kind} client participant: {ErrorLine.Of(reason)}\\n");`,
               '};',
               '',
             ];
@@ -716,11 +742,11 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
               "// * the server's router reports, its transport's errors and refusals, and the gateway's",
               'wiring.Server.Router.Error += (reason, connectionHandle) =>',
               '{',
-              '    Console.Error.Write($"{connectionHandle ?? "no connection"}: {Lines.Of(reason)}\\n");',
+              '    Console.Error.Write($"{connectionHandle ?? "no connection"}: {ErrorLine.Of(reason)}\\n");',
               '};',
               'wiring.Server.Transport.Error += (reason, connectionHandle) =>',
               '{',
-              '    Console.Error.Write($"{connectionHandle ?? "no connection"}: {Lines.Of(reason)}\\n");',
+              '    Console.Error.Write($"{connectionHandle ?? "no connection"}: {ErrorLine.Of(reason)}\\n");',
               '};',
               'wiring.Server.Transport.Refusal += (refusal) =>',
               '{',
@@ -730,7 +756,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
                 ? [
                     'wiring.Gateway.Error += (reason) =>',
                     '{',
-                    '    Console.Error.Write($"gateway: {Lines.Of(reason)}\\n");',
+                    '    Console.Error.Write($"gateway: {ErrorLine.Of(reason)}\\n");',
                     '};',
                   ]
                 : []),
@@ -739,8 +765,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           : []),
         ...(server.length > 0
           ? [
-              '// * served until SIGINT or SIGTERM, then stopped: each heard from here on, during the calls',
-              '// among them',
+              '// * served until SIGINT or SIGTERM, each heard from here on, the start and the calls among it',
               'var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);',
               '',
               'using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, (context) =>',
@@ -756,33 +781,30 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
               '',
             ]
           : []),
-        ...(listening
-          ? [
-              'var addresses = await wiring.Start();',
-              '',
-              ...sockets.map((transport) => {
-                return `Console.Out.Write($"${transport.key} listens at {addresses.Server.${upperFirst(transport.key)}.Address}:{addresses.Server.${upperFirst(transport.key)}.Port}\\n");`;
-              }),
-              ...(project.gateway
-                ? [
-                    'Console.Out.Write($"gateway listens at {addresses.Gateway.Address}:{addresses.Gateway.Port}\\n");',
-                  ]
-                : []),
-            ]
-          : ['await wiring.Start();']),
-        ...client.flatMap((transport) => {
-          return calling.map((service) => {
-            return `await Calls.Call${service.name}(wiring.Clients.${upperFirst(transport.key)}.${csharpClientMemberOf(service.name)});`;
-          });
-        }),
-        ...(server.length > 0 ? ['', 'await stopping.Task;'] : []),
+        // * the start and the calls, raced against the signal where a server serves
+        'async Task Serve()',
+        '{',
+        ...indented('    ', server.length > 0 ? [...started, 'await stopping.Task;'] : started),
+        '}',
         '',
-        '// * stopped as it goes out of scope: its dispose is its stop, after a start that failed among them',
+        ...(server.length > 0
+          ? [
+              '// ! the first of the two: a call its peer never answers keeps no signal waiting',
+              'var ended = await Task.WhenAny(Serve(), stopping.Task);',
+            ]
+          : ['var ended = Serve();', '', 'await Task.WhenAny(ended);']),
+        '',
+        "// * stopped after a start that failed too, whose reason comes before the stop's",
+        'var stopped = wiring.Stop();',
+        '',
+        'await Task.WhenAny(stopped);',
+        'await ended;',
+        'await stopped;',
       ]),
       '}',
       'catch (Exception exception)',
       '{',
-      `    Console.Error.Write($"${project.name}: {Lines.Of(exception)}\\n");`,
+      `    Console.Error.Write($"${project.name}: {ErrorLine.Of(exception)}\\n");`,
       '    Environment.ExitCode = 1;',
       '}',
       '',
@@ -795,7 +817,7 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
       '        return fallback;',
       '    }',
       '',
-      '    if (!int.TryParse(given, System.Globalization.CultureInfo.InvariantCulture, out var port) || port < 1 || port > 65535)',
+      '    if (!int.TryParse(given, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var port) || port < 1 || port > 65535)',
       '    {',
       '        throw new ArgumentException($"{name} is a port, from 1 to 65535");',
       '    }',
@@ -820,7 +842,6 @@ export const csharpProject = (project: IProject): ReadonlyMap<string, string> =>
           ]
         : []),
       '',
-      ...LINES,
     ].join('\n')
   );
 

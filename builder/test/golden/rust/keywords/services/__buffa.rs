@@ -909,6 +909,34 @@ impl InteropServer {
         self.outbound.to_others(connection_handle)
     }
 
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: InteropResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.r#type, resolvers.r#type)?;
+        self.service.on(&self.procedures.self_, resolvers.self_)?;
+        self.service.on(&self.procedures.get_http_status2, resolvers.get_http_status2)?;
+        self.service.on(&self.procedures.cancellations, resolvers.cancellations)?;
+        self.service.on(&self.procedures.denied, resolvers.denied)?;
+        self.service.on(&self.procedures.broken, resolvers.broken)?;
+        self.service.on(&self.procedures.bytes, resolvers.bytes)?;
+        self.service.on(&self.procedures.ask, resolvers.ask)?;
+        self.service.on_notifying(&self.procedures.ticks, resolvers.ticks)?;
+        self.service.on(&self.procedures.tick, resolvers.tick)?;
+        self.service.on(&self.procedures.login, resolvers.login)?;
+        self.service.on(&self.procedures.logout, resolvers.logout)?;
+        self.service.on(&self.procedures.whoami, resolvers.whoami)?;
+        self.service.on(&self.procedures.register, resolvers.register)?;
+        self.service.on(&self.procedures.unregister, resolvers.unregister)?;
+        self.service.on(&self.procedures.end_session, resolvers.end_session)?;
+        self.service.on(&self.procedures.end_sessions_of, resolvers.end_sessions_of)?;
+        self.service.on(&self.procedures.checked, resolvers.checked)?;
+
+        Ok(())
+    }
+
     /// Registers the resolver of `type`, before or after the offer.
     ///
     /// # Errors
@@ -1394,6 +1422,17 @@ impl InteropClient {
     #[must_use]
     pub const fn notifications(&self) -> &InteropNotifications {
         &self.notifications
+    }
+
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: InteropCommandResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.clock, resolvers.clock)?;
+
+        Ok(())
     }
 
     /// Registers the resolver of the command `clock`, which it answers.

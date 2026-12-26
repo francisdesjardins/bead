@@ -2,7 +2,8 @@
 
 // dependencies
 
-import { resolver } from '../hello.resolver.ts';
+import { helloDefiners } from '../../../generated/hello/v1/hello_bead.ts';
+import type { IDependencies } from '../../dependencies.ts';
 
 // definition
 
@@ -10,7 +11,7 @@ import { resolver } from '../hello.resolver.ts';
  * Answers the ticks it will notify, then notifies them to its caller's connection alone. A count
  * past 10 never comes here: its request's rule refuses it first.
  */
-export const countDown = resolver.countDown((_dependencies, { to }) => {
+export const countDown = helloDefiners<IDependencies>().countDown((_dependencies, { to }) => {
   return async ({ connectionHandle, payload }, response) => {
     const caller = to(connectionHandle);
 

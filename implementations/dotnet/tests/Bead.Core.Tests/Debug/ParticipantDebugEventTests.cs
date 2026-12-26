@@ -348,7 +348,7 @@ public sealed class ParticipantDebugEventTests
             pair.ServerAdapter.Lose();
             await BrokerPair.Until(() => { return StepsSince(pair, from).Contains("up", StringComparer.Ordinal); }, "its link up again");
             Assert.True(calling.SettleUnsubscribe());
-            await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+            await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
             await stopping.WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
             Assert.Equal(["close", "down", "up"], StepsSince(pair, from));
             Assert.Empty(pair.ServerParticipant.Names);
@@ -399,7 +399,7 @@ public sealed class ParticipantDebugEventTests
             pair.ServerAdapter.Lose();
             await BrokerPair.Until(() => { return StepsSince(pair, from).Contains("up", StringComparer.Ordinal); }, "its link up again");
             Assert.True(calling.SettleUnsubscribe());
-            await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+            await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
             Assert.Equal(["down", "held", "up"], StepsSince(pair, from));
             Assert.Equal(["interop"], pair.ServerParticipant.Names);
             Assert.Equal(1, pair.Server.Gauges().Counts["names"]);
@@ -511,7 +511,7 @@ public sealed class ParticipantDebugEventTests
                 if (isNameFirst)
                 {
                     AnswerName(calling, isGranted);
-                    await BrokerPair.Delivered(calling.NameAnswers.Last(), pair.Scheduler);
+                    await BrokerPair.Delivered(calling.NameAnswered, pair.Scheduler);
                     Assert.True(calling.SettleUnsubscribe());
                     await stopping.WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
                 }
@@ -520,7 +520,7 @@ public sealed class ParticipantDebugEventTests
                     Assert.True(calling.SettleUnsubscribe());
                     await stopping.WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
                     AnswerName(calling, isGranted);
-                    await BrokerPair.Delivered(calling.NameAnswers.Last(), pair.Scheduler);
+                    await BrokerPair.Delivered(calling.NameAnswered, pair.Scheduler);
                 }
 
                 // * its server's start settled started, whatever its broker answered
@@ -553,16 +553,16 @@ public sealed class ParticipantDebugEventTests
                 if (isNameFirst)
                 {
                     AnswerName(calling, isGranted);
-                    await BrokerPair.Delivered(calling.NameAnswers.Last(), pair.Scheduler);
+                    await BrokerPair.Delivered(calling.NameAnswered, pair.Scheduler);
                     Assert.True(calling.SettleUnsubscribe());
-                    await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+                    await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
                 }
                 else
                 {
                     Assert.True(calling.SettleUnsubscribe());
-                    await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+                    await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
                     AnswerName(calling, isGranted);
-                    await BrokerPair.Delivered(calling.NameAnswers.Last(), pair.Scheduler);
+                    await BrokerPair.Delivered(calling.NameAnswered, pair.Scheduler);
                 }
                 await stopping.WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
                 await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
@@ -606,16 +606,16 @@ public sealed class ParticipantDebugEventTests
             if (isNameFirst)
             {
                 AnswerName(calling, true);
-                await BrokerPair.Delivered(calling.NameAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.NameAnswered, pair.Scheduler);
                 Assert.True(calling.SettleUnsubscribe());
-                await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
             }
             else
             {
                 Assert.True(calling.SettleUnsubscribe());
-                await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
                 AnswerName(calling, true);
-                await BrokerPair.Delivered(calling.NameAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.NameAnswered, pair.Scheduler);
             }
             await stopping.WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
             await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
@@ -643,7 +643,7 @@ public sealed class ParticipantDebugEventTests
         // * its lost link's let-go granted after the next link is up: no let-go told, and its name
         // not asked again
         Assert.True(calling.SettleUnsubscribe());
-        await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+        await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
         Assert.Equal(asked, CallsOf(calling, NameSubscribed));
         Assert.Equal(["down", "held", "up"], StepsSince(pair, from));
         Assert.Equal(["interop"], pair.ServerParticipant.Names);
@@ -665,16 +665,16 @@ public sealed class ParticipantDebugEventTests
             if (isNameFirst)
             {
                 AnswerName(calling, isGranted);
-                await BrokerPair.Delivered(calling.NameAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.NameAnswered, pair.Scheduler);
                 Assert.True(calling.SettleUnsubscribe(new IOException(LetGoRefused)));
-                await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
             }
             else
             {
                 Assert.True(calling.SettleUnsubscribe(new IOException(LetGoRefused)));
-                await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
                 AnswerName(calling, isGranted);
-                await BrokerPair.Delivered(calling.NameAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.NameAnswered, pair.Scheduler);
             }
             await stopping.WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
             await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
@@ -714,16 +714,16 @@ public sealed class ParticipantDebugEventTests
             if (isNameFirst)
             {
                 AnswerName(calling, true);
-                await BrokerPair.Delivered(calling.NameAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.NameAnswered, pair.Scheduler);
                 Assert.True(calling.SettleUnsubscribe());
-                await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
             }
             else
             {
                 Assert.True(calling.SettleUnsubscribe());
-                await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
                 AnswerName(calling, true);
-                await BrokerPair.Delivered(calling.NameAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.NameAnswered, pair.Scheduler);
             }
             await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
             Assert.Empty(StepsSince(pair, from));
@@ -734,7 +734,7 @@ public sealed class ParticipantDebugEventTests
             await late.CloseConnection();
             await BrokerPair.Until(() => { return calling.Naming == 1; }, "its rejoin asked of its broker");
             AnswerName(calling, true);
-            await BrokerPair.Delivered(calling.NameAnswers.Last(), pair.Scheduler);
+            await BrokerPair.Delivered(calling.NameAnswered, pair.Scheduler);
             Assert.Equal(["held"], StepsSince(pair, from));
             Assert.Equal(["interop"], pair.ServerParticipant.Names);
             Assert.Equal(1, pair.Server.Gauges().Counts["names"]);
@@ -762,7 +762,7 @@ public sealed class ParticipantDebugEventTests
         await late.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = TestContext.Current.CancellationToken });
         await BrokerPair.Until(() => { return pair.Server.Gauges().Counts["connections"] == 1; }, "its group full again");
         Assert.True(calling.SettleUnsubscribe());
-        await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+        await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
         await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
         Assert.Equal(1, CallsOf(calling, NameLetGo));
         Assert.Equal(subscribed, CallsOf(calling, NameSubscribed));
@@ -798,7 +798,7 @@ public sealed class ParticipantDebugEventTests
             await second.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = TestContext.Current.CancellationToken });
             await BrokerPair.Until(() => { return calling.Unsubscribing == 1; }, "its name left at its bound again");
             Assert.True(calling.SettleUnsubscribe(new IOException(LetGoRefused)));
-            await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+            await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
 
             // * below its bound, its rejoin waits behind that subscription, and its next fill meets
             // it again
@@ -810,16 +810,16 @@ public sealed class ParticipantDebugEventTests
             if (isLetGoFirst)
             {
                 Assert.True(calling.SettleUnsubscribe());
-                await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
                 AnswerName(calling, true);
-                await BrokerPair.Delivered(calling.NameAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.NameAnswered, pair.Scheduler);
             }
             else
             {
                 AnswerName(calling, true);
-                await BrokerPair.Delivered(calling.NameAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.NameAnswered, pair.Scheduler);
                 Assert.True(calling.SettleUnsubscribe());
-                await BrokerPair.Delivered(calling.LetGoAnswers.Last(), pair.Scheduler);
+                await BrokerPair.Delivered(calling.LetGoAnswered, pair.Scheduler);
             }
             await pair.Scheduler.WhenIdle().WaitAsync(BrokerPair.Patience, TestContext.Current.CancellationToken);
             Assert.Equal(subscribed, CallsOf(calling, NameSubscribed));

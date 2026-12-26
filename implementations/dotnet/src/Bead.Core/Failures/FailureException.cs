@@ -230,7 +230,65 @@ public sealed class FailureException : Exception
             name,
             address,
             relays,
-            failure.Detail.Length == 0 ? "" : $": {Escaped.Of(failure.Detail)}");
+            failure.Detail.Length == 0 ? "" : $": {ShownDetailOf(failure)}");
+    }
+
+    // a failure's detail as its message writes it (spec 7.7): the violations it gives, or its text
+    private static string ShownDetailOf(Failure failure)
+    {
+        var read = Violations.Of(failure);
+        var lines = failure.Detail.AsSpan(0, failure.Detail.Length - (failure.Detail.EndsWith('\n') ? 1 : 0)).Count('\n');
+
+        // * each violation is a line, and the closing one: a text after it, a single line feed aside,
+        // has the detail written whole, since no reader gives it
+        var isListed = read is { More: null, Stopped: false }
+            ? read.Violations.Count > 0
+            : lines == read.Violations.Count;
+
+        if (!isListed)
+        {
+            return Escaped.Of(failure.Detail);
+        }
+
+        // a closing line alone: how many were left out, or that its side stopped
+        if (read.Violations.Count == 0)
+        {
+            return read switch
+            {
+                { Stopped: true } => "no violation written, stopped at the first",
+                { More: > 0 } => string.Create(CultureInfo.InvariantCulture, $"no violation written, {read.More} left out"),
+                _ => "no violation written",
+            };
+        }
+
+        // how many were left out, that their side stopped, or no count given
+        var ending = read switch
+        {
+            { Stopped: true } => ", then stopped",
+            { More: null } => ", the count not given",
+            { More: > 0 } => string.Create(CultureInfo.InvariantCulture, $", and {read.More} more"),
+            _ => "",
+        };
+
+        return $"{string.Join("; ", read.Violations.Select(ViolationLineOf))}{ending}";
+    }
+
+    // a violation as the message writes it: its field, its words, then its rule in parentheses
+    private static string ViolationLineOf(Violation violation)
+    {
+        var path = violation.FieldPath is null ? null : Escaped.Of(violation.FieldPath);
+        var field = violation.ForKey ? (path is null ? "key" : $"key of {path}") : path;
+        var words = violation.Message is null ? null : Escaped.Of(violation.Message);
+        var said = string.Join(": ", new[] { field, words }.OfType<string>());
+        var rule = violation.RuleId.Length == 0 ? "" : $"({Escaped.Of(violation.RuleId)})";
+
+        return (said, rule) switch
+        {
+            ("", "") => "()",
+            ("", _) => rule,
+            (_, "") => said,
+            _ => $"{said} {rule}",
+        };
     }
 
     // a code's name as the spec writes it, ENVELOPE_MALFORMED for EnvelopeMalformed

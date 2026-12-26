@@ -8,7 +8,8 @@ import {
   SERVER_FAILURES,
 } from '../../envelope/constants';
 import { readFailure } from '../../envelope/envelope';
-import { DisconnectError, escapedOf, FailureError, failureErrorOf, redactHeader } from '../errors';
+import { DisconnectError, FailureError, failureErrorOf, redactHeader } from '../errors';
+import { escapedOf } from '../escaped';
 import { toSessionToken } from '../../envelope/identifiers';
 import type { IFailureHeader, IResultHeader } from '../../router/types';
 import { fromHexadecimal, VECTORS } from '../../envelope/__tests__/vectors';

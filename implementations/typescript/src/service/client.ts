@@ -6,6 +6,7 @@
 
 // dependencies
 
+import { resolversTaken } from './resolver-set';
 import { CALL_IN_NO_SESSION } from '../credentials/admission';
 import type { IClient } from '../client-types';
 import type { RouterClientConnectionHandle } from '../router/client-types';
@@ -67,10 +68,14 @@ export interface IServiceClient<S extends ServiceProcedures> {
    * command, or a command admitted by a hook, which a client side is given none of, is a
    * {@link ProgrammerError}.
    */
-  on: <Name extends CommandName<S>>(
+  on<Name extends CommandName<S>>(
+    this: void,
     name: Name,
     callback: ServiceResolverCallback<S[Name], RouterClientConnectionHandle>
-  ) => void;
+  ): void;
+  /** Registers every command's resolver of a set, an object or a class's instance, each as `on` of its name would. */
+  // ! a method, as the one above: a property's overloads lose IServiceClient<ServiceProcedures>
+  on(this: void, resolvers: ServiceCommandResolvers<S> & object): void;
 }
 
 /**
@@ -152,6 +157,9 @@ export const createServiceClient = <const S extends ServiceProcedures>(
   const windows: Readonly<Record<string, number | undefined>> = options.windows ?? {};
   const services = client.services;
   const callbacks = new Set<string>();
+  const commands = Object.keys(procedures).filter((name) => {
+    return procedures[name]?.procedure.procedureKind === ProcedureKind.COMMAND;
+  });
   const notifying = (name: string): boolean => {
     return (
       Object.hasOwn(procedures, name) &&
@@ -204,7 +212,7 @@ export const createServiceClient = <const S extends ServiceProcedures>(
     notifications: Object.freeze(notifications),
     request: Object.freeze(request),
 
-    on: (name: string, callback: AnyCallback) => {
+    on: resolversTaken(commands, (name: string, callback: AnyCallback) => {
       const descriptor = Object.hasOwn(procedures, name) ? procedures[name] : undefined;
 
       if (descriptor?.procedure.procedureKind !== ProcedureKind.COMMAND) {
@@ -253,6 +261,6 @@ export const createServiceClient = <const S extends ServiceProcedures>(
         );
       });
       callbacks.add(name);
-    },
+    }),
   }) as unknown as IServiceClient<S>;
 };

@@ -33,7 +33,7 @@ import re2
 
 import proto_text
 from conformance import ROOT, hexadecimal, write_json, write_text
-from details import KEPT, LARGEST_COUNT, canonical, detail_of, es, judged, utf8, violation
+from details import KEPT, LARGEST_COUNT, canonical, detail_of, es, is_listed, judged, shown, utf8, violation
 from proto_wire import LEN, f32, length_delimited, scalar_bytes, tag, varint
 from spec_version import spec_version
 
@@ -1284,6 +1284,7 @@ FOR_KEY = '18.3.5'
 PATH, ORDER, FAIL_FAST = '18.4', '18.5', '18.5'
 PRESENCE, LENGTHS, NUMBERS, EQUALITY, PATTERN, WORDS = '18.8.1', '18.8.2', '18.8.3', '18.8.4', '18.8.5', '18.8.6'
 DETAIL, READER = '18.6', '18.7'
+SHOWN, LINE = '7.7', '7.8'
 
 
 def verdict(name, clauses, message, value, *, maximum=None, fail_fast=False, runs=None):
@@ -1629,7 +1630,10 @@ def write(name, clauses, violations, maximum, *, more=0, stopped=False):
 
 
 def read(name, clauses, detail):
-    return {'name': name, 'clauses': [READER, *clauses], 'detail': detail, 'read': read_detail(detail)}
+    gives = read_detail(detail)
+
+    return {'name': name, 'clauses': [READER, LINE if is_listed(detail, gives) else SHOWN, *clauses], 'detail': detail,
+            'read': gives, 'line': shown(detail, gives)}
 
 
 def lines(*values):
@@ -1735,6 +1739,25 @@ DETAILS = [
          lines(FROM, NAMES[0], {'more': 3})),
     read('a closing line of stopped says its side stopped', [FAIL_FAST], lines(FROM, {'stopped': True})),
     read('a closing line alone gives no violation and its count', [], lines({'more': 4})),
+    read('a closing line of stopped alone gives no violation', [FAIL_FAST], lines({'stopped': True})),
+    read('a line feed after a closing line changes nothing', [], lines(FROM, {'more': 3}) + '\n'),
+    read('a carriage return before the line feed that ends a closing line changes nothing', [],
+         lines(FROM, {'more': 3}) + '\r\n'),
+    read('a space on each side of a closing line changes nothing', [], lines(FROM) + '\n ' + lines({'more': 3}) + ' \n'),
+    read('two line feeds after a closing line leave its count, and the detail is written whole', [],
+         lines(FROM, {'more': 3}) + '\n\n'),
+    read('a second closing line leaves the first one\'s count, and the detail is written whole', [],
+         lines(FROM, {'more': 3}, {'more': 0})),
+    read('a line after a closing line leaves its count, and the detail is written whole', [],
+         lines(FROM, {'more': 3}) + '\nthe order 4711 is refused'),
+    read('a line after a closing line alone leaves its count, and the detail is written whole', [],
+         lines({'more': 4}) + '\nthe order 4711 is refused'),
+    read('a violation\'s field, words and rule are each escaped once in its line', [],
+         lines({'fieldPath': 'a["' + chr(0x1B) + '"]', 'message': 'one\ntwo ' + chr(0x202E) + '"three"',
+                'ruleId': 'own' + B + 'rule'}, {'more': 0})),
+    read('a violation of a map\'s key opens its line with key of its field', [], lines(KEY, {'more': 0})),
+    read('a violation of a key with no field opens its line with key', [],
+         lines({'forKey': True, 'message': 'must be even', 'ruleId': 'own'}, {'more': 0})),
     read('a detail cut inside its second line gives the first violation, and no count', [],
          lines(FROM, NAMES[0], {'more': 0})[:len(canonical(FROM)) + 20]),
     read('a detail cut after a whole line gives it, and no count', [], canonical(FROM)),
@@ -1830,7 +1853,7 @@ document = {
         'verdicts are payloads judged: message, the message of spec/validations.proto the payload is read as, its full name; payload, its bytes in hexadecimal, or runs, bytes repeated times each, end to end, for a payload too long to write out. Each side reads it through its stock library and judges it through the validator beadc generates for that message, as a server judges a request (18.2).',
         'maximumBytes, where given, is the bound the validator is given, the detail\'s it would write (18.6); where none is, it is given 2147483647. failFast, where true, has it stop at its first violation (18.5).',
         'violations are what it gives, in their order (18.5): each with its fieldPath (18.4), its ruleId, its bounds as protobuf\'s JSON mapping writes them, its message, and forKey where true (18.3); more, where given, the violations it judged past its bound and holds no more of, 0 where none is given; stopped, where true, that it stopped at its first. A harness checks all three, member for member.',
-        'details are what a detail\'s writer writes and its reader reads (18.6, 18.7). An entry of write is what a validator gave, its violations, more and stopped, 0 and false where none is given, and the bound it is written under, maximumBytes: detail is the text the writer writes. An entry of read is a detail, the text a reader got: read is what it reads of it, its violations, each with the words it takes where it went without them, more where a closing line counts, stopped where one says so; neither where it has no closing line.',
+        'details are what a detail\'s writer writes and its reader reads (18.6, 18.7). An entry of write is what a validator gave, its violations, more and stopped, 0 and false where none is given, and the bound it is written under, maximumBytes: detail is the text the writer writes. An entry of read is a detail, the text a reader got: read is what it reads of it, its violations, each with the words it takes where it went without them, more where a closing line counts, stopped where one says so; neither where it has no closing line; and line is what the message of a failure of that detail writes of it, after its code\'s name (7.7, 7.8).',
         'Each verdict is judged by the generator, which reads the value it wrote the payload from by validate.proto v1.2.2\'s rules in 18.5\'s order, its patterns by RE2 itself, its classes of Unicode 17.0.0 by the files spec/generators/ucd.json pins; protovalidate-es judges every verdict alike but for its order, its paths\' rendering and its classes\' Unicode version.',
         'clauses are the units of spec.md an entry checks: a clause, 18.2; an item of its numbered list, 18.8.3; a row of its table, 18.3.1.',
     ],
@@ -1841,7 +1864,7 @@ document = {
 
 write_text('validations.proto', proto_file())
 
-write_json('validations.json', document)
+write_json('validations.json', document, unseen_escaped=True)
 
 print(len(verdict_entries), 'verdicts and', len(DETAILS), 'details,', sum('write' in entry for entry in DETAILS), 'of them written and',
       sum('read' in entry for entry in DETAILS), 'read')

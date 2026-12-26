@@ -1397,19 +1397,20 @@ public sealed class BrokerParticipant : IAsyncDisposable
         return asked.Done;
     }
 
-    /// <summary>
-    /// In its turn: an OPEN refused 503 for <paramref name="name"/>: a name held still though its
-    /// server does not want it, a let-go of it having failed, asks that let-go again, unless one is
-    /// under way; a failure of it reported no more (spec 15.18, 15.21).
-    /// </summary>
+    /// <summary>In its turn: whether its broker still holds <paramref name="name"/>, a let-go of it having failed, though no server wants it.</summary>
     internal bool IsLeft(string name)
     {
         return _records.TryGetValue(name, out var record) && record.IsResidual && !record.IsWanted && IsHeld(name);
     }
 
+    /// <summary>
+    /// In its turn, as an OPEN to <paramref name="name"/> is refused 503 or dropped: a name left held
+    /// asks its let-go again, unless one is under way; a failure of it reported no more (spec 15.18,
+    /// 15.21).
+    /// </summary>
     internal void AskLetGoAgain(string name)
     {
-        if (_records.TryGetValue(name, out var record) && record.IsResidual && !record.IsWanted && IsHeld(name))
+        if (IsLeft(name))
         {
             _ = Unsubscribe((name, NameLetGoCause.Again));
         }

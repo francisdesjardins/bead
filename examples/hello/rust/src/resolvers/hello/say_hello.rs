@@ -4,9 +4,9 @@ use bead::{CommandOptions, ResolverCall, ResolverError};
 use bead_protobuf::ProtoCodec;
 
 use super::Given;
+use crate::dependencies::locked;
 use crate::generated::messages::hello::v1::{AskNameRequest, SayHelloRequest, SayHelloResponse};
 use crate::generated::services::hello::v1::HelloFailures;
-use crate::run::locked;
 
 // what it asks a caller that gave no name
 const QUESTION: &str = "What is your name?";

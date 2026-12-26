@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { access, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { type AddressInfo, createServer as createTcpServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -178,30 +178,9 @@ export const launchExtension = async (): Promise<{
 
 /** The demo's launcher, beside the run's broker, and what stops it even when an assertion fails. */
 export const serveMqttDemo = async () => {
-  const reservation = createTcpServer();
-
-  reservation.listen(0, '127.0.0.1');
-  await once(reservation, 'listening');
-
-  const address = reservation.address();
-
-  if (address === null || typeof address === 'string') {
-    throw new Error('the demo needs a TCP port');
-  }
-
-  await new Promise<void>((resolve, reject) => {
-    reservation.close((error) => {
-      if (error === undefined) {
-        resolve();
-      } else {
-        reject(error);
-      }
-    });
-  });
-
   const server = spawn(process.execPath, ['demo/serve.ts'], {
     cwd: fileURLToPath(new URL('../../', import.meta.url)),
-    env: { ...process.env, DEMO_PORT: String(address.port) },
+    env: { ...process.env, DEMO_PORT: '0' },
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -221,8 +200,10 @@ export const serveMqttDemo = async () => {
 
   try {
     for await (const line of createInterface({ input: server.stdout })) {
-      if (line.startsWith('Bead, a demo:')) {
-        return { url: `http://127.0.0.1:${String(address.port)}/`, [Symbol.asyncDispose]: stop };
+      const port = /^Bead, a demo: http:\/\/localhost:(\d+)/u.exec(line)?.[1];
+
+      if (port !== undefined) {
+        return { url: `http://127.0.0.1:${port}/`, [Symbol.asyncDispose]: stop };
       }
     }
 

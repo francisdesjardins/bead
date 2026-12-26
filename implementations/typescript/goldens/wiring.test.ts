@@ -11,7 +11,7 @@ import { expect, test } from '@playwright/test';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   type AsyncResolvers,
-  asyncResolvers,
+  asyncDefiners,
 } from '../../../builder/test/golden/typescript/keyword-wiring/async_bead.ts';
 import {
   createWiring,
@@ -222,7 +222,7 @@ test('a wired server and its WebSocket transport both raised carry an envelope p
 test('a wiring asks each service what it offers once, given its server, then its resolvers, given what it sends', async () => {
   const asked: { by: 'resolvers' | 'server'; given: unknown }[] = [];
   // * its dependencies made of its server's sessions, by which its resolver signs its caller in
-  const signIn = asyncResolvers<{
+  const signIn = asyncDefiners<{
     readonly sessions: IServer<IServerTransportLike, string>['sessions'];
   }>().report(({ sessions }) => {
     return async ({ connectionHandle, payload }, response) => {

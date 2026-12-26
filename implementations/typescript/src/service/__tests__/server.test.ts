@@ -24,9 +24,14 @@ import type {
 } from '../../transport/server-types';
 import { ProgrammerError } from '../../transport/errors';
 import { noop } from '../../runtime/noop';
-import { commandOf, type IAdmissionHook, requestOf } from '../descriptors';
+import { commandOf, type IAdmissionHook, requestOf, type ServiceProcedures } from '../descriptors';
 import { createServiceClient } from '../client';
-import { createServiceServer, type IServiceOutbound } from '../server';
+import {
+  createServiceServer,
+  type IServiceOutbound,
+  type IServiceServer,
+  type ServiceResolvers,
+} from '../server';
 import {
   at,
   CONNECTION,
@@ -102,6 +107,31 @@ const codeOf = async (call: Promise<unknown>): Promise<number | undefined> => {
 };
 
 // definition
+
+/** Each resolver of the greeter, as a set. */
+const SET: ServiceResolvers<typeof GreeterProcedures> = {
+  login: (_request, response) => {
+    return response('in');
+  },
+  news: (_request, response) => {
+    return response('news');
+  },
+  sayHello: ({ payload }, response) => {
+    return response(`Hello, ${payload}!`);
+  },
+  shout: (_request, response) => {
+    return response('!');
+  },
+  whoami: (_request, response) => {
+    return response('me');
+  },
+};
+
+const namesWithout = (side: { proceduresWithoutResolver: () => readonly IProcedure[] }) => {
+  return side.proceduresWithoutResolver().map(({ procedureName }) => {
+    return procedureName;
+  });
+};
 
 test.describe('createServiceServer', () => {
   test('a notifying resolver answers an admission failure with its code and detail', async () => {
@@ -345,6 +375,138 @@ test.describe('createServiceServer', () => {
     expect(() => {
       greeter.on('farewell' as never, answer);
     }).toThrow(ProgrammerError);
+  });
+
+  test('registers every resolver of a set, before its offer and after it', async () => {
+    await using connected = await connectWorker();
+    const client = createServiceClient(GreeterProcedures, connected.client);
+    const { news, sayHello, shout, whoami } = SET;
+    const greeter = greeterOf();
+    const later = greeterOf();
+
+    greeter.on({ ...SET, sayHello });
+    greeter.offer(connected.server);
+
+    await expect(client.request.sayHello('Bead')).resolves.toBe('Hello, Bead!');
+    await expect(client.request.login('ada')).resolves.toBe('in');
+    expect(greeter.proceduresWithoutResolver()).toEqual([]);
+
+    await using other = await connectWorker();
+
+    later.offer(other.server);
+    later.on(SET);
+    await expect(
+      createServiceClient(GreeterProcedures, other.client).request.sayHello('Bead')
+    ).resolves.toBe('Hello, Bead!');
+
+    const typed = (): void => {
+      // @ts-expect-error a set gives every procedure its resolver
+      greeter.on({ news, sayHello, shout, whoami });
+      // @ts-expect-error a set names no command
+      greeter.on({ ...SET, clock: sayHello });
+      // @ts-expect-error a name goes with its resolver
+      greeter.on('sayHello');
+    };
+
+    expect(typed).toBeInstanceOf(Function);
+  });
+
+  test("refuses a set that holds a procedure registered already, those before it in the contract's order kept", () => {
+    const greeter = greeterOf();
+
+    greeter.on('sayHello', SET.sayHello);
+    expect(() => {
+      // * written in the reverse of the contract's order, which the walk does not follow
+      greeter.on(Object.fromEntries(Object.entries(SET).toReversed()) as typeof SET);
+    }).toThrow(new ProgrammerError('sayHello is already a registered resolver'));
+    expect(namesWithout(greeter)).toEqual(['shout', 'whoami']);
+  });
+
+  test("registers a class's resolvers, each called on its instance", async () => {
+    await using connected = await connectWorker();
+    const greeter = greeterOf();
+
+    class Greeter implements ServiceResolvers<typeof GreeterProcedures> {
+      public readonly login = SET.login;
+      public readonly news = SET.news;
+      public readonly shout = SET.shout;
+      public readonly whoami = SET.whoami;
+      private readonly greeting = 'Good day';
+
+      public async sayHello(
+        { payload }: Parameters<(typeof SET)['sayHello']>[0],
+        response: Parameters<(typeof SET)['sayHello']>[1]
+      ): Promise<void> {
+        await response(`${this.greeting}, ${payload}!`);
+      }
+    }
+
+    greeter.on(new Greeter());
+    greeter.offer(connected.server);
+    await expect(
+      createServiceClient(GreeterProcedures, connected.client).request.sayHello('Bead')
+    ).resolves.toBe('Good day, Bead!');
+    expect(greeter.proceduresWithoutResolver()).toEqual([]);
+  });
+
+  test('leaves a procedure a set gives no resolver to proceduresWithoutResolver', () => {
+    const greeter = greeterOf();
+    const { login: _left, ...others } = SET;
+
+    greeter.on({ ...others, sayHello: undefined } as never);
+    expect(namesWithout(greeter)).toEqual(['login', 'sayHello']);
+
+    // * a name every object inherits is no resolver, given by neither a literal nor an instance
+    const inherited = { ...GreeterProcedures.login.procedure, procedureName: 'toString' };
+
+    for (const set of [{}, Object.create({}) as object]) {
+      const named = createServiceServer({
+        toString: { ...GreeterProcedures.login, procedure: inherited },
+      });
+
+      named.on(set as never);
+      expect(namesWithout(named)).toEqual(['toString']);
+    }
+  });
+
+  test('refuses a set that names a procedure the service does not answer, before any is registered', () => {
+    const greeter = greeterOf();
+
+    expect(() => {
+      greeter.on({ ...SET, farewell: SET.login } as never);
+    }).toThrow(new ProgrammerError("farewell is no procedure this service's server answers"));
+    expect(namesWithout(greeter)).toEqual(['login', 'news', 'sayHello', 'shout', 'whoami']);
+  });
+
+  test("refuses a resolver that is no function by its procedure's name, before any is registered", () => {
+    const greeter = greeterOf();
+
+    for (const given of [null, 42]) {
+      expect(() => {
+        greeter.on({ ...SET, whoami: given } as never);
+      }).toThrow(new ProgrammerError("whoami's resolver is no function"));
+      expect(() => {
+        greeter.on('whoami', given as never);
+      }).toThrow(new ProgrammerError("whoami's resolver is no function"));
+      expect(() => {
+        greeter.on(given as never);
+      }).toThrow(new ProgrammerError("a service's resolvers are given by an object"));
+    }
+
+    expect(namesWithout(greeter)).toEqual(['login', 'news', 'sayHello', 'shout', 'whoami']);
+  });
+
+  test('takes a set in code generic over a service, and stays a server of any service', () => {
+    const registered = <S extends ServiceProcedures>(
+      side: IServiceServer<S>,
+      set: ServiceResolvers<S>
+    ): IServiceServer<ServiceProcedures> => {
+      side.on(set);
+
+      return side;
+    };
+
+    expect(registered(greeterOf(), SET).proceduresWithoutResolver()).toEqual([]);
   });
 
   test('refuses a second offer', async () => {

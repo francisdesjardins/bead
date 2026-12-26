@@ -6,6 +6,7 @@ import type { Socket } from 'node:net';
 import { type IClock, LONGEST_TIMER, type TimeoutId } from '../runtime/clock';
 import { toError } from '../transport/errors';
 import { noop } from '../runtime/noop';
+import { connectWordsOf } from './connect-failure';
 import { isLoopbackHost, tlsServerNameOf } from './security';
 import { builtinOf, type INodeTlsOptions } from './tls';
 
@@ -501,10 +502,11 @@ export const loopbackSentenceOf = (host: string): string | undefined => {
 };
 
 /**
- * A fetch's network failure toward `host`, a `TypeError`, followed by {@link loopbackSentenceOf}
- * when `host` is a localhost name and its cause {@link isConnectFailure}, a `TypeError` still,
- * `reason` its cause. Anything else is kept as it is: a socket that opened, and a fetch whose
- * `signal` aborted, which rejects with that signal's own reason.
+ * A fetch's network failure toward `host`, a `TypeError` whose words end on its cause's, then on
+ * {@link loopbackSentenceOf}, when `host` is a localhost name and its cause
+ * {@link isConnectFailure}, a `TypeError` still, `reason` its cause. Anything else is kept as it is:
+ * a socket that opened, and a fetch whose `signal` aborted, which rejects with that signal's own
+ * reason.
  */
 export const loopbackFailureOf = (
   reason: unknown,
@@ -521,7 +523,7 @@ export const loopbackFailureOf = (
     return reason;
   }
 
-  return new TypeError(`${reason.message}; ${sentence}`, { cause: reason });
+  return new TypeError(`${connectWordsOf(reason.message, reason)}; ${sentence}`, { cause: reason });
 };
 
 /**

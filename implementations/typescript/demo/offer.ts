@@ -42,22 +42,8 @@ export const offer = <Transport extends IServerTransportLike>(
 ): void => {
   const dependencies: IDemoDependencies = { counter: COUNTER, metricsRegistry, server };
   const demo = createServiceServer(DemoProcedures, demoServerOptionsOf(dependencies));
-  const demoResolvers = demoResolversOf(dependencies, demo);
 
-  demo.on('ask', demoResolvers.ask);
-  demo.on('burst', demoResolvers.burst);
-  demo.on('changed', demoResolvers.changed);
-  demo.on('counter', demoResolvers.counter);
-  demo.on('download', demoResolvers.download);
-  demo.on('fail', demoResolvers.fail);
-  demo.on('increment', demoResolvers.increment);
-  demo.on('logout', demoResolvers.logout);
-  demo.on('metrics', demoResolvers.metrics);
-  demo.on('read', demoResolvers.read);
-  demo.on('slow', demoResolvers.slow);
-  demo.on('stats', demoResolvers.stats);
-  demo.on('upload', demoResolvers.upload);
-  demo.on('whoami', demoResolvers.whoami);
+  demo.on(demoResolversOf(dependencies, demo));
   demo.offer(server);
 
   COUNTER.follow(async (value) => {
@@ -70,7 +56,7 @@ export const offer = <Transport extends IServerTransportLike>(
 
   const signUp = new SignUpServer({});
 
-  signUp.on('signUp', signUpResolversOf(dependencies, signUp).signUp);
+  signUp.on(signUpResolversOf(dependencies, signUp));
   signUp.offer(server);
 };
 
@@ -85,6 +71,6 @@ export const offerIdentity = <Transport extends IServerTransportLike>(
   const dependencies: IIdentityDependencies = { key };
   const identity = createServiceServer(IdentityProcedures);
 
-  identity.on('token', identityResolversOf(dependencies, identity).token);
+  identity.on(identityResolversOf(dependencies, identity));
   identity.offer(server);
 };

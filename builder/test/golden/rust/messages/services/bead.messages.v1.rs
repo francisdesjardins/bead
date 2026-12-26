@@ -411,6 +411,19 @@ impl GreeterServer {
         self.outbound.to_others(connection_handle)
     }
 
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: GreeterResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.say_hello, resolvers.say_hello)?;
+        self.service.on_notifying(&self.procedures.watch, resolvers.watch)?;
+        self.service.on(&self.procedures.say_goodbye, resolvers.say_goodbye)?;
+
+        Ok(())
+    }
+
     /// Registers the resolver of `sayHello`, before or after the offer.
     ///
     /// # Errors
@@ -552,6 +565,17 @@ impl GreeterClient {
     #[must_use]
     pub const fn notifications(&self) -> &GreeterNotifications {
         &self.notifications
+    }
+
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: GreeterCommandResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.name, resolvers.name)?;
+
+        Ok(())
     }
 
     /// Registers the resolver of the command `name`, which it answers.

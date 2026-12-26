@@ -51,7 +51,7 @@ with the hash of its text. The why of each rule is in the decisions:
 - [0049](../docs/decisions/0049-the-rust-sides-sockets-are-features-of-its-core-and-a-target-is-read-as-a-pages-browser-writes-it.md):
   a request's target, read raw and refused as a page's browser writes it (3.6).
 
-**Version: 0.12.0**. Its conformance file repeats it as its `transcodingVersion`, and follows its
+**Version: 0.12.1**. Its conformance file repeats it as its `transcodingVersion`, and follows its
 schema in [`schemas/`](schemas/). It moves by `spec.md`'s rule, under a version of its own
 ([0008](../docs/decisions/0008-three-version-axes-and-names-qualified-by-their-owner.md)): the minor
 when a gateway that conforms to its last version must change to conform to this one, the patch when
@@ -730,8 +730,8 @@ each caller that brings one (section 2.4), so it judges the floor of section 12.
 after the timeout. It holds what comes and what goes by the bounds of section 15.12 of `spec.md`, by
 their names and their defaults: `bodyBytesBudget`, `maximumBodyBytes`, `headersTimeout`,
 `minimumBodyBytesPerSecond` and `bodyGracePeriod` for what comes; `minimumSendBytesPerSecond`,
-`sendGracePeriod` and `maximumUnsentBytes` for an answer and a stream that go out, a stream's
-response dropped past either as a WebSocket's connection is, which closes its exchange's connection.
+`sendGracePeriod` and `maximumUnsentBytes` for an answer and a stream that go out: a response past
+either is dropped before its end, which closes its exchange's connection.
 Its `maximumBodyBytes`, 16,778,240, and its `maximumUnsentBytes`, 184,551,424, are taken over the
 defaults of section 12.2 of `spec.md` whatever limits its exchanges take. A gateway whose limits
 raise its exchanges' envelope or their transfers SHOULD be given both over them, and a

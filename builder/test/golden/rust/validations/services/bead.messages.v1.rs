@@ -265,6 +265,17 @@ impl RegistryServer {
         self.outbound.to_others(connection_handle)
     }
 
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: RegistryResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.register, resolvers.register)?;
+
+        Ok(())
+    }
+
     /// Registers the resolver of `register`, before or after the offer.
     ///
     /// # Errors

@@ -41,7 +41,7 @@ public sealed record Failure
 
     /// <summary>
     /// Why, readable: empty when it says nothing. It is raw, as it was read: a message writes it
-    /// through <see cref="Escaped.Of(string)"/> (spec 7.7).
+    /// escaped (spec 7.7, 7.8).
     /// </summary>
     public string Detail { get; init; } = "";
 

@@ -20,6 +20,23 @@ export interface ISendPace {
   stop(): void;
 }
 
+/**
+ * The answers one socket carries at once and still holds, in the order it was handed them: each a
+ * place its pace takes as it begins to judge, and leaves as it stops.
+ */
+export type SendQueue = Set<object>;
+
+/** What a pace hears of what it judges. */
+export interface ISendPaceHooks {
+  clock: IClock;
+  /** What waits passed its deadline: told once. */
+  late: () => void;
+  /** The answers its socket carries beside what it judges, over HTTP; none otherwise. */
+  queue?: SendQueue | undefined;
+  /** What waits for the socket right now, in bytes. */
+  unsent: () => number;
+}
+
 /** What a socket's pace is held to: the slowest it may take what waits, past a grace. */
 export interface ISendPaceOptions {
   /** The slowest, in bytes a second, a socket may take what waits for it; 0 holds none. */
@@ -41,7 +58,13 @@ export interface IHeadBoundServerLike {
 
 /** The part of an HTTP/2 stream an idle bound reads: Node's `Http2Stream`. */
 export interface IBoundStreamLike {
-  once(event: 'close', listener: () => void): unknown;
+  once(event: 'close' | 'finish', listener: () => void): unknown;
+}
+
+/** The part of a response `onWritten` hears: Node's, and HTTP/2's compatibility one. */
+export interface IWrittenResponseLike {
+  on(event: 'finish', listener: () => void): unknown;
+  readonly writableFinished: boolean;
 }
 
 /** The part of an HTTP/2 session an idle bound holds: Node's `Http2Session`. */
@@ -50,7 +73,15 @@ export interface ISessionLike {
   destroy(): unknown;
   on(event: 'stream', listener: (stream: IBoundStreamLike) => void): unknown;
   once(event: 'close', listener: () => void): unknown;
+  /** Its socket, whose addresses and ports Node lets read, and no more. */
+  readonly socket?: SocketName | undefined;
 }
+
+/** What names a socket: the address and the port of both its ends. */
+type SocketName = Pick<
+  IPeerSocketLike,
+  'localAddress' | 'localPort' | 'remoteAddress' | 'remotePort'
+>;
 
 // the part of an HTTP/2 stream `resetOn` reads and closes: Node's `Http2Stream`, its `state` and
 // `close(code)` documented
@@ -64,6 +95,8 @@ interface IResettableStreamLike {
 
 /** The part of a socket a TLS server hands its `connection` and `secureConnection`. */
 export interface IPeerSocketLike {
+  readonly localAddress?: string | undefined;
+  readonly localPort?: number | undefined;
   readonly remoteAddress?: string | undefined;
   readonly remotePort?: number | undefined;
   destroy(): unknown;
@@ -88,6 +121,11 @@ export interface IIdleBoundOptions {
   headersTimeout: number;
   /** Its stack's platform clock, whatever clock the server is given. */
   platform: IClock;
+}
+
+/** What bounds a session: its idle span, and what finds its socket by its name. */
+export interface ISessionBoundOptions extends IIdleBoundOptions {
+  readonly socketOf?: ((name: string) => IPeerSocketLike | undefined) | undefined;
 }
 
 /** The part of a socket Node hands its server's `clientError`: Node's `net.Socket`. */
@@ -246,6 +284,22 @@ export const lateOf = ({
   return `what waits for its socket was not taken by its deadline, at minimumSendBytesPerSecond ${String(minimumSendBytesPerSecond)} past sendGracePeriod ${String(sendGracePeriod)} ms`;
 };
 
+// a socket's name, both its ends (RFC 9293 §3.4): two open sockets share their peer's address and
+// port where each is to another address of their server
+const nameOf = ({
+  localAddress,
+  localPort,
+  remoteAddress,
+  remotePort,
+}: SocketName): string | undefined => {
+  return remoteAddress === undefined || remotePort === undefined
+    ? undefined
+    : [remoteAddress, remotePort, localAddress, localPort].join('|');
+};
+
+// what each stream of a bounded session is over by, sooner than its close
+const overs = new WeakMap<object, () => void>();
+
 // a timer that keeps no process alive: a browser's has no `unref`
 const unrefOf = (timer: TimeoutId): TimeoutId => {
   (timer as { unref?: () => unknown }).unref?.();
@@ -273,15 +327,18 @@ export const boundHeadOf = (server: IHeadBoundServerLike, headersTimeout: number
 
 /**
  * Holds an HTTP/2 session with no answer under way to `headersTimeout` (spec 15.12): its time runs
- * from the call, stops at each stream it opens, and runs again in full once its last stream
- * closes, a stream reset among them; a PING or a SETTINGS moves nothing. Past its time, the
- * session closes, its GOAWAY Node's own, and is destroyed {@link LINGER_MILLISECONDS} later unless
- * it closed by then. Its timers run on `platform` and keep no process alive.
+ * from the call, stops at each stream it opens, and runs again in full once its last stream has
+ * written its answer whole or closed, a stream reset among them; a PING or a SETTINGS moves
+ * nothing. Past its time, the session closes, its GOAWAY Node's own, and is destroyed
+ * {@link LINGER_MILLISECONDS} later unless it closed by then, the socket `socketOf` finds with it.
+ * Its timers run on `platform` and keep no process alive.
  */
 export const boundSessionOf = (
   session: ISessionLike,
-  { headersTimeout, platform }: IIdleBoundOptions
+  { headersTimeout, platform, socketOf }: ISessionBoundOptions
 ): void => {
+  // read while its socket is open: a socket gone has no name
+  const name = nameOf(session.socket ?? {});
   // ! each stream's end is heard once, on every path: one left open keeps the session for ever
   const open = new Set<IBoundStreamLike>();
   let idle: TimeoutId | undefined;
@@ -297,6 +354,12 @@ export const boundSessionOf = (
           platform.setTimeout(() => {
             linger = undefined;
             session.destroy();
+
+            // ! a session destroyed waits for the write its socket holds, which a client that reads
+            // nothing never takes
+            if (name !== undefined) {
+              socketOf?.(name)?.destroy();
+            }
           }, LINGER_MILLISECONDS)
         );
       }, headersTimeout)
@@ -307,13 +370,18 @@ export const boundSessionOf = (
     open.add(stream);
     platform.clearTimeout(idle);
     idle = undefined;
-    stream.once('close', () => {
-      open.delete(stream);
 
-      if (open.size === 0 && !isClosed && linger === undefined) {
+    const over = (): void => {
+      if (open.delete(stream) && open.size === 0 && !isClosed && linger === undefined) {
         arm();
       }
-    });
+    };
+
+    overs.set(stream, over);
+    stream.once('close', over);
+    // ! Node's compatibility response ends by an empty frame of its own, which waits for a window
+    // that is full, so an answer written whole may never close its stream: it is over once written
+    stream.once('finish', over);
   });
   session.once('close', () => {
     isClosed = true;
@@ -326,28 +394,58 @@ export const boundSessionOf = (
 };
 
 /**
+ * The stream of `response` answers no more, though its reset waits behind what its socket holds:
+ * its session's idle span runs as from its close. An answer over HTTP/1.1 has none.
+ */
+export const streamOver = (response: object): void => {
+  const { stream } = response as { readonly stream?: object };
+
+  if (stream !== undefined) {
+    overs.get(stream)?.();
+  }
+};
+
+/**
+ * Tells `written` once `response` was written whole: its own `finish`, and over HTTP/2 its stream's
+ * too, since Node emits the response's from the stream's `close`, which a full window holds back.
+ * Told twice there, it is judged by the response's `writableFinished`.
+ */
+export const onWritten = (response: IWrittenResponseLike, written: () => void): void => {
+  const { stream } = response as { readonly stream?: Partial<IBoundStreamLike> };
+  const judge = (): void => {
+    // ! a stream's reset ends its response by `finish` too, what it held unwritten
+    if (response.writableFinished) {
+      written();
+    }
+  };
+
+  response.on('finish', judge);
+  stream?.once?.('finish', judge);
+};
+
+/**
  * Holds each TLS handshake on `server` to `headersTimeout` (spec 15.12): a socket whose handshake
  * has not ended by then is destroyed, nothing written. A socket is told from its `connection` to
- * its `secureConnection` by its peer's address and port, which no two open sockets share. A server
+ * its `secureConnection` by its addresses and ports, which no two open sockets share. A server
  * that is not under TLS, which has no `setSecureContext`, is left as it is. Its timers run on
- * `platform` and keep no process alive.
+ * `platform` and keep no process alive. Gives what finds the open socket of a name once its
+ * handshake ended.
  */
 export const boundHandshakeOf = (
   server: object,
   { headersTimeout, platform }: IIdleBoundOptions
-): void => {
+): ((name: string) => IPeerSocketLike | undefined) => {
+  const secured = new Map<string, IPeerSocketLike>();
+  const socketOf = (name: string): IPeerSocketLike | undefined => {
+    return secured.get(name);
+  };
+
   if (typeof (server as Partial<IHandshakeServerLike>).setSecureContext !== 'function') {
-    return;
+    return socketOf;
   }
 
   const secure = server as IHandshakeServerLike;
   const pending = new Map<string, TimeoutId>();
-
-  const keyOf = ({ remoteAddress, remotePort }: IPeerSocketLike): string | undefined => {
-    return remoteAddress === undefined || remotePort === undefined
-      ? undefined
-      : `${remoteAddress}|${String(remotePort)}`;
-  };
 
   const settle = (key: string): void => {
     platform.clearTimeout(pending.get(key));
@@ -355,7 +453,7 @@ export const boundHandshakeOf = (
   };
 
   secure.on('connection', (socket) => {
-    const key = keyOf(socket);
+    const key = nameOf(socket);
 
     // * a socket gone before it is read has no peer to wait for
     if (key === undefined) {
@@ -378,12 +476,20 @@ export const boundHandshakeOf = (
     });
   });
   secure.on('secureConnection', (socket) => {
-    const key = keyOf(socket);
+    const key = nameOf(socket);
 
     if (key !== undefined) {
       settle(key);
+      secured.set(key, socket);
+      socket.once('close', () => {
+        if (secured.get(key) === socket) {
+          secured.delete(key);
+        }
+      });
     }
   });
+
+  return socketOf;
 };
 
 /**
@@ -531,6 +637,34 @@ export const resetOn = (
   return undefined;
 };
 
+// the answers each socket carries, by its HTTP/2 session or its HTTP/1.1 socket
+const queues = new WeakMap<object, SendQueue>();
+
+/**
+ * The answers of the socket `response` goes by: its session's over HTTP/2, and over HTTP/1.1 its
+ * socket's, which writes the answers to pipelined requests in turn. One that shows neither, a test's
+ * own, has a queue of its own.
+ */
+export const sendQueueOf = (response: object): SendQueue => {
+  // Node's own, its response's request and HTTP/2's stream
+  const { req, stream } = response as {
+    readonly req?: { readonly socket?: object | null };
+    readonly stream?: { readonly session?: object };
+  };
+  const carrier = (stream === undefined ? req?.socket : stream.session) ?? response;
+  const known = queues.get(carrier);
+
+  if (known !== undefined) {
+    return known;
+  }
+
+  const queue: SendQueue = new Set();
+
+  queues.set(carrier, queue);
+
+  return queue;
+};
+
 // definition
 
 /**
@@ -538,22 +672,35 @@ export const resetOn = (
  * `MinResponseDataRate` (spec 15.12): each envelope of _S_ bytes handed moves the deadline to the
  * later of now plus the longer of `sendGracePeriod` and _S_ at `minimumSendBytesPerSecond`, and the
  * deadline before plus that time. While `unsent` says something waits, it is judged each second,
- * and `late` hears once it waits past its deadline; nothing waiting, no deadline runs. Its timer
+ * and `late` hears once it waits past its deadline; nothing waiting, no deadline runs. The time it
+ * waits behind another of its `queue` moves its deadline as much, and counts against that other
+ * alone, as Kestrel holds a session's responses to one `MinResponseDataRate`. Its timer
  * runs on `clock`, its stack's platform clock, whatever clock the server is given, since it bounds
  * what the platform's socket does, as the heartbeat does (decision 0011); it keeps no process
  * alive. A rate of 0 holds none.
  */
 export const createSendPace = (
-  { clock, late, unsent }: { clock: IClock; late: () => void; unsent: () => number },
+  { clock, late, queue, unsent }: ISendPaceHooks,
   { minimumSendBytesPerSecond, sendGracePeriod }: ISendPaceOptions
 ): ISendPace => {
   let deadline: number | undefined;
   let timer: TimeoutId | undefined;
+  // when it was last judged, or began to be, and whether it then waited behind another
+  let judged = 0;
+  let wasBehind = false;
+  const place = {};
 
   const stop = (): void => {
     clock.clearInterval(timer);
     timer = undefined;
     deadline = undefined;
+    queue?.delete(place);
+  };
+
+  const isBehind = (): boolean => {
+    const [first] = queue ?? [];
+
+    return first !== undefined && first !== place;
   };
 
   const check = (): void => {
@@ -561,7 +708,18 @@ export const createSendPace = (
       return (stop(), undefined);
     }
 
-    if (deadline !== undefined && clock.performance.now() > deadline) {
+    const now = clock.performance.now();
+
+    // * the time since it was last judged is not its own where it waited behind another, the second
+    // in which that other ended included
+    if (deadline !== undefined && wasBehind) {
+      deadline += now - judged;
+    }
+
+    judged = now;
+    wasBehind = isBehind();
+
+    if (deadline !== undefined && now > deadline) {
       stop();
       late();
     }
@@ -582,6 +740,9 @@ export const createSendPace = (
       deadline = deadline === undefined ? earliest : Math.max(earliest, deadline + takes);
 
       if (timer === undefined) {
+        queue?.add(place);
+        judged = now;
+        wasBehind = isBehind();
         timer = clock.setInterval(check, CHECK_MILLISECONDS);
         (timer as { unref?: () => unknown }).unref?.();
       }

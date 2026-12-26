@@ -1,7 +1,7 @@
-//! What the resolvers are given: the server's made in `serving`, the client's in `calling`.
+//! What the resolvers are given.
 
 use std::collections::{BTreeSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bead::ConnectionHandle;
 
@@ -17,4 +17,9 @@ pub(crate) struct Dependencies {
 pub(crate) struct CommandDependencies {
     /// The names `askName` answers, one each time it is asked; none left, an empty one.
     pub names: Mutex<VecDeque<String>>,
+}
+
+/// What `mutex` holds, a panic of another holder aside.
+pub(crate) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

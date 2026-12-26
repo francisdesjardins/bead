@@ -453,6 +453,7 @@ impl<S: Wire> Connection<S> {
 
             SendPace::new(
                 SendPaceHooks {
+                    queue: None,
                     unsent: Box::new(move || {
                         unsent
                             .upgrade()

@@ -353,6 +353,16 @@ public sealed class MqttServer
         _service.On(procedure, callback);
     }
 
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(MqttResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(MqttProcedures.Offer, resolvers.Offer);
+        _service.On(MqttProcedures.To, resolvers.To);
+        _service.On(MqttProcedures.Notify, resolvers.Notify);
+        _service.On(MqttProcedures.Command, resolvers.Command);
+    }
+
     /// <summary>Offers every resolver, now and later, on <paramref name="server"/>, once.</summary>
     public void Offer(global::Bead.IBeadServer server)
     {
@@ -411,6 +421,15 @@ public sealed class MqttClient
 
     /// <summary>The notification of each procedure that notifies, at the window its options gave, or unpaced.</summary>
     public MqttNotifications Notifications { get; }
+
+    /// <summary>Registers every resolver of a set, each as <c>On</c> of its procedure would.</summary>
+    public void On(MqttCommandResolvers resolvers)
+    {
+        global::System.ArgumentNullException.ThrowIfNull(resolvers);
+        _service.On(MqttProcedures.ToEach, resolvers.ToEach);
+        _service.On(MqttProcedures.ToOthers, resolvers.ToOthers);
+        _service.On(MqttProcedures.Outbound, resolvers.Outbound);
+    }
 
     /// <summary>Registers the resolver of a command it answers.</summary>
     public void On<TRequest, TResult, TFailure>(

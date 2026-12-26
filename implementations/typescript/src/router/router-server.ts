@@ -79,7 +79,9 @@ export type {
   IMetricsRegistryOptions,
   IProcedureSeries,
 } from '../debug/metrics-registry';
-export { DisconnectError, escapedOf, FailureError } from '../failures/errors';
+export { DisconnectError, FailureError } from '../failures/errors';
+export { errorLineOf } from '../failures/error-line';
+export { escapedOf } from '../failures/escaped';
 export { LONGEST_TIMER, PLATFORM_CLOCK } from '../runtime/clock';
 export type { IClock, TimeoutId } from '../runtime/clock';
 export { CancelError, GenericError, ProgrammerError, TimeoutError } from '../transport/errors';

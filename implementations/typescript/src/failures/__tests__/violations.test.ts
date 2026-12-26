@@ -8,7 +8,8 @@
 
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { FailureScope, ProtocolCode } from '../../envelope/constants';
+import { FailureScope, ProtocolCode, SERVER_FAILURES } from '../../envelope/constants';
+import { FailureError } from '../errors';
 import {
   CLOSING_BYTES,
   createViolationHolder,
@@ -41,6 +42,7 @@ interface IRead {
 interface IDetailEntry {
   clauses: string[];
   detail: string;
+  line?: string;
   name: string;
   read?: IRead;
   write?: IWrite;
@@ -149,7 +151,7 @@ test.describe('the details', () => {
 
   for (const entry of DETAILS) {
     test(entry.name, () => {
-      const { detail, read, write } = entry;
+      const { detail, line = '', read, write } = entry;
 
       if (write !== undefined) {
         const { maximumBytes, more = 0, stopped = false, violations } = write;
@@ -160,6 +162,10 @@ test.describe('the details', () => {
       }
 
       expect(readOf(detail)).toEqual(read);
+      // what the message of a failure of that detail writes of it (7.7, 7.8)
+      expect(new FailureError({ ...SERVER_FAILURES.payloadInvalid, detail }).message).toBe(
+        `local server protocol failure 52 PAYLOAD_INVALID${line === '' ? '' : `: ${line}`}`
+      );
     });
   }
 });

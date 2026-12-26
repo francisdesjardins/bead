@@ -349,67 +349,56 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
   const class_Service = new ClassServer(class_Offer.options);
   const class_Resolvers = class_Offer.resolvers(class_Service);
 
-  // * one line a procedure: the compiler holds the record whole
-  class_Service.on('report', class_Resolvers.report);
+  class_Service.on(class_Resolvers);
   class_Service.offer(server);
 
   const client_Offer = services.client_.server(server);
   const client_Service = new ClientServer(client_Offer.options);
   const client_Resolvers = client_Offer.resolvers(client_Service);
 
-  // * one line a procedure: the compiler holds the record whole
-  client_Service.on('report', client_Resolvers.report);
+  client_Service.on(client_Resolvers);
   client_Service.offer(server);
 
   const optionsOffer = services.options.server(server);
   const optionsService = new OptionsServer(optionsOffer.options);
   const optionsResolvers = optionsOffer.resolvers(optionsService);
 
-  // * one line a procedure: the compiler holds the record whole
-  optionsService.on('report', optionsResolvers.report);
+  optionsService.on(optionsResolvers);
   optionsService.offer(server);
 
   const async_Offer = services.async_.server(server);
   const async_Service = new AsyncServer(async_Offer.options);
   const async_Resolvers = async_Offer.resolvers(async_Service);
 
-  // * one line a procedure: the compiler holds the record whole
-  async_Service.on('report', async_Resolvers.report);
+  async_Service.on(async_Resolvers);
   async_Service.offer(server);
 
   const object_Offer = services.object_.server(server);
   const object_Service = new ObjectServer(object_Offer.options);
   const object_Resolvers = object_Offer.resolvers(object_Service);
 
-  // * one line a procedure: the compiler holds the record whole
-  object_Service.on('report', object_Resolvers.report);
+  object_Service.on(object_Resolvers);
   object_Service.offer(server);
 
   const serverOffer = services.server.server(server);
   const serverService = new ServerServer(serverOffer.options);
   const serverResolvers = serverOffer.resolvers(serverService);
 
-  // * one line a procedure: the compiler holds the record whole
-  serverService.on('report', serverResolvers.report);
+  serverService.on(serverResolvers);
   serverService.offer(server);
 
   const toOffer = services.to.server(server);
   const toService = new ToServer(toOffer.options);
   const toResolvers = toOffer.resolvers(toService);
 
-  // * one line a procedure: the compiler holds the record whole
-  toService.on('to', toResolvers.to);
+  toService.on(toResolvers);
   toService.offer(server);
 
   const mqttOffer = services.mqtt.server(server);
   const mqttService = new MqttServer(mqttOffer.options);
   const mqttResolvers = mqttOffer.resolvers(mqttService);
 
-  // * one line a procedure: the compiler holds the record whole
-  mqttService.on('offer', mqttResolvers.offer);
-  mqttService.on('to', mqttResolvers.to);
-  mqttService.on('notify', mqttResolvers.notify);
-  mqttService.on('command', mqttResolvers.command);
+  mqttService.on(mqttResolvers);
   mqttService.offer(server);
 
   const webSocketClient = createWebSocketClient(transports.client.webSocket.client);
@@ -422,13 +411,11 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
   const webSocketTo = new ToClient(webSocketClient, services.to.client);
   const webSocketToCommands = services.to.commands(webSocketTo);
 
-  webSocketTo.on('notify', webSocketToCommands.notify);
+  webSocketTo.on(webSocketToCommands);
   const webSocketMqtt = new MqttClient(webSocketClient, services.mqtt.client);
   const webSocketMqttCommands = services.mqtt.commands(webSocketMqtt);
 
-  webSocketMqtt.on('toEach', webSocketMqttCommands.toEach);
-  webSocketMqtt.on('toOthers', webSocketMqttCommands.toOthers);
-  webSocketMqtt.on('outbound', webSocketMqttCommands.outbound);
+  webSocketMqtt.on(webSocketMqttCommands);
 
   const start = async (): Promise<IWiringAddresses> => {
     const webSocketAddress = await webSocketTransport.start(transports.server.webSocket.start);

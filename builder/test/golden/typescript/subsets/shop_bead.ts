@@ -2,7 +2,7 @@
 // Do not edit: regenerate with beadc.
 
 import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf, resolversOf } from "@francisdesjardins/bead/service";
+import { commandOf, createServiceClient, createServiceServer, definersOf, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
 
 
 /**
@@ -145,7 +145,7 @@ export class ShopServer {
    */
   public readonly offer: IServiceServer<typeof ShopServed>['offer'];
   /**
-   * Registers a procedure's resolver by its name, before or after the offer.
+   * Registers one resolver by its procedure's name, or a service's whole set, before or after the offer.
    */
   public readonly on: IServiceServer<typeof ShopServed>['on'];
   /**
@@ -211,10 +211,10 @@ export class ShopClient {
 /**
  * A definer per procedure of `Shop`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.
  */
-export const shopResolvers = <Dependencies extends object = object>(): ServiceDefiners<typeof ShopServed, Dependencies, ShopClient> & Omit<ServiceDefiners<typeof ShopCalled, Dependencies, ShopClient>, keyof typeof ShopServed> => {
-  const definersOf = resolversOf<Dependencies, ShopClient>();
+export const shopDefiners = <Dependencies extends object = object>(): ServiceDefiners<typeof ShopServed, Dependencies, ShopClient> & Omit<ServiceDefiners<typeof ShopCalled, Dependencies, ShopClient>, keyof typeof ShopServed> => {
+  const typed = definersOf<Dependencies, ShopClient>();
 
-  return Object.freeze({ ...definersOf(ShopCalled), ...definersOf(ShopServed) });
+  return Object.freeze({ ...typed(ShopCalled), ...typed(ShopServed) });
 };
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here

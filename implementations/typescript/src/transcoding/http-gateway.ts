@@ -98,6 +98,8 @@ import {
   MINIMUM_SEND_BYTES_PER_SECOND,
   resetOn,
   SEND_GRACE_PERIOD,
+  sendQueueOf,
+  streamOver,
 } from '../transport/server-bounds';
 import { createTransportServerLife } from '../transport/server-life';
 import { type ITransportServerBound, listenOn } from '../net/listening';
@@ -798,6 +800,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     dropped.add(response);
     report(reason);
     cut(response);
+    streamOver(response);
   };
   const writerOf = (response: IResponseLike): ((bytes: Uint8Array) => Promise<boolean>) => {
     const known = writers.get(response);
@@ -816,6 +819,7 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
     const sendPace = createSendPace(
       {
         clock: platform,
+        queue: sendQueueOf(response),
         unsent,
         late: () => {
           dropWriter(
@@ -2199,10 +2203,10 @@ export const createHTTPGateway = (given: IHTTPGatewayOptions): IHTTPGateway => {
         // its head, a kept-alive socket, an HTTP/2 session and a TLS handshake each within
         // `headersTimeout` (spec 15.12)
         boundHeadOf(instance, headersTimeout);
-        boundHandshakeOf(instance, { headersTimeout, platform });
+        const socketOf = boundHandshakeOf(instance, { headersTimeout, platform });
         answerBeforeClose(instance);
         instance.on('session', (session) => {
-          boundSessionOf(session, { headersTimeout, platform });
+          boundSessionOf(session, { headersTimeout, platform, socketOf });
         });
         listening.add(instance);
 
