@@ -42,14 +42,13 @@ async fn pair() -> Pair {
 fn scripted() -> (
     Arc<crate::testing::SteppingClock>,
     Arc<crate::testing::scripted::ScriptedClient>,
-    crate::client::Client,
+    crate::client::Client<crate::testing::scripted::ScriptedClient>,
 ) {
     let clock = crate::testing::SteppingClock::new(crate::testing::instants::new_year());
     let shared: crate::runtime::clock::SharedClock =
         Arc::<crate::testing::SteppingClock>::clone(&clock);
     let transport = crate::testing::scripted::ScriptedClient::new(shared);
-    let carried: Arc<dyn crate::transport::ClientTransport> =
-        Arc::<crate::testing::scripted::ScriptedClient>::clone(&transport);
+    let carried = Arc::<crate::testing::scripted::ScriptedClient>::clone(&transport);
     let client = crate::client::Client::new(carried, &crate::client::ClientOptions::default())
         .expect("a client built");
 

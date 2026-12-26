@@ -4,6 +4,7 @@
 //! time, and beside nothing else of the broker's: a second link of an id takes over, and its groups
 //! link the cases' own users.
 
+use crate::transport::ClientTransport as _;
 use core::time::Duration;
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;

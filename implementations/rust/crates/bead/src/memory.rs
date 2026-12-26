@@ -1013,11 +1013,6 @@ impl MemoryTransportClient {
         })
     }
 
-    /// Connects to its server, started as it is called: open once its server drew the connection.
-    pub fn connect(&self, options: &MemoryTransportClientConnectOptions) -> Connect {
-        Connect::started(self.start_connect((options, false)))
-    }
-
     #[expect(
         clippy::too_many_lines,
         reason = "a connect checked, armed, watched and asked of its server, in the order the other sides take"
@@ -1384,6 +1379,13 @@ impl RouterClientTransport for MemoryTransportClient {
 }
 
 impl ClientTransport for MemoryTransportClient {
+    type ConnectOptions = MemoryTransportClientConnectOptions;
+
+    /// Connects to its server, started as it is called: open once its server drew the connection.
+    fn connect(&self, options: &MemoryTransportClientConnectOptions) -> Connect {
+        Connect::started(self.start_connect((options, false)))
+    }
+
     // * refused before anything moves, in this order: its dispose, a reconnection under way, a
     // client never connected, one connecting or closing, a fixed delay out of bounds (spec 1.4),
     // and a signal cancelled already; its signal is joined with its dispose

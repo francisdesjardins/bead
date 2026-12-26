@@ -705,11 +705,6 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
             ...(isBrokerKind(transport.kind)
               ? [
                   {
-                    summary: "Its transport, over its kind's client participant.",
-                    declaration:
-                      'public required global::Bead.BrokerTransportClient Transport { get; init; }',
-                  },
-                  {
                     summary: 'The client.',
                     declaration:
                       'public required global::Bead.Client<global::Bead.BrokerTransportClient> Client { get; init; }',
@@ -938,9 +933,6 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         return [
           `${INDENT}${upperFirst(transport.key)} = new ${typeOf(`${upperFirst(transport.key)}Services`)}`,
           `${INDENT}{`,
-          ...(isBrokerKind(transport.kind)
-            ? [`${INDENT}${INDENT}Transport = ${transport.key}Client.Transport,`]
-            : []),
           `${INDENT}${INDENT}Client = ${transport.key}Client,`,
           ...wired
             .filter(({ client }) => {
@@ -975,7 +967,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
       const key = upperFirst(transport.key);
 
       return isBrokerKind(transport.kind)
-        ? `await Clients.${key}.Transport.Connect(_options.Transports.Client.${key}.Connect);`
+        ? `await global::Bead.ClientExtensions.Connect(Clients.${key}.Client, _options.Transports.Client.${key}.Connect);`
         : `await Clients.${key}.Client.Connect(_options.Transports.Client.${key}.Connect);`;
     }),
     ...(listening
@@ -1115,7 +1107,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
     '// the contract with the runtime this file needs: an older runtime lacks the constant, and fails here',
     'file static class GeneratedCodeContract',
     '{',
-    '    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;',
+    '    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion12;',
     '}',
     ''
   );

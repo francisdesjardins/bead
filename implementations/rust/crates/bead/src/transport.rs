@@ -13,6 +13,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -24,6 +25,7 @@ use crate::router::types::{BoxFuture, ConnectionHandle, Gauges, RouterError, Tra
 use crate::runtime::clock::{Schedule, SharedClock};
 use crate::runtime::duration::hold_delay;
 use crate::runtime::lock::locked;
+use crate::runtime::platform;
 
 pub(crate) mod joined_server;
 pub(crate) mod life;
@@ -455,7 +457,20 @@ pub trait RouterClientTransport: Send + Sync + fmt::Debug {
 /// [`RouterClientTransport::disconnect`] does, and lets go of what it holds, a connect under way
 /// failing; a connect or a reconnect after it is refused with a [`TransportError::Refused`], and a
 /// later dispose settles with the first.
-pub trait ClientTransport: RouterClientTransport {
+pub trait ClientTransport: RouterClientTransport + 'static {
+    /// Where it connects, and how: its own options, which a [`Client`](crate::Client) over it takes.
+    type ConnectOptions
+    where
+        Self: Sized;
+
+    /// Connects, started as it is called, its future only waiting for its outcome.
+    ///
+    /// Its dispose ends a connect under way, one whose future was not polled yet among them: a
+    /// future made by [`Connect::new`] waits on that dispose beside what it opens.
+    fn connect(&self, options: &Self::ConnectOptions) -> Connect
+    where
+        Self: Sized;
+
     /// Connects anew with the options of its last connect, as the transport's own reconnection
     /// says, started as it is called, its future only waiting for its end.
     ///
@@ -843,23 +858,77 @@ pub(crate) const CONNECT_DISPOSED: &str = "the transport client was disposed as 
 
 /// A connect's outcome, to wait for: it started when it was made.
 #[must_use = "the connect started already; its future only waits for its outcome"]
-#[derive(Debug)]
 pub struct Connect {
-    outcome: Option<oneshot::Receiver<Result<(), TransportError>>>,
-    refused: Option<TransportError>,
+    outcome: ConnectOutcome,
+}
+
+enum ConnectOutcome {
+    // under way, told by its transport's own task
+    Told(oneshot::Receiver<Result<(), TransportError>>),
+    // under way, over a transport an application writes
+    Settling(BoxFuture<Result<(), TransportError>>),
+    // refused as it was made; none once polled
+    Refused(Option<TransportError>),
+}
+
+impl fmt::Debug for Connect {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Connect").finish_non_exhaustive()
+    }
 }
 
 impl Connect {
+    /// A connect of a transport an application writes, whose outcome `settling` gives. A
+    /// [`Client`](crate::Client) runs it on a task of its own from its connect's call; awaited
+    /// without a client, it runs as it is polled.
+    pub fn new(settling: BoxFuture<Result<(), TransportError>>) -> Self {
+        Self {
+            outcome: ConnectOutcome::Settling(settling),
+        }
+    }
+
+    /// This connect, run on `runtime` where it is an application's own future, so it starts as it is
+    /// made and dropping it cancels nothing. Bead's transports drive theirs already.
+    pub(crate) fn driven(self, runtime: &Handle) -> Self {
+        let ConnectOutcome::Settling(settling) = self.outcome else {
+            return self;
+        };
+        let (done, settled) = oneshot::channel();
+
+        drop(platform::spawn(runtime, async move {
+            // ! the application's: what it panics is its connect's failure
+            let outcome = caught_future(("a transport", settling))
+                .await
+                .unwrap_or_else(|panicked| {
+                    Err(TransportError::Connect(ConnectError::caused(
+                        "the transport's connect panicked",
+                        Arc::new(panicked),
+                    )))
+                });
+
+            done.send(outcome).ok();
+        }));
+
+        Self::started(Ok(settled))
+    }
+
+    /// One refused as it was made.
+    pub(crate) const fn refused(refusal: TransportError) -> Self {
+        Self {
+            outcome: ConnectOutcome::Refused(Some(refusal)),
+        }
+    }
+
     /// A connect under way, whose outcome `started` gives, or one refused as it was made.
     pub(crate) fn started(
         started: Result<oneshot::Receiver<Result<(), TransportError>>, TransportError>,
     ) -> Self {
-        let (outcome, refused) = match started {
-            Ok(outcome) => (Some(outcome), None),
-            Err(error) => (None, Some(error)),
-        };
-
-        Self { outcome, refused }
+        match started {
+            Ok(outcome) => Self {
+                outcome: ConnectOutcome::Told(outcome),
+            },
+            Err(refusal) => Self::refused(refusal),
+        }
     }
 }
 
@@ -867,21 +936,21 @@ impl Future for Connect {
     type Output = Result<(), TransportError>;
 
     fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
-        if let Some(refused) = self.refused.take() {
-            return Poll::Ready(Err(refused));
+        match &mut self.outcome {
+            ConnectOutcome::Told(outcome) => Pin::new(outcome).poll(context).map(|outcome| {
+                outcome.unwrap_or_else(|_dropped| {
+                    Err(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED)))
+                })
+            }),
+            ConnectOutcome::Settling(settling) => settling.as_mut().poll(context),
+            ConnectOutcome::Refused(refusal) => {
+                Poll::Ready(Err(refusal.take().unwrap_or_else(|| {
+                    TransportError::Connect(ConnectError::new(
+                        "the connect was polled after it settled",
+                    ))
+                })))
+            }
         }
-
-        let Some(outcome) = self.outcome.as_mut() else {
-            return Poll::Ready(Err(TransportError::Connect(ConnectError::new(
-                "the connect was polled after it settled",
-            ))));
-        };
-
-        Pin::new(outcome).poll(context).map(|outcome| {
-            outcome.unwrap_or_else(|_dropped| {
-                Err(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED)))
-            })
-        })
     }
 }
 
@@ -1071,7 +1140,7 @@ where
         // * at 0, a turn of its runtime between two attempts, never none: an attempt refused at once
         // would otherwise run the reconnection within one poll, broken by tokio's budget alone
         let Some((timer, wait)) = armed else {
-            crate::runtime::platform::yield_now().await;
+            platform::yield_now().await;
 
             continue;
         };

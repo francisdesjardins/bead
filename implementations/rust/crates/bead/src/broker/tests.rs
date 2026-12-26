@@ -3,6 +3,7 @@
 //! over it; what of a broker no case of `spec/transports.json` reaches, by the other sides'
 //! sentences.
 
+use crate::transport::ClientTransport as _;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use core::time::Duration;
 use std::error::Error;

@@ -7,6 +7,7 @@
     reason = "a twin plays its sentence whole, as the other sides' twins do"
 )]
 
+use crate::transport::ClientTransport as _;
 use core::time::Duration;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};

@@ -48,7 +48,7 @@ use bead::{
     BrokerListener, BrokerMessage, BrokerParticipant, BrokerParticipantOptions, BrokerPublication,
     BrokerPublished, BrokerStart, BrokerSubscription, BrokerTransportClient,
     BrokerTransportClientConnectOptions, BrokerTransportClientOptions, CallError, Client,
-    ClientListener, ClientOptions, ClientTransport, CodecRefusal, Failure, FailureOrigin,
+    ClientListener, ClientOptions, ClientTransport, CodecRefusal, Connect, Failure, FailureOrigin,
     FailureScope, HttpCallOptions, HttpCallerOptions, HttpEvent, HttpSubscription,
     HttpTransportClient, HttpTransportClientConnectOptions, HttpTransportClientOptions, JsonCodec,
     MqttBrokerAdapter, MqttBrokerAdapterOptions, NotificationCallback, NotificationDependencies,
@@ -620,22 +620,22 @@ fn stop_the_broker_link() {
 }
 
 // a client of Bead over the broker's client transport, connected to the name `server`
-async fn brokered(server: &str) -> Result<(Client, BrokerTransportClient), String> {
+async fn brokered(server: &str) -> Result<Client<BrokerTransportClient>, String> {
     let link = link_of_broker().await?;
     let transport = link
         .participant
         .client(&BrokerTransportClientOptions::default())
         .map_err(|error| error.to_string())?;
-    let client = Client::new(Arc::new(transport.clone()), &ClientOptions::default())
+    let client = Client::new(Arc::new(transport), &ClientOptions::default())
         .map_err(|error| error.to_string())?;
     let connected = patience(
         PATIENCE,
-        transport.connect(&BrokerTransportClientConnectOptions::new(server)),
+        client.connect(&BrokerTransportClientConnectOptions::new(server)),
     )
     .await;
 
     match connected {
-        Ok(Ok(())) => Ok((client, transport)),
+        Ok(Ok(())) => Ok(client),
         Ok(Err(error)) => {
             client.dispose().await.ok();
 
@@ -733,6 +733,12 @@ impl RouterClientTransport for InOrder {
 }
 
 impl ClientTransport for InOrder {
+    type ConnectOptions = HttpTransportClientConnectOptions;
+
+    fn connect(&self, options: &Self::ConnectOptions) -> Connect {
+        self.inner.connect(options)
+    }
+
     fn reconnect(
         &self,
         options: &TransportClientReconnectOptions,
@@ -748,13 +754,8 @@ impl ClientTransport for InOrder {
 // a client connected over one transport or another, over HTTP its envelopes in order
 enum Connected {
     WebSocket(WebSocketClient),
-    Http {
-        client: Client,
-    },
-    Broker {
-        transport: BrokerTransportClient,
-        client: Client,
-    },
+    Http(Client<InOrder>),
+    Broker(Client<BrokerTransportClient>),
 }
 
 impl Connected {
@@ -766,9 +767,7 @@ impl Connected {
     ) -> Result<Self, String> {
         let connected = match over {
             Over::Mqtt => {
-                let (client, transport) = brokered(side.served()).await?;
-
-                return Ok(Self::Broker { transport, client });
+                return brokered(side.served()).await.map(Self::Broker);
             }
             Over::WebSocket => {
                 let client = WebSocketClient::new(&WebSocketClientOptions::default())
@@ -787,17 +786,17 @@ impl Connected {
                         .map_err(|error| error.to_string())?,
                 );
                 let in_order = InOrder {
-                    inner: Arc::clone(&transport),
+                    inner: transport,
                     last: Mutex::new(None),
                 };
                 let client = Client::new(Arc::new(in_order), &ClientOptions::default())
                     .map_err(|error| error.to_string())?;
-                let connect = transport.connect(&HttpTransportClientConnectOptions::new(
+                let connect = client.connect(&HttpTransportClientConnectOptions::new(
                     HOST,
                     ports.http_port,
                 ));
 
-                (Self::Http { client }, connect)
+                (Self::Http(client), connect)
             }
         };
         let (client, connect) = connected;
@@ -817,10 +816,11 @@ impl Connected {
         }
     }
 
-    const fn client(&self) -> &Client {
+    fn client(&self) -> Client {
         match self {
-            Self::WebSocket(client) => client.client(),
-            Self::Http { client, .. } | Self::Broker { client, .. } => client,
+            Self::WebSocket(client) => client.client().clone().into(),
+            Self::Http(client) => client.clone().into(),
+            Self::Broker(client) => client.clone().into(),
         }
     }
 
@@ -828,7 +828,8 @@ impl Connected {
     async fn dispose(&self) -> Result<(), String> {
         let disposed = match self {
             Self::WebSocket(client) => client.dispose().await,
-            Self::Http { client, .. } | Self::Broker { client, .. } => client.dispose().await,
+            Self::Http(client) => client.dispose().await,
+            Self::Broker(client) => client.dispose().await,
         };
 
         disposed.map_err(|error| error.to_string())
@@ -888,7 +889,7 @@ struct Case {
 }
 
 impl Case {
-    fn client(&self) -> &Client {
+    fn client(&self) -> Client {
         self.connected.client()
     }
 
@@ -1502,7 +1503,7 @@ async fn past_timeout(case: &Case) -> Result<(), String> {
 }
 
 async fn command(case: &Case) -> Result<(), String> {
-    offer_interop_client(case.client()).map_err(|error| error.to_string())?;
+    offer_interop_client(&case.client()).map_err(|error| error.to_string())?;
 
     equal(
         &case
@@ -1975,7 +1976,7 @@ async fn group(case: &Case) -> Result<(), String> {
     let interop = &case.procedures;
 
     for index in 0..16 {
-        let (client, _) = brokered(BOTH).await?;
+        let client = brokered(BOTH).await?;
         let called = client
             .services()
             .get_request(
@@ -2052,12 +2053,12 @@ async fn reaching<F: Fn() -> bool>(holds: F) -> bool {
 
 async fn cut(case: &Case) -> Result<(), String> {
     let link = link_of_broker().await?;
-    let Connected::Broker { transport, .. } = &case.connected else {
+    let Connected::Broker(client) = &case.connected else {
         return Err("a case of a broker's alone".to_owned());
     };
     let closes = Arc::new(Closes(Mutex::new(Vec::new())));
 
-    transport.listen(Arc::<Closes>::clone(&closes));
+    client.transport().listen(Arc::<Closes>::clone(&closes));
     equal(
         &case
             .answer(
@@ -2086,7 +2087,7 @@ async fn lost(case: &Case) -> Result<(), String> {
         || "its participant not linked anew".to_owned(),
     )?;
 
-    let (client, _) = brokered(case.side.served()).await?;
+    let client = brokered(case.side.served()).await?;
     let called = client
         .services()
         .get_request(

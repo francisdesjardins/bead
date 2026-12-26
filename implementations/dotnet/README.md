@@ -466,7 +466,7 @@ var broker = new MemoryBroker();
 await using var serving = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "server" }));
 await using var calling = new BrokerParticipant(broker.Adapter(new MemoryBrokerAdapterOptions { Id = "client" }));
 await using var transport = serving.Server(new BrokerTransportServerOptions { Names = ["interop"] });
-var client = calling.Client();
+await using var client = new Client<BrokerTransportClient>(calling.Client());
 
 await transport.Start();
 await client.Connect(new BrokerTransportClientConnectOptions { Server = "interop" });

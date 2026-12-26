@@ -29,6 +29,7 @@ export type { IFailureCatalogue, IListedFailure, IListedFailureError } from './f
 export {
   GENERATED_CODE_SUPPORTS_VERSION_8,
   GENERATED_CODE_SUPPORTS_VERSION_11,
+  GENERATED_CODE_SUPPORTS_VERSION_12,
 } from './generated-code';
 export { createServiceClient } from './client';
 export type { IServiceClient, IServiceClientOptions, ServiceCommandResolvers } from './client';

@@ -41,7 +41,7 @@ public sealed record WebSocketClientOptions
 /// transport's clock. What an application
 /// starts from.
 /// </summary>
-public sealed class WebSocketClient : IClient
+public sealed class WebSocketClient : IClient<WebSocketTransportClient>, IClientLife
 {
     // * its layers, their lifetime and their dispose: a client over the transport it builds
     private readonly Client<WebSocketTransportClient> _client;
@@ -102,10 +102,18 @@ public sealed class WebSocketClient : IClient
         }
     }
 
+    bool IClientLife.IsDisposed
+    {
+        get
+        {
+            return ((IClientLife)_client).IsDisposed;
+        }
+    }
+
     /// <summary>Connects its transport, as <see cref="WebSocketTransportClient.Connect"/> does.</summary>
     public Task Connect(WebSocketTransportClientConnectOptions options)
     {
-        return Transport.Connect(options);
+        return _client.Connect(options);
     }
 
     /// <summary>Closes its transport's connection, as <see cref="WebSocketTransportClient.CloseConnection"/> does.</summary>

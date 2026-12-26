@@ -169,7 +169,7 @@ public sealed record WebSocketTransportClientConnectOptions
 /// <see cref="ReadyState.Uninitialized"/> through Connecting and Open to Closing and Closed, and
 /// connects again once Closed — or reconnects, with the options of its last connect.
 /// </summary>
-public sealed class WebSocketTransportClient : IClientTransport
+public sealed class WebSocketTransportClient : IClientTransport<WebSocketTransportClientConnectOptions>
 {
     // constants
 

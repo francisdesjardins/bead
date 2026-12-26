@@ -477,7 +477,7 @@ impl HelloClient {
     /// # Errors
     ///
     /// A [`ProgrammerError`](::bead::ProgrammerError) where the runtime refuses the service; for a window of 0, a second client side over one client at another window, or a procedure its router refuses to declare.
-    pub fn new(client: &::bead::Client, options: &HelloClientOptions) -> Result<Self, ::bead::ProgrammerError> {
+    pub fn new<T: ::bead::ClientTransport + ?Sized>(client: &::bead::Client<T>, options: &HelloClientOptions) -> Result<Self, ::bead::ProgrammerError> {
         let procedures = HelloProcedures::get()?;
         let mut layer = ::bead::ServiceClientOptions::default();
 
@@ -588,4 +588,4 @@ fn rules_of_count_down_request_from(message: &super::super::super::messages::hel
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;

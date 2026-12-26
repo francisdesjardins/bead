@@ -395,6 +395,13 @@ A `BrokerParticipant` is one link to a broker, through an adapter. Its `server` 
 names, and its `client` one that connects to a name. With `is_in_group`, the broker places each new connection
 on one of the servers that share the name.
 
+```rust
+use bead::{BrokerTransportClientConnectOptions, BrokerTransportClientOptions, Client, ClientOptions};
+
+let client = Client::new(calling.client(&BrokerTransportClientOptions::default())?, &ClientOptions::default())?;
+client.connect(&BrokerTransportClientConnectOptions::new("echo")).await?;
+```
+
 When the link is lost, every connection of the participant closes, and the participant links itself again. It
 tries without end unless `reconnect` bounds it, or stays down with `reconnects` at `Some(false)`. When another
 link takes over its id, it stays down until you start it again.

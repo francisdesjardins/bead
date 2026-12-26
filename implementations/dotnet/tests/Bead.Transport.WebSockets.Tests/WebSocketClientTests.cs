@@ -162,6 +162,48 @@ public sealed class WebSocketClientTests : IAsyncLifetime
         await _server.DisposeAsync();
     }
 
+    // spec 15.15: by its class as by its interface, before anything of the client moves
+    [Fact]
+    public async Task Refuses_a_connect_or_a_reconnect_made_once_its_dispose_was_called_its_transport_never_asked()
+    {
+        var client = new WebSocketClient();
+        var options = new WebSocketTransportClientConnectOptions { Host = "127.0.0.1", Port = 9 };
+        var disposing = client.DisposeAsync();
+
+        static Task ConnectOf<TOptions>(IClient<IClientTransport<TOptions>> held, TOptions options)
+        {
+            return held.Connect(options);
+        }
+
+        Func<Task>[] calls =
+        [
+            () =>
+            {
+                return client.Connect(options);
+            },
+            () =>
+            {
+                return ConnectOf(client, options);
+            },
+            () =>
+            {
+                return client.Reconnect();
+            },
+        ];
+
+        foreach (var call in calls)
+        {
+            Assert.Equal("the client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(call)).Message);
+        }
+
+        await disposing;
+
+        foreach (var call in calls)
+        {
+            Assert.Equal("the client is disposed", (await Assert.ThrowsAsync<ObjectDisposedException>(call)).Message);
+        }
+    }
+
     [Fact]
     public async Task Sends_a_request_as_an_envelope_resolves_with_its_result_and_learns_the_session()
     {
