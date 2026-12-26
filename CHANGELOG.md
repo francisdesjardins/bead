@@ -201,6 +201,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A WebSocket answers a ping read between its own close and its peer's close, as RFC 6455 asks.
+
 - The Rust WebSocket sends its own close when its peer closes with messages waiting. The close follows
   the messages its socket took.
 

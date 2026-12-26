@@ -1,5 +1,6 @@
 // dependencies
 
+import type { IClosingPongSocket } from '../websocket/closing-pong';
 import type { Server } from 'node:http';
 import type { IProcedureAddress } from '../router/types';
 import type { IClock, PLATFORM } from '../runtime/clock';
@@ -460,8 +461,8 @@ export interface IServerSocketLike {
   on(event: 'close', listener: (code: number) => void): unknown;
   on(event: 'error', listener: (error: Error) => void): unknown;
   on(event: 'message', listener: (data: unknown, isBinary: boolean) => void): unknown;
-  /** A pong read, and the data it carries (RFC 6455 §5.5.3). */
-  on(event: 'pong', listener: (data: Uint8Array) => void): unknown;
+  /** A ping or pong read, and the data it carries (RFC 6455 §5.5.2 and §5.5.3). */
+  on(event: 'ping' | 'pong', listener: (data: Uint8Array) => void): unknown;
   once(event: 'close', listener: () => void): unknown;
   /** Stops reading its socket; what it parsed of the read under way it still emits. */
   pause?(): void;
@@ -488,7 +489,7 @@ export interface IIncomingMessageLike {
   readonly method?: string | undefined;
   /** Its fields as they came, each name before its value: what counts a field given twice. */
   readonly rawHeaders: readonly string[];
-  readonly socket: {
+  readonly socket: IClosingPongSocket & {
     readonly remoteAddress?: string | undefined;
     readonly remotePort?: number | undefined;
     /** What its socket holds unwritten, which a close frame written at once is among. */

@@ -1,5 +1,6 @@
 // dependencies
 
+import type { IClosingPongSocket } from '../websocket/closing-pong';
 import type { IClock, PLATFORM } from '../runtime/clock';
 import type { CLOSE_EVENT, ERROR_EVENT, MESSAGE_EVENT } from './constants';
 import type {
@@ -368,7 +369,7 @@ export interface IMessageEventLike {
 }
 
 /** The raw socket under a WebSocket, as `ws` shows it with its upgrade's response. */
-export interface IRawSocketLike {
+export interface IRawSocketLike extends IClosingPongSocket {
   /** Each read of it, what a heartbeat counts as read (spec 15.3). */
   on?(event: 'data', listener: () => void): unknown;
 }
@@ -403,7 +404,7 @@ export interface IWebSocketLike {
    * `ws`'s alone: a pong read and the data it carries (RFC 6455 §5.5.3); a browser's socket cannot
    * ping, and answers its server's pings by itself.
    */
-  on?(event: 'pong', listener: (data: Uint8Array) => void): unknown;
+  on?(event: 'pong' | 'ping', listener: (data: Uint8Array) => void): unknown;
   /** As `on`: an upgrade answered 101, its response and the socket it came on. */
   on?(event: 'upgrade', listener: (response: IUpgradeResponseLike) => void): unknown;
   /**

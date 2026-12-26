@@ -1691,7 +1691,13 @@ ahead of its own close frame. Once it passes, the side drops the connection, and
 lost. A server then tells the close unclean if it had not read its peer's, or if it had failed the
 connection. One whose peer had closed with 1000 is told clean, this side's own close gone or not. A
 client SHOULD hold a close timeout where its platform lets it: a page's `WebSocket` bounds its close
-as its platform does. A side that reads its peer's close and sent none sends its own, behind what
+as its platform does.
+
+A side MUST answer each ping it reads before its peer's close, its own close sent
+or not, with a pong of the ping's data ([RFC 6455 §5.5.2](https://www.rfc-editor.org/rfc/rfc6455#section-5.5.2)), behind
+the frame under way. Where several wait, it MAY answer the latest alone (§5.5.3). A pong so owed goes
+even once the peer's close is read. A ping behind that close gets none, nor does any once the side
+failed the connection (§7.1.7). A page's `WebSocket` answers as its browser does. A side that reads its peer's close and sent none sends its own, behind what
 its socket took ([RFC 6455 §5.5.1](https://www.rfc-editor.org/rfc/rfc6455#section-5.5.1)). A message
 its socket had not taken by then may be lost. A side MUST, where its platform can send a ping, ping a connection once
 nothing of it has been read for `heartbeat` — 30 seconds by default, or never — a part of a frame as

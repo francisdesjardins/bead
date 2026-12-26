@@ -4469,6 +4469,30 @@ test("ends its answer to its peer's close at its close timeout, its peer reading
   }
 });
 
+test("answers once a ping it reads between its close and its peer's", async () => {
+  await using started = await startDated({ closeTimeout: 2_000, heartbeat: Infinity });
+  const { port, server } = started;
+  const connection = nextServerEvent(server, 'connection');
+  const exchange = openExchange(
+    { answersCloses: false, host, port },
+    encoder.encode(upgradeRequest())
+  );
+  try {
+    const [, handle] = await connection;
+    const closing = server.close(handle);
+    expect(await exchange.next(2_000)).toEqual({ close: 1000 });
+    const payload = encoder.encode('bead');
+    exchange.send([{ fin: true, opcode: OPCODES.PING, payload }]);
+    const pong = await exchange.next(2_000);
+    expect(pong && 'pong' in pong ? [...pong.pong] : pong).toEqual([...payload]);
+    exchange.send([{ fin: true, opcode: OPCODES.CLOSE, payload: Uint8Array.of(3, 232) }]);
+    expect(await exchange.next(2_000)).toEqual({ end: true });
+    await closing;
+  } finally {
+    exchange.destroy();
+  }
+});
+
 test.describe('WebSocketTransportServer, its bounds', () => {
   test('bounds its connections, and those of one address, refusing an upgrade past them 503 busy before its 101, with Retry-After, and takes one once a connection closes', async () => {
     await using started = await startDated({

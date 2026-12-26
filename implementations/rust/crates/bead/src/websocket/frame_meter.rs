@@ -715,6 +715,11 @@ impl<S> Meter<S> {
         self.close_waits
     }
 
+    /// Whether the peer masks its frames, as a WebSocket client does.
+    pub(crate) const fn peer_masks(&self) -> bool {
+        self.frames.masked
+    }
+
     /// Its verdict, once it drew one.
     pub(crate) const fn verdict(&self) -> Option<&Verdict> {
         self.verdict.as_ref()

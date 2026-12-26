@@ -47,6 +47,7 @@ import {
   TRY_AGAIN_LATER,
 } from './frame';
 import { createFrameMeter, type IFrameVerdict, rateDueOf } from './frame-meter';
+import { closingPongOf } from './closing-pong';
 import { createMessageBudget } from './message-budget';
 import {
   assertHosts,
@@ -974,6 +975,16 @@ export const createWebSocketTransportServer = (
           });
         }
 
+        socket.on(
+          'ping',
+          closingPongOf(socket, {
+            raw,
+            masks: false,
+            hasFailed: () => {
+              return failures.has(socket);
+            },
+          })
+        );
         socket.on('pong', (data) => {
           beating.answer(data);
         });

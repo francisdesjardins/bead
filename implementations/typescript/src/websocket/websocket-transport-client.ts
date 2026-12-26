@@ -36,6 +36,7 @@ import {
 } from '../transport/heartbeat';
 import { bytesOf, createSendQueue, type ISendQueue } from './send-queue';
 import { createHold } from '../transport/hold';
+import { closingPongOf } from './closing-pong';
 import { noop } from '../runtime/noop';
 import { connectWordsOf } from '../net/connect-failure';
 import { connectTargetOf, type IConnectTarget } from '../net/connect-target';
@@ -735,6 +736,16 @@ export const createWebSocketTransportClient = (
                     };
 
                     socket.onclose = closed;
+                    socket.on?.(
+                      'ping',
+                      closingPongOf(socket, {
+                        raw,
+                        masks: true,
+                        hasFailed: () => {
+                          return failure !== undefined;
+                        },
+                      })
+                    );
                     // ! a heartbeat's drop that throws is the connection's error, and its end is
                     // told here, since that socket may never close: what it does after goes unheard
                     beating = beatOf({ raw, socket }, (reason) => {

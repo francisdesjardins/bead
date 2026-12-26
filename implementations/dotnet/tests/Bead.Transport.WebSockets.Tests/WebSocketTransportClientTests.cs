@@ -3770,6 +3770,36 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
     // the next frame the client sends on `stream`, its opcode and its payload unmasked; none once
     // its socket ended or was reset
     [Fact]
+    public async Task Answers_once_a_ping_it_reads_between_its_close_and_its_peer_s()
+    {
+        using var listener = new Listener(IPAddress.Loopback);
+        var connecting = _client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = listener.Port, CancellationToken = Cancelled });
+        var (peer, head) = await listener.Next();
+        using (peer)
+        {
+            await Listener.Upgrade(peer, head);
+            await connecting.WaitAsync(Patience, Cancelled);
+            var stream = peer.GetStream();
+            var closing = _client.CloseConnection();
+            var close = await FrameFrom(stream);
+            Assert.NotNull(close);
+            Assert.Equal(0x8, close.Value.Opcode);
+            Assert.Equal(new byte[] { 3, 232 }, close.Value.Payload);
+
+            await stream.WriteAsync(new byte[] { 0x89, 4, 0x62, 0x65, 0x61, 0x64 }, Cancelled);
+            var pong = await FrameFrom(stream);
+            Assert.NotNull(pong);
+            Assert.Equal(0xA, pong.Value.Opcode);
+            Assert.Equal("bead"u8.ToArray(), pong.Value.Payload);
+
+            await stream.WriteAsync(new byte[] { 0x88, 2, 3, 232 }, Cancelled);
+            peer.Client.Shutdown(SocketShutdown.Send);
+            Assert.Null(await FrameFrom(stream));
+            await closing.WaitAsync(Patience, Cancelled);
+        }
+    }
+
+    [Fact]
     public async Task Sends_its_automatic_WebSocket_pong_after_the_application_frame_that_holds_its_send()
     {
         using var listener = new Listener(IPAddress.Loopback);

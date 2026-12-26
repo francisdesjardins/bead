@@ -3559,6 +3559,43 @@ const startRaw = async () => {
   };
 };
 
+test("answers once a ping it reads between its close and its peer's", async () => {
+  await using raw = await startRaw();
+  await using client = createWebSocketTransportClient({ heartbeat: Infinity, WebSocket: WsClient });
+  const upgraded = raw.next();
+  await client.connect({ host, port: raw.port });
+  const socket = await upgraded;
+  const closed = Promise.withResolvers<number>();
+  const chunks: Buffer[] = [];
+  let closeRead = false;
+  socket.on('data', (chunk: Buffer) => {
+    chunks.push(chunk);
+    if (!closeRead) {
+      const code = closeCodeOfMasked(Buffer.concat(chunks));
+      if (code !== undefined) {
+        closeRead = true;
+        closed.resolve(code);
+      }
+    }
+  });
+  const ended = once(socket, 'end');
+  const closing = client.disconnect();
+
+  expect(await closed.promise).toBe(1000);
+  const payload = Uint8Array.of(0x62, 0x65, 0x61, 0x74);
+  socket.end(Buffer.concat([frameOf(0x9, payload), frameOf(0x8, Uint8Array.of(3, 232))]));
+  await ended;
+  await closing;
+
+  const pong = Buffer.concat(chunks).subarray(8);
+  expect([...pong.subarray(0, 2)]).toEqual([0x8a, 0x80 | payload.length]);
+  expect(pong).toHaveLength(6 + payload.length);
+  const decoded = pong.subarray(6).map((byte, index) => {
+    return byte ^ (pong[2 + index] ?? 0);
+  });
+  expect(decoded).toEqual(Buffer.from(payload));
+});
+
 // what a client tells once open, in order: each error's message, then its close
 const toldBy = (client: WebSocketTransportClient): unknown[][] => {
   const told: unknown[][] = [];

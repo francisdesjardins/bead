@@ -3396,6 +3396,26 @@ public sealed partial class WebSocketTransportServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Answers_once_a_ping_it_reads_between_its_close_and_its_peer_s()
+    {
+        await Start(new WebSocketTransportServerOptions { CloseTimeout = TimeSpan.FromSeconds(2), Heartbeat = Timeout.InfiniteTimeSpan });
+        var (peer, stream, handle) = await Raw();
+        using (peer)
+        {
+            var closing = _server.CloseConnection(handle);
+            Assert.Equal(0x8, (await FrameFrom(stream))?.Opcode);
+            await stream.WriteAsync(FrameOf((0x89, "bead"u8.ToArray())), Cancelled);
+            var pong = await FrameFrom(stream);
+            Assert.NotNull(pong);
+            Assert.Equal(0xA, pong.Value.Opcode);
+            Assert.Equal("bead"u8.ToArray(), pong.Value.Payload);
+            await stream.WriteAsync(FrameOf((0x88, new byte[] { 0x03, 0xe8 })), Cancelled);
+            Assert.Null(await FrameFrom(stream));
+            Assert.True(await closing.WaitAsync(Patience, Cancelled));
+        }
+    }
+
+    [Fact]
     public async Task Ends_its_answer_to_its_peer_s_close_at_its_close_timeout_its_peer_reading_nothing_the_close_told_as_the_peer_said()
     {
         await Start(new WebSocketTransportServerOptions
