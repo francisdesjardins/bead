@@ -9,6 +9,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A broker server transport's dispose gives its names back to its participant as it settles. Another
+  server transport of that participant may take them. A stop keeps them.
+- An OPEN to a name its broker did not let go is dropped if the server transport is disposed,
+  stopped or unstarted. It asks the let-go again. The client waits for another participant's answer
+  or for its connect timeout.
+- Over MQTT 5, a start lets a name go before it serves it alone where its broker holds it in its
+  group, or the reverse. The start fails where the broker refuses the let-go. The participant's
+  stop frees such a name.
 - On the C# side, `HttpCaller` refuses a null value with an `ArgumentNullException` that names it,
   whatever its payload's encoding. A `json` or a `raw` one threw a `NullReferenceException`.
 - **Breaking:** the TypeScript side's optional peers start at the version its tests run: `ws`
@@ -182,6 +190,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On the Rust side, a name taken again after its transport was dropped is served in the group the
+  new transport asks for.
 - On the C# and Rust sides, a server's start made while its participant connects anew settles, and
   that link serves its names, as on the TypeScript side.
 - On the TypeScript side, a client or a server built with its transport, `createWebSocketClient` or

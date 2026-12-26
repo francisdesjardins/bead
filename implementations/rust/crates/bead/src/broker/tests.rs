@@ -244,6 +244,9 @@ pub(super) struct Calling {
     pub(super) at_ping: Mutex<Option<AtPing>>,
     pub(super) at_let_go: Mutex<Option<AtPing>>,
     pub(super) calls: Mutex<Vec<String>>,
+    pub(super) name_subscriptions: Mutex<Vec<(String, Option<String>)>>,
+    pub(super) name_let_go_failure: Mutex<Option<String>>,
+    pub(super) accept_gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     pub(super) lives: Mutex<Vec<(&'static str, Option<Duration>)>>,
     pub(super) held: Mutex<Vec<tokio::sync::oneshot::Sender<()>>>,
     pub(super) inbox: Mutex<Vec<tokio::sync::oneshot::Sender<()>>>,
@@ -300,6 +303,9 @@ impl Calling {
             at_ping: Mutex::new(None),
             at_let_go: Mutex::new(None),
             calls: Mutex::default(),
+            name_subscriptions: Mutex::default(),
+            name_let_go_failure: Mutex::default(),
+            accept_gate: Mutex::default(),
             lives: Mutex::default(),
             held: Mutex::default(),
             inbox: Mutex::default(),
@@ -579,6 +585,12 @@ impl BrokerAdapter for Calling {
     ) -> crate::router::types::BoxFuture<Result<(), BrokerError>> {
         locked(&self.calls).push(format!("subscribe {}", topic.join("/")));
 
+        if let [_, place, name] = topic
+            && place == "s"
+        {
+            locked(&self.name_subscriptions).push((name.clone(), options.group.clone()));
+        }
+
         let place = topic.get(1).map(String::as_str);
         let last = topic.get(2).cloned().unwrap_or_default();
 
@@ -702,6 +714,14 @@ impl BrokerAdapter for Calling {
         locked(&self.calls).push(format!("unsubscribe {}", topic.join("/")));
 
         if topic.get(1).is_some_and(|place| place == "s")
+            && let Some(message) = locked(&self.name_let_go_failure).as_ref()
+        {
+            let failure = BrokerError::failed(message.clone());
+
+            return Box::pin(async move { Err(failure) });
+        }
+
+        if topic.get(1).is_some_and(|place| place == "s")
             && let Some(AtPing(called)) = locked(&self.at_let_go).take()
         {
             called();
@@ -764,6 +784,19 @@ impl BrokerAdapter for Calling {
 
         let parcel = parcel_of(&publication.payload);
         let kind = parcel.as_ref().map(|parcel| parcel.kind);
+
+        if kind == Some(super::parcel::kinds::ACCEPT)
+            && let Some(accept) = locked(&self.accept_gate).take()
+        {
+            let inner = self.inner.clone();
+
+            return Box::pin(async move {
+                accept
+                    .await
+                    .map_err(|_gone| BrokerError::failed("the ACCEPT was given up"))?;
+                inner.publish(publication).await
+            });
+        }
 
         if kind == Some(super::parcel::kinds::PING)
             && let Some(AtPing(called)) = locked(&self.at_ping).take()

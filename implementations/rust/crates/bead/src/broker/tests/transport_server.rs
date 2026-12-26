@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 
 use super::{
-    AtPing, AtServer, BrokerPair, BrokerPairOptions, Calling, PATIENCE, ServerTold, adapter_of,
-    broker, locked, participant_of, peer_of, publish_to, until,
+    AtPing, AtServer, BrokerPair, BrokerPairOptions, Calling, ServerTold, adapter_of, broker,
+    locked, participant_of, peer_of, publish_to, until,
 };
 use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerError, BrokerListener,
@@ -34,7 +34,6 @@ use crate::envelope::constants::{ProtocolCode, RouterSide};
 use crate::failures::errors::{ProgrammerError, Refusal, TransportError};
 use crate::failures::failure::ProcedureAddress;
 use crate::router::types::{BoxFuture, ConnectionHandle, RouterError, TransportMessage};
-use crate::server::{Server, ServerOptions};
 use crate::service::identity::IdentityRefusal;
 use crate::testing::acting::{ActingAdapter, settled};
 use crate::transport::{
@@ -1308,51 +1307,554 @@ async fn settles_a_dispose_its_participant_s_start_awaits() {
     participant.stop().await;
 }
 
+// spec 15.16
 #[tokio::test]
-async fn refuses_a_name_again_while_the_disposed_server_transport_that_served_it_is_held() {
+async fn gives_its_names_back_as_its_dispose_settles_and_none_at_its_stop() {
     let broker = broker();
-    let participant = participant_of(
-        &adapter_of(&broker, "server"),
+    let adapter = Arc::new(Calling {
+        holds_names: true,
+        holds_unsubscribes: true,
+        ..Calling::of(adapter_of(&broker, "server"))
+    });
+    let participant = BrokerParticipant::new(
+        Arc::<Calling>::clone(&adapter),
+        &BrokerParticipantOptions::default(),
+    )
+    .expect("a participant");
+    let options = BrokerTransportServerOptions::new(["a"]);
+    let unused = participant.server(&options).expect("an unstarted server");
+
+    unused.dispose().await.expect("disposed");
+    let server = participant
+        .server(&options)
+        .expect("its name was given back");
+    let reserved = || {
+        assert_eq!(
+            participant
+                .server(&options)
+                .expect_err("reserved")
+                .message(),
+            "the name a is served already by a server transport of this participant",
+        );
+    };
+
+    let starting = crate::testing::spawn(server.start());
+    until(|| adapter.naming() == 1, "its subscription asked").await;
+    assert!(adapter.grant_name());
+    starting.await.expect("joined").expect("started");
+    let stopping = crate::testing::spawn(server.stop());
+    until(|| adapter.unsubscribing() == 1, "its stop asks the let-go").await;
+    assert!(adapter.settle_unsubscribe(Ok(())));
+    stopping.await.expect("joined").expect("stopped");
+    reserved();
+
+    let failing = crate::testing::spawn(server.start());
+    until(|| adapter.naming() == 1, "its subscription asked again").await;
+    assert!(adapter.refuse_name(BrokerError::failed("the broker refuses")));
+    failing
+        .await
+        .expect("joined")
+        .expect_err("the start failed");
+    reserved();
+
+    let starting = crate::testing::spawn(server.start());
+    while !starting.is_finished() {
+        adapter.settle_unsubscribe(Ok(()));
+        adapter.grant_name();
+        super::settle().await;
+    }
+    starting.await.expect("joined").expect("started again");
+    let disposing = crate::testing::spawn(server.dispose());
+    until(
+        || adapter.unsubscribing() == 1,
+        "its dispose asks the let-go",
+    )
+    .await;
+    reserved();
+    assert!(adapter.settle_unsubscribe(Ok(())));
+    disposing.await.expect("joined").expect("disposed");
+
+    let replacement = participant
+        .server(&options)
+        .expect("its name was given back");
+    let starting = crate::testing::spawn(replacement.start());
+    until(|| adapter.naming() == 1, "its new subscription asked").await;
+    assert!(adapter.grant_name());
+    starting.await.expect("joined").expect("started");
+    let peer = participant_of(
+        &adapter_of(&broker, "client"),
         &BrokerParticipantOptions::default(),
     );
-    let options = BrokerTransportServerOptions::new(["interop"]);
-    let transport = participant.server(&options).expect("a server");
-    let wire: Arc<dyn ServerTransport> = Arc::new(transport.clone());
-    let server = Server::new(wire, &ServerOptions::default()).expect("a server");
+    let client = peer
+        .client(&BrokerTransportClientOptions::default())
+        .expect("a client");
 
-    transport.start().await.expect("started");
-    server.dispose().await.expect("disposed");
-    assert_eq!(transport.ready_state(), ReadyState::Closed, "closed");
+    client
+        .connect(&BrokerTransportClientConnectOptions::new("a"))
+        .await
+        .expect("connected");
+    server.dispose().await.expect("disposed again");
+    reserved();
+    peer.dispose().await;
+    let mark = adapter.calls().len();
 
-    let refused = participant.server(&options).expect_err("refused");
-
+    let disposing = crate::testing::spawn(participant.dispose());
+    until(
+        || adapter.unsubscribing() == 1,
+        "its participant's last let-go",
+    )
+    .await;
+    assert!(adapter.settle_unsubscribe(Ok(())));
+    disposing.await.expect("joined");
+    replacement
+        .dispose()
+        .await
+        .expect("disposed after its participant");
     assert_eq!(
-        refused.message(),
-        "the name interop is served already by a server transport of this participant",
-        "held still"
+        adapter.calls()[mark..]
+            .iter()
+            .filter(|call| *call == "unsubscribe bead/s/a")
+            .count(),
+        1
     );
 
-    // * let go of by its application: free again
-    drop(server);
-    drop(transport);
+    let late = participant
+        .server(&options)
+        .expect("its name was given back");
+    assert!(
+        late.start()
+            .await
+            .expect_err("disposed")
+            .to_string()
+            .contains("the participant server is disposed")
+    );
+}
 
-    // a last turn of what was dropped may hold it a moment more
-    let next = crate::testing::patience(PATIENCE, async {
-        loop {
-            if let Ok(next) = participant.server(&options) {
-                break next;
+// spec 15.21
+#[tokio::test]
+async fn asks_a_name_again_once_what_a_disposed_transport_left_under_way_on_it_was_answered_the_let_go_of_a_failed_start_or_a_subscription_its_dispose_met()
+ {
+    for is_failed_start in [true, false] {
+        let broker = broker();
+        let adapter = Arc::new(Calling {
+            holds_names: true,
+            holds_unsubscribes: is_failed_start,
+            ..Calling::of(adapter_of(&broker, "server"))
+        });
+        let participant = BrokerParticipant::new(
+            Arc::<Calling>::clone(&adapter),
+            &BrokerParticipantOptions::default(),
+        )
+        .expect("a participant");
+        participant.start().await.expect("linked");
+        let names = if is_failed_start {
+            vec!["a", "b"]
+        } else {
+            vec!["a"]
+        };
+        let first = participant
+            .server(&BrokerTransportServerOptions::new(names))
+            .expect("a server");
+        let opening = crate::testing::spawn(first.start());
+
+        until(
+            || adapter.naming() == if is_failed_start { 2 } else { 1 },
+            "the subscriptions held",
+        )
+        .await;
+
+        if is_failed_start {
+            assert!(adapter.grant_name());
+            until(|| participant.names().contains("a"), "its first name held").await;
+            assert!(adapter.refuse_name(BrokerError::failed("the broker refuses")));
+            until(|| opening.is_finished(), "its start fails").await;
+            opening.await.expect("joined").expect_err("refused");
+            until(
+                || adapter.unsubscribing() > 0,
+                "its failed start's let-go held",
+            )
+            .await;
+        }
+
+        first.dispose().await.expect("disposed");
+        let mark = adapter.calls().len();
+        let second = participant
+            .server(&BrokerTransportServerOptions::new(["a"]))
+            .expect("the name returned");
+        let starting = crate::testing::spawn(second.start());
+
+        crate::testing::rest(Duration::from_millis(2500)).await;
+        assert!(!starting.is_finished());
+        let no_calls: [String; 0] = [];
+        assert_eq!(adapter.calls()[mark..], no_calls);
+        if is_failed_start {
+            while adapter.settle_unsubscribe(Ok(())) {}
+        } else {
+            assert!(adapter.grant_name());
+        }
+
+        until(|| adapter.naming() == 1, "the second subscription asked").await;
+        assert!(adapter.grant_name());
+        starting.await.expect("joined").expect("started");
+        assert_eq!(second.ready_state(), ReadyState::Open);
+        assert_eq!(adapter.calls()[mark..], ["subscribe bead/s/a"]);
+        assert_eq!(
+            adapter
+                .calls()
+                .iter()
+                .filter(|call| *call == "unsubscribe bead/s/a")
+                .count(),
+            1
+        );
+
+        let peer = participant_of(
+            &adapter_of(&broker, "client"),
+            &BrokerParticipantOptions::default(),
+        );
+        let client = peer
+            .client(&BrokerTransportClientOptions::default())
+            .expect("a client");
+        client
+            .connect(&BrokerTransportClientConnectOptions::new("a"))
+            .await
+            .expect("connected");
+        peer.dispose().await;
+        let disposing = crate::testing::spawn(participant.dispose());
+        while !disposing.is_finished() {
+            adapter.settle_unsubscribe(Ok(()));
+            super::settle().await;
+        }
+        disposing.await.expect("joined");
+    }
+}
+
+// spec 15.16
+#[tokio::test]
+async fn serves_a_name_taken_again_as_its_new_transport_says_alone_or_in_its_group_and_leaves_the_disposed_one_nothing_of_it()
+ {
+    for starts_in_group in [true, false] {
+        let broker = broker();
+        let adapter = Arc::new(Calling::of(adapter_of(&broker, "server")));
+        let participant = BrokerParticipant::new(
+            Arc::<Calling>::clone(&adapter),
+            &BrokerParticipantOptions::default(),
+        )
+        .expect("a participant");
+        let mut retired = Vec::new();
+
+        for round in 0_u8..6 {
+            let options = BrokerTransportServerOptions {
+                is_in_group: Some(if round % 2 == 0 {
+                    starts_in_group
+                } else {
+                    !starts_in_group
+                }),
+                ..BrokerTransportServerOptions::new(["a"])
+            };
+            let server = participant.server(&options).expect("a server");
+            let told = Arc::new(ServerTold::default());
+
+            server.listen(Arc::new(AtServer(Arc::clone(&told))));
+            server.start().await.expect("started");
+            assert_eq!(
+                server
+                    .gauges()
+                    .and_then(|gauges| gauges.counts.get("names").copied()),
+                Some(1)
+            );
+            if round < 5 {
+                server.dispose().await.expect("disposed");
+                assert_eq!(
+                    server
+                        .gauges()
+                        .and_then(|gauges| gauges.counts.get("names").copied()),
+                    Some(0)
+                );
+                retired.push((server, told));
+            } else {
+                let publisher = adapter_of(&broker, "publisher");
+
+                publisher
+                    .start(BrokerStart::default())
+                    .await
+                    .expect("linked");
+                publish_to(&publisher, (["bead", "s", "a"], vec![0])).await;
+                until(
+                    || locked(&told.errors).len() == 1,
+                    "the serving transport heard the report",
+                )
+                .await;
+                assert!(
+                    retired
+                        .iter()
+                        .all(|(_, told)| locked(&told.errors).is_empty())
+                );
+                publisher.stop().await;
+                server.dispose().await.expect("disposed");
+            }
+        }
+
+        {
+            let names = locked(&adapter.name_subscriptions);
+            assert_eq!(names[0].1.as_deref(), starts_in_group.then_some("a"));
+            assert_eq!(names[1].1.as_deref(), (!starts_in_group).then_some("a"));
+        }
+        assert_eq!(
+            adapter.calls()[2..5],
+            [
+                "subscribe bead/s/a",
+                "unsubscribe bead/s/a",
+                "subscribe bead/s/a"
+            ]
+        );
+        participant.dispose().await;
+    }
+}
+
+// spec 15.21
+#[tokio::test]
+async fn drops_an_open_to_a_name_its_broker_did_not_let_go_once_its_transport_is_disposed_or_stopped_or_another_was_built_and_never_started_and_asks_that_let_go_again()
+ {
+    use crate::debug::participant::{ParcelVerdict, ParticipantDebugEvent};
+
+    for state in ["disposed", "disposed and dropped", "stopped", "unstarted"] {
+        let broker = broker();
+        let adapter = Arc::new(Calling::of(adapter_of(&broker, "server")));
+        let participant = BrokerParticipant::new(
+            Arc::<Calling>::clone(&adapter),
+            &BrokerParticipantOptions::default(),
+        )
+        .expect("a participant");
+        let (release, gate) = oneshot::channel();
+        let receiving = Arc::new(Calling::of(adapter_of(&broker, "other")));
+        *locked(&receiving.accept_gate) = Some(gate);
+        let other = BrokerParticipant::new(receiving, &BrokerParticipantOptions::default())
+            .expect("a participant");
+        let peer = participant_of(
+            &adapter_of(&broker, "client"),
+            &BrokerParticipantOptions::default(),
+        );
+        let options = BrokerTransportServerOptions::new(["a"]);
+        let first = participant.server(&options).expect("a server");
+        let second = other.server(&options).expect("another server");
+        let told = Arc::new(ServerTold::default());
+        let reports = Arc::new(Mutex::new(Vec::new()));
+        let reporting = Arc::clone(&reports);
+        let off_topic = Arc::new(Mutex::new(Vec::new()));
+        let tracing = Arc::clone(&off_topic);
+
+        participant.on_error(Arc::new(move |error: &RouterError| {
+            locked(&reporting).push(error.to_string());
+        }));
+        participant.on_debug(Arc::new(move |event: &ParticipantDebugEvent| {
+            if event.verdict == Some(ParcelVerdict::OffTopic) {
+                locked(&tracing).push(event.topic.as_ref().map(|topic| topic.join("/")));
+            }
+        }));
+        first.listen(Arc::new(AtServer(Arc::clone(&told))));
+        first.start().await.expect("started");
+        *locked(&adapter.name_let_go_failure) = Some("the broker refuses".to_owned());
+        let _first = if state == "stopped" {
+            first.stop().await.expect("stopped");
+            Some(first)
+        } else {
+            first.dispose().await.expect("disposed");
+            (state != "disposed and dropped").then_some(first)
+        };
+        let _unstarted = (state == "unstarted").then(|| {
+            let server = participant.server(&options).expect("the name returned");
+
+            server.listen(Arc::new(AtServer(Arc::clone(&told))));
+            server
+        });
+
+        second.start().await.expect("another server started");
+        let client = peer
+            .client(&BrokerTransportClientOptions::default())
+            .expect("a client");
+        let connecting =
+            crate::testing::spawn(client.connect(&BrokerTransportClientConnectOptions::new("a")));
+        let asked = || {
+            adapter
+                .calls()
+                .iter()
+                .filter(|call| *call == "unsubscribe bead/s/a")
+                .count()
+        };
+
+        until(|| asked() == 2, "its let-go asked again").await;
+        release.send(()).expect("the other server can answer");
+        connecting.await.expect("joined").expect("connected");
+        assert_eq!(client.ready_state(), ReadyState::Open);
+        other.dispose().await;
+
+        let alone = peer
+            .client(&BrokerTransportClientOptions::default())
+            .expect("another client");
+        let timeout = Duration::from_millis(2500);
+        let result = alone
+            .connect(&BrokerTransportClientConnectOptions {
+                timeout: Some(timeout),
+                ..BrokerTransportClientConnectOptions::new("a")
+            })
+            .await;
+
+        assert!(matches!(result, Err(TransportError::TimedOut(after)) if after == timeout));
+        assert_eq!(asked(), 3);
+        assert_eq!(*locked(&reports), ["the broker refuses"]);
+        assert!(locked(&told.refusals).is_empty());
+        assert_eq!(
+            locked(&off_topic).len(),
+            if state.starts_with("disposed") { 2 } else { 0 }
+        );
+        participant.stop().await;
+        assert_eq!(asked(), 4);
+        peer.dispose().await;
+        participant.dispose().await;
+    }
+}
+
+#[tokio::test]
+async fn drops_an_open_to_a_name_whose_transport_was_dropped_undisposed_and_lets_it_go_before_it_is_served_otherwise()
+ {
+    for is_open_sent in [true, false] {
+        let broker = broker();
+        let adapter = Arc::new(Calling::of(adapter_of(&broker, "server")));
+        let participant = BrokerParticipant::new(
+            Arc::<Calling>::clone(&adapter),
+            &BrokerParticipantOptions::default(),
+        )
+        .expect("a participant");
+        let first = participant
+            .server(&BrokerTransportServerOptions::new(["a"]))
+            .expect("a server");
+
+        first.start().await.expect("started");
+        drop(first);
+
+        if is_open_sent {
+            let peer = participant_of(
+                &adapter_of(&broker, "client"),
+                &BrokerParticipantOptions::default(),
+            );
+            let client = peer
+                .client(&BrokerTransportClientOptions::default())
+                .expect("a client");
+            let timeout = Duration::from_millis(2500);
+            let outcome = client
+                .connect(&BrokerTransportClientConnectOptions {
+                    timeout: Some(timeout),
+                    ..BrokerTransportClientConnectOptions::new("a")
+                })
+                .await;
+            assert!(matches!(outcome, Err(TransportError::TimedOut(after)) if after == timeout));
+            assert!(
+                adapter
+                    .calls()
+                    .iter()
+                    .any(|call| call == "unsubscribe bead/s/a")
+            );
+            peer.dispose().await;
+        } else {
+            let second = participant
+                .server(&BrokerTransportServerOptions {
+                    is_in_group: Some(true),
+                    ..BrokerTransportServerOptions::new(["a"])
+                })
+                .expect("its name was given back");
+
+            second.start().await.expect("started");
+            assert_eq!(
+                adapter.calls()[2..5],
+                [
+                    "subscribe bead/s/a",
+                    "unsubscribe bead/s/a",
+                    "subscribe bead/s/a"
+                ]
+            );
+            assert_eq!(
+                locked(&adapter.name_subscriptions)
+                    .last()
+                    .and_then(|subscription| subscription.1.as_deref()),
+                Some("a")
+            );
+            second.dispose().await.expect("disposed");
+        }
+
+        participant.dispose().await;
+    }
+}
+
+// spec 15.21
+#[tokio::test]
+async fn lets_go_again_of_a_name_its_broker_holds_otherwise_before_it_asks_it_alone_or_in_its_group_and_fails_its_start_where_its_broker_does_not()
+ {
+    for starts_in_group in [true, false] {
+        for is_again_refused in [true, false] {
+            let broker = broker();
+            let adapter = Arc::new(Calling::of(adapter_of(&broker, "server")));
+            let participant = BrokerParticipant::new(
+                Arc::<Calling>::clone(&adapter),
+                &BrokerParticipantOptions::default(),
+            )
+            .expect("a participant");
+            let first = participant
+                .server(&BrokerTransportServerOptions {
+                    is_in_group: Some(starts_in_group),
+                    ..BrokerTransportServerOptions::new(["a"])
+                })
+                .expect("a server");
+            first.start().await.expect("started");
+            *locked(&adapter.name_let_go_failure) = Some("the broker refuses".to_owned());
+            first.dispose().await.expect("disposed");
+
+            let second = participant
+                .server(&BrokerTransportServerOptions {
+                    is_in_group: Some(!starts_in_group),
+                    ..BrokerTransportServerOptions::new(["a"])
+                })
+                .expect("the name returned");
+            if is_again_refused {
+                let how = if starts_in_group {
+                    "in its group"
+                } else {
+                    "alone"
+                };
+                let failure = second
+                    .start()
+                    .await
+                    .expect_err("its name is still held otherwise");
+                assert!(failure.to_string().contains(&format!(
+                    "the name a is still held {how}, its let-go having failed"
+                )));
+                assert_eq!(locked(&adapter.name_subscriptions).len(), 1);
+                participant.stop().await;
+                participant.start().await.expect("started again");
+            } else {
+                *locked(&adapter.name_let_go_failure) = None;
             }
 
-            crate::testing::rest(Duration::from_millis(5)).await;
+            second.start().await.expect("started");
+            assert_eq!(second.ready_state(), ReadyState::Open);
+            assert_eq!(
+                locked(&adapter.name_subscriptions)
+                    .last()
+                    .and_then(|subscription| subscription.1.as_deref()),
+                (!starts_in_group).then_some("a")
+            );
+            let calls = adapter.calls();
+            let changes: Vec<_> = calls
+                .iter()
+                .filter(|call| call.ends_with("bead/s/a"))
+                .collect();
+            assert_eq!(
+                changes[changes.len() - 2..],
+                ["unsubscribe bead/s/a", "subscribe bead/s/a"]
+            );
+            *locked(&adapter.name_let_go_failure) = None;
+            participant.dispose().await;
         }
-    })
-    .await
-    .expect("taken again");
-
-    next.start().await.expect("started");
-    assert_eq!(next.ready_state(), ReadyState::Open, "it serves");
-    next.stop().await.expect("stopped");
-    participant.stop().await;
+    }
 }
 
 // spec 15.21

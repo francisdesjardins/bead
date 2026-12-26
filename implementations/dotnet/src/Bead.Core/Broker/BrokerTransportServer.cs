@@ -277,7 +277,7 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     public Gauges Gauges()
     {
         // * its participant's word on its names, read before its own gate
-        var names = _participant.HeldOf(_options.Names);
+        var names = _participant.HeldOf(this);
 
         lock (_gate)
         {
@@ -394,10 +394,18 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
     /// Stops it, as <see cref="Stop"/>, then ends it for good (decision 0003): a start after it is
     /// its application's misuse, an <see cref="ObjectDisposedException"/>, its state kept; a later
     /// dispose settles with the first. Its participant is its application's to dispose.
+    /// Its names are given back to its participant as the dispose settles.
     /// </summary>
     public async ValueTask DisposeAsync()
     {
-        await _life.Dispose(Stopping);
+        try
+        {
+            await _life.Dispose(Stopping);
+        }
+        finally
+        {
+            _participant.GiveBack(this);
+        }
     }
 
     // waits for `task` until `ending`: what it gives up goes on, and what that fails with later is
@@ -676,6 +684,14 @@ public sealed class BrokerTransportServer : IServerTransport, IAsyncDisposable, 
 
         if (reading.Verdict != ParcelVerdict.Taken || open.Kind != BrokerParcelKinds.Open)
         {
+            return;
+        }
+
+        // ! closed or never started, its name left held: another may serve it, whose ACCEPT a refusal would beat
+        if (_life.ReadyState is ReadyState.Closed or ReadyState.Uninitialized && _participant.IsLeft(name))
+        {
+            _participant.AskLetGoAgain(name);
+
             return;
         }
 

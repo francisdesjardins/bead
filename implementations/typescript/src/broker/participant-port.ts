@@ -152,6 +152,9 @@ export interface IBrokerParticipantPort {
    * again (spec 15.21).
    */
   release(name: string): void;
+
+  /** Whether the broker holds this name and no server wants it. */
+  isLeft(name: string): boolean;
   report(error: Error): void;
   /**
    * A RESET of `connection`'s pair to its peer's inbox, once it was forgotten: held to no
@@ -159,7 +162,7 @@ export interface IBrokerParticipantPort {
    */
   reset(connection: IBrokerConnection): void;
   /** Holds `names` for one server's transport of it; one another holds already is a {@link ProgrammerError}. */
-  reserve(names: readonly string[]): void;
+  reserve(names: readonly string[]): () => void;
   serve(name: string, serving: IBrokerServing): void;
   /**
    * Subscribes `name`, in its group when given, while wanted, and lets it go once not: settles once

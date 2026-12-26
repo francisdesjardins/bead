@@ -5423,18 +5423,12 @@ test.describe('broker participant', () => {
         }
 
         if (late !== undefined) {
-          // * an OPEN its broker hands the name: refused 503, its let-go asked once more
+          // * an OPEN its broker hands the name: dropped, its let-go asked once more
           await openFrom(late, { id: 'late', opener: HALF });
           await untilHolds(() => {
-            return late.heard.length === 1 && askedOf(control, 'unsubscribe') === asked + 2;
+            return askedOf(control, 'unsubscribe') === asked + 2;
           });
-          await settled();
-          expect(
-            late.heard.map(({ parcel }) => {
-              return [parcel?.kind, parcel?.status];
-            }),
-            `${leg}: refused 503`
-          ).toEqual([[ParcelKind.REFUSE, 503]]);
+          expect(late.heard, leg).toEqual([]);
         }
 
         expect(askedOf(control, 'unsubscribe') - asked, `${leg}: its asks`).toBe(
@@ -5744,7 +5738,7 @@ test.describe('broker participant', () => {
     }
   });
 
-  test("asks again the let-go of a name its stopped server's transport refuses an OPEN to, and tells it once let go (spec 15.21)", async () => {
+  test("asks again the let-go of a name its stopped server's transport drops an OPEN to, and tells it once let go (spec 15.21)", async () => {
     for (const isRefusedAgain of [false, true]) {
       const what = isRefusedAgain ? 'its second ask refused' : 'its second ask granted';
       const control = createNameControl();
@@ -5760,20 +5754,29 @@ test.describe('broker participant', () => {
 
         const from = controlled.told.length;
 
-        // * an OPEN refused 503 asks its let-go again
+        const seen: string[] = [];
+
+        controlled.participant.on('debug', (event) => {
+          if (event.direction === 'rx' && event.kind === 'OPEN') {
+            seen.push(event.id ?? '');
+          }
+        });
+
+        // * an OPEN dropped asks its let-go again
         await openFrom(first, { id: 'first', opener: HALF });
         await untilHolds(() => {
-          return first.heard.length === 1 && control.unsubscribes.length === 1;
+          return control.unsubscribes.length === 1;
         });
 
         // * another, while that ask is under way, asks nothing
         await openFrom(second, { id: 'second', opener: HALF });
         await untilHolds(() => {
-          return second.heard.length === 1;
+          return seen.includes('second');
         });
-        await settled();
-        expect(askedOf(control, 'unsubscribe'), `${what}: one ask under way`).toBe(2);
-        expect(controlled.served.refusals, what).toEqual([503, 503]);
+        expect(first.heard, what).toEqual([]);
+        expect(second.heard, what).toEqual([]);
+        expect(askedOf(control, 'unsubscribe'), what).toBe(2);
+        expect(controlled.served.refusals, what).toEqual([]);
 
         if (isRefusedAgain) {
           control.unsubscribes[0]?.refuse();
@@ -5977,6 +5980,68 @@ test.describe('broker participant', () => {
         passAll(control);
         await controlled.participant.stop();
       }
+    }
+
+    const control = createNameControl();
+    const wrap = control.wrap;
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const groups: (string | undefined)[] = [];
+    let isHoldingStart = false;
+
+    control.wrap = (adapter) => {
+      const wrapped = wrap(adapter);
+      const subscribe = wrapped.subscribe;
+
+      return Object.assign(wrapped, {
+        start: async (options?: Parameters<IBrokerAdapter['start']>[0]) => {
+          if (isHoldingStart) {
+            held.resolve();
+            await release.promise;
+          }
+
+          return adapter.start(options);
+        },
+        subscribe: (topic: BrokerTopic, options?: Parameters<IBrokerAdapter['subscribe']>[1]) => {
+          if (topic[1] === 's') {
+            groups.push(options?.group);
+          }
+
+          return subscribe(topic, options);
+        },
+      });
+    };
+
+    const controlled = await controlledOf(control);
+
+    try {
+      control.isHoldingUnsubscribes = true;
+      const disposing = controlled.server[Symbol.asyncDispose]();
+
+      await untilHolds(() => {
+        return control.unsubscribes.length === 1;
+      });
+      isHoldingStart = true;
+      controlled.adapter.lose();
+      await held.promise;
+      await disposing;
+      const next = controlled.participant.server({ isInGroup: true, names: ['interop'] });
+
+      await next.start();
+      expect(next.isOpen()).toBe(true);
+      expect(groups).toEqual([undefined]);
+      control.isHoldingUnsubscribes = false;
+      release.resolve();
+      await untilHolds(() => {
+        return controlled.participant.isLinked;
+      });
+      expect(groups).toEqual([undefined, 'interop']);
+      expect(holdingOf({ ...controlled, server: next })).toEqual({ gauge: 1, names: ['interop'] });
+    } finally {
+      release.resolve();
+      answerAll(control);
+      passAll(control);
+      await controlled.participant.stop();
     }
   });
 

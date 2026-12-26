@@ -297,6 +297,13 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     /// <summary>Each call its participant made of it, in order.</summary>
     public ConcurrentQueue<string> Calls { get; } = new();
 
+    public ConcurrentQueue<(string Name, string? Group)> NameSubscriptions { get; } = new();
+
+    public Exception? NameLetGoFailure { get; set; }
+
+    public Task? AcceptGate { get; init; }
+
+
     /// <summary>
     /// What it gave its participant for each subscription to a server's name it held, in order: what
     /// a test awaits to know that answer is on its participant's scheduler.
@@ -543,6 +550,10 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     public Task Subscribe(IReadOnlyList<string> topic, BrokerSubscription? subscription = null)
     {
         Calls.Enqueue($"subscribe {string.Join('/', topic)}");
+        if (topic is [_, "s", var name])
+        {
+            NameSubscriptions.Enqueue((name, subscription?.Group));
+        }
 
         if (AtSubscribe?.Invoke(topic) is { } answered)
         {
@@ -590,6 +601,11 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
     {
         Calls.Enqueue($"unsubscribe {string.Join('/', topic)}");
         AtUnsubscribe?.Invoke();
+
+        if (topic is [_, "s", _] && NameLetGoFailure is { } failed)
+        {
+            return Task.FromException(failed);
+        }
 
         if (HoldsUnsubscribes && topic is [_, "s", _])
         {
@@ -688,7 +704,15 @@ internal sealed class CallingAdapter(MemoryBrokerAdapter inner) : IBrokerAdapter
             return settle.Task;
         }
 
-        return inner.Publish(publication);
+        return kind == BrokerParcelKinds.Accept && AcceptGate is { } gate
+            ? PublishAfter(publication, gate)
+            : inner.Publish(publication);
+    }
+
+    private async Task<BrokerPublished> PublishAfter(BrokerPublication publication, Task gate)
+    {
+        await gate;
+        return await inner.Publish(publication);
     }
 
     public long MaximumPayloadBytes(IReadOnlyList<string> topic)

@@ -509,7 +509,7 @@ order, it:
    and connects to `client.<key>.connect`, whose `server` is the name it calls.
 
 Two broker keys given one name are refused by the runtime: a broker's server transport refuses a
-name its names give twice, as it refuses one another server transport of its participant serves
+name its names give twice, as it refuses one another server transport of its participant has
 (spec 15.16). The wiring passes every key's name, so the refusal reaches `createWiring`,
 `new BeadWiring` and `Wiring::new` with no check of its own.
 

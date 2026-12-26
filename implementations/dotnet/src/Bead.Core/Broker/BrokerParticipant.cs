@@ -620,8 +620,9 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
     /// <summary>
     /// A server transport over it, serving <see cref="BrokerTransportServerOptions.Names"/>; a name
-    /// they give twice, or one another of its server transports serves, is an
-    /// <see cref="ArgumentException"/> (spec 15.16).
+    /// they give twice, or one another of its server transports has until its dispose settles, is
+    /// an <see cref="ArgumentException"/> (spec 15.16). A name its broker refuses to let go is
+    /// freed by this participant's stop.
     /// </summary>
     public BrokerTransportServer Server(BrokerTransportServerOptions options)
     {
@@ -646,6 +647,22 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
 
         return server;
+    }
+
+    internal void GiveBack(BrokerTransportServer server)
+    {
+        lock (_gate)
+        {
+            foreach (var name in server.Names)
+            {
+                if (_names.GetValueOrDefault(name) == server)
+                {
+                    _names.Remove(name);
+                }
+            }
+
+            _servers.Remove(server);
+        }
     }
 
     /// <summary>A client transport over it, of one connection at a time.</summary>
@@ -823,10 +840,12 @@ public sealed class BrokerParticipant : IAsyncDisposable
         {
             List<BrokerTransportServer> serving;
             Task? reconnection;
+            List<string> unheld;
 
             lock (_gate)
             {
                 serving = [.. _servers];
+                unheld = [.. _records.Keys.Where((name) => { return !_names.ContainsKey(name); })];
                 reconnection = _reconnection;
             }
 
@@ -837,7 +856,10 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 ? serving.Select((server) =>
                 {
                     return server.LettingGo();
-                }).ToList()
+                }).Concat(unheld.Select((name) =>
+                {
+                    return Unsubscribe((name, NameLetGoCause.ParticipantStop));
+                })).ToList()
                 : [];
             // * each OPEN its server's transports hold until its link is up: refused 503 at its call
             // while its adapter is up, handed before its stop, forgotten otherwise, telling nothing
@@ -1298,13 +1320,26 @@ public sealed class BrokerParticipant : IAsyncDisposable
             return Task.FromResult(true);
         }
 
-        // ! the link sets this before reading its servers, so it asks the wanted name itself
+        if (IsHeldOtherwise((name.Name, record)))
+        {
+            _ = Unsubscribe((name.Name, NameLetGoCause.Again));
+            record.Waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            return record.Waiting.Task;
+        }
+
+        // ! no link asks its names yet: wanted, for the next one to ask
         if (!_areNamesAsked)
         {
             return Task.FromResult(false);
         }
 
         return Subscribing((name.Name, record));
+    }
+
+    private bool IsHeldOtherwise((string Name, NameRecord Record) asked)
+    {
+        return _heldNames.TryGetValue(asked.Name, out var group) && group != asked.Record.Group;
     }
 
     /// <summary>
@@ -1380,6 +1415,11 @@ public sealed class BrokerParticipant : IAsyncDisposable
     /// server does not want it, a let-go of it having failed, asks that let-go again, unless one is
     /// under way; a failure of it reported no more (spec 15.18, 15.21).
     /// </summary>
+    internal bool IsLeft(string name)
+    {
+        return _records.TryGetValue(name, out var record) && record.IsResidual && !record.IsWanted && IsHeld(name);
+    }
+
     internal void AskLetGoAgain(string name)
     {
         if (_records.TryGetValue(name, out var record) && record.IsResidual && !record.IsWanted && IsHeld(name))
@@ -1388,12 +1428,15 @@ public sealed class BrokerParticipant : IAsyncDisposable
         }
     }
 
-    /// <summary>The names of <paramref name="names"/> its broker holds: what a server's transport counts.</summary>
-    internal int HeldOf(IReadOnlyList<string> names)
+    /// <summary>The names of <paramref name="server"/> its broker holds: what a server's transport counts.</summary>
+    internal int HeldOf(BrokerTransportServer server)
     {
         lock (_gate)
         {
-            return names.Count(_heldNames.ContainsKey);
+            return server.Names.Count((name) =>
+            {
+                return _heldNames.ContainsKey(name) && _names.GetValueOrDefault(name) == server;
+            });
         }
     }
 
@@ -1443,7 +1486,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
     {
         var (name, record) = subscribing;
         var stop = Captured();
-        var asked = new NameSubscription { Link = _linkEpoch };
+        var asked = new NameSubscription { Group = record.Group, Link = _linkEpoch };
         Exception? failure = null;
 
         record.Subscription = asked;
@@ -1487,13 +1530,13 @@ public sealed class BrokerParticipant : IAsyncDisposable
             {
                 record.IsResidual = false;
                 isHeld = true;
-                Hold((name, record));
+                Hold((name, asked.Group));
             }
             else if (asked.IsLetGoFailed && asked.IsHoldable && !IsStopping)
             {
                 // * a let-go that met it failed first: held, told once, after its report
                 record.IsResidual = true;
-                Hold((name, record));
+                Hold((name, asked.Group));
             }
             else
             {
@@ -1596,7 +1639,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
                     if (met.IsGranted)
                     {
                         record.IsResidual = true;
-                        Hold((name, record));
+                        Hold((name, met.Group));
                     }
                     else
                     {
@@ -1623,6 +1666,13 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
         record.Waiting = null;
 
+        if (record.IsWanted && IsHeldOtherwise(waited))
+        {
+            waiting.TrySetException(new IOException($"the name {name} is still held {(_heldNames[name] is null ? "alone" : "in its group")}, its let-go having failed"));
+
+            return;
+        }
+
         if (record.IsWanted && (!IsHeld(name) || record.IsResidual))
         {
             _ = Forwarded((Subscribing(waited), waiting));
@@ -1648,14 +1698,14 @@ public sealed class BrokerParticipant : IAsyncDisposable
 
     // in its turn: a name held, told once, as its broker said: at once on a link up, and as its link
     // tells up where it connects, its pull reading it held from now on (debugging 13.5)
-    private void Hold((string Name, NameRecord Record) held)
+    private void Hold((string Name, string? Group) held)
     {
-        var (name, record) = held;
+        var (name, group) = held;
         bool isUp;
 
         lock (_gate)
         {
-            if (!_heldNames.TryAdd(name, record.Group))
+            if (!_heldNames.TryAdd(name, group))
             {
                 return;
             }
@@ -1666,14 +1716,14 @@ public sealed class BrokerParticipant : IAsyncDisposable
         // * kept whether or not its trace is watched: a listener that comes before its up hears it
         if (!isUp)
         {
-            _heldForUp.Add((name, record.Group));
+            _heldForUp.Add((name, group));
 
             return;
         }
 
         if (IsDebugging)
         {
-            Trace(new ParticipantDebugEvent { Event = "names", Name = name, IsHeld = true, Group = record.Group });
+            Trace(new ParticipantDebugEvent { Event = "names", Name = name, IsHeld = true, Group = group });
         }
     }
 
@@ -1800,6 +1850,8 @@ public sealed class BrokerParticipant : IAsyncDisposable
     // granted it first, and what releases it once its link ended
     private sealed class NameSubscription
     {
+        public string? Group { get; init; }
+
         public long Link { get; init; }
 
         public bool IsMet { get; set; }
@@ -1923,6 +1975,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
             // adapter's stop, within that stop's bounds, before it fails: its next attempt or start
             // links anew, and a stop called meanwhile awaits that end (spec 15.21)
             _isAdapterUp = false;
+            _areNamesAsked = false;
 
             var ending = _adapter.Stop();
 
@@ -2477,6 +2530,7 @@ public sealed class BrokerParticipant : IAsyncDisposable
                 if (server is null)
                 {
                     TraceIncoming(null, (message, ParcelVerdict.OffTopic));
+                    AskLetGoAgain(name);
                     return;
                 }
                 var read = BrokerParcels.Read(message.Payload);

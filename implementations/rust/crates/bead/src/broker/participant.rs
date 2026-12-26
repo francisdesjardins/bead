@@ -46,8 +46,8 @@ use crate::broker::parcel::{
 use crate::broker::sequence::{Budget, PartTaking, Parts, PartsBounds, Sequence, Taking, cut};
 use crate::broker::transport_client::{BrokerTransportClient, BrokerTransportClientOptions};
 use crate::broker::transport_server::{
-    BrokerTransportServer, BrokerTransportServerOptions, NameRecords, ServerInner, end_names,
-    first_refused,
+    BrokerTransportServer, BrokerTransportServerOptions, NameRecords, Naming, ServerInner,
+    end_names, first_refused,
 };
 use crate::debug::DebugDirection;
 use crate::debug::participant::{ParcelVerdict, ParticipantDebugEvent, ParticipantDebugListener};
@@ -550,6 +550,10 @@ pub(crate) struct Config {
     pub(crate) records: Mutex<NameRecords>,
 }
 
+fn is_of(held: &Weak<ServerInner>, server: &Arc<ServerInner>) -> bool {
+    core::ptr::eq(held.as_ptr(), Arc::as_ptr(server))
+}
+
 impl Config {
     /// Builds and tells a trace only while watched, with no clock reading (debugging 13.10).
     pub(crate) fn debug<F: FnOnce() -> ParticipantDebugEvent>(&self, event: F) {
@@ -582,10 +586,41 @@ impl Config {
     }
 
     /// How many of `names` its broker holds, by its word: a server's `names` gauge.
-    pub(crate) fn held_of(&self, names: &[String]) -> usize {
+    pub(crate) fn held_of(&self, server: &Arc<ServerInner>) -> usize {
+        let names = locked(&self.names);
         let held = locked(&self.held_names);
 
-        names.iter().filter(|name| held.contains(*name)).count()
+        server
+            .served()
+            .iter()
+            .filter(|name| {
+                held.contains(*name) && names.get(*name).is_some_and(|by| is_of(by, server))
+            })
+            .count()
+    }
+
+    /// As `server`'s dispose settles: its names held by no transport, and it told nothing more.
+    pub(crate) fn give_back(&self, server: &Arc<ServerInner>) {
+        let mut names = locked(&self.names);
+
+        for name in server.served() {
+            if names.get(name).is_some_and(|by| is_of(by, server)) {
+                names.remove(name);
+            }
+        }
+
+        drop(names);
+        locked(&self.servers).retain(|other| other.strong_count() > 0 && !is_of(other, server));
+    }
+
+    fn unheld(&self) -> BTreeSet<String> {
+        let names = locked(&self.names);
+
+        locked(&self.records)
+            .names()
+            .filter(|name| names.get(*name).is_none_or(|by| by.strong_count() == 0))
+            .cloned()
+            .collect()
     }
 
     /// A name held by its broker's word, after its acknowledgement, read by pull at once; told
@@ -1965,7 +2000,9 @@ impl ParticipantState {
             [root, place, name] if !message.is_retained() && *root == self.config.root => {
                 match place.as_str() {
                     "i" => *name == self.config.id,
-                    "s" => locked(&self.config.names).contains_key(name),
+                    "s" => locked(&self.config.names)
+                        .get(name)
+                        .is_some_and(|by| by.strong_count() > 0),
                     "d" => self.departures.contains_key(name),
                     _ => false,
                 }
@@ -1992,6 +2029,19 @@ impl ParticipantState {
                     None,
                 ),
             );
+
+            // * a name none of its server transports has: its let-go asked again
+            if !message.is_retained()
+                && let [root, place, name] = message.topic()
+                && *root == self.config.root
+                && place == "s"
+            {
+                Naming {
+                    config: Arc::clone(&self.config),
+                    owner: self.owner.clone(),
+                }
+                .release(name);
+            }
         }
 
         message.settle();
@@ -2083,15 +2133,8 @@ impl ParticipantState {
 
         self.trace_read(message, &read);
 
-        match server {
-            Some(server) => server.take_open(self, (name, read)),
-            None => {
-                if let ParcelRead::Parcel(open) = read
-                    && open.kind == kinds::OPEN
-                {
-                    crate::broker::transport_server::refuse_open(self, (&open, 503));
-                }
-            }
+        if let Some(server) = server {
+            server.take_open(self, (name, read));
         }
     }
 
@@ -3157,12 +3200,13 @@ impl BrokerParticipant {
         gauges
     }
 
-    /// A server transport over it, serving its options' names.
+    /// A server transport over it, with its names until its dispose settles or it is dropped.
+    /// A name its broker refuses to let go is freed by this participant's stop.
     ///
     /// # Errors
     ///
     /// A [`ProgrammerError`] for a name its options give twice, or one another of its server
-    /// transports serves (spec 15.16), or for options it refuses.
+    /// transports has (spec 15.16), or for options it refuses.
     pub fn server(
         &self,
         options: &BrokerTransportServerOptions,
@@ -3182,7 +3226,7 @@ impl BrokerParticipant {
         BrokerTransportClient::new(self, options)
     }
 
-    /// Holds `names` for `server`, each served by one server transport of it alone.
+    /// Holds `names` for `server` until its dispose settles or it is dropped (spec 15.16).
     pub(crate) fn reserve(
         &self,
         (names, server): (&[String], &Arc<ServerInner>),
@@ -3468,6 +3512,13 @@ impl BrokerParticipant {
                     .servers()
                     .iter()
                     .map(ServerInner::let_go)
+                    .chain(state.config.unheld().iter().map(|name| {
+                        Naming {
+                            config: Arc::clone(&state.config),
+                            owner: state.owner.clone(),
+                        }
+                        .let_go(name)
+                    }))
                     .collect()
             } else {
                 Vec::new()
@@ -3668,6 +3719,13 @@ impl BrokerParticipant {
     /// Spawns `future`, counted as the participant's work while it can run.
     pub(crate) fn cover<F: core::future::Future<Output = ()> + Send + 'static>(&self, future: F) {
         self.inner.owner.cover(future);
+    }
+
+    pub(crate) fn naming(&self) -> Naming {
+        Naming {
+            config: Arc::clone(&self.inner.config),
+            owner: self.inner.owner.downgrade(),
+        }
     }
 
     /// What it keeps beside its owner.

@@ -3907,14 +3907,18 @@ public sealed class BrokerParticipantTests
             Assert.Equal(["interop"], pair.Participant.Names);
             Assert.Equal(1, pair.Server.Gauges().Counts["names"]);
 
-            // * in a group: an OPEN its broker hands the name refused 503, its let-go asked once
-            // more, refused too and reported no more
+            // * in a group: an OPEN its broker hands the name is dropped, and asks the let-go again
             if (isInGroup)
             {
                 await using var late = pair.Clients.Client();
-                var refusing = Record.ExceptionAsync(() =>
+                var missing = Assert.ThrowsAsync<TimeoutException>(() =>
                 {
-                    return late.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
+                    return late.Connect(new BrokerTransportClientConnectOptions
+                    {
+                        Server = "interop",
+                        Timeout = TimeSpan.FromMilliseconds(2500),
+                        CancellationToken = Cancelled,
+                    });
                 });
 
                 await BrokerPair.Until(
@@ -3923,12 +3927,9 @@ public sealed class BrokerParticipantTests
                         return pair.Calling.Unsubscribing == 1;
                     },
                     "its name let go of again");
-                Assert.NotNull(await refusing);
                 await LetGoSettled((pair, new IOException(LetGoRefused)));
-                Assert.Equal([503], pair.Refusals.Select((refusal) =>
-                {
-                    return refusal.Status;
-                }));
+                await missing;
+                Assert.Empty(pair.Refusals);
             }
 
             Assert.Equal(isInGroup ? 2 : 1, CallsOf(pair.Calling, NameLetGo));
@@ -4297,7 +4298,7 @@ public sealed class BrokerParticipantTests
     }
 
     [Fact]
-    public async Task Asks_again_the_let_go_of_a_name_its_stopped_server_s_transport_refuses_an_OPEN_to_and_tells_it_once_let_go_spec_15_21()
+    public async Task Asks_again_the_let_go_of_a_name_its_stopped_server_s_transport_drops_an_OPEN_to_and_tells_it_once_let_go_spec_15_21()
     {
         foreach (var isGranted in new[] { true, false })
         {
@@ -4322,33 +4323,32 @@ public sealed class BrokerParticipantTests
             await stopping.WaitAsync(BrokerPair.Patience, Cancelled);
             Assert.Equal([LetGoRefused], WordsOf(reported));
 
-            // * a client's OPEN refused 503 asks that let-go again, its answer held
+            // * the first OPEN asks the let-go again and the second joins the silence
             await using var first = pair.Clients.Client();
-
-            Assert.NotNull(await Record.ExceptionAsync(() =>
+            await using var second = pair.Clients.Client();
+            var options = new BrokerTransportClientConnectOptions
             {
-                return first.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
-            }));
+                Server = "interop",
+                Timeout = TimeSpan.FromMilliseconds(2500),
+                CancellationToken = Cancelled,
+            };
+            var firstSilent = Assert.ThrowsAsync<TimeoutException>(() =>
+            {
+                return first.Connect(options);
+            });
             await BrokerPair.Until(
                 () =>
                 {
                     return pair.Calling.Unsubscribing == 1;
                 },
                 "its name let go of again");
-
-            // * another OPEN while that ask is under way: refused 503, and nothing asked
-            await using var second = pair.Clients.Client();
-
-            Assert.NotNull(await Record.ExceptionAsync(() =>
+            var secondSilent = Assert.ThrowsAsync<TimeoutException>(() =>
             {
-                return second.Connect(new BrokerTransportClientConnectOptions { Server = "interop", CancellationToken = Cancelled });
-            }));
-            await BrokerPair.Delivered(Task.CompletedTask, pair.Scheduler);
+                return second.Connect(options);
+            });
+            await Task.WhenAll(firstSilent, secondSilent);
             Assert.Equal(2, CallsOf(pair.Calling, NameLetGo));
-            Assert.Equal([503, 503], pair.Refusals.Select((refusal) =>
-            {
-                return refusal.Status;
-            }));
+            Assert.Empty(pair.Refusals);
 
             if (isGranted)
             {
@@ -4483,6 +4483,48 @@ public sealed class BrokerParticipantTests
         {
             pair.Calling.Release();
             await pair.Released();
+        }
+
+        if (isGranted)
+        {
+            var next = await SettlingPair.Of(holdsStart: 1);
+            try
+            {
+                await next.Server.Start();
+                next.Calling.HoldsUnsubscribes = true;
+                var disposing = next.Server.DisposeAsync();
+                await BrokerPair.Until(() =>
+                {
+                    return next.Calling.Unsubscribing == 1;
+                }, "the let-go held");
+
+                next.Inner.Lose();
+                await BrokerPair.Until(() =>
+                {
+                    return next.Calling.Holding == 1;
+                }, "the next link's start held");
+                await disposing.AsTask().WaitAsync(BrokerPair.Patience, Cancelled);
+
+                var replacement = next.Participant.Server(new BrokerTransportServerOptions { IsInGroup = true, Names = ["interop"] });
+
+                await replacement.Start().WaitAsync(BrokerPair.Patience, Cancelled);
+                Assert.Equal(ReadyState.Open, replacement.ReadyState);
+                Assert.Single(next.Calling.NameSubscriptions);
+                next.Calling.HoldsUnsubscribes = false;
+                Assert.True(next.Calling.Release());
+                await BrokerPair.Until(() =>
+                {
+                    return next.Participant.IsLinked;
+                }, "the next link up");
+
+                Assert.Equal([(Name: "interop", Group: (string?)null), (Name: "interop", Group: (string?)"interop")], next.Calling.NameSubscriptions);
+                Assert.Equal(["interop"], next.Participant.Names);
+            }
+            finally
+            {
+                next.Calling.Release();
+                await next.Released();
+            }
         }
     }
 

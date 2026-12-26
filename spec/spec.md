@@ -2509,7 +2509,9 @@ every parcel of its connections reaches, which it subscribes as its link starts,
 it goes. A server's transport over a participant serves names, each the topic of a server, which
 every participant serving it shares in a group. A side refuses to build a server's transport over
 a participant whose names give one name twice, or name one that another server's transport of that
-participant serves. A connection is placed once, as it opens: a
+participant has. A server's transport has its names from its building until its dispose settled,
+whatever its outcome: neither its stop nor a start that fails gives one back. A connection is
+placed once, as it opens: a
 client's OPEN goes to a server's name, the broker hands it to one participant serving it — the one
 its shared subscription, its queue's competing consumers or its queue group picks, as a listening
 socket's accept takes one connection — and every parcel of the connection after it goes from one
@@ -2571,7 +2573,8 @@ OPEN of a layout to come is refused 426 `layout-refused`, naming the layouts it 
 receive bound is under 1,024, 400 `malformed`; one whose id and half name a connection it holds, or
 an OPEN it holds, is a copy, dropped in silence; one its server is not open to take, never started,
 its start not settled, or its stop or its participant's begun, 503 `busy`, whether its participant's
-link is up or not. Past `maximumConnectionsPerAddress` (section 15.12), counting the connections of
+link is up or not. An OPEN to a name left held is dropped before any of this where section 15.21 says
+so. Past `maximumConnectionsPerAddress` (section 15.12), counting the connections of
 the OPEN's id, an OPEN takes the place of that id's oldest half-open connection; past
 `maximumConnections`, it takes the place of the oldest half-open connection it holds; where there is
 none to take, it is refused 503 `busy`. A refusal is told as section 15.1 tells one, the client's id
@@ -2766,8 +2769,9 @@ heartbeat, where it has one, and otherwise when its peer's connection ends. A se
 at the first of its names whose subscription fails, awaiting neither its other names' answers nor
 another server's. It then serves nothing: as it fails, it lets go of each name its broker holds or
 was asked to hold for it, as its stop does, so that no later answer and no later link serves one. It
-does not await its broker's word on them, which its next start awaits before it asks such a name
-again. A server's transport that stops takes no OPEN, a REFUSE 503 answering one that comes, lets go
+does not await its broker's word on them, which the next start over such a name awaits before it
+asks that name again, this transport's or another's (section 15.16). A server's transport that stops
+takes no OPEN, a REFUSE 503 answering one that comes, lets go
 of each name its broker holds or was asked to hold for it, and closes each connection with a CLOSE
 of 1001, its names' unsubscriptions handed to its adapter first, never behind a subscription's
 answer. It settles once its broker's word on each name came, within its adapter's bound (section
@@ -2788,15 +2792,26 @@ comes, and nothing of that link holds back the next. A name let go
 while its subscription awaits its answer is never held, and that subscription's refusal is not
 reported; until its let-go failed it is not among the names held, though its broker may hand it an
 OPEN before it reads the let-go
-([MQTT 5.0 §3.8.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), refused 503. A
-name its broker refuses to let go, or does not let go within that bound, is reported unless the link
+([MQTT 5.0 §3.8.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), refused 503
+while a server's transport has the name, and off topic otherwise. A name its broker refuses to let
+go, or does not let go within that bound, is reported unless the link
 that asked it was lost, and stays held, as does a subscription its broker confirmed while that
 let-go failed. Its broker may still hand it some or every OPEN of the name, at its choice
-([MQTT 5.0 §4.8.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)): each is
-refused 503 and asks that let-go again unless one is under way, a failure of it not reported again.
-A connection's end asks nothing of it. Its server's transport asks its subscription again at its
-next start, a grant telling nothing, and the stop after that start lets it go, as do its
-participant's stop and its link's end. A name let go at `maximumConnections` follows the same rules,
+([MQTT 5.0 §4.8.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), beside whoever
+serves the name by then, and a client's connect takes the first answer (section 15.18). So where no
+server's transport of that participant has the name, or the one that has it never started or is
+closed, the participant drops each in silence, telling and reporting nothing, and its client's
+connect goes on with another's answer or ends in its own time. A transport open, starting or stopping
+judges it as section 15.18 says. An OPEN so dropped, or refused by a server at `maximumConnections`,
+asks that let-go again unless one is under way, a failure of it not reported again. A connection's end
+asks nothing of it. The next start over the name, its transport's or another's (section 15.16), asks
+its subscription again, a grant telling nothing, and the stop after that start lets it go, as do its
+participant's stop and its link's end. Over MQTT 5 a name alone and the same name in its group are two
+subscriptions ([MQTT 5.0 §3.8.4, §4.8.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)):
+a start that serves the name otherwise than its broker holds it asks the let-go again first,
+subscribes once the name is let go, and fails where it is not. Its participant's stop, then its start,
+frees a name its broker refuses to let go. Over AMQP 1.0 a name is one queue either way
+(section 15.32), and its let-go ends or its link is lost (section 15.34). A name let go at `maximumConnections` follows the same rules,
 its group's return under that bound standing for the next start and its next fill for the stop after
 it (section 15.18).
 
