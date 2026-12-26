@@ -72,7 +72,9 @@ instantiations alone** — a transport's connect options, a service's hooks — 
 writes the parameter as a conditional type, required exactly where its instantiation has a required
 member; the C# and Rust sides state it by an overload or a type of their own where their types name
 the case, and otherwise take the member optional and refuse its absence where the object is used, a
-difference the support matrix keeps as work to do. A command's options are a record of their own,
+difference the support matrix keeps as work to do. A transport's connect options are
+`IClientTransport<TConnectOptions>`'s type parameter in C# and
+`ClientTransport::ConnectOptions` in Rust. A command's options are a record of their own,
 `CommandOptions`, on every side, each member optional, its connection named by a helper, `to`
 ([0018](0018-a-services-procedures-are-typed-descriptors-served-and-called-through-one-layer.md)); the request and notification makers and
 the command resolver a client's router's, and the command maker and the request and notification

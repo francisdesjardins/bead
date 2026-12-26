@@ -871,6 +871,10 @@ and `tools/check-durations.mjs` its surface lists, the differential its testee, 
 bench's comparison in CI, and its broker trial plays every case no row of the matrix excuses it from
 ([0006](0006-a-rule-has-its-gate.md)).
 
+A `Client<T>` connects through its transport, using that `ClientTransport` implementation's
+`ConnectOptions`. `Client` holds any transport once converted by `client.into()`, and exposes
+the operations that need no transport-specific options.
+
 ## Consequences
 
 - **Every change that reaches across the languages costs a third side**: a Tenth Man that weighs

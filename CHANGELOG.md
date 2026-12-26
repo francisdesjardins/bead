@@ -9,6 +9,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** on the Rust side, `Client<T>` names its transport. `Client` alone holds any
+  transport, by `client.into()`. `ClientTransport` gains `ConnectOptions` and `connect`, so a
+  transport's `connect` needs the trait in scope. `Client::transport()` gives `&T`.
+- **Breaking:** a transport an application writes gives its state through `isOpen()` and
+  `isClosing()` in TypeScript and `ReadyState` in C#.
+- **Breaking:** a TypeScript `IClient` needs a named transport to connect.
+- **Breaking:** a wiring's broker client exposes its transport through `client.transport`.
+- **Breaking:** the contract of the generated code is 12. Generate again with this beadc.
+- A connect or reconnect made after its client's dispose is refused with `the client is disposed`.
+- A call made just before its client's dispose while its transport is opening generally fails
+  unsent on C# and Rust, as on TypeScript. On C#, a call made on a client that never connected can
+  fail as a disconnection and count `closed`.
 - A broker server transport's dispose gives its names back to its participant as it settles. Another
   server transport of that participant may take them. A stop keeps them.
 - An OPEN to a name its broker did not let go is dropped if the server transport is disposed,
@@ -184,6 +196,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A client connects through its transport on every side: `client.Connect(options)` in C# and
+  `client.connect(&options)` in Rust, as `client.connect(options)` in TypeScript. Each transport
+  supplies the type of its own connect options.
 - `to`, `toEach` and `toOthers`, on a service's server and a resolver's second parameter: one
   connection, those of a list, every one but one. `filter` combines with each.
 - A generated `helloResolvers<Dependencies>()`, by which a TypeScript resolver writes no type, and
@@ -195,6 +210,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Disposing a client with no open or closing connection ends its transport within the call. A
+  connect still under way fails by its first end, including over an in-memory transport.
 - On the Rust side, a name taken again after its transport was dropped is served in the group the
   new transport asks for.
 - On the C# and Rust sides, a server's start made while its participant connects anew settles, and
