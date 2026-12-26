@@ -201,6 +201,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# side, a stream whose client left a gateway writes nothing more once its exchange is over. The
   failure that ends it could be written late, on the response of the next exchange when its host reuses
   its context, as Kestrel does over HTTP/2.
+- On the C# side, a client that leaves a gateway's stream while a slow write of it is being dropped no
+  longer ends the server's process, nor the next exchange on the same context. It took a listener of
+  the gateway's `Error` still running as the client left.
+- On the C# and Rust sides, a WebSocket server drops a client that stops reading, whenever its last
+  message was handed. One handed at the instant a check found nothing waiting was held to no deadline
+  until another was sent. A Rust gateway's responses had the same gap.
 - On the Rust side, a debug filter given as a function may cause an event of its own router. It waited
   forever on the lock it was asked under.
 - On the C# side, a broker client disposed as its connect opens leaves no connection open behind it.

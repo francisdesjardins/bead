@@ -5900,6 +5900,80 @@ public sealed class HttpGatewayTests
         Assert.Empty(reported);
     }
 
+    // Kestrel holds the write a stuck HTTP/2 socket has not taken past the reset of its stream
+    [Fact]
+    public async Task Leaves_the_context_of_a_stream_whose_client_left_to_its_host_once_the_write_it_holds_passes_its_deadline()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { Heartbeat = Timeout.InfiniteTimeSpan, MinimumSendBytesPerSecond = 1_000_000, SendGracePeriod = TimeSpan.FromMilliseconds(500) });
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var context = PaceContext("event", cancelling.Token);
+        using var body = new DeafStreamBody();
+        context.Response.Body = body;
+        var serving = gateway.Answer(context);
+
+        await body.FirstWritten.Task.WaitAsync(Patience, Cancelled);
+        await service.Watched(2);
+        await body.Held.Task.WaitAsync(Patience, Cancelled);
+        await cancelling.CancelAsync();
+        await serving.WaitAsync(Patience, Cancelled);
+
+        // * its host's again, and the next exchange's
+        using var next = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var lifetime = new DeadlineLifetime(next);
+        context.Features.Set<IHttpRequestLifetimeFeature>(lifetime);
+
+        // the deadline and two checks of its pace
+        await Task.Delay(TimeSpan.FromMilliseconds(2_500), Cancelled);
+        body.Released.TrySetResult();
+
+        Assert.Equal(0, lifetime.Aborts);
+    }
+
+    // transcoding 10.2; a stream's exchange waits for none of its writes, so none of their drops
+    [Fact]
+    public async Task Leaves_the_context_of_a_stream_whose_client_left_to_its_host_as_the_drop_of_its_write_is_reported()
+    {
+        await using var service = await TranscodingService.Start();
+        await using var gateway = new HttpGateway(Exchanges.OptionsOf(service.Memory, null) with { Heartbeat = Timeout.InfiniteTimeSpan, MinimumSendBytesPerSecond = 1_000_000, SendGracePeriod = TimeSpan.FromMilliseconds(1) });
+        using var cancelling = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var context = PaceContext("event", cancelling.Token);
+        using var body = new DeafStreamBody();
+        context.Response.Body = body;
+
+        var reporting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var told = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var mayReturn = new ManualResetEventSlim();
+
+        gateway.Error += (_) =>
+        {
+            reporting.TrySetResult();
+            mayReturn.Wait(Patience, Cancelled);
+            told.TrySetResult();
+        };
+
+        var serving = gateway.Answer(context);
+
+        await body.FirstWritten.Task.WaitAsync(Patience, Cancelled);
+        await service.Watched(2);
+
+        // its client leaves as the drop of its second event is reported
+        await reporting.Task.WaitAsync(Patience, Cancelled);
+        await cancelling.CancelAsync();
+        await serving.WaitAsync(Patience, Cancelled);
+
+        using var next = CancellationTokenSource.CreateLinkedTokenSource(Cancelled);
+        var lifetime = new DeadlineLifetime(next);
+
+        context.Features.Set<IHttpRequestLifetimeFeature>(lifetime);
+        mayReturn.Set();
+        await told.Task.WaitAsync(Patience, Cancelled);
+        await Task.Delay(TimeSpan.FromMilliseconds(200), Cancelled);
+        body.Released.TrySetResult();
+
+        Assert.Equal(0, lifetime.Aborts);
+    }
+
     // its second write is held whatever cancels it
     private sealed class DeafStreamBody : MemoryStream
     {

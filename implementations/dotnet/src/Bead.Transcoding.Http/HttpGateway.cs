@@ -1705,16 +1705,20 @@ public sealed class HttpGateway : IAsyncDisposable
     // whether this exchange has told its one drop, even when a host recycles its context
     private sealed class DropState
     {
+        private readonly Lock _own = new();
         // one report shared by every write of the exchange
         private int _told;
-        private int _over;
+        private bool _isOver;
 
         // whether its exchange returned: a write after that is a timer's late one, never a host's bug
         public bool IsOver
         {
             get
             {
-                return Volatile.Read(ref _over) == 1;
+                lock (_own)
+                {
+                    return _isOver;
+                }
             }
         }
 
@@ -1723,9 +1727,25 @@ public sealed class HttpGateway : IAsyncDisposable
             return Interlocked.Exchange(ref _told, 1) == 0;
         }
 
+        // ! a stream's exchange returns while a drop of its writes still runs, and its host then
+        // disposes of the context or gives it to the next request
+        public void Abort(HttpContext context)
+        {
+            lock (_own)
+            {
+                if (!_isOver)
+                {
+                    context.Abort();
+                }
+            }
+        }
+
         public void Over()
         {
-            Volatile.Write(ref _over, 1);
+            lock (_own)
+            {
+                _isOver = true;
+            }
         }
     }
 
@@ -1741,7 +1761,7 @@ public sealed class HttpGateway : IAsyncDisposable
         if (_drops.TryGetValue(context, out var current) && current == failure.State && failure.State.Take())
         {
             Report(failure.Reason);
-            context.Abort();
+            failure.State.Abort(context);
         }
     }
 
@@ -1804,7 +1824,8 @@ public sealed class HttpGateway : IAsyncDisposable
             Interlocked.Exchange(ref unsent, 0);
 
             // ! a drop its timer began reads the request, which Kestrel disposes of as the exchange
-            // returns: a timer that throws there ends the process
+            // returns: a timer that throws there ends the process. A stream's exchange returns
+            // without waiting for this, and DropState keeps the drop off its context
             await pace.End();
         }
     }
