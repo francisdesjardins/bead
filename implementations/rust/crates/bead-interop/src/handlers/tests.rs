@@ -4,6 +4,8 @@ use serde_json::Value;
 
 #[path = "tests/notifications.rs"]
 mod notifications;
+#[path = "tests/resolver_set.rs"]
+mod resolver_set;
 #[path = "tests/server.rs"]
 mod server;
 

@@ -673,6 +673,9 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
         });
 
         Assert.Equal(SocketError.ConnectionRefused, Assert.IsType<SocketException>(failure.GetBaseException()).SocketErrorCode);
+
+        // * and says it
+        Assert.EndsWith($": {failure.InnerException?.InnerException?.Message}", failure.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -5512,10 +5515,13 @@ public sealed partial class WebSocketTransportClientTests : IAsyncLifetime
             await using var front = TlsFront.Start(_port, new TlsFrontOptions { Serving = serving });
             await using var client = new WebSocketTransportClient(new WebSocketTransportClientOptions { Tls = tls });
 
-            await Assert.ThrowsAnyAsync<Exception>(() =>
+            var refused = await Assert.ThrowsAnyAsync<Exception>(() =>
             {
                 return client.Connect(new WebSocketTransportClientConnectOptions { Host = Host, Port = front.Port, Secured = true, CancellationToken = Cancelled }).WaitAsync(Patience, Cancelled);
             });
+
+            // * and says it, where the platform's own words send to the inner exception
+            Assert.EndsWith($": {refused.GetBaseException().Message}", refused.Message, StringComparison.Ordinal);
             Assert.Equal(ReadyState.Closed, client.ReadyState);
         }
     }

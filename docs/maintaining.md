@@ -41,7 +41,7 @@ Each check is a command that fails.
 | Generated code           | `node builder/src/cli.ts generate --check`, `node tools/check-validations.mjs`, `node tools/check-transcoding.mjs` | an interop, a validator or a route table that is not what beadc writes; they need `builder/` installed                                                                                                                                                                               | `builder`                      |
 | Rust descriptor set      | `node tools/check-protobuf.mjs`, from `implementations/rust`; `--write` writes it                                  | a `tests.binpb` of `bead-protobuf` that is not what protoc writes at its pin                                                                                                                                                                                                         | `rust`                         |
 | Examples                 | `node tools/check-examples.mjs`                                                                                    | an example's copy of the house that differs from its source; a version `beadc init` writes that is not the sides'; a peer of the TypeScript side, in its `package.json` or its README, that does not start at the version its tests run                                              | `examples`                     |
-| Hello's external halves  | `node tools/hello-external.mjs build`, then `pairs`                                                                | a half that does not build over the messages its own platform's build writes; a pair whose client or gateway parts from `transcript.txt`                                                                                                                                             | `examples`                     |
+| Hello's external halves  | `node tools/hello-external.mjs build`, then `pairs`                                                                | a half that does not build over the messages its own platform's build writes; a pair whose client or gateway parts from `tools/hello-transcript.txt`; a half that does not end as it should                                                                                          | `examples`                     |
 | Protobuf conformance     | `node tools/protobuf-conformance.mjs typescript\|csharp\|rust\|differential`                                       | a codec off its failure list or under the runner's floor; two sides that read one corpus apart (Linux or macOS)                                                                                                                                                                      | `protobuf-conformance`         |
 | Validators' differential | `node tools/protovalidate-differential.mjs oracle\|typescript\|csharp\|rust`                                       | a side's violations that differ from protovalidate-es's                                                                                                                                                                                                                              | `protovalidate-differential`   |
 | Coverage                 | `node tools/coverage-report.mjs <report> --under <src> --floor <side>`                                             | a side under its floor in `tools/coverage-floors.json` ([Coverage](#coverage))                                                                                                                                                                                                       | `typescript`, `dotnet`, `rust` |
@@ -63,6 +63,9 @@ A few things to know:
   `BEAD_A11Y_REQUIRED=1` and `BEAD_PYTHON_REQUIRED=1` make them fail instead, as CI does.
 - `node tools/caches.mjs --min 500M` lists the large ignored folders of the clone and its worktrees, when
   the disk fills up. It deletes nothing.
+- `node tools/probe-tree.mjs <folder>` makes a clone to probe a change in, outside the repository. Run
+  again, it puts the files back as the repository has them and keeps the builds. `--remove` deletes it,
+  and leaves the `node_modules` it links to in place.
 
 ### Before a push
 
@@ -83,23 +86,23 @@ file reaches a job, ask `node tools/ci-scope.mjs --explain <path>`.
 pull request into `develop`. The table of paths is in `tools/ci-scope.mjs`, and a path no rule names
 reaches everything. On `develop`, `main`, a release or a hotfix branch, and by hand, every job runs.
 
-| Job                                                                | What it does                                                                                                                |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| `scope`                                                            | Decides which jobs run                                                                                                      |
-| `commits`                                                          | The checks of the table above that are quick, and the supply chain's scanners                                               |
-| `playwright`                                                       | Reads the Playwright version the browser jobs' image takes                                                                  |
-| `spec`                                                             | Runs the generators, expects no difference, then `spec/check.py`                                                            |
-| `typescript`, `typescript-apps`, `typescript-coverage`             | The TypeScript side on Node 26 and 24.9, then the demo, the extension and accessibility, then the coverage floor            |
-| `dotnet`, `dotnet-format`                                          | The C# side with coverage, the interop with TypeScript both ways, and a page of another origin in Chromium                  |
-| `rust`, `rust-windows`, `rust-lints`, `rust-coverage`, `rust-fuzz` | The Rust side: its build, its tests on Windows, clippy and the documentation, coverage, and the fuzz targets built          |
-| `interop-rust`                                                     | The Rust client against each server, and each client against the Rust server                                                |
-| `mqtt`, `mqtt-rust`, `amqp`                                        | The cases, the adapters and the interop against a real broker, started for the run                                          |
-| `builder`, `builder-image`                                         | beadc's tests on Linux and Windows, `beadc breaking` against the last release, and the image on amd64 and arm64             |
-| `examples`                                                         | `examples/hello`: its copies and its halves, the halves built with external messages, and every client against every server |
-| `init`                                                             | The projects `beadc init` writes, built and run in each language                                                            |
-| `protobuf-conformance`, `protovalidate-differential`               | Each side's codecs and validators against the reference tools                                                               |
-| `site`                                                             | The page's layout, its check and its deploy's tests                                                                         |
-| `ci-ok`                                                            | Passes when every job in scope passed. It is the one check to wait for                                                      |
+| Job                                                                | What it does                                                                                                                                                   |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scope`                                                            | Decides which jobs run                                                                                                                                         |
+| `commits`                                                          | The checks of the table above that are quick, and the supply chain's scanners                                                                                  |
+| `playwright`                                                       | Reads the Playwright version the browser jobs' image takes                                                                                                     |
+| `spec`                                                             | Runs the generators, expects no difference, then `spec/check.py`                                                                                               |
+| `typescript`, `typescript-apps`, `typescript-coverage`             | The TypeScript side on Node 26 and 24.9, then the demo, the extension and accessibility, then the coverage floor                                               |
+| `dotnet`, `dotnet-format`                                          | The C# side with coverage, the interop with TypeScript both ways, and a page of another origin in Chromium                                                     |
+| `rust`, `rust-windows`, `rust-lints`, `rust-coverage`, `rust-fuzz` | The Rust side: its build, its tests on Windows, clippy and the documentation, coverage, and the fuzz targets built                                             |
+| `interop-rust`                                                     | The Rust client against each server, and each client against the Rust server                                                                                   |
+| `mqtt`, `mqtt-rust`, `amqp`                                        | The cases, the adapters and the interop against a real broker, started for the run                                                                             |
+| `builder`, `builder-image`                                         | beadc's tests on Linux and Windows, `beadc breaking` against the last release, and the image on amd64 and arm64                                                |
+| `examples`                                                         | `examples/hello`: its copies and its halves, the halves built with external messages, and every client against every server, their stop and their failed start |
+| `init`                                                             | The projects `beadc init` writes, built and run in each language                                                                                               |
+| `protobuf-conformance`, `protovalidate-differential`               | Each side's codecs and validators against the reference tools                                                                                                  |
+| `site`                                                             | The page's layout, its check and its deploy's tests                                                                                                            |
+| `ci-ok`                                                            | Passes when every job in scope passed. It is the one check to wait for                                                                                         |
 
 If `scope` or `commits` fails, the run is cancelled, since the rest would have to run again anyway.
 
@@ -211,7 +214,8 @@ comparison refused or a measure that failed turns the job red.
 | Large echo    | `transfer.echo`, `transfer.throughput`                     | ms per 20 MiB echo and MiB/s, counting both directions                                                                                                 |
 
 The sizes are 0 B, 1 KiB and 64 KiB. TypeScript and C# measure all of it. Rust measures the envelope, the
-transcoding, and the calls and exchanges in memory. Its loopback layers and its memory are ahead.
+transcoding, and the calls and exchanges in memory, without `call.memory` or `exchange.memory`. Its
+loopback layers are ahead.
 
 Calls run twice: `local`, with client and server in one process, and `interop`, against the other
 language's server in a child process. TypeScript calls C# there, and C# calls TypeScript. A few points
@@ -447,7 +451,8 @@ outside its repository.
 By hand:
 
 1. Gather the facts the guides state, each with its file and line: the builder's README,
-   `examples/hello`, the goldens, the implementations' READMEs and `docs/support.md`.
+   `examples/hello`, `tools/hello-pairs.mjs`, the goldens, the implementations' READMEs and
+   `docs/support.md`.
 2. From those facts alone, build the guides' scenario as a team would, in a folder outside the
    repository, and run it: a valid and an invalid request, the command's round trip, the paced
    subscription. The runtimes come from the release's files as [Installing Bead](guides/installing.md)
@@ -460,10 +465,10 @@ By hand:
 
 ### bead-builder-design
 
-The workflow designed `beadc`: three angles (the front end on descriptors, the intermediate model
-and its conformance, the developer's experience), one synthesis, a Tenth Man, and a design document
-with every objection answered, the decisions left open and what is out of scope. The document is
-kept outside the repository; its round of objections lives in
+The workflow designs the builder by three angles (the front end on descriptors, the intermediate
+model and its conformance, the developer's experience), one synthesis and a Tenth Man. It then writes
+a design document with every objection answered, the decisions left open and what is out of scope.
+The document is kept outside the repository, and its round of objections is in
 [0022](decisions/0022-a-proto-becomes-one-checked-blueprint-and-each-language-is-generated-from-it.md).
 A redesign of the builder by hand is a full Tenth Man round, with three drafts in place of one.
 

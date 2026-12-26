@@ -101,7 +101,8 @@
   TimeoutId	src/runtime/clock.ts
   createClient	src/client.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
 ./http-client
   CLIENT_FAILURES	src/envelope/constants.ts
   CancelError	src/transport/errors.ts
@@ -147,7 +148,8 @@
   createClient	src/client.ts
   createHTTPClient	src/http/http-client.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
 ./http-gateway
   DOCUMENT_PATH	src/transcoding/http-gateway.ts
   HTTPGatewayEventMap	src/transcoding/http-gateway.ts
@@ -234,7 +236,8 @@
   createHTTPServer	src/http/http-server.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServer	src/server.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   requireCredential	src/credentials/admissions.ts
   requireSession	src/credentials/admissions.ts
   shareLegBSession	src/credentials/admissions.ts
@@ -468,7 +471,8 @@
   TimeoutId	src/runtime/clock.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createRouterClient	src/router/router-client.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   filterEnvelopeDebug	src/debug/filter.ts
   parseDebugFilter	src/debug/filter.ts
 ./router-server
@@ -565,7 +569,8 @@
   TransportServerConnectionHandle	src/transport/server-types.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createRouterServer	src/router/router-server.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   filterEnvelopeDebug	src/debug/filter.ts
   parseDebugFilter	src/debug/filter.ts
   requireCredential	src/credentials/admissions.ts
@@ -635,12 +640,13 @@
   commandOf	src/service/descriptors.ts
   createServiceClient	src/service/client.ts
   createServiceServer	src/service/server.ts
+  definersOf	src/service/definers.ts
   detailBoundOf	src/failures/violations.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   failuresOf	src/service/failures.ts
   payloadCodecOf	src/envelope/payloads.ts
   requestOf	src/service/descriptors.ts
-  resolversOf	src/service/definers.ts
   violationsDetailOf	src/failures/violations.ts
   violationsOf	src/failures/violations.ts
   wordsOf	src/failures/violations.ts
@@ -751,7 +757,8 @@
   SessionToken	src/router/types.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServiceManager	src/service/service-manager.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   filterDebug	src/debug/filter.ts
   parseDebugFilter	src/debug/filter.ts
 ./session-manager
@@ -850,7 +857,8 @@
   WARNING_RATIO	src/health.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServer	src/server.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   requireCredential	src/credentials/admissions.ts
   requireSession	src/credentials/admissions.ts
   shareLegBSession	src/credentials/admissions.ts
@@ -1009,7 +1017,8 @@
   createClient	src/client.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createWebSocketClient	src/websocket/websocket-client.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
 ./websocket-server
   AccessRefusalStage	src/router/types.ts
   AdmissionFailure	src/router/types.ts
@@ -1079,7 +1088,8 @@
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServer	src/server.ts
   createWebSocketServer	src/websocket/websocket-server.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   requireCredential	src/credentials/admissions.ts
   requireSession	src/credentials/admissions.ts
   shareLegBSession	src/credentials/admissions.ts
@@ -1176,7 +1186,8 @@
   createClient	src/client.ts
   createMetricsRegistry	src/debug/metrics-registry.ts
   createWorkerClient	src/worker/worker-client.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
 ./worker-server
   AccessRefusalStage	src/router/types.ts
   AdmissionFailure	src/router/types.ts
@@ -1246,7 +1257,8 @@
   createMetricsRegistry	src/debug/metrics-registry.ts
   createServer	src/server.ts
   createWorkerServer	src/worker/worker-server.ts
-  escapedOf	src/failures/errors.ts
+  errorLineOf	src/failures/error-line.ts
+  escapedOf	src/failures/escaped.ts
   requireCredential	src/credentials/admissions.ts
   requireSession	src/credentials/admissions.ts
   shareLegBSession	src/credentials/admissions.ts
@@ -1601,6 +1613,8 @@ src/envelope/payloads.ts PAYLOAD_CODECS
   const PAYLOAD_CODECS: Readonly<{json: IPayloadCodec<JsonValue, unknown>; raw: IPayloadCodec<Uint8Array>; text: IPayloadCodec<string>}>
 src/envelope/payloads.ts payloadCodecOf
   const payloadCodecOf<Value, Given = Value>(codec: IPayloadCodec<Value, Given>): IPayloadCodec<Value, Given>
+src/failures/error-line.ts errorLineOf
+  const errorLineOf(error: unknown): string
 src/failures/errors.ts FailureError
   class FailureError extends GenericError
     name: string
@@ -1617,7 +1631,7 @@ src/failures/errors.ts FailureError
     constructor(failure: IFailure & {mayOvertake?: boolean | undefined; origin?: FailureOrigin | undefined; relays?: number | undefined; side?: RouterSide | undefined}, options?: IFailureErrorOptions)
     isApplication(codes?: number | readonly number[]): boolean
     isProtocol(codes: ProtocolCode | readonly ProtocolCode[], side?: RouterSide): boolean
-src/failures/errors.ts escapedOf
+src/failures/escaped.ts escapedOf
   const escapedOf(text: string): string
 src/failures/violations.ts IJudged
   interface IJudged
@@ -2740,7 +2754,8 @@ src/service/client.ts IServiceClient
   interface IServiceClient<S extends ServiceProcedures>
     readonly notifications: {readonly [Name in keyof S as Name extends NotifyingName<S> ? Name : never]: INotification<GivenOf<S[Name]['request']>, ValueOf<NonNullable<S[Name]['notification']>>>}
     readonly request: {readonly [Name in keyof S as Name extends AnsweredName<S> ? Name : never]: IRequest<GivenOf<S[Name]['request']>, ValueOf<S[Name]['result']>>}
-    on: <Name extends CommandName<S>>(name: Name, callback: ServiceResolverCallback<S[Name], RouterClientConnectionHandle>) => void
+    on<Name extends CommandName<S>>(this: void, name: Name, callback: ServiceResolverCallback<S[Name], RouterClientConnectionHandle>): void
+    on(this: void, resolvers: ServiceCommandResolvers<S> & object): void
 src/service/client.ts IServiceClientOptions
   interface IServiceClientOptions<S extends ServiceProcedures> extends IJudgingOptions
     readonly windows?: | {readonly [Name in keyof S as Name extends NotifyingName<S> ? Name : never]?: | number | undefined} | undefined
@@ -2752,8 +2767,8 @@ src/service/client.ts createServiceClient
   const createServiceClient<const S extends ServiceProcedures>(procedures: S, client: IClient, options: IServiceClientOptions<S> = {}): IServiceClient<S>
 src/service/definers.ts ServiceDefiners
   type ServiceDefiners<S extends ServiceProcedures, Dependencies, Client = IServiceClient<S>> = {readonly [Name in keyof ServiceResolvers<S>]: Definer<ServiceResolvers<S>[Name], Dependencies, IServiceOutbound<S>>} & {readonly [Name in keyof ServiceCommandResolvers<S>]: Definer<ServiceCommandResolvers<S>[Name], Dependencies, Client>}
-src/service/definers.ts resolversOf
-  const resolversOf<Dependencies extends object = object, Client = never>(): <const S extends ServiceProcedures>(procedures: S) => ServiceDefiners<S, Dependencies, [Client] extends [never] ? IServiceClient<S> : Client>
+src/service/definers.ts definersOf
+  const definersOf<Dependencies extends object = object, Client = never>(): <const S extends ServiceProcedures>(procedures: S) => ServiceDefiners<S, Dependencies, [Client] extends [never] ? IServiceClient<S> : Client>
 src/service/descriptors.ts AdmissionRule
   type AdmissionRule<Hook extends string = string> = | 'none' | 'session' | {readonly hook: Hook}
 src/service/descriptors.ts AnsweredName
@@ -2869,7 +2884,8 @@ src/service/server.ts IServiceResponse
 src/service/server.ts IServiceServer
   interface IServiceServer<S extends ServiceProcedures> extends IServiceOutbound<S>
     offer: (server: OfferedServer) => void
-    on: <Name extends AnsweredName<S>>(name: Name, callback: ServiceResolverCallback<S[Name]>) => void
+    on<Name extends AnsweredName<S>>(this: void, name: Name, callback: ServiceResolverCallback<S[Name]>): void
+    on(this: void, resolvers: ServiceResolvers<S> & object): void
     proceduresWithoutResolver: () => readonly IProcedure[]
     readonly notify: ServiceNotifiers<S>
     readonly to: (connectionHandle: TransportServerConnectionHandle) => IServiceConnection<S>

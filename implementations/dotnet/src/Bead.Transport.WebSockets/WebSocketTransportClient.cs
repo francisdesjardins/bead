@@ -1118,11 +1118,11 @@ public sealed class WebSocketTransportClient : IClientTransport
                 // names the mark
                 throw new WebSocketException(reason.WebSocketErrorCode, $"the server refused the upgrade: {RefusalOf(socket)}", reason);
             }
-            catch (WebSocketException reason) when (_handed is null && target.IsLocalhostName && reason.InnerException is HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError } cause)
+            catch (WebSocketException reason) when (reason.InnerException is HttpRequestException cause)
             {
-                // * a localhost name's connect that failed says where it went, as its cause says it
-                // (spec 13.4): the platform's own message names no cause
-                throw new WebSocketException(reason.WebSocketErrorCode, $"{reason.Message}: {cause.Message}", reason);
+                // * a connect that failed says why, and where a localhost name went (spec 13.4): the
+                // platform's own message names no cause
+                throw new WebSocketException(reason.WebSocketErrorCode, $"{reason.Message}: {ConnectFailure.CauseOf(cause)}", reason);
             }
 
             // ! ClientWebSocket opens on a 101 that names an extension it never offered: the client

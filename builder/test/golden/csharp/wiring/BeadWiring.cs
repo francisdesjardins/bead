@@ -446,9 +446,7 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
         var @stationService = new global::Bead.Stations.V1.StationServer(@stationServiceOffer.Options);
         var @stationServiceResolvers = @stationServiceOffer.Resolvers(@stationService.Outbound);
 
-        // * one line a procedure: the compiler holds the record whole
-        @stationService.On(global::Bead.Stations.V1.StationProcedures.Report, @stationServiceResolvers.Report);
-        @stationService.On(global::Bead.Stations.V1.StationProcedures.Watch, @stationServiceResolvers.Watch);
+        @stationService.On(@stationServiceResolvers);
         @stationService.Offer(Server);
 
         Services = new BeadWiringServers
@@ -482,31 +480,31 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
         var webSocketStationService = new global::Bead.Stations.V1.StationClient(webSocketClient, options.Services.Station.Client);
         var webSocketStationServiceCommands = options.Services.Station.Commands(webSocketStationService);
 
-        webSocketStationService.On(global::Bead.Stations.V1.StationProcedures.AskName, webSocketStationServiceCommands.AskName);
+        webSocketStationService.On(webSocketStationServiceCommands);
 
         var httpClient = new global::Bead.Transport.Http.BeadHttpClient(options.Transports.Client.Http.Client);
         var httpStationService = new global::Bead.Stations.V1.StationClient(httpClient, options.Services.Station.Client);
         var httpStationServiceCommands = options.Services.Station.Commands(httpStationService);
 
-        httpStationService.On(global::Bead.Stations.V1.StationProcedures.AskName, httpStationServiceCommands.AskName);
+        httpStationService.On(httpStationServiceCommands);
 
         var mqttClient = new global::Bead.Client<global::Bead.BrokerTransportClient>(mqttClientParticipant.Client(options.Transports.Client.Mqtt.Transport), options.Transports.Client.Mqtt.Client);
         var mqttStationService = new global::Bead.Stations.V1.StationClient(mqttClient, options.Services.Station.Client);
         var mqttStationServiceCommands = options.Services.Station.Commands(mqttStationService);
 
-        mqttStationService.On(global::Bead.Stations.V1.StationProcedures.AskName, mqttStationServiceCommands.AskName);
+        mqttStationService.On(mqttStationServiceCommands);
 
         var mqttReportClient = new global::Bead.Client<global::Bead.BrokerTransportClient>(mqttClientParticipant.Client(options.Transports.Client.MqttReport.Transport), options.Transports.Client.MqttReport.Client);
         var mqttReportStationService = new global::Bead.Stations.V1.StationClient(mqttReportClient, options.Services.Station.Client);
         var mqttReportStationServiceCommands = options.Services.Station.Commands(mqttReportStationService);
 
-        mqttReportStationService.On(global::Bead.Stations.V1.StationProcedures.AskName, mqttReportStationServiceCommands.AskName);
+        mqttReportStationService.On(mqttReportStationServiceCommands);
 
         var amqpClient = new global::Bead.Client<global::Bead.BrokerTransportClient>(amqpClientParticipant.Client(options.Transports.Client.Amqp.Transport), options.Transports.Client.Amqp.Client);
         var amqpStationService = new global::Bead.Stations.V1.StationClient(amqpClient, options.Services.Station.Client);
         var amqpStationServiceCommands = options.Services.Station.Commands(amqpStationService);
 
-        amqpStationService.On(global::Bead.Stations.V1.StationProcedures.AskName, amqpStationServiceCommands.AskName);
+        amqpStationService.On(amqpStationServiceCommands);
 
         Clients = new BeadWiringClients
         {

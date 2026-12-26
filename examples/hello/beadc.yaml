@@ -8,13 +8,34 @@ outputs:
   - language: typescript
     out: typescript/generated
     importExtension: ts
+    server:
+      transports:
+        webSocket: { kind: websocket }
+    client:
+      transports:
+        webSocket: { kind: websocket }
     gateway: {}
+    wiring: {}
   - language: csharp
     out: dotnet/generated
+    server:
+      transports:
+        webSocket: { kind: websocket }
+    client:
+      transports:
+        webSocket: { kind: websocket }
     gateway: {}
+    wiring: {}
   - language: rust
     out: rust/src/generated
+    server:
+      transports:
+        webSocket: { kind: websocket }
+    client:
+      transports:
+        webSocket: { kind: websocket }
     gateway: {}
+    wiring: {}
 # the OpenAPI document of hello's routes, which an output with a gateway embeds and its gateway
 # serves
 openapi:

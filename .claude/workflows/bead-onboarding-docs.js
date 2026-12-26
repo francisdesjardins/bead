@@ -39,9 +39,10 @@ Rules every stage holds:
 - Temporary files and the proving project live under ${OUT}/, never in the repository; the toolchain: ${TOOLCHAIN}. Run \`node .claude/local/check.mjs <file>\` from ${REPO} over every file you write, and never write a protected word.
 - Do not stage, commit, branch or push.
 - ! A hook's refusal ends that command: say so in your answer, and never run it again from a script file or reshape it to get past the hook.
+- Read ${REPO}/.claude/workflows/every-agent.md whole before your first command: its rules are yours.
 - Every command you run carries a short plain description in French, waits included (what is awaited, and why): it is all the user sees of your work.
 - ! A command, a probe or a test that starts processes in a loop is bounded: at most 20 alive at once and 200 in all, each waited for by its parent, the whole under a minute. Without a bound, a few minutes exhaust Windows and end the session.
-- Stop every process and watcher you started before you answer: a server, a broker's container, a browser, a Monitor; \`dotnet build-server shutdown\` after a C# build.
+- Stop every process and watcher you started before you answer: a server, a broker's container, a browser, a Monitor. Stop nothing else.
 The scenario the guides build: ${SCENARIO}
 ${ARGS.notes ? `${ARGS.notes}\n` : ''}`;
 
@@ -49,7 +50,7 @@ phase('Facts');
 const facts = await agent(
   `${COMMON}
 # Your task: the facts (effort high)
-Read builder/README.md (beadc init, generate, check, breaking, wrapper, beadc.yaml's keys, bead/options.proto's options), examples/hello/ whole (its README, proto, beadc.yaml, dotnet/ and typescript/ halves, pairs.mjs), builder/test/golden/ where a target's generated names show, implementations/typescript/README.md and implementations/dotnet/README.md (clients, servers, transports, admission hooks and JWTs, reconnection, metrics and their exposition, debugging, the DevTools extension), docs/support.md (what each side plays, what is ahead), and the root README's distribution note. Write ${OUT}/facts.md: for each thing the guides will say, the fact as the sources state it and its file:line; the exact option syntax for a command and a notification in a .proto; beadc.yaml's real shape for an output of a C# server and an output of a TypeScript client; the generated C# and TypeScript names for a service's server, client, command, notification and window as hello shows them; how a .NET host mounts the WebSocket transport and exposes metrics for Prometheus; how a page's client is inspected in DevTools; how a team takes the runtimes and beadc (the root README's Install). Then list what the scenario needs that the sources do not settle. Return at most ten lines and that path.`,
+Read builder/README.md (beadc init, generate, check, breaking, wrapper, beadc.yaml's keys, bead/options.proto's options), examples/hello/ whole (its README, proto, beadc.yaml, dotnet/ and typescript/ halves), tools/hello-pairs.mjs, builder/test/golden/ where a target's generated names show, implementations/typescript/README.md and implementations/dotnet/README.md (clients, servers, transports, admission hooks and JWTs, reconnection, metrics and their exposition, debugging, the DevTools extension), docs/support.md (what each side plays, what is ahead), and the root README's distribution note. Write ${OUT}/facts.md: for each thing the guides will say, the fact as the sources state it and its file:line; the exact option syntax for a command and a notification in a .proto; beadc.yaml's real shape for an output of a C# server and an output of a TypeScript client; the generated C# and TypeScript names for a service's server, client, command, notification and window as hello shows them; how a .NET host mounts the WebSocket transport and exposes metrics for Prometheus; how a page's client is inspected in DevTools; how a team takes the runtimes and beadc (the root README's Install). Then list what the scenario needs that the sources do not settle. Return at most ten lines and that path.`,
   { label: 'facts', phase: 'Facts', effort: 'high' }
 );
 

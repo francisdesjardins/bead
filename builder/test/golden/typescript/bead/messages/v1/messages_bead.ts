@@ -3,8 +3,8 @@
 // Messages: protoc-gen-es 2.17.0, for @bufbuild/protobuf 2.13.0 or later.
 /* eslint-disable */
 
-import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolverCallback, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
-import { commandOf, createServiceClient, createServiceServer, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf, resolversOf } from "@francisdesjardins/bead/service";
+import type { IServiceClient, IServiceClientOptions, IServiceOutbound, IServiceServer, ServiceCommandResolvers, ServiceDefiners, ServiceResolvers, ServiceServerOptions } from "@francisdesjardins/bead/service";
+import { commandOf, createServiceClient, createServiceServer, definersOf, failuresOf, GENERATED_CODE_SUPPORTS_VERSION_11, PAYLOAD_CODECS, requestOf } from "@francisdesjardins/bead/service";
 import { protoCodecOf } from "@francisdesjardins/bead/proto";
 import { Farewell_ReplySchema, FarewellSchema, Greeting_ReplySchema, GreetingSchema } from "./messages_pb.ts";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
@@ -128,7 +128,7 @@ export class GreeterServer {
    */
   public readonly offer: IServiceServer<typeof GreeterProcedures>['offer'];
   /**
-   * Registers a procedure's resolver by its name, before or after the offer.
+   * Registers one resolver by its procedure's name, or a service's whole set, before or after the offer.
    */
   public readonly on: {
     /**
@@ -190,7 +190,7 @@ export class GreeterClient {
      *
      * @deprecated No replacement is named.
      */
-    <Name extends 'name'>(name: Name, callback: ServiceResolverCallback<(typeof GreeterProcedures)[Name], Parameters<Parameters<IServiceClient<typeof GreeterProcedures>['on']>[1]>[0]['connectionHandle']>): void;
+    <Name extends 'name'>(name: Name, callback: ServiceCommandResolvers<typeof GreeterProcedures>[Name]): void;
   } & IServiceClient<typeof GreeterProcedures>['on'];
 
   /**
@@ -210,8 +210,8 @@ export class GreeterClient {
 /**
  * A definer per procedure of `bead.messages.v1.GreeterService`, each giving back the resolver it is given, typed: by the application's dependencies, then what the service sends, or its client for a command.
  */
-export const greeterResolvers = <Dependencies extends object = object>(): ServiceDefiners<typeof GreeterProcedures, Dependencies, GreeterClient> => {
-  return resolversOf<Dependencies, GreeterClient>()(GreeterProcedures);
+export const greeterDefiners = <Dependencies extends object = object>(): ServiceDefiners<typeof GreeterProcedures, Dependencies, GreeterClient> => {
+  return definersOf<Dependencies, GreeterClient>()(GreeterProcedures);
 };
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here

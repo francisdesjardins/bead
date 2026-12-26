@@ -24,7 +24,7 @@ bead-protobuf = { package = "francisdesjardins-bead-protobuf", path = "../../../
 # code is for, as bead-protobuf requires it
 buffa = { version = "=0.9.2", default-features = false, features = ["std"] }
 buffa-descriptor = { version = "=0.9.2", default-features = false, features = ["std", "reflect"] }
-tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt-multi-thread", "signal", "sync"] }
 
 # ── Lints ─────────────────────────────────────────────────────────────────────
 # The Rust side's, implementations/rust/Cargo.toml's [workspace.lints] copied whole, as the other

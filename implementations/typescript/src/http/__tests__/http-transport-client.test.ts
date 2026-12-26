@@ -1891,6 +1891,15 @@ test.describe('createHTTPTransportClient', () => {
     await expect(failing).rejects.toThrow('connect ECONNREFUSED');
     await expect(failing).rejects.toBeInstanceOf(ConnectError);
 
+    // * Node's fetch names no cause, which its error holds: the connect's says it
+    const uncaused = failed.connect({ host, port: 59_987 });
+
+    unreachable.calls[1]?.fail(
+      new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:59987') })
+    );
+
+    await expect(uncaused).rejects.toThrow('fetch failed: connect ECONNREFUSED 127.0.0.1:59987');
+
     // timed out: its fetch aborted, and a token drawn meanwhile deleted
     const slow = createFakeFetch();
     const late = createHTTPTransportClient({ isListening: false, fetch: slow.fetch });
@@ -4562,8 +4571,9 @@ test.describe('createHTTPTransportClient, on the loopback', () => {
     });
 
     expect(refused).toBeInstanceOf(ConnectError);
-    expect((refused as ConnectError).message).toContain(
-      `${PROBE} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked`
+    // * its cause, said once, then where it went
+    expect((refused as ConnectError).message.replace(/ECONNREFUSED [^;]+;/u, 'ECONNREFUSED;')).toBe(
+      `fetch failed: connect ECONNREFUSED; ${PROBE} names the loopback: connected to 127.0.0.1 and ::1, no resolver asked`
     );
     expect(resolver.asked).toEqual([]);
   });

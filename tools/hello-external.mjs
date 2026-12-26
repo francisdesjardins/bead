@@ -21,8 +21,8 @@
 //   set the buf that `BUF` names builds, the builder's where it is not set; clippy, under the lints of
 //   hello's Cargo.toml; the binary, into hello's target folder, so what both take is built once.
 //
-// `pairs` plays hello's three halves and these three through examples/hello/pairs.mjs: thirty-six
-// pairs, each server's gateway asked after its client. HELLO_RUST, set to anything but `built`,
+// `pairs` plays hello's three halves and these three through tools/hello-pairs.mjs: thirty-six
+// pairs, each server's gateway asked after its clients. HELLO_RUST, set to anything but `built`,
 // leaves both Rust halves out: sixteen pairs.
 //
 // From anywhere, once builder/, implementations/typescript and hello's halves are installed and
@@ -35,8 +35,8 @@ import { createRequire } from 'node:module';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { play, RUST, RUST_TARGET, rustOf, SIDES } from '../examples/hello/pairs.mjs';
 import { lintTables } from './check-examples.mjs';
+import { play, RUST, RUST_TARGET, rustOf, SIDES } from './hello-pairs.mjs';
 
 // ── Places ────────────────────────────────────────────────────────────────────
 
@@ -184,19 +184,16 @@ const BUILDS = new Map([
 const EXTERNAL = [
   [
     'external TypeScript',
-    { command: 'node', path: [join(TYPESCRIPT, '.work', 'dist', 'hello.mjs')], gateway: true },
+    { command: 'node', args: [join(TYPESCRIPT, '.work', 'dist', 'hello.mjs')] },
   ],
   [
     'external C#',
     {
       command: 'dotnet',
-      path: [join(CSHARP, 'bin', 'Debug', 'net10.0', 'Hello.External.dll')],
-      gateway: true,
+      args: [join(CSHARP, 'bin', 'Debug', 'net10.0', 'Hello.External.dll')],
     },
   ],
-  ...(RUST
-    ? [['external Rust', { command: rustOf('hello-external'), path: [], gateway: true }]]
-    : []),
+  ...(RUST ? [['external Rust', { command: rustOf('hello-external'), args: [] }]] : []),
 ];
 
 // ── Main ──────────────────────────────────────────────────────────────────────

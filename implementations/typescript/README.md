@@ -343,12 +343,12 @@ await greeter.notify.news('a new greeting', { key: 'latest' });
 await greeter.to(connectionHandle).command.clock('now');
 ```
 
-To write that resolver in a file of its own, use `resolversOf`. It gives a definer for each procedure, a
+To write that resolver in a file of its own, use `definersOf`. It gives a definer for each procedure, a
 command's included, which infers the resolver's types. You write one type, what your application gives its
 resolvers:
 
 ```ts
-const resolver = resolversOf<{ weather: IWeather }>()(GreeterProcedures);
+const resolver = definersOf<{ weather: IWeather }>()(GreeterProcedures);
 
 export const sayHello = resolver.sayHello(({ weather }, { notify }) => {
   return async ({ payload }, response) => {
@@ -361,12 +361,14 @@ greeter.on('sayHello', sayHello({ weather }, greeter));
 ```
 
 The second parameter is what the service sends: `notify`, `to`, `toEach` and `toOthers`. A command's resolver
-is given the service's client instead. beadc generates the definers of each service, `helloResolvers` for
+is given the service's client instead. beadc generates the definers of each service, `helloDefiners` for
 one named `HelloService`.
 
-`on` gives a procedure its resolver, once. `offer` binds the service to one server, and `on` still works
-after it. `proceduresWithoutResolver()` lists what nobody answers yet. A call to one of them gets
-`PROCEDURE_UNKNOWN`, or `SERVICE_UNKNOWN` when no procedure of the service has a resolver.
+`on` gives a procedure its resolver, once. It also takes an object that has a resolver for each procedure,
+under the procedure's name, and registers them all. One left out does not compile. A client takes its commands'
+resolvers the same way. `offer` binds the service to one server, and `on` still works after it.
+`proceduresWithoutResolver()` lists what nobody answers yet. A call to one of them gets `PROCEDURE_UNKNOWN`, or
+`SERVICE_UNKNOWN` when no procedure of the service has a resolver.
 
 A resolver answers with a result, a failure its procedure lists, or a refusal of admission. One that throws
 is answered `PROCEDURE_FAILED`: the error goes to the router's `error`, and none of it to the client.
@@ -430,6 +432,13 @@ beadc compiles a message's protovalidate rules into its procedure's descriptor. 
 them before the resolver runs, and answers `PAYLOAD_INVALID`. `violationsOf(error)` reads the violations
 back. With `validates: true`, a client also checks before it sends, and `failFast: true` stops at the first
 violation.
+
+`error.message` is for a person. It names the code, then gives the detail, escaped, on one line, which for a
+`PAYLOAD_INVALID` is its violations. A program reads the code and the violations, never the message.
+
+`errorLineOf(error)`, from `client` or `server`, gives any error's message as one line, with nothing in it that
+acts on a terminal. A log that puts the line in a quoted or a JSON field encodes it as it does any text, since a
+`"` in it is left as it is.
 
 ### Subscriptions
 
@@ -505,7 +514,7 @@ relay carries no subscription.
 | HTTP       | client in a page or Node, server in Node | no transfer; one envelope for each request |
 | Web Worker | server in a worker, client in its page   | nothing leaves the page; no `ELSEWHERE`    |
 | Memory     | both in one process                      | for a gateway, or a test                   |
-| MQTT 5     | a page over WebSocket, or Node           | needs `mqtt@^5.18.0`                       |
+| MQTT 5     | a page over WebSocket, or Node           | needs `mqtt@^5.18.1`                       |
 | AMQP 1.0   | Node                                     | RabbitMQ 4 alone; needs `rhea@^3.0.5`      |
 
 To put a client or a server on any of them, give `createClient` or `createServer` its transport:

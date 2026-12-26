@@ -389,6 +389,18 @@ impl StationServer {
         self.outbound.to_others(connection_handle)
     }
 
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: StationResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.report, resolvers.report)?;
+        self.service.on_notifying(&self.procedures.watch, resolvers.watch)?;
+
+        Ok(())
+    }
+
     /// Registers the resolver of `report`, before or after the offer.
     ///
     /// # Errors
@@ -506,6 +518,17 @@ impl StationClient {
     #[must_use]
     pub const fn notifications(&self) -> &StationNotifications {
         &self.notifications
+    }
+
+    /// Registers every resolver of a set, each as its own registration would.
+    ///
+    /// # Errors
+    ///
+    /// A [`ProgrammerError`](::bead::ProgrammerError) for a resolver registered already, or one refused.
+    pub fn on(&self, resolvers: StationCommandResolvers) -> Result<(), ::bead::ProgrammerError> {
+        self.service.on(&self.procedures.ask_name, resolvers.ask_name)?;
+
+        Ok(())
     }
 
     /// Registers the resolver of the command `askName`, which it answers.

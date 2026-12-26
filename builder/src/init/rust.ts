@@ -212,7 +212,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             `buffa-descriptor = { version = "${RUST_VERSIONS.buffa}", default-features = false, features = ["std", "reflect"] }`,
           ]
         : []),
-      `tokio = { version = "${RUST_VERSIONS.tokio}", features = ["rt-multi-thread", "signal"] }`,
+      `tokio = { version = "${RUST_VERSIONS.tokio}", features = ["macros", "rt-multi-thread", "signal"] }`,
       '',
     ].join('\n')
   );
@@ -510,9 +510,9 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
                 `    match client.request().${name}.call(${request}, &options) {`,
                 '        Ok(answer) => match answer.await {',
                 `            Ok(value) => println!(${shownOf(procedure.result, { line: procedure.procedureName, value: 'value' })}),`,
-                `            Err(error) => println!("${procedure.procedureName}: {}", crate::line_of(&error)),`,
+                `            Err(error) => println!("${procedure.procedureName}: {}", bead::error_line_of(&error)),`,
                 '        },',
-                `        Err(error) => println!("${procedure.procedureName}: {}", crate::line_of(&error)),`,
+                `        Err(error) => println!("${procedure.procedureName}: {}", bead::error_line_of(&error)),`,
                 '    }',
               ];
             }),
@@ -538,7 +538,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
                   `        .register(Default::default(), Arc::new(${toSnakeCase(procedure.procedureName)}_heard), &RegistrationOptions::default())`,
                   '        .await',
                   '    {',
-                  `        println!("${procedure.procedureName} notifies: {}", crate::line_of(&error));`,
+                  `        println!("${procedure.procedureName} notifies: {}", bead::error_line_of(&error));`,
                   '    }',
                 ];
               }),
@@ -664,7 +664,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             'fn report(error: &RouterError, connection_handle: Option<&ConnectionHandle>) {',
             '    let handle = connection_handle.map_or("no connection", |handle| &**handle);',
             '',
-            '    eprintln!("{handle}: {}", line_of(error));',
+            '    eprintln!("{handle}: {}", bead::error_line_of(error));',
             '}',
             '',
           ]
@@ -676,7 +676,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             '',
             'impl ClientListener for ClientReports {',
             '    fn on_error(&self, error: &RouterError) {',
-            '        eprintln!("{}: {}", self.0, line_of(error));',
+            '        eprintln!("{}: {}", self.0, bead::error_line_of(error));',
             '    }',
             '}',
             '',
@@ -699,23 +699,10 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             '',
           ]
         : []),
-      "// * an error as a line shows it (spec 7.7): a failure's message as the library wrote it, escaped",
-      '// already, any other escaped once',
-      "fn line_of(error: &(dyn std::error::Error + 'static)) -> String {",
-      '    let failure = error.downcast_ref::<bead::Failure>().is_some()',
-      '        || matches!(error.downcast_ref::<bead::RouterError>(), Some(bead::RouterError::Failure(_)))',
-      '        || matches!(error.downcast_ref::<bead::CallError>(), Some(bead::CallError::Failure(_)));',
-      '',
-      '    if failure {',
-      '        error.to_string()',
-      '    } else {',
-      '        bead::escaped_of(&error.to_string()).into_owned()',
-      '    }',
-      '}',
-      '',
       '// a decision of the environment, or its default',
       'fn text_of(name: &str, fallback: &str) -> String {',
-      '    std::env::var(name).unwrap_or_else(|_| fallback.to_owned())',
+      '    // ! a value that is no Unicode text is read as Node and .NET read it, never taken for absent',
+      '    std::env::var_os(name).map_or_else(|| fallback.to_owned(), |given| given.to_string_lossy().into_owned())',
       '}',
       '',
       ...(sockets.length > 0 ||
@@ -725,12 +712,12 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
         ? [
             '// a port of the environment, or its default',
             'fn port_of(name: &str, fallback: u16) -> Result<u16, String> {',
-            '    match std::env::var(name) {',
-            '        Ok(given) => match given.parse::<u16>() {',
-            '            Ok(port) if port > 0 => Ok(port),',
-            '            _ => Err(format!("{name} is a port, from 1 to 65535")),',
-            '        },',
-            '        Err(_) => Ok(fallback),',
+            '    let given = text_of(name, &fallback.to_string());',
+            '',
+            '    // digits alone: `parse` would take `+80`',
+            '    match given.parse() {',
+            "        Ok(port) if port > 0 && !given.starts_with('+') => Ok(port),",
+            '        _ => Err(format!("{name} is a port, from 1 to 65535")),',
             '    }',
             '}',
             '',
@@ -754,10 +741,13 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
         ? [
             '// a password has no default: main refuses to start without it, naming the variable',
             'fn secret_of(name: &str) -> Result<String, String> {',
-            '    match std::env::var(name) {',
-            '        Ok(given) if !given.is_empty() => Ok(given),',
-            '        _ => Err(format!("{name} is not set: the broker\'s password, which .env holds")),',
+            '    let given = text_of(name, "");',
+            '',
+            '    if given.is_empty() {',
+            '        return Err(format!("{name} is not set: the broker\'s password, which .env holds"));',
             '    }',
+            '',
+            '    Ok(given)',
             '}',
             '',
             "// a broker link's user and its password, by the variables that name them",
@@ -785,28 +775,26 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       }),
       ...(server.length > 0
         ? [
-            '// until SIGINT, or SIGTERM where the platform sends one; each heard from the call on, so',
-            '// one during the calls still stops the process',
+            '// until SIGINT, or SIGTERM where the platform sends one, each heard from the call on',
             '#[cfg(unix)]',
-            'fn stopping() -> Result<impl Future<Output = ()>, String> {',
+            'fn stopping() -> std::io::Result<impl Future<Output = ()>> {',
             '    use tokio::signal::unix::{SignalKind, signal};',
             '',
-            '    let mut terminate = signal(SignalKind::terminate()).map_err(|error| line_of(&error))?;',
-            '    let mut interrupt = signal(SignalKind::interrupt()).map_err(|error| line_of(&error))?;',
+            '    let mut terminate = signal(SignalKind::terminate())?;',
+            '    let mut interrupt = signal(SignalKind::interrupt())?;',
             '',
-            '    Ok(std::future::poll_fn(move |context| {',
-            '        if interrupt.poll_recv(context).is_ready() || terminate.poll_recv(context).is_ready() {',
-            '            return std::task::Poll::Ready(());',
+            '    Ok(async move {',
+            '        tokio::select! {',
+            '            _ = interrupt.recv() => {}',
+            '            _ = terminate.recv() => {}',
             '        }',
-            '',
-            '        std::task::Poll::Pending',
-            '    }))',
+            '    })',
             '}',
             '',
             "// until SIGINT, which the platform sends as its console's interrupt, heard from the call on",
             '#[cfg(not(unix))]',
-            'fn stopping() -> Result<impl Future<Output = ()>, String> {',
-            '    let mut interrupt = tokio::signal::windows::ctrl_c().map_err(|error| line_of(&error))?;',
+            'fn stopping() -> std::io::Result<impl Future<Output = ()>> {',
+            '    let mut interrupt = tokio::signal::windows::ctrl_c()?;',
             '',
             '    Ok(async move {',
             '        interrupt.recv().await;',
@@ -815,7 +803,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             '',
           ]
         : []),
-      'async fn run() -> Result<(), String> {',
+      'async fn run() -> Result<(), Box<dyn std::error::Error>> {',
       ...(project.gateway
         ? [
             '    let mut gateway_start = HttpGatewayStartOptions::default();',
@@ -969,12 +957,12 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
         ? ['        gateway: WiringGateway { gateway: None, start: gateway_start },']
         : []),
       '    };',
-      '    let wiring = Wiring::new(&WiringOptions::new(services, transports)).map_err(|error| line_of(&error))?;',
+      '    let wiring = Wiring::new(&WiringOptions::new(services, transports))?;',
       '',
       ...client.flatMap((transport) => {
         return [
           `    wiring.clients().${snakeIdentifierOf(transport.key)}.client.router().on_error(Arc::new(|error: &RouterError| {`,
-          `        eprintln!("${transport.key}: {}", line_of(error));`,
+          `        eprintln!("${transport.key}: {}", bead::error_line_of(error));`,
           '    }));',
           '',
         ];
@@ -989,7 +977,7 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
           return holds(client, kind);
         })
         .map((kind) => {
-          return `    wiring.participants().${kind}.client.on_error(Arc::new(|error: &RouterError| eprintln!("${kind} client participant: {}", line_of(error))));`;
+          return `    wiring.participants().${kind}.client.on_error(Arc::new(|error: &RouterError| eprintln!("${kind} client participant: {}", bead::error_line_of(error))));`;
         }),
       ...(client.length > 0 ? [''] : []),
       ...(server.length > 0
@@ -998,16 +986,41 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
             '    wiring.server().transport().listen(Arc::new(ServerReports));',
             ...(project.gateway
               ? [
-                  '    wiring.gateway().on_error(Arc::new(|error: &RouterError| eprintln!("gateway: {}", line_of(error))));',
+                  '    wiring.gateway().on_error(Arc::new(|error: &RouterError| eprintln!("gateway: {}", bead::error_line_of(error))));',
                 ]
               : []),
             '',
           ]
         : []),
-      ...(server.length > 0 ? ['    let stopped = stopping()?;', ''] : []),
+      ...(server.length > 0
+        ? [
+            '    // * served until SIGINT or SIGTERM, each heard from here on, the start and the calls among it',
+            '    let stopped = stopping()?;',
+            '',
+            '    // ! the first of the two: a call its peer never answers keeps no signal waiting',
+            '    let ended = tokio::select! {',
+            '        () = stopped => Ok(()),',
+            '        served = serving(&wiring) => served,',
+            '    };',
+          ]
+        : ['    let ended = serving(&wiring).await;']),
+      '',
+      "    // * stopped after a start that failed too, whose reason comes before the stop's",
+      '    let closed = wiring.stop().await;',
+      '',
+      '    ended?;',
+      '    closed?;',
+      '',
+      '    Ok(())',
+      '}',
+      '',
+      server.length > 0
+        ? '// the start, its addresses printed, the calls, then what it serves, until it is dropped'
+        : '// the start, then the calls',
+      'async fn serving(wiring: &Wiring) -> Result<(), Box<dyn std::error::Error>> {',
       ...(listening
         ? [
-            '    let addresses = wiring.start().await.map_err(|error| line_of(&error))?;',
+            '    let addresses = wiring.start().await?;',
             '',
             ...sockets.map((transport) => {
               const key = snakeIdentifierOf(transport.key);
@@ -1020,15 +1033,14 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
                 ]
               : []),
           ]
-        : ['    wiring.start().await.map_err(|error| line_of(&error))?;']),
+        : ['    wiring.start().await?;']),
       ...client.flatMap((transport) => {
         return calling.map((service) => {
           return `    calls::${snakeIdentifierOf(service.name)}(&wiring.clients().${snakeIdentifierOf(transport.key)}.${serviceFieldOf(service.name)}).await;`;
         });
       }),
-      ...(server.length > 0 ? ['', '    stopped.await;'] : []),
       '',
-      '    wiring.stop().await.map_err(|error| line_of(&error))',
+      ...(server.length > 0 ? ['    std::future::pending().await'] : ['    Ok(())']),
       '}',
       '',
       'fn main() -> ExitCode {',
@@ -1041,16 +1053,21 @@ export const rustProject = (project: IProject): ReadonlyMap<string, string> => {
       '    {',
       '        Ok(runtime) => runtime,',
       '        Err(error) => {',
-      `            eprintln!("${project.name}: {}", line_of(&error));`,
+      `            eprintln!("${project.name}: {}", bead::error_line_of(&error));`,
       '',
       '            return ExitCode::FAILURE;',
       '        }',
       '    };',
       '',
-      '    match runtime.block_on(run()) {',
+      '    let ran = runtime.block_on(run());',
+      '',
+      '    // ! a name being looked up holds a thread that nothing ends: it is never waited for',
+      '    runtime.shutdown_background();',
+      '',
+      '    match ran {',
       '        Ok(()) => ExitCode::SUCCESS,',
       '        Err(reason) => {',
-      `            eprintln!("${project.name}: {reason}");`,
+      `            eprintln!("${project.name}: {}", bead::error_line_of(reason.as_ref()));`,
       '',
       '            ExitCode::FAILURE',
       '        }',

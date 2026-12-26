@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { resolversOf } from '../definers';
+import { definersOf } from '../definers';
 import { createServiceClient, type IServiceClient, type ServiceCommandResolvers } from '../client';
 import { createServiceServer, type IServiceOutbound, type ServiceResolvers } from '../server';
 import { connectWorker, GreeterFailures, GreeterProcedures } from './fixtures';
@@ -26,7 +26,7 @@ interface IDependencies {
 
 // helpers
 
-const resolver = resolversOf<IDependencies>()(DESK_PROCEDURES);
+const resolver = definersOf<IDependencies>()(DESK_PROCEDURES);
 
 // * no type written in any of them: each is inferred from its procedure
 const sayHello = resolver.sayHello(({ greeted, weather }, { to }) => {
@@ -48,7 +48,7 @@ const news = resolver.news((_dependencies, { notify }) => {
     await notify.news(`more of ${payload}`);
   };
 });
-const clock = resolversOf<{ readonly zone: string }>()(DESK_PROCEDURES).clock(({ zone }) => {
+const clock = definersOf<{ readonly zone: string }>()(DESK_PROCEDURES).clock(({ zone }) => {
   return ({ payload }, response) => {
     return response(`noon in ${zone}, you who ask ${payload}`);
   };
@@ -63,9 +63,9 @@ const deskResolversOf = (
 
 // definition
 
-test.describe('resolversOf', () => {
-  test('resolversOf gives a definer to each procedure, a command among them', () => {
-    const definers = resolversOf()(GreeterProcedures);
+test.describe('definersOf', () => {
+  test('definersOf gives a definer to each procedure, a command among them', () => {
+    const definers = definersOf()(GreeterProcedures);
 
     expect(Object.keys(definers).toSorted()).toEqual(Object.keys(GreeterProcedures).toSorted());
 
@@ -83,7 +83,7 @@ test.describe('resolversOf', () => {
       };
     };
 
-    for (const definer of Object.values(resolversOf()(DESK_PROCEDURES))) {
+    for (const definer of Object.values(definersOf()(DESK_PROCEDURES))) {
       expect((definer as (resolver: unknown) => unknown)(written)).toBe(written);
     }
 
@@ -163,7 +163,7 @@ test.describe('resolversOf', () => {
     };
 
     // * a command's resolver is given the class named, a generated client say
-    const named = resolversOf<object, { readonly desk: 'named' }>()(DESK_PROCEDURES).clock(
+    const named = definersOf<object, { readonly desk: 'named' }>()(DESK_PROCEDURES).clock(
       (_dependencies, { desk }) => {
         return (_request, response) => {
           return response(desk);

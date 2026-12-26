@@ -5,7 +5,6 @@
 //! the answer its router sends, or its socket cut.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use bytes::Bytes;
 use hyper::Response;
@@ -269,8 +268,9 @@ impl Responder {
             self.send_head(response_of(200, (&fields, body)));
         } else if let Some(body) = self.body.take() {
             let mut rest = Some(answer);
+            let is_http2 = self.flow.is_http2();
 
-            while let Some(piece) = piece_of(&mut rest) {
+            while let Some(piece) = piece_of((&mut rest, is_http2)) {
                 body.send(Piece::Data(piece)).ok();
             }
 
@@ -335,8 +335,6 @@ pub(crate) struct ExchangeState {
     pub(crate) envelope: Option<Bytes>,
     /// The credential its request carries.
     pub(crate) credential: Option<String>,
-    /// Whether its answer was taken whole, once one is written, which its pace reads.
-    pub(crate) taken: Option<Arc<AtomicBool>>,
     /// What hears whether its answer was taken whole.
     pub(crate) answered: Option<oneshot::Sender<bool>>,
     /// Its request and its response, each until done.

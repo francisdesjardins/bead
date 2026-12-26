@@ -832,12 +832,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         constructor.push(
           `var ${local}Resolvers = ${local}Offer.Resolvers(${local}.Outbound);`,
           '',
-          '// * one line a procedure: the compiler holds the record whole',
-          ...server.answered.map((procedure) => {
-            const member = upperFirst(procedure.procedureName);
-
-            return `${local}.On(${qualified('Procedures')}.${member}, ${local}Resolvers.${member});`;
-          })
+          `${local}.On(${local}Resolvers);`
         );
       }
 
@@ -928,11 +923,7 @@ export const printCSharpWiring = (options: ICSharpWiringOptions): string[] => {
         constructor.push(
           `var ${held}Commands = options.Services.${name}.Commands(${held});`,
           '',
-          ...client.commands.map((procedure) => {
-            const member = upperFirst(procedure.procedureName);
-
-            return `${held}.On(${qualified('Procedures')}.${member}, ${held}Commands.${member});`;
-          })
+          `${held}.On(${held}Commands);`
         );
       }
     }

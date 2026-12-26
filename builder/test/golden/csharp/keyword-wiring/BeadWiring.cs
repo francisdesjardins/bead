@@ -368,67 +368,56 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
         var @classService = new global::Bead.KeywordWiring.V1.ClassServer(@classServiceOffer.Options);
         var @classServiceResolvers = @classServiceOffer.Resolvers(@classService.Outbound);
 
-        // * one line a procedure: the compiler holds the record whole
-        @classService.On(global::Bead.KeywordWiring.V1.ClassProcedures.Report, @classServiceResolvers.Report);
+        @classService.On(@classServiceResolvers);
         @classService.Offer(Server);
 
         var @clientServiceOffer = options.Services.Client.Server(Server);
         var @clientService = new global::Bead.KeywordWiring.V1.ClientServer(@clientServiceOffer.Options);
         var @clientServiceResolvers = @clientServiceOffer.Resolvers(@clientService.Outbound);
 
-        // * one line a procedure: the compiler holds the record whole
-        @clientService.On(global::Bead.KeywordWiring.V1.ClientProcedures.Report, @clientServiceResolvers.Report);
+        @clientService.On(@clientServiceResolvers);
         @clientService.Offer(Server);
 
         var @optionsServiceOffer = options.Services.Options.Server(Server);
         var @optionsService = new global::Bead.KeywordWiring.V1.OptionsServer(@optionsServiceOffer.Options);
         var @optionsServiceResolvers = @optionsServiceOffer.Resolvers(@optionsService.Outbound);
 
-        // * one line a procedure: the compiler holds the record whole
-        @optionsService.On(global::Bead.KeywordWiring.V1.OptionsProcedures.Report, @optionsServiceResolvers.Report);
+        @optionsService.On(@optionsServiceResolvers);
         @optionsService.Offer(Server);
 
         var @asyncServiceOffer = options.Services.Async.Server(Server);
         var @asyncService = new global::Bead.KeywordWiring.V1.AsyncServer(@asyncServiceOffer.Options);
         var @asyncServiceResolvers = @asyncServiceOffer.Resolvers(@asyncService.Outbound);
 
-        // * one line a procedure: the compiler holds the record whole
-        @asyncService.On(global::Bead.KeywordWiring.V1.AsyncProcedures.Report, @asyncServiceResolvers.Report);
+        @asyncService.On(@asyncServiceResolvers);
         @asyncService.Offer(Server);
 
         var @objectServiceOffer = options.Services.Object.Server(Server);
         var @objectService = new global::Bead.KeywordWiring.V1.ObjectServer(@objectServiceOffer.Options);
         var @objectServiceResolvers = @objectServiceOffer.Resolvers(@objectService.Outbound);
 
-        // * one line a procedure: the compiler holds the record whole
-        @objectService.On(global::Bead.KeywordWiring.V1.ObjectProcedures.Report, @objectServiceResolvers.Report);
+        @objectService.On(@objectServiceResolvers);
         @objectService.Offer(Server);
 
         var @serverServiceOffer = options.Services.Server.Server(Server);
         var @serverService = new global::Bead.KeywordWiring.V1.ServerServer(@serverServiceOffer.Options);
         var @serverServiceResolvers = @serverServiceOffer.Resolvers(@serverService.Outbound);
 
-        // * one line a procedure: the compiler holds the record whole
-        @serverService.On(global::Bead.KeywordWiring.V1.ServerProcedures.Report, @serverServiceResolvers.Report);
+        @serverService.On(@serverServiceResolvers);
         @serverService.Offer(Server);
 
         var @toServiceOffer = options.Services.To.Server(Server);
         var @toService = new global::Bead.KeywordWiring.V1.ToServer(@toServiceOffer.Options);
         var @toServiceResolvers = @toServiceOffer.Resolvers(@toService.Outbound);
 
-        // * one line a procedure: the compiler holds the record whole
-        @toService.On(global::Bead.KeywordWiring.V1.ToProcedures.To, @toServiceResolvers.To);
+        @toService.On(@toServiceResolvers);
         @toService.Offer(Server);
 
         var @mqttServiceOffer = options.Services.Mqtt.Server(Server);
         var @mqttService = new global::Bead.KeywordWiring.V1.MqttServer(@mqttServiceOffer.Options);
         var @mqttServiceResolvers = @mqttServiceOffer.Resolvers(@mqttService.Outbound);
 
-        // * one line a procedure: the compiler holds the record whole
-        @mqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.Offer, @mqttServiceResolvers.Offer);
-        @mqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.To, @mqttServiceResolvers.To);
-        @mqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.Notify, @mqttServiceResolvers.Notify);
-        @mqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.Command, @mqttServiceResolvers.Command);
+        @mqttService.On(@mqttServiceResolvers);
         @mqttService.Offer(Server);
 
         Services = new BeadWiringServers
@@ -453,13 +442,11 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
         var webSocketToService = new global::Bead.KeywordWiring.V1.ToClient(webSocketClient, options.Services.To.Client);
         var webSocketToServiceCommands = options.Services.To.Commands(webSocketToService);
 
-        webSocketToService.On(global::Bead.KeywordWiring.V1.ToProcedures.Notify, webSocketToServiceCommands.Notify);
+        webSocketToService.On(webSocketToServiceCommands);
         var webSocketMqttService = new global::Bead.KeywordWiring.V1.MqttClient(webSocketClient, options.Services.Mqtt.Client);
         var webSocketMqttServiceCommands = options.Services.Mqtt.Commands(webSocketMqttService);
 
-        webSocketMqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.ToEach, webSocketMqttServiceCommands.ToEach);
-        webSocketMqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.ToOthers, webSocketMqttServiceCommands.ToOthers);
-        webSocketMqttService.On(global::Bead.KeywordWiring.V1.MqttProcedures.Outbound, webSocketMqttServiceCommands.Outbound);
+        webSocketMqttService.On(webSocketMqttServiceCommands);
 
         Clients = new BeadWiringClients
         {

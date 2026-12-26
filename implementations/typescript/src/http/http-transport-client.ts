@@ -40,6 +40,7 @@ import {
   wrapReason,
 } from '../transport/errors';
 import { createHold } from '../transport/hold';
+import { connectWordsOf } from '../net/connect-failure';
 import { noop } from '../runtime/noop';
 import {
   createUndiciDialer,
@@ -994,7 +995,10 @@ export const createHTTPTransportClient = (
                     return (resolve(connection), undefined);
                   },
                   (reason: unknown) => {
-                    reject(wrapReason(ConnectError, reason));
+                    // a fetch's own words, `fetch failed`, name no cause: Node's says it beside them
+                    const said = connectWordsOf(reasonMessage(reason), reason);
+
+                    reject(new ConnectError(said, { cause: reason }));
                   }
                 );
               },

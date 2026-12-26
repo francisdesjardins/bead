@@ -9,9 +9,9 @@ import { SAMPLES } from '../samples';
 
 /** Each role's tab, by its name, and each language's radio, by its name. */
 const ROLES = Object.freeze({
-  calling: 'Its client',
+  calls: 'Its calls',
+  main: 'Its main',
   resolvers: 'Its resolver',
-  serving: 'Its server',
 });
 
 const LANGUAGES = Object.freeze({ csharp: 'C#', rust: 'Rust', typescript: 'TypeScript' });
@@ -90,12 +90,12 @@ test.describe('mountSides', () => {
     }
 
     // * changing the language keeps the role
-    await page.getByRole('tab', { name: 'Its client' }).click();
+    await page.getByRole('tab', { name: 'Its main' }).click();
     await page.getByRole('radio', { name: 'C#' }).click();
     expect(await shownOf(page)).toEqual({
-      file: SAMPLES.calling.csharp.file,
+      file: SAMPLES.main.csharp.file,
       language: 'C#',
-      role: 'Its client',
+      role: 'Its main',
     });
   });
 
@@ -107,7 +107,7 @@ test.describe('mountSides', () => {
 
     const panel = page.locator('#sides-panel');
 
-    // * C#'s generics read as text: `HelloServer<TData>` makes no element
+    // * C#'s generics read as text: `ServiceResolverCallback<SayHelloRequest, …>` makes no element
     expect(
       await panel.evaluate((pre) => {
         return {
@@ -135,9 +135,9 @@ test.describe('mountSides', () => {
       })
     );
 
-    // a lifetime's word is no keyword in Rust
+    // `fn` is a keyword of Rust alone
     await page.getByRole('radio', { name: 'Rust' }).click();
-    await expect(panel.locator('.tok-keyword', { hasText: /^static$/u })).toHaveCount(0);
+    await expect(panel.locator('.tok-keyword', { hasText: /^fn$/u })).toHaveCount(1);
   });
 
   test('keeps the language a visitor chose for the next visit, TypeScript where none is kept', async ({
@@ -179,24 +179,24 @@ test.describe('mountSides', () => {
   }) => {
     await page.goto(`${served?.url ?? ''}#code`);
 
-    await page.getByRole('tab', { name: 'Its client' }).click();
+    await page.getByRole('tab', { name: 'Its main' }).click();
     expect(await shownOf(page)).toEqual({
-      file: SAMPLES.calling.typescript.file,
+      file: SAMPLES.main.typescript.file,
       language: 'TypeScript',
-      role: 'Its client',
+      role: 'Its main',
     });
 
     // * from the last, the right arrow comes back to the first
-    await page.getByRole('tab', { name: 'Its client' }).press('ArrowRight');
+    await page.getByRole('tab', { name: 'Its main' }).press('ArrowRight');
     await expect(page.getByRole('tab', { name: 'Its resolver' })).toBeFocused();
     expect((await shownOf(page)).role).toBe('Its resolver');
 
     await page.keyboard.press('ArrowLeft');
-    await expect(page.getByRole('tab', { name: 'Its client' })).toBeFocused();
+    await expect(page.getByRole('tab', { name: 'Its main' })).toBeFocused();
     await page.keyboard.press('Home');
     expect((await shownOf(page)).role).toBe('Its resolver');
     await page.keyboard.press('End');
-    expect((await shownOf(page)).role).toBe('Its client');
+    expect((await shownOf(page)).role).toBe('Its main');
 
     // one tab stop for the tabs: the one selected
     await expect(page.locator('#sides-tabs [tabindex="0"]')).toHaveCount(1);
@@ -208,7 +208,7 @@ test.describe('mountSides', () => {
     await page.goto(`${served?.url ?? ''}#code`);
 
     // * Tab goes from the role selected to the language checked, then to the file
-    await page.getByRole('tab', { name: 'Its server' }).click();
+    await page.getByRole('tab', { name: 'Its calls' }).click();
     await page.keyboard.press('Tab');
 
     const typescript = page.getByRole('radio', { name: 'TypeScript' });
@@ -219,9 +219,9 @@ test.describe('mountSides', () => {
     await page.keyboard.press('ArrowRight');
     await expect(page.getByRole('radio', { name: 'C#' })).toBeFocused();
     expect(await shownOf(page)).toEqual({
-      file: SAMPLES.serving.csharp.file,
+      file: SAMPLES.calls.csharp.file,
       language: 'C#',
-      role: 'Its server',
+      role: 'Its calls',
     });
 
     // from the first, the left arrow goes round to the last

@@ -6,10 +6,10 @@
 // written once, every decision read from the environment and given to `createWiring`;
 // `src/dependencies.ts`, the application's own, what its resolvers are given; each service's
 // resolvers, over those dependencies and what the service sends, in `src/resolvers.ts`, or in
-// `src/resolvers/<service>.ts`, its definers beside it in `<service>.resolver.ts` and a file a
-// procedure in a folder of its name; its commands' resolvers in `src/commands.ts`, or files alike;
-// and its calls, `src/calls.ts`. A resolver not written yet fails its call, `TODO: answer <procedure>`, but
-// init's own contract's `echo`; a hook refuses every call until it is written.
+// `src/resolvers/<service>.ts` and a file a procedure in a folder of its name; its commands'
+// resolvers in `src/commands.ts`, or files alike; and its calls, `src/calls.ts`. A resolver not
+// written yet fails its call, `TODO: answer <procedure>`, but init's own contract's `echo`; a hook
+// refuses every call until it is written.
 
 // dependencies
 
@@ -51,19 +51,6 @@ const TSCONFIG = `{
 }
 `;
 
-// what a line of main's or the calls' takes from the generated code's runtime
-const RUNTIME_IMPORT = `import { escapedOf, FailureError } from '${DEFAULT_RUNTIME}';`;
-
-// * an error as a line shows it (spec 7.7): a failure's message as the library wrote it, escaped
-// already, any other escaped once
-const LINE_OF = [
-  'const lineOf = (error: unknown): string => {',
-  '  return error instanceof FailureError',
-  '    ? error.message',
-  '    : escapedOf(error instanceof Error ? error.message : String(error));',
-  '};',
-];
-
 // helpers
 
 // a service's key, as the wiring names it: `Demo` gives `demo`
@@ -78,13 +65,13 @@ const givenOf = (service: IPlannedService): string => {
   return key === 'dependencies' ? `${key}_` : key;
 };
 
-// a procedure's constant, clear of the names its file and its index hold: `resolver`,
-// `dependencies`, the service's own and the index's functions take a `_`, as a reserved word does
+// a procedure's constant, clear of the names its file and its index hold: `dependencies`, the
+// service's definers, its own and the index's functions take a `_`, as a reserved word does
 const constantOf = (service: IPlannedService, procedure: IProcedureEntry): string => {
   const key = keyOf(service);
   const name = typescriptIdentifierOf(procedure.procedureName);
   const taken = [
-    'resolver',
+    `${lowerFirst(service.name)}Definers`,
     'dependencies',
     key,
     `${key}ResolversOf`,
@@ -325,8 +312,8 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
     );
   }
 
-  // * a file a procedure, in a folder of the service's name; its definers and its index beside the
-  // folder, so no procedure takes a file of theirs
+  // * a file a procedure, in a folder of the service's name; its index beside the folder, so no
+  // procedure takes its file
   if (project.layout === 'procedure') {
     for (const { folder, services, record, given, ofRecord } of [
       {
@@ -348,24 +335,10 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
 
       for (const service of services) {
         const key = keyOf(service);
-        const definers = `${lowerFirst(service.name)}Resolvers`;
+        const definers = `${lowerFirst(service.name)}Definers`;
         const procedures = commands ? service.commands : service.resolved;
         const module = moduleOf(service, { out: project.out, depth: 1 });
         const what = commands ? `${service.name}'s commands` : service.name;
-
-        files.set(
-          `${folder}/${key}.resolver.ts`,
-          [
-            `// ${service.name}'s definers: each gives a resolver the types of its procedure.`,
-            '',
-            `import { ${definers} } from '${module}';`,
-            "import type { IDependencies } from '../dependencies.ts';",
-            '',
-            `/** A definer per procedure of ${service.name}, over the application's dependencies. */`,
-            `export const resolver = ${definers}<IDependencies>();`,
-            '',
-          ].join('\n')
-        );
 
         for (const procedure of procedures) {
           const { procedureName } = procedure;
@@ -375,9 +348,10 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
             [
               `// The resolver of ${service.name}'s ${commands ? 'command ' : ''}${procedureName}.`,
               '',
-              `import { resolver } from '../${key}.resolver.ts';`,
+              `import { ${definers} } from '${moduleOf(service, { out: project.out, depth: 2 })}';`,
+              "import type { IDependencies } from '../../dependencies.ts';",
               '',
-              `export const ${constantOf(service, procedure)} = resolver.${procedureName}((_dependencies, _${givenOf(service)}) => {`,
+              `export const ${constantOf(service, procedure)} = ${definers}<IDependencies>().${procedureName}((_dependencies, _${givenOf(service)}) => {`,
               ...joined('  return ', {
                 lines: resolverOf(procedure, {
                   own: project.own,
@@ -437,7 +411,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
         '// default, what each answered printed, a failure among them; then each notification printed as',
         '// it comes, until the client stops.',
         '',
-        RUNTIME_IMPORT,
+        `import { errorLineOf, escapedOf } from '${DEFAULT_RUNTIME}';`,
         ...calling.map((service) => {
           return `import type { ${service.name}Client } from '${moduleOf(service, { out: project.out, depth: 0 })}';`;
         }),
@@ -457,8 +431,6 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
         '        }) ?? String(value))',
         '  );',
         '};',
-        '',
-        ...LINE_OF,
         ...calling.flatMap((service) => {
           const key = keyOf(service);
 
@@ -471,7 +443,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
                 '  try {',
                 `    say(\`${procedure.procedureName}: \${shown(await ${key}.${procedure.procedureName}(${requestOf(procedure, project.own)}))}\`);`,
                 '  } catch (error) {',
-                `    say(\`${procedure.procedureName}: \${lineOf(error)}\`);`,
+                `    say(\`${procedure.procedureName}: \${errorLineOf(error)}\`);`,
                 '  }',
               ];
             }),
@@ -486,7 +458,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
                   `      say(\`${procedure.procedureName} notifies: \${shown(notification)}\`);`,
                   '    });',
                   '  } catch (error) {',
-                  `    say(\`${procedure.procedureName} notifies: \${lineOf(error)}\`);`,
+                  `    say(\`${procedure.procedureName} notifies: \${errorLineOf(error)}\`);`,
                   '  }',
                 ];
               }),
@@ -558,7 +530,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
   };
   const imports = [
     ...(holds(client, 'websocket') ? ["import { WebSocket } from 'ws';"] : []),
-    RUNTIME_IMPORT,
+    `import { errorLineOf } from '${DEFAULT_RUNTIME}';`,
     `import { createWiring } from '../${project.out}/bead_wiring.ts';`,
     ...(calling.length > 0
       ? [
@@ -589,6 +561,29 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
     }),
   ];
 
+  // what main does once each report is heard: the start, its addresses printed, then the calls
+  const started = [
+    ...(listening
+      ? [
+          'const addresses = await wiring.start();',
+          '',
+          ...sockets.map((transport) => {
+            return `process.stdout.write(\`${transport.key} listens at \${addresses.server.${transport.key}.address}:\${String(addresses.server.${transport.key}.port)}\\n\`);`;
+          }),
+          ...(project.gateway
+            ? [
+                'process.stdout.write(`gateway listens at ${addresses.gateway.address}:${String(addresses.gateway.port)}\\n`);',
+              ]
+            : []),
+        ]
+      : ['await wiring.start();']),
+    ...client.flatMap((transport) => {
+      return calling.map((service) => {
+        return `await call${service.name}(wiring.clients.${transport.key}.${keyOf(service)});`;
+      });
+    }),
+  ];
+
   files.set(
     'src/main.ts',
     [
@@ -601,9 +596,11 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
       'const env = process.env;',
       '',
       'const portOf = (name: string, fallback: number): number => {',
-      '  const port = Number(env[name] ?? fallback);',
+      '  const given = env[name] ?? String(fallback);',
+      '  const port = Number(given);',
       '',
-      '  if (!Number.isInteger(port) || port < 1 || port > 65_535) {',
+      "  // digits alone: Number would take '0x50', '8e3' and ' 80 '",
+      '  if (!/^\\d+$/u.test(given) || port < 1 || port > 65_535) {',
       '    throw new Error(`${name} is a port, from 1 to 65535`);',
       '  }',
       '',
@@ -625,8 +622,6 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
           ]
         : []),
       '',
-      ...LINE_OF,
-      '',
       "// * the run: its last error a line, under the project's name, then exit 1 once it is out",
       'try {',
       ...indented('  ', [
@@ -636,7 +631,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
               'const commandDependencies: IDependencies = {};',
             ]
           : []),
-        `const wiring = createWiring${server.length > 0 ? '<unknown>' : ''}({`,
+        `await using wiring = createWiring${server.length > 0 ? '<unknown>' : ''}({`,
         '  services: {',
         ...serviceEntries,
         '  },',
@@ -731,14 +726,14 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
         ...client.flatMap((transport) => {
           return [
             `wiring.clients.${transport.key}.client.router.on('error', (error) => {`,
-            `  process.stderr.write(\`${transport.key}: \${lineOf(error)}\\n\`);`,
+            `  process.stderr.write(\`${transport.key}: \${errorLineOf(error)}\\n\`);`,
             '});',
           ];
         }),
         ...client.flatMap((transport) => {
           return [
             `wiring.clients.${transport.key}.client.transport.on('error', (error) => {`,
-            `  process.stderr.write(\`${transport.key}: \${lineOf(error)}\\n\`);`,
+            `  process.stderr.write(\`${transport.key}: \${errorLineOf(error)}\\n\`);`,
             '});',
           ];
         }),
@@ -749,7 +744,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
           .flatMap((kind) => {
             return [
               `wiring.participants.${kind}.client.on('error', (error) => {`,
-              `  process.stderr.write(\`${kind} client participant: \${lineOf(error)}\\n\`);`,
+              `  process.stderr.write(\`${kind} client participant: \${errorLineOf(error)}\\n\`);`,
               '});',
             ];
           }),
@@ -758,10 +753,10 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
           ? [
               "// * the server's router reports, its transport's errors and refusals, and the gateway's",
               "wiring.server.router.on('error', (error, connectionHandle) => {",
-              "  process.stderr.write(`${String(connectionHandle ?? 'no connection')}: ${lineOf(error)}\\n`);",
+              "  process.stderr.write(`${String(connectionHandle ?? 'no connection')}: ${errorLineOf(error)}\\n`);",
               '});',
               "wiring.server.transport.on('error', (error, connectionHandle) => {",
-              "  process.stderr.write(`${connectionHandle ?? 'no connection'}: ${lineOf(error)}\\n`);",
+              "  process.stderr.write(`${connectionHandle ?? 'no connection'}: ${errorLineOf(error)}\\n`);",
               '});',
               "wiring.server.transport.on('refusal', ({ reason, status }) => {",
               '  process.stderr.write(`refused ${String(status)} ${reason}\\n`);',
@@ -769,7 +764,7 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
               ...(project.gateway
                 ? [
                     "wiring.gateway.on('error', (error) => {",
-                    '  process.stderr.write(`gateway: ${lineOf(error)}\\n`);',
+                    '  process.stderr.write(`gateway: ${errorLineOf(error)}\\n`);',
                     '});',
                   ]
                 : []),
@@ -778,47 +773,49 @@ export const typescriptProject = (project: IProject): ReadonlyMap<string, string
           : []),
         ...(server.length > 0
           ? [
-              '// * served until SIGINT or SIGTERM, then stopped: each heard from here on, during the calls',
-              '// among them',
+              '// * served until SIGINT or SIGTERM, each heard from here on, the start and the calls among it',
               'const stopping = new Promise<void>((resolve) => {',
-              "  process.once('SIGINT', () => {",
+              "  process.on('SIGINT', () => {",
               '    resolve();',
               '  });',
-              "  process.once('SIGTERM', () => {",
+              "  process.on('SIGTERM', () => {",
               '    resolve();',
               '  });',
               '});',
               '',
             ]
           : []),
-        ...(listening
+        // * the start and the calls, raced against the signal where a server serves
+        ...(server.length > 0
           ? [
-              'const addresses = await wiring.start();',
+              'const serving = async (): Promise<void> => {',
+              ...indented('  ', [...started, 'await stopping;']),
+              '};',
               '',
-              ...sockets.map((transport) => {
-                return `process.stdout.write(\`${transport.key} listens at \${addresses.server.${transport.key}.address}:\${String(addresses.server.${transport.key}.port)}\\n\`);`;
-              }),
-              ...(project.gateway
-                ? [
-                    'process.stdout.write(`gateway listens at ${addresses.gateway.address}:${String(addresses.gateway.port)}\\n`);',
-                  ]
-                : []),
+              '// ! the first of the two: a call its peer never answers keeps no signal waiting',
+              'await Promise.race([serving(), stopping]);',
             ]
-          : ['await wiring.start();']),
-        ...client.flatMap((transport) => {
-          return calling.map((service) => {
-            return `await call${service.name}(wiring.clients.${transport.key}.${keyOf(service)});`;
-          });
-        }),
-        ...(server.length > 0 ? ['', 'await stopping;'] : []),
-        'await wiring.stop();',
+          : started),
+        '// * stopped as it goes out of scope, after a start that failed among them',
       ]),
       '} catch (error) {',
-      `  process.stderr.write(\`${project.name}: \${lineOf(error)}\\n\`, () => {`,
+      '  // where the stop failed too, why the run did',
+      '  const reason: unknown = error instanceof SuppressedError ? error.suppressed : error;',
+      '',
+      `  process.stderr.write(\`${project.name}: \${errorLineOf(reason)}\\n\`, () => {`,
       '    process.exit(1);',
       '  });',
       '}',
       '',
+      ...(server.length > 0
+        ? [
+            '// ! a name being looked up holds the process until its resolver answers, and nothing here can end',
+            '// it: once the wiring has stopped, a second signal does, by its default action',
+            "process.removeAllListeners('SIGINT');",
+            "process.removeAllListeners('SIGTERM');",
+            '',
+          ]
+        : []),
     ].join('\n')
   );
 

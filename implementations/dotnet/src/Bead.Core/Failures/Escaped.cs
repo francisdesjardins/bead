@@ -20,13 +20,20 @@ public static class Escaped
     {
         ArgumentNullException.ThrowIfNull(text);
 
+        return WrittenOf(text, true);
+    }
+
+    // `text` with the characters spec 7.7 names written as their escapes, `"` and `\` among them where
+    // `isBody` says the text is a JSON string's body
+    internal static string WrittenOf(string text, bool isBody)
+    {
         StringBuilder? escaped = null;
         var from = 0;
 
         // every escaped code point is in the BMP, so a UTF-16 unit is enough
         for (var index = 0; index < text.Length; index += 1)
         {
-            var written = WrittenOf(text[index]);
+            var written = !isBody && text[index] is ('"' or '\\') ? null : WrittenOf(text[index]);
 
             if (written is null)
             {

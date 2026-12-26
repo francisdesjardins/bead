@@ -22,13 +22,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# and Rust sides, a broker client's connect whose broker refused its OPEN or said that
   no participant serves the name can fail by an end that arrives before the connect reads that
   answer, as on the TypeScript side.
+
+### Fixed
+
+- On the Rust side, a name taken again after its transport was dropped is served in the group the
+  new transport asks for.
+- On the C# and Rust sides, a server's start made while its participant connects anew settles, and
+  that link serves its names, as on the TypeScript side.
+- Over a broker, a connect ended twice before it settles fails by the first end, as it does over the
+  other transports: its participant's stop, its server's refusal and its server's close count among
+  those ends (spec 15.15, 15.21).
+- On the TypeScript side, a connect cancelled as it opens fails cancelled over every transport.
+- A reconnection over a broker names its participant's stop as its cause when the stop comes first.
+
+## [0.20.0] - 2026-12-26
+
+### Changed
+
+- The spec moves to 0.23.0 (`spec-v0.23.0`), and the transcoding's companion, `spec/transcoding.md`,
+  to 0.12.1 (`transcoding-v0.12.1`). The debugging companion stays at 0.14.0.
 - On the C# side, `HttpCaller` refuses a null value with an `ArgumentNullException` that names it,
   whatever its payload's encoding. A `json` or a `raw` one threw a `NullReferenceException`.
 - **Breaking:** the TypeScript side's optional peers start at the version its tests run: `ws`
-  `^8.23.4`, where it took `^8.23.0`, `mqtt` `^5.18.0`, where it took `^5.17.0`, and `undici`
-  `^8.14.1`, where it took `^8`: undici 8.14.1 fixes thirteen vulnerabilities. A service `beadc init`
-  writes takes the same ranges. `node tools/check-examples.mjs` holds each peer to the version
-  `yarn.lock` gives its tests, so an update of one moves the other.
+  `^8.23.4`, where it took `^8.23.0`, `mqtt` `^5.18.1`, where it took `^5.17.0`, and `undici`
+  `^8.14.1`, where it took `^8`: mqtt 5.18.1 fixes two vulnerabilities and undici 8.14.1 thirteen. A
+  service `beadc init` writes takes the same ranges. `node tools/check-examples.mjs` holds each peer
+  to the version `yarn.lock` gives its tests, so an update of one moves the other.
 - The TypeScript wiring beadc writes no longer requires a WebSocket client's options: `client` is
   optional there, as it is over HTTP and in the C# wiring; the Rust one takes
   `WebSocketClientOptions::default()`.
@@ -41,6 +60,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   language's install and the checks of a release's archives, [Building Bead](docs/building.md) how each
   part builds and tests, and [`spec/README.md`](spec/README.md) the conformance files and how to change
   one. The guides, each language's README and beadc's are shorter. The `BEADC-TODO.md` that `beadc init` writes names the new install guide.
+- The documents are brought to 0.20.0: the records, their index, the matrix and the READMEs state what
+  0.20.0 carries as what holds, and the index keeps ahead what this release leaves.
+- The guides for teams take 0.20.0's image, tarball and packages, and their scenario is built and run
+  again against them. The getting-started guide gives the C# server's project file whole, where its
+  `dotnet add package` failed for want of one. A check that fails in the archives' block no longer
+  closes the reader's shell.
 - **Breaking:** on the Rust side, `SessionManager`'s `touch`, its two `update_*_inactivity_timeout`
   and its two `reset_*_inactivity_timeout` give a `CallError::Refused` when the clock refuses their
   timer, and the timer before it runs on. An update gave `None`, as for a connection with no session,
@@ -80,6 +105,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   beadc. `messages: external` is built and played over hello's own sources by
   `tools/hello-external.mjs`, from a project under each side's `tools/`, and beadc's README says what a
   project's own build writes in each language.
+- `examples/hello` runs over the wiring beadc writes. Each half is one program that serves, calls itself
+  and prints what each call gave, where it took `serve` or `call`. Its pairs and their transcript are
+  `tools/hello-pairs.mjs` and `tools/hello-transcript.txt`.
+- The demo's Code view shows `examples/hello`'s resolver, its calls and its `main`, in place of its server
+  and its client.
 - **Breaking:** on the TypeScript and C# sides, a call takes its payload and its options together:
   `hello.sayHello(payload, options?)`, `hello.notifications.countDown(payload, callback, options?)`. A
   second pair of parentheses no longer compiles. In JavaScript, one still sends the call, or
@@ -181,13 +211,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A transport that panics as it is asked about a connection or a procedure has its call refused
   `PROCEDURE_FAILED`, where it was `SUBSCRIPTION_UNSUPPORTED`, `SERVICE_UNKNOWN`,
   `PROCEDURE_UNKNOWN` or, for a relay's target, `DESTINATION_UNREACHABLE`.
+- **Breaking:** the message of a `PAYLOAD_INVALID` failure gives its violations,
+  `from: must be less than or equal to 10 (int32.lte)`, each piece escaped once, where it gave the
+  detail's JSON escaped (spec 7.7, 7.8). A detail with no closing line says `the count not given`. A
+  program reads the violations from the detail, as before.
+- `errorLineOf`, `ErrorLine.Of` and `error_line_of` give any error's message as one line a terminal can
+  take. The projects `beadc init` writes use them in place of a function of their own.
+- `on` takes a service's whole set of resolvers, on the server and on a client that answers commands,
+  for an application that wires itself: `hello.on(resolvers)`. The wirings beadc writes call it too.
+- A `beadc.yaml` may hold a `wiring` on each of its outputs. 0.19.0 refused such a file as
+  `WIRING_TWICE`; it is taken now, and the code is gone. `beadc init` refuses to add to a folder that holds several.
+- `beadc init` writes a TypeScript resolver's definer in the resolver's own file, and no
+  `<service>.resolver.ts`.
 
 ### Added
 
 - `to`, `toEach` and `toOthers`, on a service's server and a resolver's second parameter: one
   connection, those of a list, every one but one. `filter` combines with each.
-- A generated `helloResolvers<Dependencies>()`, by which a TypeScript resolver writes no type, and
-  `resolversOf<Dependencies>()(procedures)` for a service written by hand. `beadc init` writes each
+- A generated `helloDefiners<Dependencies>()`, by which a TypeScript resolver writes no type, and
+  `definersOf<Dependencies>()(procedures)` for a service written by hand. `beadc init` writes each
   resolver over the application's dependencies, on every side.
 - On the Rust side, `RequestOptions`, `CommandOptions`, `RegistrationOptions` and `NotifyOptions` have
   a setter beside each field: `&RequestOptions::default().timeout(two_seconds)`.
@@ -195,10 +237,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- On the Rust side, a name taken again after its transport was dropped is served in the group the
-  new transport asks for.
-- On the C# and Rust sides, a server's start made while its participant connects anew settles, and
-  that link serves its names, as on the TypeScript side.
 - On the TypeScript side, a client or a server built with its transport, `createWebSocketClient` or
   `createHTTPServer` say, gives its router the `intake` it is given. The option was accepted and had no
   effect.
@@ -218,6 +256,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On the C# side, a stream whose client left a gateway writes nothing more once its exchange is over. The
   failure that ends it could be written late, on the response of the next exchange when its host reuses
   its context, as Kestrel does over HTTP/2.
+- On the C# side, a client that leaves a gateway's stream while a slow write of it is being dropped no
+  longer ends the server's process, nor the next exchange on the same context. It took a listener of
+  the gateway's `Error` still running as the client left.
+- On the C# and Rust sides, a WebSocket server drops a client that stops reading, whenever its last
+  message was handed. One handed at the instant a check found nothing waiting was held to no deadline
+  until another was sent. A Rust gateway's responses had the same gap.
 - On the Rust side, a debug filter given as a function may cause an event of its own router. It waited
   forever on the lock it was asked under.
 - On the C# side, a broker client disposed as its connect opens leaves no connection open behind it.
@@ -272,11 +316,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   credential it presents. It failed as `UNREACHABLE` or `SESSION_REQUIRED` for some.
 - On the TypeScript side, a client's `activity` tells a notification that does not decode, as the
   other sides do.
-- A connect ended twice before it settles fails by the first end on every side. Over a broker, its
-  participant's stop, its server's refusal and its server's close count among those ends (spec 15.15,
-  15.21).
-- A connect cancelled as it opens fails cancelled over every transport.
-- A reconnection over a broker names its participant's stop as its cause when the stop comes first.
+- A connect ended twice before it settles fails by the first end on every side: its cancel, its
+  dispose or its timeout. Over a broker, where a participant's stop or a server's close
+  is one of the two, the end named may be the second: `docs/support.md` says which, as an open row.
 - On the C# side, the exception of a cancelled connect, or of a broker client's cancelled
   reconnection, carries the token its caller cancelled. A connect ended by a dispose says the same
   words over every transport, with no inner exception. Over HTTP, and over WebSocket with a `Tls` of
@@ -395,14 +437,56 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   made the call of a request whose body was still coming. On the C# side, a gateway mapped with
   `MapBeadGateway` ended none, and a gateway on its own listener took 30 seconds to stop with an
   exchange under way or half a request received. It takes about a second at most.
-- On the TypeScript side, an answer cut partway over HTTP/2 resets its stream with `INTERNAL_ERROR`, as
-  on the other sides: a connection that closes before its answer, a client that reads too slowly, a
-  write that fails. The stream ended with `NO_ERROR`, and a browser took the part it had for the whole
-  answer.
+- On the Rust side, an HTTP server and a gateway on its own listener keep a client that reads. A small
+  answer the client had taken was judged late when a larger one behind it kept the socket busy past
+  `sendGracePeriod`, and the socket was closed with everything on it. The defect was in 0.19.0. A
+  small answer that a client leaves unread over HTTP/2 is held to the pace too, where it was never
+  judged.
+- On the Rust side, an answer that waits past its deadline over HTTP/2 has its stream reset with
+  `INTERNAL_ERROR`, as on the other sides, and its `send` fails unless its bytes had reached the
+  socket. Its session was closed, with every other client on it.
+- An HTTP/2 session whose client reads nothing more from its socket, or never gives the session's
+  window back, ends past `headersTimeout` once its last answer was written whole or dropped, each at
+  its own deadline, one after another. On the TypeScript side both kinds of session stayed until
+  their client went, and the `send` of an answer read whole settled only then. On the C# side the
+  first kind stayed too, and the `send` of an answer caught partway failed only then: it fails at
+  its deadline. The Rust side closed the first kind at the first deadline, and now leaves it that
+  time, unless an answer waits at a window of exactly 0: its session still closes at that answer's
+  deadline.
+- On the TypeScript side, a TLS connection stays open past `headersTimeout` when another came from the
+  same address and port to another address of the server. The two were taken for one, and the first
+  could be closed though its handshake had ended. The defect was in 0.19.0.
+- Over HTTP/2, an answer no longer loses its client for the time it waits behind another of its
+  session. A client that left one answer unread could fill the session's window, and the answers
+  waiting for that window were dropped first.
+- On the TypeScript side, `send` fails for an answer dropped past its deadline over HTTP/2. It
+  succeeded, though the client never had the answer whole.
+- On the TypeScript side, an answer cut partway over HTTP/2 resets its stream with `INTERNAL_ERROR`: a
+  connection that closes before its answer, a client that reads too slowly, a write that fails. The
+  stream ended with `NO_ERROR`, and a browser took the part it had for the whole answer.
 - On the Rust side, a disposed server or client lets go of its resolvers, its services' admission hooks
   and what they hold, a resolver still running as it ends. The dispose does not wait for them to drop.
   A destructor that panics there is reported on `error`, maybe after the dispose settled: close what
   may fail or wait by a method of its own, before you dispose.
+- A project `beadc init` writes stops on SIGINT or SIGTERM while it connects or while a call waits,
+  where it waited for its calls to end. One whose start fails closes its connections before it exits 1.
+  Its ports are digits alone. A Rust project no longer takes a broker's password that is no Unicode text
+  for absent.
+- In a TypeScript project `beadc init` writes, a second Ctrl-C no longer cuts the first one's stop
+  short, as in C# and Rust. The stop takes 5 s at most for a silent peer, and 10 s where the server and
+  the client each have one. A host name still being looked up then holds the process until its resolver
+  answers, and a second Ctrl-C ends it.
+- A connect that fails says its cause, a host not found and a certificate not trusted among them: in
+  TypeScript and in C#, over WebSocket and HTTP. Rust says it already. Node's global `WebSocket`, the
+  TypeScript default for a host off the machine, tells no cause: give the client `ws` to read one.
+- The error of a connect no longer names the user and the password of a URL. In C#, over HTTP to an
+  `https` server, a proxy that refused was named with both.
+- A C# program that starts a Bead server or gateway hears its own signals. Each server's host took
+  SIGINT, SIGQUIT and SIGTERM, so a program with no handler outlived them, and one stopped amid its
+  start could exit 1. A program with no handler now ends at once on these signals, its connections cut
+  and `ProcessExit` not raised. To close them first, hear the signal by `PosixSignalRegistration` and
+  call `Stop`. A server inside an application's own ASP.NET host behaves as before.
+- On the TypeScript side, a resolver that is no function is refused by its procedure's name.
 
 ### Security
 
@@ -5070,7 +5154,8 @@ duration }`: on the C# side `StartedAt`, a `DateTimeOffset`, and `Duration`, a `
   workflows.
 - The licence, Apache-2.0.
 
-[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.19.0...develop
+[Unreleased]: https://github.com/francisdesjardins/bead/compare/v0.20.0...develop
+[0.20.0]: https://github.com/francisdesjardins/bead/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/francisdesjardins/bead/compare/v0.18.3...v0.19.0
 [0.18.3]: https://github.com/francisdesjardins/bead/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/francisdesjardins/bead/compare/v0.18.1...v0.18.2

@@ -162,7 +162,7 @@ A public name one side alone holds has its reason in its row of `tools/names.tsv
 there until a reading places it. The service layer has names of one side alone, each with its reason:
 
 - on the TypeScript side, `IServiceOutbound`, `ServiceCommands` and `ServiceNotifiers` read a service's
-  types from its descriptors, where beadc writes them for the two other sides. `resolversOf` and what it
+  types from its descriptors, where beadc writes them for the two other sides. `definersOf` and what it
   gives, `ServiceDefiners`, infer a resolver's types from its procedure, where the two other sides state
   them;
 - on the Rust side, `resolver_of` makes a resolver of an `async fn` and what it is given, and

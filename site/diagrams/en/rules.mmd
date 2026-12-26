@@ -2,7 +2,7 @@ sequenceDiagram
   participant C as Client
   participant S as Server
   C->>S: REQUEST · callId 9 · CountDownRequest, from 12
-  Note over S: the payload reads, then is judged:<br/>from 10 at most does not hold
+  Note over S: the payload reads, then is judged:<br/>the field from is 10 at most, 12 is refused
   S-->>C: FAILURE · callId 9 · PAYLOAD_INVALID<br/>one violation, then {"more":0}
   Note over S: the resolver never saw it
   Note over C: validates: the value judged before it goes

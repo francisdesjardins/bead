@@ -2,13 +2,14 @@
 
 // dependencies
 
-import { DemoFailures, isRole } from '../../procedures';
+import { definersOf } from '../../../src/service/service';
+import type { IIdentityDependencies } from '../../dependencies';
+import { DemoFailures, IdentityProcedures, isRole } from '../../procedures';
 import { issueToken } from '../../token';
-import { resolver } from '../identity.resolver';
 
 // definition
 
-export const token = resolver.token(({ key }) => {
+export const token = definersOf<IIdentityDependencies>()(IdentityProcedures).token(({ key }) => {
   return async ({ payload }, response) => {
     return isRole(payload)
       ? response(await issueToken(payload, await key))
