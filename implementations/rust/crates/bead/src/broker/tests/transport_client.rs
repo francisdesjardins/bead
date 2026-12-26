@@ -10,11 +10,11 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    AtClient, AtServer, BrokerPair, BrokerPairOptions, Calling, ClientTold, Heard, PATIENCE,
-    ServerTold, adapter_of, broker, locked, misuse_in, participant_of, peer_of, publish_to, settle,
-    until,
+    AtClient, AtPing, AtServer, BrokerPair, BrokerPairOptions, Calling, ClientTold, Heard,
+    PATIENCE, ServerTold, adapter_of, broker, locked, misuse_in, participant_of, peer_of,
+    publish_to, settle, until,
 };
-use crate::broker::adapter::{BrokerAdapter, BrokerPublication};
+use crate::broker::adapter::{BrokerAdapter, BrokerError, BrokerPublication, BrokerPublished};
 use crate::broker::memory::{MemoryBroker, MemoryBrokerOptions};
 use crate::broker::parcel::{Parcel, flags, kinds, write_parcel};
 use crate::broker::participant::{BrokerParticipant, BrokerParticipantOptions, BrokerRefusedError};
@@ -22,6 +22,7 @@ use crate::broker::transport_client::{
     BrokerTransportClient, BrokerTransportClientConnectOptions, BrokerTransportClientOptions,
 };
 use crate::broker::transport_server::{BrokerTransportServer, BrokerTransportServerOptions};
+use crate::debug::participant::ParticipantDebugEvent;
 use crate::failures::errors::{ProgrammerError, Refusal, TransportError};
 use crate::router::types::{BoxFuture, RouterError, TransportMessage};
 use crate::runtime::clock::SharedClock;
@@ -2353,94 +2354,517 @@ async fn fails_a_connect_whose_timeout_its_clock_cannot_arm_its_client_closed_it
     kit.stop().await;
 }
 
-// spec 15.15
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WaitingFor {
+    Link,
+    Answer,
+    Publication,
+    Opening,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    Cancel,
+    Dispose,
+    Timeout,
+    Stop,
+    Reset,
+    Refuse,
+    NoSubscriber,
+    BrokerRefusal,
+}
+
+const ONE_SECOND: Duration = Duration::from_secs(1);
+
+struct Ending {
+    waiting: WaitingFor,
+    first: End,
+    second: Option<End>,
+}
+
+#[derive(Clone)]
+struct EndingConnect {
+    participant: BrokerParticipant,
+    client: BrokerTransportClient,
+    signal: CancellationToken,
+    clock: Arc<SteppingClock>,
+}
+
+impl EndingConnect {
+    fn end(&self, end: End) {
+        match end {
+            End::Cancel => self.signal.cancel(),
+            End::Dispose => drop(self.client.dispose()),
+            End::Timeout => self.clock.tick(ONE_SECOND),
+            End::Stop => drop(self.participant.stop()),
+            End::Reset | End::Refuse | End::NoSubscriber | End::BrokerRefusal => {}
+        }
+    }
+
+    fn both(&self, ending: &Ending) {
+        self.end(ending.first);
+        if let Some(second) = ending.second {
+            self.end(second);
+        }
+    }
+}
+
 #[tokio::test]
-async fn names_one_of_two_ends_its_own_and_its_participant_s_stop_for_a_connect_or_a_reconnection()
-{
-    // a connect awaiting its participant's link, ended twice in one turn: by its dispose, though the
-    // stop came first
-    for is_stop_first in [false, true] {
-        let holding = Arc::new(Calling {
-            holds: Some(0),
-            ..Calling::of(adapter_of(&broker(), "ada"))
-        });
-        let participant = BrokerParticipant::new(
-            Arc::<Calling>::clone(&holding),
-            &BrokerParticipantOptions::default(),
-        )
-        .expect("a participant");
+async fn fails_a_connect_by_the_first_end_to_come_its_participant_s_stop_and_what_its_server_answered_among_them_whatever_it_awaits()
+ {
+    for waiting in [WaitingFor::Link, WaitingFor::Answer, WaitingFor::Opening] {
+        for end in [End::Cancel, End::Dispose, End::Timeout] {
+            play_ending(Ending {
+                waiting,
+                first: end,
+                second: Some(End::Stop),
+            })
+            .await;
+            play_ending(Ending {
+                waiting,
+                first: End::Stop,
+                second: Some(end),
+            })
+            .await;
+        }
+    }
+    play_ending(Ending {
+        waiting: WaitingFor::Opening,
+        first: End::Cancel,
+        second: None,
+    })
+    .await;
+
+    for end in [End::Cancel, End::Dispose, End::Timeout, End::Stop] {
+        play_ending(Ending {
+            waiting: WaitingFor::Answer,
+            first: End::Refuse,
+            second: Some(end),
+        })
+        .await;
+        for publication in [End::NoSubscriber, End::BrokerRefusal] {
+            play_ending(Ending {
+                waiting: WaitingFor::Publication,
+                first: publication,
+                second: Some(end),
+            })
+            .await;
+            play_ending(Ending {
+                waiting: WaitingFor::Publication,
+                first: end,
+                second: Some(publication),
+            })
+            .await;
+        }
+        if end != End::Timeout {
+            play_ending(Ending {
+                waiting: WaitingFor::Opening,
+                first: End::Reset,
+                second: Some(end),
+            })
+            .await;
+            play_ending(Ending {
+                waiting: WaitingFor::Opening,
+                first: end,
+                second: Some(End::Reset),
+            })
+            .await;
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "each wait shares the same fixture and outcome assertions"
+)]
+async fn play_ending(ending: Ending) {
+    let clock = SteppingClock::new(SystemTime::UNIX_EPOCH);
+    let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
+    let broker = broker();
+    let (peer, heard) = peer_of(&broker, ("acceptor", &[&["bead", "s", "interop"]])).await;
+    let adapter = Arc::new(Calling {
+        holds: (ending.waiting == WaitingFor::Link).then_some(0),
+        holds_kinds: if ending.waiting == WaitingFor::Publication {
+            vec![kinds::OPEN]
+        } else {
+            Vec::new()
+        },
+        ..Calling::of(adapter_of(&broker, "ada"))
+    });
+    let participant = BrokerParticipant::new(
+        Arc::<Calling>::clone(&adapter),
+        &BrokerParticipantOptions {
+            clock: Some(shared),
+            ..BrokerParticipantOptions::default()
+        },
+    )
+    .expect("a participant");
+    let client = participant
+        .client(&BrokerTransportClientOptions::default())
+        .expect("a client");
+    let told = Arc::new(ClientTold::default());
+    let signal = CancellationToken::new();
+    let world = EndingConnect {
+        participant: participant.clone(),
+        client: client.clone(),
+        signal: signal.clone(),
+        clock,
+    };
+    let ending = Arc::new(ending);
+
+    client.listen(Arc::new(AtClient(Arc::clone(&told))));
+    let connecting = crate::testing::spawn(client.connect(&BrokerTransportClientConnectOptions {
+        signal: Some(signal),
+        timeout: Some(ONE_SECOND),
+        ..BrokerTransportClientConnectOptions::new("interop")
+    }));
+
+    match ending.waiting {
+        WaitingFor::Link => {
+            until(|| adapter.holding() == 1, "its start held").await;
+            world.both(&ending);
+            assert!(adapter.release());
+        }
+        WaitingFor::Publication => {
+            until(|| !locked(&adapter.held_kinds).is_empty(), "the OPEN held").await;
+            let (reply, other, replies_first) =
+                if ending.first == End::NoSubscriber || ending.first == End::BrokerRefusal {
+                    (ending.first, ending.second, true)
+                } else {
+                    (
+                        ending.second.expect("the broker's answer"),
+                        Some(ending.first),
+                        false,
+                    )
+                };
+            if !replies_first {
+                world.end(other.expect("an end"));
+            }
+            let answer = if reply == End::NoSubscriber {
+                Ok(BrokerPublished::NoSubscriber)
+            } else {
+                Err(BrokerError::failed("the broker refused"))
+            };
+
+            assert!(adapter.settle_parcel(answer));
+
+            if replies_first {
+                world.end(other.expect("an end"));
+            }
+        }
+        WaitingFor::Answer if ending.first == End::Refuse => {
+            let opener = opener_of(&heard).await;
+            let end = ending.second.expect("an end after the REFUSE");
+
+            end_after_parcel(&world, ("REFUSE", end));
+            let refusal = write_parcel(&Parcel {
+                opener,
+                sequence: 1,
+                status: Some(503),
+                ..Parcel::of(kinds::REFUSE)
+            })
+            .expect("the REFUSE")
+            .to_vec();
+
+            publish_to(&peer, (INBOX, refusal)).await;
+        }
+        WaitingFor::Answer => {
+            opener_of(&heard).await;
+            world.both(&ending);
+        }
+        WaitingFor::Opening if ending.first == End::Reset => {
+            let opener = opener_of(&heard).await;
+            let end = ending.second.expect("an end after RESET");
+
+            end_after_parcel(&world, ("RESET", end));
+            let accepted = peer.publish(BrokerPublication::new(
+                INBOX,
+                Bytes::from(accept_of(opener)),
+            ));
+            let reset = peer.publish(BrokerPublication::new(INBOX, Bytes::from(reset_of(opener))));
+
+            accepted.await.expect("the ACCEPT");
+            reset.await.expect("the RESET");
+        }
+        WaitingFor::Opening => {
+            let opener = opener_of(&heard).await;
+            let ends = Arc::clone(&ending);
+            let peer_at_ping = peer.clone();
+            let ending_world = world.clone();
+
+            let (pinged, at_ping) = tokio::sync::oneshot::channel::<()>();
+            let (queued, at_opening) = tokio::sync::oneshot::channel::<()>();
+
+            *locked(&adapter.at_ping) = Some(AtPing(Box::new(move || {
+                pinged.send(()).ok();
+            })));
+
+            // * the second hop runs after the connect asks to open, before its opening turn
+            drop(crate::testing::spawn(async move {
+                if at_ping.await.is_ok() {
+                    queued.send(()).ok();
+                }
+            }));
+            drop(crate::testing::spawn(async move {
+                if at_opening.await.is_ok() {
+                    ending_world.both(&ends);
+                    if ends.second == Some(End::Reset) {
+                        drop(
+                            peer_at_ping.publish(BrokerPublication::new(
+                                INBOX,
+                                Bytes::from(reset_of(opener)),
+                            )),
+                        );
+                    }
+                }
+            }));
+
+            publish_to(&peer, (INBOX, accept_of(opener))).await;
+        }
+    }
+
+    let outcome = client_life::within(connecting).await.expect("joined");
+    let named = if matches!(ending.first, End::NoSubscriber | End::BrokerRefusal) {
+        ending.second.expect("the connect's end")
+    } else {
+        ending.first
+    };
+    assert_ending(named, &outcome);
+    assert_eq!(client.ready_state(), ReadyState::Closed);
+    participant.stop().await;
+    settle().await;
+    assert!(locked(&told.closes).is_empty());
+    peer.stop().await;
+}
+
+fn reset_of(opener: u64) -> Vec<u8> {
+    write_parcel(&Parcel {
+        opener,
+        acceptor: HALF,
+        ..Parcel::of(kinds::RESET)
+    })
+    .expect("a RESET")
+    .to_vec()
+}
+
+fn end_after_parcel(world: &EndingConnect, (kind, end): (&'static str, End)) {
+    let by = world.clone();
+
+    world
+        .participant
+        .on_debug(Arc::new(move |event: &ParticipantDebugEvent| {
+            if event.kind.as_deref() == Some(kind) {
+                let ending = by.clone();
+
+                by.participant.post(move |_| ending.end(end));
+            }
+        }));
+}
+
+fn assert_ending(end: End, outcome: &Result<(), TransportError>) {
+    let error = outcome.as_ref().expect_err("the connect failed");
+
+    match end {
+        End::Cancel => assert_eq!(
+            cancel_of(outcome),
+            Some(("the connect was cancelled".to_owned(), None))
+        ),
+        End::Timeout => {
+            assert!(matches!(error, TransportError::TimedOut(time) if *time == ONE_SECOND));
+        }
+        End::Refuse => assert_eq!(refusal_of(outcome).expect("the REFUSE").status(), Some(503)),
+        End::Stop => assert_connect_end(error, "the participant ada stopped as it connected"),
+        End::Reset => assert_connect_end(error, "the server closed the connection as it opened"),
+        End::Dispose => {
+            assert_connect_end(error, "the transport client was disposed as it connected");
+        }
+        End::NoSubscriber | End::BrokerRefusal => {
+            panic!("the application's end precedes that answer");
+        }
+    }
+}
+
+fn assert_connect_end(error: &TransportError, words: &str) {
+    assert!(matches!(error, TransportError::Connect(_)));
+    assert_eq!(error.to_string(), words);
+    assert!(std::error::Error::source(error).is_none());
+}
+
+#[tokio::test]
+async fn ends_a_reconnection_by_the_first_to_come_of_its_signal_and_its_participant_s_stop_the_stop_its_cause_only_where_it_came_first()
+ {
+    for (is_stop_first, is_cancelled) in
+        [(true, true), (true, false), (false, true), (false, false)]
+    {
+        for is_waiting in [false, true] {
+            let clock: SharedClock = SteppingClock::new(SystemTime::UNIX_EPOCH);
+            let broker = broker();
+            let (server_participant, server) = serving(&broker).await;
+            let ada = participant_of(
+                &adapter_of(&broker, "ada"),
+                &BrokerParticipantOptions {
+                    clock: Some(clock),
+                    ..BrokerParticipantOptions::default()
+                },
+            );
+            let client = ada
+                .client(&BrokerTransportClientOptions::default())
+                .expect("a client");
+
+            client
+                .connect(&BrokerTransportClientConnectOptions::new("interop"))
+                .await
+                .expect("connected");
+            server.stop().await.expect("stopped");
+            until(
+                || client.ready_state() == ReadyState::Closed,
+                "closed as its server stops",
+            )
+            .await;
+
+            let signal = CancellationToken::new();
+            let (tapped, mut options) = tapping();
+            options.signal = Some(signal.clone());
+            let reconnecting =
+                crate::testing::spawn(client.reconnect(&options).expect("reconnecting"));
+            if is_waiting {
+                until(|| locked(&tapped).len() == 1, "its wait told").await;
+            }
+
+            let end = || {
+                if is_cancelled {
+                    signal.cancel();
+                } else {
+                    drop(client.dispose());
+                }
+            };
+            let stopping = if is_stop_first {
+                let stopping = ada.stop();
+
+                end();
+                stopping
+            } else {
+                end();
+                ada.stop()
+            };
+            let result = reconnecting.await.expect("joined");
+            let (words, source) = cancel_of(&result).expect("cancelled");
+
+            assert_eq!(words, "the reconnection was cancelled");
+            if is_stop_first {
+                assert_eq!(source.as_deref(), Some("the participant ada stopped"));
+            } else {
+                assert!(source.is_none());
+            }
+            stopping.await;
+            server_participant.stop().await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opens_a_connect_made_as_the_one_before_it_is_given_up_on_that_one_s_accept_waiting_its_turn()
+ {
+    for past_timeout in [false, true] {
+        let broker = broker();
+        let (peer, heard) = peer_of(&broker, ("acceptor", &[&["bead", "s", "interop"]])).await;
+        let clock = SteppingClock::new(SystemTime::UNIX_EPOCH);
+        let shared: SharedClock = Arc::<SteppingClock>::clone(&clock);
+        let participant = participant_of(
+            &adapter_of(&broker, "ada"),
+            &BrokerParticipantOptions {
+                clock: Some(shared),
+                ..BrokerParticipantOptions::default()
+            },
+        );
         let client = participant
             .client(&BrokerTransportClientOptions::default())
             .expect("a client");
-        let connecting = client.connect(&BrokerTransportClientConnectOptions::new("interop"));
+        let told = Arc::new(ClientTold::default());
+        client.listen(Arc::new(AtClient(Arc::clone(&told))));
+        let signal = CancellationToken::new();
+        let first = crate::testing::spawn(client.connect(&BrokerTransportClientConnectOptions {
+            signal: Some(signal.clone()),
+            timeout: Some(ONE_SECOND),
+            ..BrokerTransportClientConnectOptions::new("interop")
+        }));
+        let opener = opener_of(&heard).await;
+        let (entered, is_busy) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
 
-        until(|| holding.holding() == 1, "its link's start held").await;
-
-        let (stopping, disposing) = if is_stop_first {
-            let stopping = participant.stop();
-
-            (stopping, client.dispose())
+        participant.post(move |_| {
+            entered.send(()).ok();
+            wait.recv_timeout(PATIENCE).ok();
+        });
+        client_life::within(is_busy).await.expect("its turn held");
+        publish_to(&peer, (INBOX, accept_of(opener))).await;
+        if past_timeout {
+            clock.tick(ONE_SECOND);
         } else {
-            let disposing = client.dispose();
+            signal.cancel();
+        }
 
-            (participant.stop(), disposing)
+        let first = client_life::within(first).await.expect("joined");
+
+        if past_timeout {
+            assert!(matches!(first, Err(TransportError::TimedOut(time)) if time == ONE_SECOND));
+        } else {
+            assert_eq!(
+                cancel_of(&first),
+                Some(("the connect was cancelled".to_owned(), None))
+            );
+        }
+        let second = client.connect(&BrokerTransportClientConnectOptions::new("interop"));
+
+        release.send(()).expect("let that turn go");
+        let opens = || {
+            heard
+                .parcels()
+                .into_iter()
+                .filter(|parcel| parcel.kind == kinds::OPEN)
+                .collect::<Vec<_>>()
         };
+        until(|| opens().len() == 2, "its second OPEN").await;
 
+        let accepted = write_parcel(&Parcel {
+            flags: Some(flags::SECURE),
+            opener: opens()[1].opener,
+            acceptor: HALF + 1,
+            sequence: 1,
+            id: Some("acceptor".to_owned()),
+            incarnation: Some(0),
+            bound: Some(65_536),
+            ..Parcel::of(kinds::ACCEPT)
+        })
+        .expect("the second ACCEPT");
+        publish_to(&peer, (INBOX, accepted.to_vec())).await;
+
+        client_life::within(second).await.expect("connected");
+        until(
+            || {
+                heard
+                    .parcels()
+                    .iter()
+                    .any(|parcel| parcel.kind == kinds::RESET)
+            },
+            "the first pair was reset",
+        )
+        .await;
+        settle().await;
+        assert_eq!(client.ready_state(), ReadyState::Open);
+        assert!(locked(&told.closes).is_empty());
         assert_eq!(
-            connecting.await.expect_err("failed").to_string(),
-            "the transport client was disposed as it connected",
-            "the stop first: {is_stop_first}"
+            heard
+                .parcels()
+                .iter()
+                .filter(|parcel| parcel.kind == kinds::RESET)
+                .map(|parcel| parcel.opener)
+                .collect::<Vec<_>>(),
+            [opener]
         );
-        assert!(holding.release(), "released");
-        stopping.await;
-        disposing.await.expect("disposed");
+        participant.stop().await;
+        peer.stop().await;
     }
-
-    // a reconnection in its wait, cancelled, then its participant stopped: the stop its source
-    let clock: SharedClock = SteppingClock::new(SystemTime::UNIX_EPOCH);
-    let broker = broker();
-    let (server_participant, server) = serving(&broker).await;
-    let ada = participant_of(
-        &adapter_of(&broker, "ada"),
-        &BrokerParticipantOptions {
-            clock: Some(clock),
-            ..BrokerParticipantOptions::default()
-        },
-    );
-    let client = ada
-        .client(&BrokerTransportClientOptions::default())
-        .expect("a client");
-
-    client
-        .connect(&BrokerTransportClientConnectOptions::new("interop"))
-        .await
-        .expect("connected");
-    server.stop().await.expect("stopped");
-    until(
-        || client.ready_state() == ReadyState::Closed,
-        "closed as its server stops",
-    )
-    .await;
-
-    let signal = CancellationToken::new();
-    let (tapped, mut options) = tapping();
-
-    options.signal = Some(signal.clone());
-
-    let reconnecting = crate::testing::spawn(client.reconnect(&options).expect("reconnecting"));
-
-    until(|| locked(&tapped).len() == 1, "its wait told").await;
-    signal.cancel();
-    ada.stop().await;
-    assert_eq!(
-        cancel_of(&reconnecting.await.expect("joined")),
-        Some((
-            "the reconnection was cancelled".to_owned(),
-            Some("the participant ada stopped".to_owned())
-        )),
-        "the stop its source"
-    );
-    server_participant.stop().await;
 }
 
 #[tokio::test]

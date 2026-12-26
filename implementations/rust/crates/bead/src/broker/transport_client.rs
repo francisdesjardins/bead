@@ -24,7 +24,7 @@ use crate::broker::adapter::{BrokerError, BrokerPublished};
 use crate::broker::parcel::{Parcel, flags, is_token, kind_named, kinds, write_parcel};
 use crate::broker::participant::{
     BrokerParticipant, BrokerRefusal, BrokerRefusedError, ConnectionOwner, End, Pair,
-    ParticipantState, Peer, PendingConnect, Setup, StopRecord,
+    ParticipantState, Peer, PendingConnect, Setup, StopRecord, attributed,
 };
 use crate::broker::sequence::fits;
 use crate::failures::errors::{ConnectError, ProgrammerError, ReadyStateError, TransportError};
@@ -88,18 +88,16 @@ struct Held {
 }
 
 // a connect under way, settled once; the stop of its participant's current as it was called, which
-// fails it at once, stopped as it connected (spec 15.21)
+// ends it at once unless another of its ends came first (spec 15.21)
 struct Attempt {
     reply: Mutex<Option<oneshot::Sender<Result<(), TransportError>>>>,
     record: Arc<StopRecord>,
     given_up: CancellationToken,
     // its first end to come, which it fails by
-    end: FirstEnd,
+    end: Arc<FirstEnd>,
     timer: Mutex<Option<Arc<dyn Timer>>>,
     opener: Mutex<Option<u64>>,
     pair: Mutex<Option<Pair>>,
-    // what ended its connection while it was under way: the connect error it fails with, built
-    ended_by: Mutex<Option<ConnectError>>,
 }
 
 struct ClientState {
@@ -159,6 +157,8 @@ impl ClientInner {
         let Some(reply) = locked(&attempt.reply).take() else {
             return;
         };
+        // * whatever leg failed it, by the first end to come
+        let outcome = outcome.map_err(|error| attempt.end.come(ConnectEnd::Failed(error)));
 
         let timer = locked(&attempt.timer).take();
 
@@ -328,11 +328,19 @@ impl ConnectionOwner for ClientInner {
             // reported for, its cause (spec 15.21)
             if state.ready != ReadyState::Open {
                 if let Some(attempt) = &state.connecting {
-                    *locked(&attempt.ended_by) = why.or_else(|| {
-                        reported.map(|reported| {
-                            ConnectError::caused(reported.to_string(), Arc::new(reported))
+                    let ended = why
+                        .or_else(|| {
+                            reported.map(|reported| {
+                                ConnectError::caused(reported.to_string(), Arc::new(reported))
+                            })
                         })
-                    });
+                        .unwrap_or_else(|| {
+                            ConnectError::new("the server closed the connection as it opened")
+                        });
+
+                    attempt
+                        .end
+                        .come(ConnectEnd::Failed(TransportError::Connect(ended)));
                 }
 
                 return false;
@@ -382,12 +390,6 @@ async fn opening(
     (server, timeout, started): (String, Duration, Duration),
 ) {
     let participant = client.participant.clone();
-    // * its participant's stop met before it settled, whatever it awaits: stopped as it connected
-    let stopped = || {
-        TransportError::Connect(ConnectError::new(
-            participant.config().stopped_as_it_connected(),
-        ))
-    };
 
     // * its link up first, within its time (spec 15.15)
     if let Err(error) = participant
@@ -420,6 +422,7 @@ async fn opening(
                         accepting.accepted((&accepted, state, accept))
                     }),
                     settled: answered,
+                    end: Arc::clone(&asked.end),
                 },
             ));
 
@@ -454,13 +457,7 @@ async fn opening(
         })
         .await;
     let Ok(Some((published, incarnation))) = opened else {
-        let failed = if attempt.record.is_marked() {
-            stopped()
-        } else {
-            TransportError::Connect(ConnectError::new(CONNECT_DISPOSED))
-        };
-
-        return client.settle((&attempt, Err(failed)));
+        return client.end((&attempt, ConnectEnd::Disposed));
     };
 
     let mut answer = answer;
@@ -498,7 +495,7 @@ async fn opening(
             }
             Ok(_) => {}
             Err(error) => {
-                let failed = judged((&participant, &attempt), (error, incarnation)).await;
+                let failed = judged(&participant, (error, incarnation)).await;
 
                 // ! an answer taken before its word was judged came first: the word is late
                 match answer.try_recv() {
@@ -509,14 +506,9 @@ async fn opening(
         }
     };
     let pair = match answered {
-        Ok(Ok(pair)) => pair,
-        Ok(Err(error)) => return client.settle((&attempt, Err(error))),
-        Err(_dropped) => {
-            return client.settle((
-                &attempt,
-                Err(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED))),
-            ));
-        }
+        Ok(pair) => pair,
+        // its answer's end recorded, or its participant gone
+        Err(_dropped) => return client.end((&attempt, ConnectEnd::Disposed)),
     };
     let opening = Arc::clone(&client);
     let current = Arc::clone(&attempt);
@@ -532,19 +524,15 @@ async fn opening(
                     .as_ref()
                     .is_some_and(|connecting| Arc::ptr_eq(connecting, &current));
 
-                // * its participant's stop come, or an end of its own: no connection opens
-                if !is_current
-                    || !is_open
-                    || current.record.is_marked()
-                    || current.end.first().is_some()
-                {
-                    return (false, is_open);
+                // * an end of its own come, its participant's stop among them: no connection opens
+                if !is_current || !is_open || current.end.first().is_some() {
+                    return false;
                 }
 
                 // ! decided here, under its state's lock: a timer or a signal that took its reply
                 // first leaves it unopened, and one that comes after finds none
                 let Some(reply) = locked(&current.reply).take() else {
-                    return (false, is_open);
+                    return false;
                 };
 
                 held.connecting = None;
@@ -568,32 +556,15 @@ async fn opening(
                 state.hand(pair, message);
             }
 
-            (true, is_open)
+            true
         })
         .await;
 
     match outcome {
-        Ok((true, _)) => client.settle((&attempt, Ok(()))),
-        Ok((false, _)) if let Some(ended) = attempt.end.first() => {
-            client.settle((&attempt, Err(ended)));
-        }
-        Ok((false, _)) if attempt.record.is_marked() => {
-            client.settle((&attempt, Err(stopped())));
-        }
-        // * what ended it as it opened names the connect's failure: a refusal or a loss of its own,
-        // its cause; its link's loss as it fails a connect awaiting its answer; or its server's
-        // close (spec 15.21)
-        Ok((false, false)) => {
-            let failed = locked(&attempt.ended_by).take().unwrap_or_else(|| {
-                ConnectError::new("the server closed the connection as it opened")
-            });
-
-            client.settle((&attempt, Err(TransportError::Connect(failed))));
-        }
-        Ok((false, true)) | Err(_) => client.settle((
-            &attempt,
-            Err(TransportError::Connect(ConnectError::new(CONNECT_DISPOSED))),
-        )),
+        Ok(true) => client.settle((&attempt, Ok(()))),
+        // * what came first names its failure: an end of its own, its participant's stop, or what
+        // ended its connection as it opened (spec 15.15, 15.21)
+        Ok(false) | Err(_) => client.end((&attempt, ConnectEnd::Disposed)),
     }
 }
 
@@ -601,7 +572,7 @@ async fn opening(
 // its broker's refusal, the adapter's error its cause; else its participant's stop; else its
 // link's loss, as a connect awaiting its answer fails (spec 15.21)
 async fn judged(
-    (participant, attempt): (&BrokerParticipant, &Arc<Attempt>),
+    participant: &BrokerParticipant,
     (error, incarnation): (BrokerError, u128),
 ) -> TransportError {
     let refused = participant
@@ -619,9 +590,6 @@ async fn judged(
             format!("its broker refused {}: {error}", kind_named(kinds::OPEN)),
             Arc::new(error),
         )),
-        _ if attempt.record.is_marked() => {
-            TransportError::Connect(ConnectError::new(config.stopped_as_it_connected()))
-        }
         Ok(None) => TransportError::Connect(ConnectError::new(format!(
             "the link of {} went down as it connected",
             config.id
@@ -676,8 +644,8 @@ impl BrokerTransportClient {
     /// connection as it opened, in its words (spec 15.21), or a dispose that gave up on it; past its
     /// timeout; once its signal is cancelled; at once as its participant stops before it opened,
     /// stopped as it connected, whether it awaits its answer, its participant's link or its
-    /// opening; each ending closed. Its participant
-    /// disposed, it is refused, a [`TransportError::Refused`], after its options' own checks and
+    /// opening. The first of these ends is the one it fails by (spec 15.15). Each leaves it closed.
+    /// Its participant disposed, it is refused, a [`TransportError::Refused`], after its options' own checks and
     /// before anything moves, its state and its target kept (spec 15.21).
     pub fn connect(&self, options: &BrokerTransportClientConnectOptions) -> Connect {
         Connect::started(self.start_connect((options, false)))
@@ -743,12 +711,19 @@ impl BrokerTransportClient {
                 // once, and one called once it is let through stops what it links
                 record: inner.participant.config().linking_record(),
                 given_up: CancellationToken::new(),
-                end: FirstEnd::of(options.signal.clone(), timeout),
+                end: Arc::new(FirstEnd::of(options.signal.clone(), timeout)),
                 timer: Mutex::new(None),
                 opener: Mutex::new(None),
                 pair: Mutex::new(None),
-                ended_by: Mutex::new(None),
             });
+
+            // * its stop recorded within the stop's own call, as its other ends are
+            attempt.record.tell((
+                &attempt.end,
+                TransportError::Connect(ConnectError::new(
+                    inner.participant.config().stopped_as_it_connected(),
+                )),
+            ));
 
             state.connecting = Some(Arc::clone(&attempt));
             drop(state);
@@ -862,9 +837,9 @@ impl BrokerTransportClient {
             TransportClientReconnectOptions,
             Arc<StopRecord>,
         ),
+        end: Arc<FirstEnd>,
     ) -> Result<(), TransportError> {
         let inner = &self.inner;
-        let config = Arc::clone(inner.participant.config());
         let own = options.signal.clone();
         // * its own signal joined with its participant's stop, as a dispose ends one: the stop ends
         // it at once in a wait, or once its attempt under way failed, no wait told after it
@@ -910,7 +885,7 @@ impl BrokerTransportClient {
             },
         )
         .await
-        .map_err(|ended| config.attributed((ended, &record)))
+        .map_err(|ended| attributed((ended, &end)))
     }
 
     // closes its connection; the one an attempt of the reconnection of `attempted` opened alone,
@@ -1097,7 +1072,8 @@ impl ClientTransport for BrokerTransportClient {
     /// one connecting or closing, its participant disposed (spec 15.21), a fixed delay out of bounds (spec 1.4), or
     /// a signal cancelled already: each refused before anything moves, in that order. A
     /// reconnection under way, or called, as its participant stops ends cancelled at once, in a
-    /// wait or once its attempt under way failed, no wait told after it, the stop its source. Its dispose cancels it, as its signal does.
+    /// wait or once its attempt under way failed, no wait told after it. Its stop is the source
+    /// where it came before the signal or the client's dispose.
     fn reconnect(
         &self,
         options: &TransportClientReconnectOptions,
@@ -1130,18 +1106,26 @@ impl ClientTransport for BrokerTransportClient {
         // ends it at once, and one called once it is let through stops what it links
         let record = inner.participant.config().linking_record();
 
-        inner.tell(|listener: &dyn ClientListener| listener.on_reconnect());
-
-        if let Some(replaced) = replaced {
-            inner
-                .participant
-                .post(move |state: &mut ParticipantState| state.reset(replaced.pair));
-        }
-
         let client = self.clone();
 
         Ok(inner.life.reconnect(
-            move |options| async move { client.reconnecting((target, options, record)).await },
+            move |options| {
+                // * the record is told before the reconnect listener can make either end
+                let end = inner
+                    .participant
+                    .config()
+                    .reconnection_end((options.signal.clone(), &record));
+
+                inner.tell(|listener: &dyn ClientListener| listener.on_reconnect());
+
+                if let Some(replaced) = replaced {
+                    inner
+                        .participant
+                        .post(move |state: &mut ParticipantState| state.reset(replaced.pair));
+                }
+
+                async move { client.reconnecting((target, options, record), end).await }
+            },
             options,
         ))
     }

@@ -2961,6 +2961,71 @@ async fn reconnects_without_end_when_given_a_delay_alone() {
     participant.stop().await;
 }
 
+#[tokio::test]
+async fn ends_its_reconnection_by_the_first_to_come_of_its_signal_and_its_stop_the_stop_its_cause_only_where_it_came_first()
+ {
+    for is_stop_first in [true, false] {
+        let clock: SharedClock = SteppingClock::new(SystemTime::UNIX_EPOCH);
+        let broker = broker();
+        let adapter = adapter_of(&broker, "ada");
+        let recording = Arc::new(Calling::of(adapter.clone()));
+        let tapped: Arc<Mutex<Vec<Duration>>> = Arc::default();
+        let tapping = Arc::clone(&tapped);
+        let signal = CancellationToken::new();
+        let participant = BrokerParticipant::new(
+            Arc::<Calling>::clone(&recording),
+            &BrokerParticipantOptions {
+                clock: Some(clock),
+                reconnect: Some(TransportClientReconnectOptions {
+                    delay: Some(TransportClientReconnectDelay::Fixed(Duration::from_secs(
+                        10,
+                    ))),
+                    signal: Some(signal.clone()),
+                    tap: Some(Arc::new(move |delay, _attempt| {
+                        locked(&tapping).push(delay);
+                    })),
+                    ..TransportClientReconnectOptions::default()
+                }),
+                ..BrokerParticipantOptions::default()
+            },
+        )
+        .expect("a participant");
+        let reported = hearing(&participant);
+
+        participant.start().await.expect("started");
+        lost_and_held(&adapter).await;
+        until(|| locked(&tapped).len() == 1, "its first wait told").await;
+
+        let stopping = if is_stop_first {
+            let stopping = participant.stop();
+
+            signal.cancel();
+            stopping
+        } else {
+            signal.cancel();
+            participant.stop()
+        };
+
+        stopping.await;
+        idle(&participant).await;
+        let reports = locked(&reported);
+        assert_eq!(
+            reports.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [
+                "the link of ada went down, and its reconnection ended: the reconnection was cancelled"
+            ]
+        );
+        let sources = sources_of(&reports[0]);
+        drop(reports);
+        assert_eq!(sources[0], "the reconnection was cancelled");
+        assert_eq!(
+            sources.get(1).map(String::as_str),
+            is_stop_first.then_some("the participant ada stopped")
+        );
+        assert_eq!(*locked(&tapped), [Duration::from_secs(10)]);
+    }
+}
+
 // spec 15.21
 #[tokio::test]
 async fn ends_its_reconnection_at_once_as_it_is_stopped_in_a_wait_or_in_an_attempt_told_so_the_stop_its_cause()
