@@ -1,12 +1,16 @@
 # 0060 — A failure's detail goes into its error's message escaped, as a JSON string holds it
 
 - **Status**: accepted
-- **Scope**: the protocol, and every side: section 7.7 of [`spec/spec.md`](../../spec/spec.md)
-  and the `escapedDetails` vectors of [`spec/vectors.json`](../../spec/vectors.json); the message
-  of the error that is a failure, the TypeScript side's `FailureError`, the C# side's
-  `FailureException`, and the Rust side's `Failure` with the `Failure` variants of `CallError` and
-  `RouterError` that display it; the function each side escapes a text with, `escapedOf`,
-  `Escaped.Of` and `escaped_of`; and the lines `beadc init`'s mains and `examples/hello` print. A
+- **Scope**: the protocol, and every side: sections 7.7 and 7.8 of
+  [`spec/spec.md`](../../spec/spec.md), the `escapedDetails` vectors of
+  [`spec/vectors.json`](../../spec/vectors.json) and the `line` of the details of
+  [`spec/validations.json`](../../spec/validations.json); the message of the error that is a failure,
+  the TypeScript side's `FailureError`, the C# side's `FailureException`, and the Rust side's
+  `Failure` with the `Failure` variants of `CallError` and `RouterError` that display it; the
+  function each side escapes a text with, `escapedOf`,
+  `Escaped.Of` and `escaped_of`, and the one that writes an error's line, `errorLineOf`,
+  `ErrorLine.Of` and `error_line_of`; what the message of a connect that fails says; and
+  the lines `beadc init`'s mains and `examples/hello` print. A
   failure's record and the reading of its detail stay
   [0001](0001-the-envelope-sits-at-fixed-offsets.md)'s and spec 7.3's; what a server tells of a
   refusal [0026](0026-a-server-tells-each-refusal-it-judges-and-a-client-names-the-one-it-reads.md)'s,
@@ -27,7 +31,7 @@ U+202E made each write two lines for one report, the second a forged
 `FORGED;ip=10.9.8.7: local server protocol failure 33 ACCESS_DENIED: …`.
 
 No library writes a log. The libraries' doc comments show `console.error(error)` as the way to log
-a router's error (`router-client.ts:208`, `router-server.ts:207`, `server.ts:140`), so an
+a router's error (`router-client.ts:220`, `router-server.ts:203`, `server.ts:148`), so an
 application that does logs the peer's text as it came. The programs a side ships, `beadc init`'s
 mains, `examples/hello` and the interop servers, write lines of their own: a failure's message, a
 text answer, a non-text answer, a notification, a violation's words, the run's last error.
@@ -59,6 +63,16 @@ The standards weighed:
   or the paragraph's end. §2.6 names the implicit marks U+200E, U+200F and U+061C, which act like
   strong letters and open nothing that outlasts them. rustc's `text_direction_codepoint_in_literal`
   lint names the same nine explicit characters (Trojan Source, CVE-2021-42574).
+- [RFC 9457 §3.1.4](https://www.rfc-editor.org/rfc/rfc9457#section-3.1.4): a problem's `detail` is "a
+  human-readable explanation", and a program reads structured members. An error's message is the
+  first, and its code and its violations are the second.
+- [RFC 5234 §2.3](https://www.rfc-editor.org/rfc/rfc5234#section-2.3): "ABNF strings are case
+  insensitive", so 7.8 writes its words with RFC 7405's `%s`.
+- [JSON Lines](https://jsonlines.org/): a line terminator after the last value is "strongly
+  recommended but not required", so another writer's detail may end on a line feed.
+- [RFC 3986 §3.2.1](https://www.rfc-editor.org/rfc/rfc3986#section-3.2.1): "Applications should not
+  render as clear text any data after the first colon (":") character found within a userinfo
+  subcomponent". A log that keeps it is [CWE-532](https://cwe.mitre.org/data/definitions/532.html).
 
 The options not taken:
 
@@ -79,9 +93,12 @@ The options not taken:
    raw; .NET's `JsonEncodedText` writes upper-case digits and, with its default encoder, every
    character outside ASCII; Rust's `escape_debug` writes `\u{1b}`. That is three sets in three
    forms, against 0004.
-7. **`\` and `"` written as they are**, so that a second pass changes nothing. Two texts then
-   escape alike, so the form follows no standard's encoding and no reader reads it back, which
-   CWE-117's mitigation asks for.
+7. **`\` and `"` written as they are, in a detail or in any text to be read back**, so that a second
+   pass changes nothing. Two texts then escape alike, so the form follows no standard's encoding and
+   no reader reads it back, which CWE-117's mitigation asks for. An error's line takes that form: it is
+   a record of its own, which nothing reads back, and a text escaped already comes back as it is,
+   whoever wrote it. A log that quotes the line encodes it for its own format, as OWASP asks of any
+   output.
 8. **`\` escaped and `"` left raw.** It reads back by a rule of Bead's own, and by no JSON reader.
 9. **A wider set: every Cf, or the implicit marks.** Escaping Cf breaks emoji joiners (U+200D) and
    tags. The marks act as strong letters in right-to-left text (UAX #9 §2.6), and are on neither
@@ -90,13 +107,13 @@ The options not taken:
 11. **The mains print every library message as it is**, and escape only the text they compose.
     ASVS V16.4.1 binds the mains, and their line for a close reason, a refusal mark, a broker's
     REFUSE reason or the gateway's report would stay raw.
-12. **The mains pass every line through the function.** A failure's message, escaped already,
-    would be escaped again.
-13. **A private escaper in each main and example**: three copies in every project `beadc init`
-    writes, where one public function a side serves them and any application.
-14. **`examples/hello` prints a `PAYLOAD_INVALID`'s detail escaped**, `{\"bounds\":…}\n{\"more\":0}`,
-    in an example meant to read plainly. Its violations read through the side's reader show 18.7
-    and read as words.
+12. **The mains pass every error's line through `escapedOf`.** A failure's message, escaped already,
+    would be escaped again, and a test of the error's type at each line would have to tell it apart.
+13. **A private line function in each main and example**: three copies in every project `beadc init`
+    writes, where two public functions a side serve them and any application.
+14. **A `PAYLOAD_INVALID`'s message with its detail escaped whole**,
+    `{\"bounds\":…}\n{\"more\":0}`. Every logger, uncaught error and `Display` prints that JSON, and
+    each application that shows the violations as words writes a function of its own.
 15. **Leave a non-text answer to the runtime's print.** The sides differ there: C#'s
     `JsonElement.ToString()` writes a JSON string's value without its escapes, so an answer holding
     LF breaks the line; `JSON.stringify` and `ToString()` keep the bidi controls raw; Rust's
@@ -107,12 +124,48 @@ The options not taken:
     `calls.ts`. It would move every list of what init writes.
 18. **A writer of `vectors.json` that escapes by General_Category.** Cn changes with each Unicode
     version, so the file's bytes would follow the Unicode data of the Python that writes it.
+19. **7.8 written by the error's line alone, the message left escaped.** A page's client is 3 to 4 %
+    lighter, since it can leave the violations' words out. Loggers, an uncaught error,
+    `Exception.ToString()` and Rust's `Display` all print the message, so only a program that knows
+    the function would show the violations. The line would also need a type test for each error that
+    wraps a failure.
+20. **A public function that writes the violations' line, the message left as it is.** A program would
+    choose between two texts by the code.
+21. **A short message**, `ACCESS_DENIED, say hello first`. The message says which side raised the
+    failure and through how many relays, which a log needs.
+22. **A detail whose closing line is missing written as if whole.** The line is the message, so it
+    would hide that the detail was cut.
+23. **18.7 changed so that a line after the closing line leaves the detail uncounted.** It drops a
+    count the peer gave. The gateway's problem then loses `more` and `stopped`, whose absence says that
+    nothing was left out, and one line feed at the end is enough.
+24. **A rule for a text in the place of the closing line.** A reader cannot tell it from a line cut by a
+    bound, which 18.7 allows, so the rule would give back the JSON of each cut detail.
+25. **An error's line that appends each cause.** A refused upgrade on the C# side would add "The server
+    returned status code '503' when status code '101' was expected.", which its message replaces.
+26. **A mark on an error that says its message is escaped.** The C# side's refusals are the platform's
+    own types, an `ArgumentException` among them, which hold no mark.
+27. **The user information left in a connect's message, cut by the error's line alone.** An uncaught
+    error and a logger print the message. A masked password, `robot:***@`, tells a reader nothing more
+    than its absence.
 
 ## Decision
 
-**A side writes a failure's detail, escaped, into the message of the error that is that failure**
-(spec 7.7). The rule is 17.7's string with more ranges: `"` and `\` as `\"` and `\\`; U+0008,
-U+0009, U+000A, U+000C and U+000D as `\b`, `\t`, `\n`, `\f` and `\r`; the rest of C0, DEL, C1,
+**A side writes a failure's detail into the message of the error that is that failure** (spec 7.7).
+A `PAYLOAD_INVALID`'s detail is written as its violations on one line (spec 7.8), each its field, its
+words and its rule:
+
+```text
+server protocol failure 52 PAYLOAD_INVALID: from: must be less than or equal to 10 (int32.lte)
+```
+
+Any other detail is written escaped, and so is a `PAYLOAD_INVALID`'s that gives neither a violation nor
+a closing line, or whose closing line is followed by a text other than one U+000A. A closing line's
+count is the peer's whatever follows it, and 18.7's readers give it. A text in the place of the closing
+line is not in the message, since a reader cannot tell it from a line cut by a bound; the error's
+`detail` holds it.
+
+The escape is 17.7's string with more ranges: `"` and `\` as `\"` and `\\`; U+0008, U+0009, U+000A,
+U+000C and U+000D as `\b`, `\t`, `\n`, `\f` and `\r`; the rest of C0, DEL, C1,
 U+2028, U+2029, U+202A to U+202E and U+2066 to U+2069 as `\u` and four lower-case hexadecimal
 digits; every other character as it is. The escaped text is the body of a JSON string (RFC 8259
 §7), which any JSON reader reads back between quotation marks. It holds no character that breaks a
@@ -132,38 +185,55 @@ from a detail raised locally or `String(error)` of a thrown value, and the Rust 
 cannot. A peer's detail holds none (7.3), nor a violation's words (17.5). It is not written
 `\udxxx`, which System.Text.Json refuses.
 
-**Each piece of text a program prints is escaped once.** `beadc init`'s mains and `examples/hello`
-write each line through one small function of their own, `lineOf`, `Lines.Of` or `line_of`:
+**A program prints an error through `errorLineOf`, `ErrorLine.Of` or `error_line_of`, and any other
+piece of text through `escapedOf` or its twin.** The projects `beadc init` writes do so.
 
-- the message of an error that is a failure as it is, since the library escaped it, told by a type
-  each side has: `instanceof FailureError`, `is FailureException`, and on the Rust side a
-  `RouterError::Failure`, a `CallError::Failure` or a `Failure`, found by `downcast_ref`;
-- the message of any other error through the side's function. Its words may hold a peer's text the
-  library leaves raw: a close reason, a refusal mark, a broker's REFUSE reason, the gateway's
-  report. A wrapper whose words hold a failure's message has that message escaped twice, still one
-  line, read back by two reads;
-- every answer and every notification through the side's function: a text as it is given, another
-  value as the text the main writes of it, `JSON.stringify` on the TypeScript side and `ToString()`
-  on the C# side, a `JsonElement` of kind `String` through its `GetString()`. The Rust side writes
-  a value that is not text with `{value:?}`, which escapes the whole set, and a text notification
-  through its binding's `shownOf`, as a result is;
-- a failure's `detail` field, a violation's words and every other piece of a peer's text through
-  the side's function.
+- An error's line is the outermost error's message, each character 7.7 names written as `escapedOf`
+  writes it but `"` and `\`, which stay as they are. It tests no type, and a second pass changes
+  nothing: a text escaped already, a failure's message or a refused pathname's (spec 15.40), comes back
+  as it is. The message of another error may hold a peer's text the library leaves raw, a close reason,
+  a refusal mark, a broker's REFUSE reason or the gateway's report, and the line holds it on one line.
+- The line is a record of its own. Its documentation says that a log which puts it in a field, quoted or
+  JSON, encodes it as that format asks, since a `"` in it closes a quoted field.
+- On the TypeScript side the function never throws. A thrown primitive is written as itself. Any other
+  value that is no `Error`, and an `Error` whose `message` is an object, are `Non-error thrown`.
+- An answer and a notification go through `escapedOf`: a text as it is given, another value as the
+  text the main writes of it, `JSON.stringify` on the TypeScript side and `ToString()` on the C# side,
+  a `JsonElement` of kind `String` through its `GetString()`. The Rust side writes a value that is not
+  text with `{value:?}`, which escapes the whole set, and a text notification through its binding's
+  `shownOf`, as a result is.
+
+**A connect that opened no connection says why in its own error**, on every side, over WebSocket and
+HTTP: no one listening, a host not found, a certificate not trusted. The words are the platform's, where
+it gives any.
+
+- The TypeScript side adds the innermost cause, the first address's where a host has several, where the
+  message does not hold it already: `1006: connect ECONNREFUSED 127.0.0.1:59987`. A page's browser gives
+  no cause. Node's global `WebSocket`, the default for a host off the machine, gives none either, and its
+  connect says `1006` alone. A `ws` given says why.
+- The C# side keeps the words of the `HttpRequestException` for a refusal and for a name, which name the
+  address and the host, and takes the innermost cause's for any other failure.
+- The Rust side's error is its innermost cause.
+- To a localhost name, the cause comes first, then `; ` and the loopback's sentence, where the client
+  asks no resolver
+  ([0054](0054-a-client-connects-the-loopbacks-names-to-the-loopback-itself-through-no-resolver-and-no-proxy.md)).
+- The message leaves out the user information of a URL: each `://user:password@` in it is written `://`,
+  up to the last `@` before the host. .NET names a proxy that refuses by its whole URL, and an
+  application's `fetch` may name one too. The Rust side's clients take no proxy. The cause the error
+  keeps is the platform's, unchanged.
 
 `examples/hello` prints a `PAYLOAD_INVALID`'s violations through the side's reader, each its field
 path, its words and its rule, on one line:
-`countDown from 11: PAYLOAD_INVALID, from: must be less than or equal to 10 (int32.lte)`. A
-violation without words is `<field> (<rule>)`, one without field and words `(<rule>)`, a map's key
-`key of <field path>`, a `ruleId` of `""` without parentheses, a side that stopped `, then
-stopped`; a count of 0 or a detail uncounted adds nothing.
+`countDown from 11: PAYLOAD_INVALID, from: must be less than or equal to 10 (int32.lte)`.
 
-**The run's last error is a line of the program.** Each main runs in one `try` from its wiring's
-creation, the C# side's `await using` declaration inside it so that its dispose ends there. Its
-`catch` writes `<name>: <line>` through the line function and exits 1: the TypeScript side in the
-write's callback, so that the line is not lost on a pipe; the C# side by `Environment.ExitCode = 1`
-in init and `return 1` in hello. The Rust side's mains turn each error into its line while its type
-is known, and `exit_of` and `main` print that line as it is. The C# side's init calls catch
-`Exception`, as the TypeScript and Rust sides' write every error.
+**The run's last error is a line of the program.** The main of a project `beadc init` writes stops its
+wiring, then writes `<name>: <line>` of the run's own error, through the library's function, and exits 1
+([0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md)):
+the TypeScript side in the write's callback, so that the line is not lost on a pipe, and the C# side by
+`Environment.ExitCode = 1`. The Rust side's `run` gives the error, and `main` writes its line. The C#
+side's calls catch `Exception`, as the TypeScript and Rust sides' write every error. In `examples/hello`,
+the C# half ends by `return 1`, and the Rust half turns each error into its line while its type is known,
+which `exit_of` and `main` print as it is.
 
 **`vectors.json` writes the characters no reader of it sees as their escapes**, from a fixed table:
 U+007F to U+009F, U+061C, U+200B to U+200F, U+2028 to U+202E, U+2060 to U+206F and U+FEFF. Its
@@ -172,9 +242,16 @@ what they hold.
 
 ## Consequences
 
-- **A `PAYLOAD_INVALID` message shows `\"`**:
-  `server protocol failure 52 PAYLOAD_INVALID: {\"bounds\":{\"lte\":10},…}\n{\"more\":0}`. An
-  application reads the violations from the field through `violationsOf`, never from the message.
+- **A `PAYLOAD_INVALID`'s message reads as its violations.** It does not hold their `bounds`, no JSON
+  reader reads the detail back from it, and a peer's words may hold `; ` or `, and 3 more`. An
+  application reads the violations from the field through `violationsOf`, never from the message. A
+  `PAYLOAD_INVALID` whose detail is escaped whole shows `\"`.
+- **Every TypeScript client carries the violations' words**, 810 to 890 bytes under gzip, 1.7 to 2.0 %
+  of a client.
+- **A peer's text in an error that is no failure keeps its `"` in the error's line.** A log that puts the
+  line between quotation marks by hand, with no encoding, can be forged there.
+- **An error's cause still names a proxy with its user information**, where the platform wrote it, and
+  `Exception.ToString()` prints it.
 - **Every JSON answer a project of `beadc init` prints shows `\"`.** Avoiding it would take a second
   writer of 7.7's set inside JSON, on every side.
 - **A failure printed whole is outside 7.7.** The TypeScript side's `util.inspect(error)` leaves
@@ -185,24 +262,25 @@ what they hold.
 - **The vectors' writer writes the detail of 7.3's entry `a leading U+FEFF kept` as `\ufeffa`**,
   its value the same.
 - **Its gates**: the ten `escapedDetails` vectors, which every side plays by name through its
-  function and the error its reader raises; the twins under one title,
+  function and the error its reader raises; the `line` of each detail `spec/validations.json` reads,
+  which every side compares to the message of a failure of that detail; the twins under one title,
   `escapes a failure's detail in its message, and keeps the detail as it came`, which
-  `tools/check-twins.mjs` holds; `tools/check-names.mjs`, which holds the three functions to
-  `tools/names.tsv`; and `spec/check.py`, which holds unit 7.7's text to `spec/units.txt` and each
-  side to reading the group ([0006](0006-a-rule-has-its-gate.md)).
+  `tools/check-twins.mjs` holds; `tools/check-names.mjs`, which holds the functions of the three sides
+  to `tools/names.tsv`; and `spec/check.py`, which holds the text of units 7.7 and 7.8 to
+  `spec/units.txt` and each side to reading both groups ([0006](0006-a-rule-has-its-gate.md)).
 
 What stays ahead, each a change of its own:
 
 - **A peer's other text in an error's message**, escaped through the same function on every side,
   and 7.7 widened to it, by a round of its own: the gateway's report of a refused scheme, "the
-  server takes none of the scheme this gateway presents: …" (`http-gateway.ts:1155-1158`,
-  `HttpGateway.cs:1163`, `transcoding/http_gateway.rs:2605-2608`), with a twin on a fake server leg; a
-  WebSocket's close reason; the `bead-refusal` mark (`http-transport-client.ts:922-926`,
-  `websocket-transport-client.ts:182-186`, `HttpTransportClient.cs:1050` and `:1245`,
-  `WebSocketTransportClient.cs:1108`); a broker's REFUSE reason (`broker-transport-client.ts:104-105`,
-  `BrokerTransportClient.cs:55`, `broker/participant.rs:396`); the Rust side's
-  `CallError::Disconnected`; and the interop servers' lines. The mains and `examples/hello` then
-  print those messages as they are, in the same change.
+  server takes none of the scheme this gateway presents: …" (`http-gateway.ts:1209-1215`,
+  `HttpGateway.cs:1289`, `transcoding/http_gateway.rs:2671-2675`), with a twin on a fake server leg; a
+  WebSocket's close reason; the `bead-refusal` mark (`http-transport-client.ts:971-975`,
+  `websocket-transport-client.ts:203-208`, `HttpTransportClient.cs:1191` and `:1394`,
+  `WebSocketTransportClient.cs:1119`); a broker's REFUSE reason (`broker-transport-client.ts:106-107`,
+  `BrokerTransportClient.cs:56-57`, `broker/participant.rs:398`); the Rust side's
+  `CallError::Disconnected`; and the interop servers' lines. An error's line gives those messages back
+  as they are, so no main changes with it.
 - **A failure printed whole, brought to 7.7's rule**: the TypeScript side's `FailureError` writes its
   fields for inspection through `escapedOf`, and the `json` codec stops keeping V8's error, which
   quotes the payload, as its cause (`payloads.ts:492-496`); the C# side's `Failure` gets a
@@ -217,7 +295,10 @@ What stays ahead, each a change of its own:
 The change met two dissenting agents at xhigh effort
 ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md)): the first against `develop` at
 `38220b03`, the second against the revised design at `3da0d1a9`. Each objection was checked against
-the code or a probe before it was answered.
+the code or a probe before it was answered. The violations in the message, the error's line and the
+words of a failed connect met it in the four rounds
+[0058](0058-beadc-init-writes-one-service-that-runs-and-generate-writes-the-wiring-its-choices-give.md#the-round-on-what-an-application-writes-by-hand)
+keeps: its U4 to U8, U12, V2, V3, X1, X5 and X9.
 
 ### The first round
 

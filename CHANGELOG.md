@@ -168,6 +168,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A transport that panics as it is asked about a connection or a procedure has its call refused
   `PROCEDURE_FAILED`, where it was `SUBSCRIPTION_UNSUPPORTED`, `SERVICE_UNKNOWN`,
   `PROCEDURE_UNKNOWN` or, for a relay's target, `DESTINATION_UNREACHABLE`.
+- **Breaking:** the message of a `PAYLOAD_INVALID` failure gives its violations,
+  `from: must be less than or equal to 10 (int32.lte)`, each piece escaped once, where it gave the
+  detail's JSON escaped (spec 7.7, 7.8). A detail with no closing line says `the count not given`. A
+  program reads the violations from the detail, as before.
 
 ### Added
 
