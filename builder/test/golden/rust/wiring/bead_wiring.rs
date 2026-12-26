@@ -314,10 +314,8 @@ pub struct WiringHttpServices {
 /// The client `mqtt`, and each service over it.
 #[derive(Debug, Clone)]
 pub struct WiringMqttServices {
-    /// Its transport, over its kind's client participant, which connects it.
-    pub transport: ::bead::BrokerTransportClient,
     /// The client.
-    pub client: ::bead::Client,
+    pub client: ::bead::Client<::bead::BrokerTransportClient>,
     /// The client side of `Station`, over it.
     pub station: super::services::StationClient,
 }
@@ -325,10 +323,8 @@ pub struct WiringMqttServices {
 /// The client `mqttReport`, and each service over it.
 #[derive(Debug, Clone)]
 pub struct WiringMqttReportServices {
-    /// Its transport, over its kind's client participant, which connects it.
-    pub transport: ::bead::BrokerTransportClient,
     /// The client.
-    pub client: ::bead::Client,
+    pub client: ::bead::Client<::bead::BrokerTransportClient>,
     /// The client side of `Station`, over it.
     pub station: super::services::StationClient,
 }
@@ -459,13 +455,13 @@ impl Wiring {
         http_station_service.on(http_station_service_commands)?;
 
         let mqtt_transport_client = mqtt_client_participant.client(&transports.client.mqtt.transport)?;
-        let mqtt_client = ::bead::Client::new(::std::sync::Arc::new(mqtt_transport_client.clone()), &transports.client.mqtt.client)?;
+        let mqtt_client = ::bead::Client::new(::std::sync::Arc::new(mqtt_transport_client), &transports.client.mqtt.client)?;
         let mqtt_station_service = super::services::StationClient::new(&mqtt_client, &options.services.station.client)?;
         let mqtt_station_service_commands = (options.services.station.commands)(&mqtt_station_service);
         mqtt_station_service.on(mqtt_station_service_commands)?;
 
         let mqtt_report_transport_client = mqtt_client_participant.client(&transports.client.mqtt_report.transport)?;
-        let mqtt_report_client = ::bead::Client::new(::std::sync::Arc::new(mqtt_report_transport_client.clone()), &transports.client.mqtt_report.client)?;
+        let mqtt_report_client = ::bead::Client::new(::std::sync::Arc::new(mqtt_report_transport_client), &transports.client.mqtt_report.client)?;
         let mqtt_report_station_service = super::services::StationClient::new(&mqtt_report_client, &options.services.station.client)?;
         let mqtt_report_station_service_commands = (options.services.station.commands)(&mqtt_report_station_service);
         mqtt_report_station_service.on(mqtt_report_station_service_commands)?;
@@ -489,12 +485,10 @@ impl Wiring {
                     station: http_station_service,
                 },
                 mqtt: WiringMqttServices {
-                    transport: mqtt_transport_client,
                     client: mqtt_client,
                     station: mqtt_station_service,
                 },
                 mqtt_report: WiringMqttReportServices {
-                    transport: mqtt_report_transport_client,
                     client: mqtt_report_client,
                     station: mqtt_report_station_service,
                 },
@@ -584,14 +578,14 @@ impl Wiring {
 
         self.clients
             .mqtt
-            .transport
+            .client
             .connect(&options.client.mqtt.connect)
             .await
             .map_err(WiringStartError::Connect)?;
 
         self.clients
             .mqtt_report
-            .transport
+            .client
             .connect(&options.client.mqtt_report.connect)
             .await
             .map_err(WiringStartError::Connect)?;
@@ -623,4 +617,4 @@ impl Wiring {
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;

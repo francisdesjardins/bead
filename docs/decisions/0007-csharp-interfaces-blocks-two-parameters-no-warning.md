@@ -198,6 +198,10 @@ marked 503; a refusal of HTTP/1 whose body it does not read says `connection: cl
 builds, and fails a run where no test ran. CI's `dotnet` job runs both, the tests under coverage
 held to the side's floor, then the interop ([0006](0006-a-rule-has-its-gate.md)).
 
+A client's `Connect` is an extension on `IClient<IClientTransport<TConnectOptions>>`. This
+lets the extension require a transport that takes those options, since a method on
+`Client<TTransport>` cannot constrain the class's type parameter.
+
 ## Consequences
 
 - **The options rule, the parameter count and the events have their gate in the build.**

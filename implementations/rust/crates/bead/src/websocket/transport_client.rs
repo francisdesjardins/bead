@@ -1033,17 +1033,6 @@ impl WebSocketTransportClient {
         })
     }
 
-    /// Connects to its server, started as it is called: open once its upgrade was answered 101.
-    ///
-    /// It judges what it is given before anything moves, in spec 15.15's order: a timeout out of
-    /// bounds, a host no host name holds (spec 13.4), a `pathname` whose path holds `%00` (spec
-    /// 15.40), then a credential no field carries, and one it would carry off the machine in the
-    /// clear, judged on the host it read. No socket opens, no credential provider is asked, and its
-    /// state, its security and the target a reconnection replays stay as they were.
-    pub fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect {
-        Connect::started(self.start_connect((options, false)))
-    }
-
     fn start_connect(
         &self,
         (options, is_attempt): (&WebSocketTransportClientConnectOptions, bool),
@@ -1322,6 +1311,19 @@ impl RouterClientTransport for WebSocketTransportClient {
 }
 
 impl ClientTransport for WebSocketTransportClient {
+    type ConnectOptions = WebSocketTransportClientConnectOptions;
+
+    /// Connects to its server, started as it is called: open once its upgrade was answered 101.
+    ///
+    /// It judges what it is given before anything moves, in spec 15.15's order: a timeout out of
+    /// bounds, a host no host name holds (spec 13.4), a `pathname` whose path holds `%00` (spec
+    /// 15.40), then a credential no field carries, and one it would carry off the machine in the
+    /// clear, judged on the host it read. No socket opens, no credential provider is asked, and its
+    /// state, its security and the target a reconnection replays stay as they were.
+    fn connect(&self, options: &WebSocketTransportClientConnectOptions) -> Connect {
+        Connect::started(self.start_connect((options, false)))
+    }
+
     /// Connects again with the options of the last connect its guard let through, replacing an
     /// open connection without a close, and tells `on_reconnect` as it starts. The first attempt
     /// goes at once, each next one after its delay; attempts that run out end it closed, with a

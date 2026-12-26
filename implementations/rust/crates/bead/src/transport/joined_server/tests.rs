@@ -8,6 +8,7 @@
     reason = "a twin plays its sentence whole, as the other sides' twins do"
 )]
 
+use crate::transport::ClientTransport as _;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -1163,11 +1164,11 @@ async fn serves_one_service_offered_once_to_a_client_of_each_transport() {
     let over_broker =
         Client::new(Arc::new(by_broker.clone()), &ClientOptions::default()).expect("a client");
 
-    in_memory
+    by_memory
         .connect(&MemoryTransportClientConnectOptions::new(memory.clone()))
         .await
         .expect("connected");
-    by_broker
+    over_broker
         .connect(&BrokerTransportClientConnectOptions::new("interop"))
         .await
         .expect("connected");
@@ -1181,8 +1182,8 @@ async fn serves_one_service_offered_once_to_a_client_of_each_transport() {
             .call(text.to_owned(), &RequestOptions::default())
             .expect("echo called")
     };
-    let from_memory = call(&by_memory, "from memory");
-    let from_broker = call(&over_broker, "from a broker");
+    let from_memory = call(&by_memory.clone().into(), "from memory");
+    let from_broker = call(&over_broker.clone().into(), "from a broker");
 
     clock.settle().await;
     assert_eq!(

@@ -45,3 +45,6 @@ pub const GENERATED_CODE_SUPPORTS_VERSION_8: bool = true;
 ///   whose dispose disposes its transport once its router's own dispose ran, and gives what that
 ///   dispose failed with.
 pub const GENERATED_CODE_SUPPORTS_VERSION_11: bool = true;
+
+/// The contract for generated code that connects a client through its own transport.
+pub const GENERATED_CODE_SUPPORTS_VERSION_12: bool = true;

@@ -225,7 +225,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
             var link = await LinkedOver(transport);
             var broker = new Client<BrokerTransportClient>(link.Participant.Client());
 
-            await broker.Transport.Connect(new BrokerTransportClientConnectOptions { Server = name, CancellationToken = Cancelled });
+            await broker.Connect(new BrokerTransportClientConnectOptions { Server = name, CancellationToken = Cancelled });
 
             return new Connected(broker, broker.DisposeAsync);
         }
@@ -851,7 +851,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
             await using var each = new Client<BrokerTransportClient>(link.Participant.Client());
             var payload = $"{{\"index\":{index}}}";
 
-            await each.Transport.Connect(new BrokerTransportClientConnectOptions { Server = "interop-both", CancellationToken = Cancelled });
+            await each.Connect(new BrokerTransportClientConnectOptions { Server = "interop-both", CancellationToken = Cancelled });
             Assert.Equal(payload, (await new InteropClient(each).Echo(JsonOf(payload)).WaitAsync(Patience, Cancelled)).GetRawText());
         }
 
@@ -908,7 +908,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
         {
             closes.Enqueue(isClean);
         };
-        await client.Transport.Connect(new BrokerTransportClientConnectOptions { Server = name, CancellationToken = Cancelled });
+        await client.Connect(new BrokerTransportClientConnectOptions { Server = name, CancellationToken = Cancelled });
         Assert.Equal("\"before\"", (await new InteropClient(client).Echo(JsonOf("\"before\"")).WaitAsync(Patience, Cancelled)).GetRawText());
         link.Relay.Cut();
         await Until(() =>
@@ -944,7 +944,7 @@ public sealed class InteropTests(InteropTests.TypeScriptServer server, InteropTe
 
         await using var next = new Client<BrokerTransportClient>(link.Participant.Client());
 
-        await next.Transport.Connect(new BrokerTransportClientConnectOptions { Server = name, CancellationToken = Cancelled });
+        await next.Connect(new BrokerTransportClientConnectOptions { Server = name, CancellationToken = Cancelled });
         Assert.Equal("\"after\"", (await new InteropClient(next).Echo(JsonOf("\"after\"")).WaitAsync(Patience, Cancelled)).GetRawText());
     }
 

@@ -1,7 +1,7 @@
 # 0059 — A client's dispose lets its router finish, then ends its transport for good
 
 - **Status**: accepted
-- **Scope**: on every side, a client's dispose, its order and its outcome; a router client's
+- **Scope**: on every side, a client's connect and dispose, the dispose's order and outcome; a router client's
   awaited dispose; a client transport's dispose, final, and what it refuses after it; and the
   client transport's trait, the TypeScript side's `IClientTransportLike`, the C# side's
   `IClientTransport` and the Rust side's `ClientTransport`. On the Rust side, `Client`'s lifetime,
@@ -28,9 +28,9 @@ disposes of the side goes, and spec 9.0 that what an application does within a t
 a later turn. [0045](0045-a-router-takes-what-its-application-makes-in-one-queue-behind-the-turn-that-tells-it.md)
 gives a router's dispose two marks: the handle's, set at the call, and the state's, set by the
 dispose's own job in the router's queue, behind what came before it. A client that disposes its
-transport at the first mark closes it before that job runs. A call made just before the dispose,
-or within a telling, then never reaches the wire: it rejects as answered after the dispose though
-it never went, or fails as its transport closed. A side's dispose is the side's whole, its
+transport at the first mark while it holds a connection closes it before that job runs. A call made
+just before the dispose, or within a telling, then never reaches the wire: it rejects as answered
+after the dispose though it never went, or fails as its transport closed. A side's dispose is the side's whole, its
 transport included, so the transport closes behind the router's job.
 
 **A dispose is final** ([0003](0003-one-word-one-meaning.md)). A server's transport, a broker's
@@ -91,8 +91,8 @@ outlives its client's dispose.
 
 **The options weighed, and not taken:**
 
-- Closing the transport at the router's mark, not at its job's end, on the Rust side as on the
-  others: it breaks spec 9.1.
+- Closing the transport at the router's mark, not at its job's end, over a connection it holds: it
+  breaks spec 9.1.
 - A microtask's wait in TypeScript's `createClient` after the router's dispose, in place of a
   router member: it rests on how this package's router defers, where a client's layers take any
   router. The router's own awaited dispose states the contract in its type.
@@ -139,12 +139,27 @@ does a second.
 
 1. It cancels its lifetime, so a reconnection the client started ends.
 2. On the TypeScript side, it withdraws what it handed the page's DevTools hook.
-3. It disposes its router, awaited: the mark is set at once, and the call returns once the
-   router's job has run.
-4. It disposes its transport, awaited.
+3. It reads its transport's state and calls its router's dispose, which sets the router's mark at
+   once. An open or closing transport is disposed once the router's job has run.
+4. In any other state, it calls its transport's dispose within the same call as the router's.
+   The transport ends a connect under way by the first end to come (spec 15.15). The client
+   waits for both disposes and gives the router's failure first.
 
 Each step runs whatever the one before it threw, and the dispose gives the first failure: what the
 transport threw as the router let go of it, or what its own dispose failed with.
+
+**A client connects through its transport.** Its transport's options are checked as the
+application compiles. The transport decides how a connect ends, by spec 15.15. A connect or
+reconnect made on a disposed client says `the client is disposed` before consulting its transport
+or the reconnection's signal.
+
+A call made while a connection is opening can still go on the C# and Rust sides if the connection
+opens before the router handles that call. On the C# side, a call made before the dispose of a
+client that never connected can fail as a disconnection and count `closed`, or meet the
+uninitialized transport and count `error`. A transport's own connect remains public. Where its
+client begins disposing while it holds a connection, the application can disconnect and start
+another connect before the transport's dispose begins on C# and Rust. That dispose closes any
+connection the second connect opens. The TypeScript side refuses that connect as disposed.
 
 On the Rust side the work runs on a task of its own, so dropping the future cancels nothing
 ([0044](0044-rust-one-owner-per-router-traits-no-unsafe-two-parameters-no-warning.md)). A panic in
@@ -190,17 +205,20 @@ no one when it runs alone.
 
 **`ClientTransport`**, the rendering of `IClientTransportLike` and `IClientTransport`, carries
 `dispose(&self) -> BoxFuture<Result<(), RouterError>>` and
-`reconnect(&self, &TransportClientReconnectOptions)`.
+`reconnect(&self, &TransportClientReconnectOptions)`, and the associated type `ConnectOptions`
+and `connect(&self, &Self::ConnectOptions)`, both for `Self: Sized`. The client starts a connect
+an application's transport gives on its own task, as it does a reconnection.
 **`RouterClientTransport::disconnect(&self, &TransportClientDisconnectOptions)`** gives
 `Result<BoxFuture<()>, TransportError>`, the C# side's `CloseConnection(options)` in Rust, with a
 default that closes none, as the C# side's has one and the TypeScript side's member is optional.
 The router calls it with the defaults and drops the future, so its turn awaits nothing.
 
-**`Client` owns its transport's lifetime**: `disconnect`, `reconnect`, and a `dispose` that closes
-its transport after its router and gives its failure as a `RouterError`.
+**`Client<T>` owns its transport's lifetime**: `connect`, `disconnect`, `reconnect` and
+`dispose`. `Client` without a type parameter holds any transport, by `client.into()`, and offers
+the same operations except for `connect`.
 
-**A concrete client's `disconnect`, `dispose` and `reconnect` are its traits' alone**, reached by
-`use bead::RouterClientTransport` and `use bead::ClientTransport`, as `send`, `pause` and `resume`
+**A concrete transport's `connect`, `disconnect`, `dispose` and `reconnect` are its traits' alone**,
+reached by `use bead::RouterClientTransport` and `use bead::ClientTransport`, as `send`, `pause` and `resume`
 are. Its `dispose` is the clean close, then the drop, and no `close` stands beside it. No
 `#[expect(clippy::same_name_method)]` stands on them.
 
@@ -212,9 +230,11 @@ are. Its `dispose` is the clean close, then the drop, and no `close` stands besi
 | Its disconnect                    | `disconnect(options)`                  | `CloseConnection(options)`, a default closing none | `RouterClientTransport::disconnect(&self, &TransportClientDisconnectOptions) -> Result<BoxFuture<()>, TransportError>`, a default closing none |
 | A router client's awaited dispose | `IRouterClient[Symbol.asyncDispose]()` | `RouterClient.DisposeAsync()`                      | `RouterClient::dispose()`                                                                                                                      |
 | A client's dispose                | `IClient[Symbol.asyncDispose]()`       | `Client<TTransport>.DisposeAsync()`                | `Client::dispose(&self) -> BoxFuture<Result<(), RouterError>>`                                                                                 |
+| A client's connect                | `connect(options)`                     | `Connect(options)`                                 | `Client<T>::connect(&options)`                                                                                                                 |
+| A client's transport's state      | `isOpen()`, `isClosing()`              | `ReadyState`                                       | `ready_state()`                                                                                                                                |
 | A client's disconnect, reconnect  | `disconnect`, `reconnect`              | `Disconnect`, `Reconnect`                          | `Client::disconnect`, `Client::reconnect`                                                                                                      |
 | The refusal after a dispose       | `ProgrammerError`                      | `ObjectDisposedException`                          | `TransportError::Refused(ProgrammerError)`                                                                                                     |
-| The contract                      | `GENERATED_CODE_SUPPORTS_VERSION_11`   | `GeneratedCode.SupportsVersion11`                  | `GENERATED_CODE_SUPPORTS_VERSION_11`                                                                                                           |
+| The contract                      | `GENERATED_CODE_SUPPORTS_VERSION_12`   | `GeneratedCode.SupportsVersion12`                  | `GENERATED_CODE_SUPPORTS_VERSION_12`                                                                                                           |
 
 ### The contract with generated code 10
 
@@ -237,6 +257,8 @@ client's dispose is its side's, its transport included.
 
 ## Consequences
 
+- A transport an application writes gives its state to its client and ends any connect still under
+  way when it is disposed.
 - **Nothing on the wire changes**, nor any conformance file. Unit 15.15 stays `twins`, held by the
   twins of a client transport's dispose on every side, and 9.1 stays `cited`: the row "What an
   application does with a side from within a telling, taken in a later turn behind what that turn
@@ -263,7 +285,7 @@ client's dispose is its side's, its transport included.
 ## The Tenth Man
 
 The decision met the Tenth Man ([0009](0009-conventional-commits-git-flow-and-the-tenth-man.md))
-in six rounds, each with one dissenting agent at xhigh effort. Each objection was checked against
+in seven rounds, each with one dissenting agent at xhigh effort. Each objection was checked against
 the code or a probe before it was answered.
 
 The first two rounds met a client's dispose, against develop at `014536e8`. The first met the
@@ -445,3 +467,21 @@ the C# side's `HttpTransportClient.cs`, `WebSocketTransportClient.cs`, `IClientT
 `MemoryTransportClient.cs`, the Rust side's `http/transport_client.rs`, `websocket/transport_client.rs`, `life.rs`,
 `transport.rs` and `platform.rs`, and the twins named above on each side. Dissent: claude-opus-5-5,
 xhigh.
+
+### A client's connect, and a dispose while it connects
+
+One dissenting agent met the proposal at xhigh effort. Each objection was checked against the code or a probe before it was
+answered. The form of the connect and its types held. Three were accepted and two in part, and the dispose changed.
+
+| Objection                                                                                                                                                                                                                                                                                         | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **T-1.** A connect under way as its client's dispose is called is said to end at once, and opening is called a race that 15.15 allows. In memory it opens after the call, and answers that it did. A client's dispose could end its transport within its own call where that holds no connection. | **Accepted in part.** Run again: opened after the call 188 times in 200 in C# and in Rust, never in TypeScript. Spec 15.15 says that a dispose "ends what it awaits at once" (`spec/spec.md:2411`). The dispose takes the rule proposed, and none opens after the call. Two parts are refused. "No call made before the dispose is lost" is wrong: a call made while the connect waits reached the server 199 times in 200 in C# and 54 under the rule, since the state is read as the router's turn sends (`MemoryTransportClient.cs:237-251`). Debugging 9.7 gives such a call no connection to go over: "its transport refuses the call by its ready state" (`spec/debugging.md:485`). The record says what changes. And the rule does not stand without the client's own check: a client open at its dispose, disconnected, then connected, opened 62 times in 200 in C# and 6 in Rust. |
+| **T-2.** The example of a Rust transport an application writes gives a future that starts nothing. A connect dropped never opens its port, and one held over the dispose opens it afterwards.                                                                                                     | **Accepted.** A client runs a connect made by `Connect::new` on a task of its own from the call, as it does a reconnection. The doc of `Connect::new` says that without a client it runs as it is polled. That task alone does not end an opening under way, so the example waits on its transport's own dispose too, as the trait asks. A twin plays a connect dropped as it is made.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| **T-3.** In C#, one `WebSocketClient` or `BeadHttpClient` refuses in two ways, by its class and held as `IClient<…>`.                                                                                                                                                                             | **Accepted.** Run again on both. Each says whether it is disposed, as `Client<TTransport>` does, so both forms give `the client is disposed`. A test plays each form.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| **T-4.** "Only a connect made by the client can refuse" is false: a transport can be told, and its own connect still opens after the dispose's call. For C#, one word is left against three new public types.                                                                                     | **Accepted in part.** That gain leaves the case, and the transport refuses by T-1's rule where it holds no connection. One window is left and said: a client open at its dispose, closed by its application, then connected by its transport. That the C# side's price is still to weigh is refused: the TypeScript side's client connects already, and `CLAUDE.md:74` has "The surface maps almost name for name across every language".                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| **T-5.** Spec 15.15 refuses "a connect or a reconnection" made after a dispose in one sentence. The proposal refuses the first and leaves the second cancelled, and in C# not always so.                                                                                                          | **Accepted.** Run again: cancelled 199 times in 200 in C#, refused the other time, and refused once the dispose settled. The client refuses both, in the same words, whatever its transport holds.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+
+Judged: the proposal and its prototype, spec 9.1 and 15.15, debugging 9.7, records 0059 and 0063, `docs/support.md`, the design of a
+broker client's first end to come, `client.ts` and `types.ts` on the TypeScript side, the C# side's `Client.cs`,
+`ClientExtensions.cs`, `IClient.cs`, `IClientTransport.cs`, `WebSocketClient.cs` and `BeadHttpClient.cs`, the Rust side's
+`client.rs` and `transport.rs`, and each side's client tests. Dissent: claude-opus-5-6, xhigh.

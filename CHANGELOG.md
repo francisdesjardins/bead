@@ -7,8 +7,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- A client connects by itself on every side: `client.Connect(options)` in C# and
+  `client.connect(&options)` in Rust, as `client.connect(options)` in TypeScript. Each transport
+  supplies the type of its own connect options.
+
 ### Changed
 
+- **Breaking:** on the Rust side, `Client<T>` names its transport. `Client` alone holds any
+  transport, by `client.into()`. `ClientTransport` gains `ConnectOptions` and `connect`, so a
+  transport's `connect` needs the trait in scope. `Client::transport()` gives `&T`.
+- **Breaking:** a transport an application writes gives its state through `isOpen()` and
+  `isClosing()` in TypeScript and `ReadyState` in C#.
+- **Breaking:** a TypeScript `IClient` that names no transport no longer connects. It took any
+  options.
+- **Breaking:** a wiring's broker client has no `transport` of its own: it is `client.transport`.
+- **Breaking:** the contract of the generated code is 12. Generate again with this beadc.
+- A connect or reconnect made after its client's dispose is refused with `the client is disposed`.
+- On the C# and Rust sides, a call made while its client connects, just before the client's dispose,
+  mostly fails unsent, as on the TypeScript side. On the C# side, one made on a client that never
+  connected mostly fails as a disconnection and counts `closed`.
 - `beadc init` writes a TypeScript project without `skipLibCheck`: its compiler checks the
   declarations of the packages the project installs.
 - A broker server transport's dispose gives its names back to its participant as it settles. Another
@@ -27,6 +46,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On the C# and Rust sides, an in-memory connect under way no longer opens once its client's dispose
+  was called. Disposing a client with no open or closing connection ends its transport within the
+  call.
 - The TypeScript package's declarations compile in a project whose `lib` leaves out `DOM`. Three of
   them named its types, `JsonWebKey`, `TextDecoder` and `BodyInit`, so such a project had to set
   `skipLibCheck`.

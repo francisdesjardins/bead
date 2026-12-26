@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use bytes::Bytes;
 
-use super::scripted::{ScriptedClient, ScriptedServer, handle_of};
+use super::scripted::{ScriptedClient, ScriptedConnectOptions, ScriptedServer, handle_of};
 use super::{Activity, SteppingClock, patience};
 use crate::broker::adapter::{
     BrokerAdapter, BrokerCapabilities, BrokerDelivery, BrokerError, BrokerListener,
@@ -29,8 +29,8 @@ use crate::runtime::clock::{Clock, Schedule, SharedClock, Timer, TimerCallback};
 use crate::runtime::lock::locked;
 use crate::service::identity::Procedure;
 use crate::transport::{
-    ClientListener, ClientTransport, ReadyState, RouterClientTransport, Sent, ServerListener,
-    ServerTransport, TransportClientReconnectOptions,
+    ClientListener, ClientTransport, Connect, ReadyState, RouterClientTransport, Sent,
+    ServerListener, ServerTransport, TransportClientReconnectOptions,
 };
 
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -259,6 +259,12 @@ impl RouterClientTransport for ActingClient {
 }
 
 impl ClientTransport for ActingClient {
+    type ConnectOptions = ScriptedConnectOptions;
+
+    fn connect(&self, options: &Self::ConnectOptions) -> Connect {
+        self.inner.connect(options)
+    }
+
     fn reconnect(
         &self,
         options: &TransportClientReconnectOptions,

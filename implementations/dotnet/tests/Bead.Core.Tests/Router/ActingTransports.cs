@@ -397,6 +397,8 @@ internal sealed class ActingServerTransport : IServerTransport, IAsyncDisposable
 /// <summary>A client's transport that acts as its test tells it, and counts what it is asked.</summary>
 internal sealed class ActingClientTransport : IClientTransport
 {
+    public ReadyState ReadyState { get; init; } = ReadyState.Open;
+
     private Action<TransportMessage>? _message;
     private Action<bool, bool>? _close;
     private Action? _reconnect;

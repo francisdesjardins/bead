@@ -362,4 +362,4 @@ impl Wiring {
 }
 
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
-const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;
+const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;

@@ -52,7 +52,7 @@ pub struct Pair {
     /// The server's transport.
     pub memory: MemoryTransportServer,
     /// The client.
-    pub client: Client,
+    pub client: Client<MemoryTransportClient>,
     /// The client's transport.
     pub transport: MemoryTransportClient,
     /// The handle the server drew for the client's connection.
@@ -134,7 +134,7 @@ impl Pair {
                     .push(error.clone());
             }));
         memory.start().await.map_err(|error| error.to_string())?;
-        transport
+        client
             .connect(&MemoryTransportClientConnectOptions {
                 address: Some("127.0.0.1".to_owned()),
                 port: Some(50_001),

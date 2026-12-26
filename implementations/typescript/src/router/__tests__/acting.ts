@@ -219,6 +219,12 @@ export const createActingClient = () => {
   };
   const transport: IClientTransportLike = {
     ...shared,
+    isOpen: () => {
+      return true;
+    },
+    isClosing: () => {
+      return false;
+    },
     connect: settled,
     disconnect: settled,
     reconnect: settled,

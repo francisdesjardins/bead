@@ -45,12 +45,13 @@ CancelHeader	ICancelHeader [record]	CancelHeader [record]	CancelHeader [record]	
 ChunkHeader	IChunkHeader [record]	ChunkHeader [record]	ChunkHeader [record]	same
 Client	IClient [record], createClient [function]	Client [record]	Client [record]	same
 ClientActivityListener	-	-	ClientActivityListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
-ClientContract	-	IClient [record]	-	own: the interface each C# client implements, over WebSocket, over HTTP and over any transport, which a service client takes, as the TypeScript side's clients are each an IClient (0007)
+ClientConnect	-	ClientExtensions.Connect [function]	-	own: a class cannot constrain its own type parameter, so its connect is an extension (0007)
+ClientContract	-	IClient [record], IClient<> [record]	-	own: the interface each C# client implements, over WebSocket, over HTTP and over any transport, which a service client takes, as the TypeScript side's clients are each an IClient (0007)
 ClientEnvelopeListener	-	-	ClientEnvelopeListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ClientErrorListener	-	-	ClientErrorListener [function type]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ClientListener	-	-	ClientListener [record]	own: a listener the Rust side registers for an event the other sides emit (0044)
 ClientOptions	IClientOptions [record]	ClientOptions [record]	ClientOptions [record]	same
-ClientTransportLike	IClientTransportLike [record]	IClientTransport [record]	ClientTransport [record]	rendered: like (0007)
+ClientTransportLike	IClientTransportLike [record]	IClientTransport [record], IClientTransport<> [record]	ClientTransport [record]	rendered: like (0007)
 Clock	IClock [record]	-	Clock [record]	same
 CLOSE_TIMEOUT	CLOSE_TIMEOUT [constant]	-	CLOSE_TIMEOUT [constant]	same
 CLOSING_BYTES	-	Violations.ClosingBytes [constant]	CLOSING_BYTES [constant]	rendered: constant (0007)
@@ -114,6 +115,7 @@ Gauges	IGauges [record]	Gauges [record]	Gauges [record]	same
 GENERATED_CODE_SUPPORTS_VERSION_5	GENERATED_CODE_SUPPORTS_VERSION_5 [constant]	GeneratedCode.SupportsVersion5 [constant]	GENERATED_CODE_SUPPORTS_VERSION_5 [constant]	rendered: constant (0007)
 GENERATED_CODE_SUPPORTS_VERSION_8	GENERATED_CODE_SUPPORTS_VERSION_8 [constant]	GeneratedCode.SupportsVersion8 [constant]	GENERATED_CODE_SUPPORTS_VERSION_8 [constant]	rendered: constant (0007)
 GENERATED_CODE_SUPPORTS_VERSION_11	GENERATED_CODE_SUPPORTS_VERSION_11 [constant]	GeneratedCode.SupportsVersion11 [constant]	GENERATED_CODE_SUPPORTS_VERSION_11 [constant]	rendered: constant (0007)
+GENERATED_CODE_SUPPORTS_VERSION_12	GENERATED_CODE_SUPPORTS_VERSION_12 [constant]	GeneratedCode.SupportsVersion12 [constant]	GENERATED_CODE_SUPPORTS_VERSION_12 [constant]	rendered: constant (0007)
 HEAD_DELAY_MILLISECONDS	HEAD_DELAY_MILLISECONDS [constant]	-	-	own: the delay of a request's head, a constant of spec 15.7 its tests import as they import BURIAL_MILLISECONDS, which the other sides keep private and write as the spec states it (0020)
 HEADERS_TIMEOUT	HEADERS_TIMEOUT [constant]	-	HEADERS_TIMEOUT [constant]	same
 Health	IHealth [record]	Health [record]	Health [record]	same

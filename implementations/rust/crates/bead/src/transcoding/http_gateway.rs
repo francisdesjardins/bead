@@ -1043,7 +1043,7 @@ impl Admitted {
 
 // an exchange's connection: its client, which owns its transport, closed once
 struct Connection {
-    client: Client,
+    client: Client<MemoryTransportClient>,
     ended: CancellationToken,
     is_closed: AtomicBool,
     runtime: Handle,
@@ -2062,8 +2062,8 @@ impl Inner {
             ..ClientOptions::default()
         };
 
-        let client = Client::new(Arc::new(transport.clone()), &client_options)
-            .map_err(|error| failed(&error))?;
+        let client =
+            Client::new(Arc::new(transport), &client_options).map_err(|error| failed(&error))?;
         let connection = Arc::new(Connection {
             client,
             ended: exchange.ended.child_token(),
@@ -2080,7 +2080,7 @@ impl Inner {
         connect.port = exchange.port;
         connect.signal = Some(exchange.ended.child_token());
 
-        match transport.connect(&connect).await {
+        match connection.client.connect(&connect).await {
             Ok(()) => Ok(connection),
             Err(_) if exchange.ended.is_cancelled() => {
                 connection.close();
