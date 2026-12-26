@@ -1,4 +1,3 @@
-import type { IClosingPongSocket } from '../websocket/closing-pong';
 // dependencies
 
 import type { IClock, PLATFORM } from '../runtime/clock';
@@ -15,6 +14,7 @@ import type {
   IWorkerPortLike,
 } from './types';
 import type { dispose } from './client-symbols';
+import type { IClosingPongSocket } from '../websocket/closing-pong';
 
 // interfaces
 
@@ -509,20 +509,24 @@ export interface IWebSocketTransportClientOptions extends ITransportClientOption
    */
   binaryType?: 'arraybuffer' | 'blob' | 'nodebuffer' | undefined;
   /**
-   * Milliseconds the server gets to answer a close before it is dropped, which bounds `disconnect`,
-   * a dispose's close and the 1009 a message past `maximumMessageBytes` fails it with, on the real
-   * clock whatever `clock` is: it bounds the platform's own close handshake, and is given to `ws` as
-   * its own. From 1 to 2³¹ − 1, rounded to the nearest whole one, or `Infinity` to wait without end,
-   * which the timer `ws` arms on every close holds to 2³¹ − 1; any other, 0 among them, is a
-   * {@link ProgrammerError}. The global `WebSocket` takes none, its platform's bound applying.
-   * Defaults to {@link CLOSE_TIMEOUT}.
+   * Milliseconds a close may last from the moment it begins, whichever end begins it. The heartbeat
+   * ends there, and what still waits for the server as they pass is lost with the connection. It
+   * bounds `disconnect`, a dispose's close and the 1009 a message past `maximumMessageBytes` fails it
+   * with, on the real clock whatever `clock` is, and is given to `ws` as its own. From 1 to 2³¹ − 1,
+   * rounded to the nearest whole one, or `Infinity` to wait without end, which the timer `ws` arms on
+   * every close holds to 2³¹ − 1; any other, 0 among them, is a {@link ProgrammerError}. Without end,
+   * a server that answers nothing, or one gone behind a proxy, keeps a `disconnect` or a dispose
+   * waiting. The global `WebSocket` takes none, its platform's bound applying. Defaults to
+   * {@link CLOSE_TIMEOUT}.
    */
   closeTimeout?: number | undefined;
   /**
    * Milliseconds the server is silent before it is pinged, and a ping waits for its echo, rounded to
    * the nearest whole one, from 1 to 2³¹ − 1, and `Infinity` for none; 0 is refused: a server whose
    * echo has not come within it is dropped, and the client closes (spec 15.3). Defaults to
-   * {@link HEARTBEAT}. Only a socket that can ping beats — `ws`'s; a browser's cannot, and its
+   * {@link HEARTBEAT}. The wait for the echo starts again at each read of a message: a server that
+   * sends nothing while it takes longer than two heartbeats to read one message is dropped, since the
+   * ping waits behind it. Only a socket that can ping beats — `ws`'s; a browser's cannot, and its
    * server's pings stand for it.
    */
   heartbeat?: number | undefined;

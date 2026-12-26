@@ -1,4 +1,3 @@
-import type { IClosingPongSocket } from '../websocket/closing-pong';
 // dependencies
 
 import type { Server } from 'node:http';
@@ -33,6 +32,7 @@ import type {
   ILingeringSocketLike,
 } from './server-bounds';
 import type { WS_IMPORT } from '../websocket/ws-import';
+import type { IClosingPongSocket } from '../websocket/closing-pong';
 
 // interfaces
 
@@ -585,12 +585,14 @@ export interface IWebSocketTransportServerOptions extends ITransportServerOption
    */
   bodyGracePeriod?: number | undefined;
   /**
-   * Milliseconds a connection gets to answer a close before it is dropped, which bounds `close`,
-   * `stop` and each close a failure sends, its 1009 among them, on its platform's clock whatever
-   * `clock` is: it bounds the platform's own close handshake, and is given to `ws` as its own. From
-   * 1 to 2³¹ − 1, rounded to the nearest whole one, or `Infinity` to wait without end, which the
-   * timer `ws` arms on every close holds to 2³¹ − 1; any other, 0 among them, is a
-   * {@link ProgrammerError}. Defaults to {@link CLOSE_TIMEOUT}.
+   * Milliseconds a connection's close may last from the moment it begins, whichever end begins it.
+   * The heartbeat ends there, and what still waits for the peer as they pass is lost with the
+   * connection. It bounds `close`, `stop` and each close a failure sends, its 1009 among them, on its
+   * platform's clock whatever `clock` is, and is given to `ws` as its own. From 1 to 2³¹ − 1, rounded
+   * to the nearest whole one, or `Infinity` to wait without end, which the timer `ws` arms on every
+   * close holds to 2³¹ − 1; any other, 0 among them, is a {@link ProgrammerError}. Without end, a peer
+   * that answers nothing, or one gone behind a proxy, keeps its connection's place and a `stop`
+   * waiting. Defaults to {@link CLOSE_TIMEOUT}.
    */
   closeTimeout?: number | undefined;
   /**
@@ -604,7 +606,9 @@ export interface IWebSocketTransportServerOptions extends ITransportServerOption
    * Milliseconds a connection is silent before it is pinged, and a ping waits for its echo, rounded
    * to the nearest whole one, from 1 to 2³¹ − 1, and `Infinity` for none; 0 is refused: a
    * connection whose echo has not come within it is dropped, and its `close` says it was not clean
-   * (spec 15.3). Defaults to {@link HEARTBEAT}. A heartbeat keeps nothing of a session alive: it
+   * (spec 15.3). Defaults to {@link HEARTBEAT}. The wait for the echo starts again at each read of a
+   * message: a peer that sends nothing while it takes longer than two heartbeats to read one message
+   * is dropped, since the ping waits behind it. A heartbeat keeps nothing of a session alive: it
    * tells a live connection from a dead one, and the session's own timers still count what the peer
    * sends.
    */

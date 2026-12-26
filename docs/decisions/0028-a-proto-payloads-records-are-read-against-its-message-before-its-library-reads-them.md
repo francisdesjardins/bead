@@ -45,10 +45,11 @@ by protobuf's guide or no rule settles it:
 | `AA 04 1A 0A 01 61 12 01 78 1A 12 01 7A 0A 0E` and 14 × `7A` | a map's entry with a field it does not declare        | `{"zzzzzzzzzzzzzz": "z"}`                            | `{"a": "x"}`    |
 | `AA 04 05 08 03 12 01 78`                                    | a map's key at the varint wire type                   | `{"\u0012\u0001x": ""}`                              | `{"": "x"}`     |
 
-protobuf-es 2.17.0 reads a packed record's values while its reader is short of the record's end and never
-checks that the last ended there; it reads a map's entry by `switch (fieldNo) { case 1: case 2: }`,
-with no default and no wire type, so it skips no field the entry does not declare and reads a key
-by its declared type whatever its wire type; and it never counts an entry toward its recursion
+protobuf-es 2.17.0 reads a packed record's values while its reader is short of the record's end and
+never checks that the last ended there; it reads a map's entry by
+`switch (fieldNo) { case 1: case 2: }`, with no default and no wire type, so it skips no field the
+entry does not declare and reads a key by its declared type whatever its wire type; and it never
+counts an entry toward its recursion
 limit, where Google.Protobuf counts it as the message it is on the wire. So through
 `map_string_nested_message`, from 34 cycles to 50 of an entry, a `NestedMessage` and its
 `corecursive`, Google.Protobuf refuses what protobuf-es reads. And a known field at a wire type its
@@ -350,9 +351,10 @@ other parting fails it.
 
 **The matrix holds no open row for a stock library reading past protobuf's rules**, every side
 playing those entries. Its "Leveled down" holds "A known proto field at a wire type its type does
-not take, a map's entry's included" and "A singular closed enum's undeclared number, written back"; three platform rows, "A
-proto message's unknown fields, written back", "A proto map's entry, its key or its value at its
-default, written back" and "A proto map's entries, written back", say what each library writes;
+not take, a map's entry's included" and "A singular closed enum's undeclared number, written back";
+three platform rows, "A proto message's unknown fields, written back", "A proto map's entry, its key
+or its value at its default, written back" and "A proto map's entries, written back", say what each
+library writes;
 and "A proto string no string holds, given to a writer" is a platform row
 ([0031](0031-a-proto-payload-is-protobufs-format-and-bead-states-only-its-own.md)).
 

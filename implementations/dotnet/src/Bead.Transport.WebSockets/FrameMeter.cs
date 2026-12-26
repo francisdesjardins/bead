@@ -64,6 +64,7 @@ internal sealed class FrameMeter
 
     /// <summary>Where the eight bytes of a pong are reported as a heartbeat count.</summary>
     public Action<ulong>? Echoed { get; set; }
+
     // the message under way: its announced total and its frames
     private bool _isUnderWay;
     private long _announced;

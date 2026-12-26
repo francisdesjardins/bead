@@ -316,7 +316,8 @@ Windows leg runs every scripted twin; the fixture's twins and the cases skip the
   or 0x82, and none at its stop after a packet it cannot read, each WebSocket message one frame, a
   Password as text. The first two are
   [0041](0041-over-mqtt-5-a-participant-is-one-clean-link-and-a-parcel-one-publish-each-counted-to-its-byte.md)'s,
-  their reasons Mosquitto's will handling and, on the C# side, MQTTnet's channel. It parts from the other sides in the rows of Differences
+  their reasons Mosquitto's will handling and, on the C# side, MQTTnet's
+  channel. It parts from the other sides in the rows of Differences
   `What dates an MQTT 5 link's Keep Alive, and what answers its PINGREQ`,
   `An MQTT 5 WebSocket message, read as its frames come or once whole` and
   `An MQTT 5 WebSocket message of text`.

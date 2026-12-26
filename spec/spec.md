@@ -1685,19 +1685,21 @@ browser does. A text message that is not UTF-8 fails the connection with 1007
 ([RFC 6455 §8.1](https://www.rfc-editor.org/rfc/rfc6455#section-8.1),
 [§7.4.1](https://www.rfc-editor.org/rfc/rfc6455#section-7.4.1)), and never reaches its router
 (section 15.2); a page's `WebSocket` fails it as its browser does. A side's close timeout,
-5 seconds by default, or never, bounds each closing handshake. It runs from the moment the side begins
-its close, fails the connection, its 1009 among them, or reads its peer's close, whatever still waits
-ahead of its own close frame. Once it passes, the side drops the connection, and what still waits is
-lost. A server then tells the close unclean if it had not read its peer's, or if it had failed the
-connection. One whose peer had closed with 1000 is told clean, this side's own close gone or not. A
-client SHOULD hold a close timeout where its platform lets it: a page's `WebSocket` bounds its close
-as its platform does. A side MUST answer each ping it reads before its peer's close, its own close sent
-or not, with a pong of the ping's data ([RFC 6455 §5.5.2](https://www.rfc-editor.org/rfc/rfc6455#section-5.5.2)), behind
-the frame under way. Where several wait, it MAY answer the latest alone (§5.5.3). A pong so owed goes
-even once the peer's close is read. A ping behind that close gets none, nor does any once the side
-failed the connection (§7.1.7). A page's `WebSocket` answers as its browser does. A side that reads its peer's close and sent none sends its own, behind what
-its socket took ([RFC 6455 §5.5.1](https://www.rfc-editor.org/rfc/rfc6455#section-5.5.1)). A message
-its socket had not taken by then may be lost.
+5 seconds by default, or never, bounds each closing handshake. It runs from the moment the side
+begins its close, fails the connection, its 1009 among them, or reads its peer's close, whatever
+still waits ahead of its own close frame. Once it passes, the side drops the connection, and what
+still waits is lost. A server then tells the close unclean if it had not read its peer's, or if it
+had failed the connection. One whose peer had closed with 1000 is told clean, this side's own close
+gone or not. A client SHOULD hold a close timeout where its platform lets it: a page's `WebSocket`
+bounds its close as its platform does. A side MUST answer each ping it reads before its peer's
+close, its own close sent or not, with a pong of the ping's data
+([RFC 6455 §5.5.2](https://www.rfc-editor.org/rfc/rfc6455#section-5.5.2)), behind the frame under way. Where
+several wait, it MAY answer the latest alone (§5.5.3). A pong so owed goes even once the peer's
+close is read. A ping behind that close gets none, nor does any once the side failed the connection
+(§7.1.7). A page's `WebSocket` answers as its browser does. A side that reads its peer's close and
+sent none sends its own, behind what its socket took
+([RFC 6455 §5.5.1](https://www.rfc-editor.org/rfc/rfc6455#section-5.5.1)). A message its socket had not taken
+by then may be lost.
 
 A side MUST, where its platform can send a ping, ping a connection once nothing of it has been read
 for `heartbeat`, 30 seconds by default, or never. A part of a frame as its platform reads it, a
@@ -1726,8 +1728,8 @@ from then on, unless its platform ends it sooner ([`docs/support.md`](../docs/su
 the peer went before it acknowledged what it was sent
 ([RFC 9293 §3.8.3](https://www.rfc-editor.org/rfc/rfc9293#section-3.8.3)). A peer that went later, or
 that answers nothing while its system acknowledges, holds the connection and what waits on its end.
-A page's `WebSocket` sends none: its browser answers the server's
-pings with their data, and the server's heartbeat drops a page gone without a word. What waits for a
+A page's `WebSocket` sends no ping: its browser answers the server's pings with their data, and the
+server's heartbeat drops a page gone without a word. What waits for a
 server's socket is held besides as section 15.12 says. What comes of a message is held on a server
 as section 15.12 holds a message partway. A side that closes says 1000; a server that stops, 1001, to
 each connection it holds, one whose opening handshake completes as its stop begins among them. A

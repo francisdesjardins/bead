@@ -160,9 +160,10 @@ overtake a CLOSE that does; one a filter, since an UNSUBSCRIBE of every filter p
 Maximum Packet Size, a Protocol Error that ends the link with 0x95 and publishes the will
 ([MQTT-3.2.2-15], §4.13). Over a WebSocket, the link sends one close once its 101 was read: 1000 at
 its stop, after its DISCONNECT, and at every other end it makes, and the echo of a close its broker
-sends first, which loses the link as it is read. It answers each ping read before its broker's close,
-including one read after its own close, as spec 15.3 says. It then awaits its broker's close and the TCP end
-within 5 seconds, a bound no option changes, and only its stop waits for them (spec 15.26). The
+sends first, which loses the link as it is read. It answers each ping read before its broker's
+close, including one read after its own close, as spec 15.3 says. It then awaits its broker's close
+and the TCP end within 5 seconds, a bound no option changes, and only its stop waits for them (spec
+15.26). The
 frame it is writing goes whole before its close or its answer, within the same 5 seconds, which run
 from its link's loss or its start's failure, or, at its stop, from the moment its DISCONNECT is
 written. A close its broker sends once its stop asked its DISCONNECT is answered with that

@@ -84,9 +84,12 @@ pub struct WebSocketTransportServerOptions {
     pub clock: Option<SharedClock>,
     /// The tokio runtime it runs on, its time and IO drivers enabled: the current one when none.
     pub runtime: Option<Handle>,
-    /// How long a close handshake lasts from its beginning, whichever side begins it. The socket is
-    /// dropped and what still waits is lost as it passes.
-    /// [`CLOSE_TIMEOUT`] when none; [`crate::NEVER`] waits without end, arming no timer.
+    /// How long a close may last from the moment it begins, whichever end begins it.
+    ///
+    /// The heartbeat ends there, and what still waits for the peer as it passes is lost with the
+    /// connection. [`CLOSE_TIMEOUT`] when none; [`crate::NEVER`] waits without end, arming no timer:
+    /// a peer that answers nothing, or one gone behind a proxy, then keeps its
+    /// connection's place and a stop waiting.
     pub close_timeout: Option<Duration>,
     /// How long a request's head may take to come whole, past which it is answered 408:
     /// [`HEADERS_TIMEOUT`] when none; never is refused.
@@ -128,6 +131,10 @@ pub struct WebSocketTransportServerOptions {
     /// How long a connection is silent before it is pinged, and a ping waits for its echo, past
     /// which the connection is dropped, its close unclean, no error told (spec 15.3): [`HEARTBEAT`]
     /// when none; [`crate::NEVER`] beats none. On the platform's clock, whatever clock it is given.
+    ///
+    /// The wait for the echo starts again at each read of a message: a peer that sends nothing while
+    /// it takes longer than two heartbeats to read one message is dropped, since the ping waits
+    /// behind it.
     pub heartbeat: Option<Duration>,
     /// What may wait for one connection's socket, past which the connection is dropped, its close
     /// unclean, and reported naming the bound (spec 15.12): [`MAXIMUM_UNSENT_BYTES`] when none.
