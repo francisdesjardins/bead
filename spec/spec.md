@@ -2653,69 +2653,71 @@ RESET, at once, unclean, whatever its order. A parcel of a pair its receiver doe
 dropped in silence, but an ACCEPT, answered as section 15.18 says. A parcel its broker refuses, or
 says no subscriber takes, ends its connection, unclean, as a dropped socket does: its peer's inbox
 is gone. One its broker or its adapter refuses is reported, naming the refusal; one no subscriber
-takes, or one failed by its participant's stop or its link's loss, is not (section 15.1). What ends a client's connection while its connect is under way is an end of that connect like
-those of section 15.15: the first to come fails it, and it is not reported. A REFUSE, or its link's
-loss, that comes while the connect awaits its answer is one too. Its broker's own answer to its OPEN,
-a refusal or that no subscriber takes it, is none: an end that comes before the connect fails by it
-is the one that connect fails by. A
-refusal or a loss of its own fails it in its own words, its cause; its link's loss or its takeover
-fails it as it fails a connect still awaiting its answer; and its server's CLOSE or RESET, its
-peer's GONE, or a parcel no subscriber takes fails it as its server's close. Of a client's
-connections, a refusal is reported only of the one its connect returned open last, whether its
-client holds it or let it go. A refusal of any other is dropped whenever it comes: one of a
-connection whose connect is under way or ended without opening, or of one that a later
-connection's opening replaced. An ACCEPT that comes as its connect gives up is let go by a RESET of its pair. It says nothing to a connect its client made since. Its client sends that RESET when the ACCEPT came first, and drops its refusal; otherwise
-its participant sends it, holding no connection of that pair, and reports its refusal as it reports
-any parcel of no connection (section 15.1). Each end PINGs a connection once
-nothing of it has come for `heartbeat` — 30 seconds by default, or never — and closes it with 4001
-when nothing of it has come by `heartbeat` after that PING; any parcel answers, and a PING waits
-behind what was sent before it. The heartbeat runs on the platform's clock, as a WebSocket's does
-(section 15.3). A participant's link keeps no broker session, and each time it connects the
-participant draws an incarnation, 16 bytes from a cryptographic source; each connection is bound
-to its peer's. A participant whose link goes down closes each of its connections, unclean, and
-connects anew as another incarnation, its inbox held and its names asked again before anything goes,
-and sends a RESET to each peer it held a connection with once it tells `up` and its servers'
-transports have answered the OPENs they held; a reconnection that ends sends none of them. Its link
-connects from its adapter's start until it tells `up`, the subscriptions of its inbox and of the
-names it asks before `up` among it, and holds no connection until then; its link is up from that
-`up` until it hears it lost, taken over or stopped. Once its broker holds the inbox of a link anew,
-it asks the names of its started servers' transports together, none of them awaiting another's
-answer: the transports in the order they were made, and each one's names in the order it was given
-them. It tells `up` once each of those names has settled. As it links anew, a name of a started
-server's transport whose subscription fails, refused by its broker or by its adapter or failed past
-its adapter's bound (sections 15.24, 15.27, 15.34), is reported and left unheld, and `up` goes on
-without it. A name whose subscription fails as its group returns under `maximumConnections` (section
-15.18) is reported and left unheld as well. Nothing asks such a name again until that server's next
-start, its group's next return under that bound, or its participant's next link; a connection that
-opens or ends asks nothing of it. An attempt that fails once its adapter's start settled, its
-inbox's subscription refused for instance, ends that link by its adapter's stop, within that stop's
-bounds (sections 15.24, 15.26, 15.33), before it fails, so that its next attempt or start links
-anew, and holds no name it was granted; a stop called meanwhile waits for that end. A server's
-transport that serves holds each OPEN its broker hands it then, unanswered (section 15.18), and once
-its participant tells `up` answers each in the order it came, before any that comes later. A loss
-heard before `up` keeps them for the next link. Its stop or its participant's refuses each 503
-`busy` while its participant's adapter's link is established (sections 15.26, 15.33), and forgets
-the rest; a takeover, or the end of its
-participant's reconnection, forgets each. An OPEN forgotten is told nothing, and its client's
-connect fails in its own time. A client's connect made as its participant's link connects waits for
-`up`: a takeover then fails it at once, as it fails a connect still awaiting its answer, and the end
-of that reconnection fails it at once in that end's words. A loss heard as its link connects fails
-that attempt, which counts among its reconnection's attempts, and ends that link's subscriptions and
-its incarnation, telling nothing, so that its next link holds no subscription a former link held;
-the OPENs its server's transports hold stay held for the next link. A takeover heard then fences it,
-as at any other time, unless its stop is under way, which ends the link itself. Its reconnection is
-its application's to bound, by its attempts, by a signal, or not at all, and ends at once when the
-participant stops, in a wait or once its attempt under way failed, no wait told after it, the stop its cause unless its signal ended first. Once it ends, the participant reports it, and its next start or connect links it anew. A
-reconnection its participant's stop ends is reported before that stop tells `stopped`, and the stop
-settles after both. A participant's stop ends its link in place, and with it what is under way as it
-is called: if its link is up, it lets go of each name its broker holds or was asked to hold on the
-link, each kept wanted for its next link, and closes each of its connections with a CLOSE of 1001,
-its names' unsubscriptions handed first. From its call it asks no name again: the room those CLOSEs
-leave in a group (section 15.18) counts at its next link. It then awaits its broker's word on each
-name, within its adapter's bound (section 15.24), or until it hears its link lost, refusing 503
-`busy` an OPEN its broker hands it meanwhile (section 15.18), then stops its adapter, which sends
-what it was handed, those CLOSEs among it, then has its broker let go of each subscription of the
-link, before it ends the link so that its broker publishes no will (section
+takes, or one failed by its participant's stop or its link's loss, is not (section 15.1). What ends
+a client's connection while its connect is under way is an end of that connect like those of section
+15.15: the first to come fails it, and it is not reported. A REFUSE, or its link's loss, that comes
+while the connect awaits its answer is one too. Its broker's own answer to its OPEN, a refusal or
+that no subscriber takes it, is none: an end that comes before the connect fails by it is the one
+that connect fails by. A refusal or a loss of its own fails it in its own words, its cause; its
+link's loss or its takeover fails it as it fails a connect still awaiting its answer; and its
+server's CLOSE or RESET, its peer's GONE, or a parcel no subscriber takes fails it as its server's
+close. Of a client's connections, a refusal is reported only of the one its connect returned open
+last, whether its client holds it or let it go. A refusal of any other is dropped whenever it comes:
+one of a connection whose connect is under way or ended without opening, or of one that a later
+connection's opening replaced. An ACCEPT that comes as its connect gives up is let go by a RESET of
+its pair. It says nothing to a connect its client made since. Its client sends that RESET when the
+ACCEPT came first, and drops its refusal; otherwise its participant sends it, holding no connection
+of that pair, and reports its refusal as it reports any parcel of no connection (section 15.1). Each
+end PINGs a connection once nothing of it has come for `heartbeat` — 30 seconds by default, or never
+— and closes it with 4001 when nothing of it has come by `heartbeat` after that PING; any parcel
+answers, and a PING waits behind what was sent before it. The heartbeat runs on the platform's
+clock, as a WebSocket's does (section 15.3). A participant's link keeps no broker session, and each
+time it connects the participant draws an incarnation, 16 bytes from a cryptographic source; each
+connection is bound to its peer's. A participant whose link goes down closes each of its
+connections, unclean, and connects anew as another incarnation, its inbox held and its names asked
+again before anything goes, and sends a RESET to each peer it held a connection with once it tells
+`up` and its servers' transports have answered the OPENs they held; a reconnection that ends sends
+none of them. Its link connects from its adapter's start until it tells `up`, the subscriptions of
+its inbox and of the names it asks before `up` among it, and holds no connection until then; its
+link is up from that `up` until it hears it lost, taken over or stopped. Once its broker holds the
+inbox of a link anew, it asks the names of its started servers' transports together, none of them
+awaiting another's answer: the transports in the order they were made, and each one's names in the
+order it was given them. It tells `up` once each of those names has settled. As it links anew, a
+name of a started server's transport whose subscription fails, refused by its broker or by its
+adapter or failed past its adapter's bound (sections 15.24, 15.27, 15.34), is reported and left
+unheld, and `up` goes on without it. A name whose subscription fails as its group returns under
+`maximumConnections` (section 15.18) is reported and left unheld as well. Nothing asks such a name
+again until that server's next start, its group's next return under that bound, or its participant's
+next link; a connection that opens or ends asks nothing of it. An attempt that fails once its
+adapter's start settled, its inbox's subscription refused for instance, ends that link by its
+adapter's stop, within that stop's bounds (sections 15.24, 15.26, 15.33), before it fails, so that
+its next attempt or start links anew, and holds no name it was granted; a stop called meanwhile
+waits for that end. A server's transport that serves holds each OPEN its broker hands it then,
+unanswered (section 15.18), and once its participant tells `up` answers each in the order it came,
+before any that comes later. A loss heard before `up` keeps them for the next link. Its stop or its
+participant's refuses each 503 `busy` while its participant's adapter's link is established
+(sections 15.26, 15.33), and forgets the rest; a takeover, or the end of its participant's
+reconnection, forgets each. An OPEN forgotten is told nothing, and its client's connect fails in its
+own time. A client's connect made as its participant's link connects waits for `up`: a takeover then
+fails it at once, as it fails a connect still awaiting its answer, and the end of that reconnection
+fails it at once in that end's words. A loss heard as its link connects fails that attempt, which
+counts among its reconnection's attempts, and ends that link's subscriptions and its incarnation,
+telling nothing, so that its next link holds no subscription a former link held; the OPENs its
+server's transports hold stay held for the next link. A takeover heard then fences it, as at any
+other time, unless its stop is under way, which ends the link itself. Its reconnection is its
+application's to bound, by its attempts, by a signal, or not at all, and ends at once when the
+participant stops, in a wait or once its attempt under way failed, no wait told after it, the stop
+its cause unless its signal ended first. Once it ends, the participant reports it, and its next
+start or connect links it anew. A reconnection its participant's stop ends is reported before that
+stop tells `stopped`, and the stop settles after both. A participant's stop ends its link in place,
+and with it what is under way as it is called: if its link is up, it lets go of each name its broker
+holds or was asked to hold on the link, each kept wanted for its next link, and closes each of its
+connections with a CLOSE of 1001, its names' unsubscriptions handed first. From its call it asks no
+name again: the room those CLOSEs leave in a group (section 15.18) counts at its next link. It then
+awaits its broker's word on each name, within its adapter's bound (section 15.24), or until it hears
+its link lost, refusing 503 `busy` an OPEN its broker hands it meanwhile (section 15.18), then stops
+its adapter, which sends what it was handed, those CLOSEs among it, then has its broker let go of
+each subscription of the link, before it ends the link so that its broker publishes no will (section
 15.24), its incarnation ending with the link. Once its broker let a name go, an OPEN to it reaches
 another participant serving it, waits in its queue (section 15.38), or finds no subscriber. A name
 its broker refuses to let go, or does not let go within that bound, is reported unless its link was
@@ -2724,10 +2726,11 @@ its answer is never held, and that subscription's refusal is not reported: a ser
 asked it settles started, the name kept wanted for its next link. A name whose let-go a server's
 transport has under way, as it stops or at `maximumConnections`, is not asked again: the stop awaits
 that let-go. Once its adapter's stop settled, nothing that link was asked is awaited any more, its
-session having ended with it (sections 15.26, 15.33;
-[MQTT 5.0 §3.1.2.11.2, §3.14](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html);
-[AMQP 1.0 §2.4.3](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-connections);
-[AMQP 1.0 §2.5.2](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-sessions)):
+session having ended with it (sections 15.26, 15.33; [MQTT 5.0 §3.1.2.11.2,
+§3.14](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html); [AMQP 1.0
+§2.4.3](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-connections);
+[AMQP 1.0
+§2.5.2](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-sessions)):
 a server's start whose subscription had no answer settles started, its name kept wanted for its next
 link, and a server's stop settles. A subscription its adapter's stop fails is one that had no
 answer, and is not reported. A participant that stops as its link connects, at its start or at an
@@ -2735,84 +2738,83 @@ attempt of its reconnection, fails that link, stopped as it started, though it h
 before its stop: it lets go of no name itself, gives up its adapter's start under way and ends its
 link once that start settled, never while it runs, so that nothing that start linked or subscribed
 outlives the stop, nor meets its id's next link. A stop called again settles with the first, and a
-start made while a stop is under way is its application's misuse. A client's connect made before its participant's stop settles fails at once, stopped as it connected
-unless another of its ends came first (section 15.15), whether it awaits its participant's link, its
-answer or its opening. A client's reconnection under way, or called, before the stop settles ends
-as its own signal ends it (section 15.15), at once, in a wait or once its attempt under way failed,
-no wait told after it, the stop its cause unless its signal or its client's dispose ended it first. What a stop ended is told as that stop's, though a start follows it at once. Once its
-stop settled, its broker hands the participant nothing: a parcel to its inbox, or to a name no other
-participant serves, finds no subscriber, except an OPEN a name's queue holds through the stop
-(section 15.38), by the word of the broker its link reached, whatever another node of a cluster
-still routes. It is then as one whose reconnection ended: its start, a server's start over
-it, or a client's connect or reconnection over it links it anew as another incarnation, its inbox
-and the names its servers' transports serve subscribed again before anything goes; its transports
-and their routers are kept, and an OPEN that a name's queue holds through the stop is served at that
-link within its life (section 15.38). Once it tells `up` and its servers' transports have answered
-the OPENs they held, it sends a RESET to each peer whose CLOSE its broker did not take as it
-stopped. An attempt that fails before `up` leaves those RESETs for the next link that tells it. A
-participant's dispose stops it and is final: its start, and a
-client's connect or reconnection or a server's start over it, made after its dispose, is its
-application's misuse, refused before anything of the participant, the client or the server moves;
-a stop or a dispose after it settles with it. A failure an adapter's start or subscription meets
-as a client's connect links its participant, its adapter's misuse among them, fails that connect,
-which another attempt may mend. A participant whose link its broker ends for another link of its
-id, a takeover, closes each of its connections, unclean, reports it, and connects no more until its
-application starts it again, a stop leaving that fence: its server's transports take no OPEN and
-its clients' connects fail, naming it, so that two holders of one id never take each other over
-without end; the later link keeps the id. A participant whose
-adapter leaves
-a will has its broker publish, once it loses the link without a clean end, a GONE of its
-incarnation to its departure; it subscribes the departure of each peer it holds a connection with
-while it holds one, and closes, unclean, each connection bound to the id and incarnation a GONE
-names, never another. A departure its broker refuses, or whose subscription its adapter fails past
-its bound, is not asked again while that connection lasts: that peer's end is found by its
-heartbeat, where it has one, and otherwise when its peer's connection ends. A server's start fails
-at the first of its names whose subscription fails, awaiting neither its other names' answers nor
-another server's. It then serves nothing: as it fails, it lets go of each name its broker holds or
-was asked to hold for it, as its stop does, so that no later answer and no later link serves one. It
-does not await its broker's word on them, which the next start over such a name awaits before it
-asks that name again, this transport's or another's (section 15.16). A server's transport that stops
-takes no OPEN, a REFUSE 503 answering one that comes, lets go
-of each name its broker holds or was asked to hold for it, and closes each connection with a CLOSE
-of 1001, its names' unsubscriptions handed to its adapter first, never behind a subscription's
-answer. It settles once its broker's word on each name came, within its adapter's bound (section
-15.24), or once its participant heard the link that asked it lost; its participant's link is kept.
-One that stops as it starts no longer waits for that link, which its participant goes on starting.
-Two stops letting a name go ask its broker once, and each awaits that answer. A link its participant
-heard lost, whether linked, linking or stopping, answers nothing more on any link: its session ends
-with it, and nothing of it is sent again
-([MQTT 5.0 §3.1.2.11.2, §4.1, §4.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html);
-[AMQP 1.0 §2.5.2](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-sessions)).
+start made while a stop is under way is its application's misuse. A client's connect made before its
+participant's stop settles fails at once, stopped as it connected unless another of its ends came
+first (section 15.15), whether it awaits its participant's link, its answer or its opening. A
+client's reconnection under way, or called, before the stop settles ends as its own signal ends it
+(section 15.15), at once, in a wait or once its attempt under way failed, no wait told after it, the
+stop its cause unless its signal or its client's dispose ended it first. What a stop ended is told
+as that stop's, though a start follows it at once. Once its stop settled, its broker hands the
+participant nothing: a parcel to its inbox, or to a name no other participant serves, finds no
+subscriber, except an OPEN a name's queue holds through the stop (section 15.38), by the word of the
+broker its link reached, whatever another node of a cluster still routes. It is then as one whose
+reconnection ended: its start, a server's start over it, or a client's connect or reconnection over
+it links it anew as another incarnation, its inbox and the names its servers' transports serve
+subscribed again before anything goes; its transports and their routers are kept, and an OPEN that a
+name's queue holds through the stop is served at that link within its life (section 15.38). Once it
+tells `up` and its servers' transports have answered the OPENs they held, it sends a RESET to each
+peer whose CLOSE its broker did not take as it stopped. An attempt that fails before `up` leaves
+those RESETs for the next link that tells it. A participant's dispose stops it and is final: its
+start, and a client's connect or reconnection or a server's start over it, made after its dispose,
+is its application's misuse, refused before anything of the participant, the client or the server
+moves; a stop or a dispose after it settles with it. A failure an adapter's start or subscription
+meets as a client's connect links its participant, its adapter's misuse among them, fails that
+connect, which another attempt may mend. A participant whose link its broker ends for another link
+of its id, a takeover, closes each of its connections, unclean, reports it, and connects no more
+until its application starts it again, a stop leaving that fence: its server's transports take no
+OPEN and its clients' connects fail, naming it, so that two holders of one id never take each other
+over without end; the later link keeps the id. A participant whose adapter leaves a will has its
+broker publish, once it loses the link without a clean end, a GONE of its incarnation to its
+departure; it subscribes the departure of each peer it holds a connection with while it holds one,
+and closes, unclean, each connection bound to the id and incarnation a GONE names, never another. A
+departure its broker refuses, or whose subscription its adapter fails past its bound, is not asked
+again while that connection lasts: that peer's end is found by its heartbeat, where it has one, and
+otherwise when its peer's connection ends. A server's start fails at the first of its names whose
+subscription fails, awaiting neither its other names' answers nor another server's. It then serves
+nothing: as it fails, it lets go of each name its broker holds or was asked to hold for it, as its
+stop does, so that no later answer and no later link serves one. It does not await its broker's word
+on them, which the next start over such a name awaits before it asks that name again, this
+transport's or another's (section 15.16). A server's transport that stops takes no OPEN, a REFUSE
+503 answering one that comes, lets go of each name its broker holds or was asked to hold for it, and
+closes each connection with a CLOSE of 1001, its names' unsubscriptions handed to its adapter first,
+never behind a subscription's answer. It settles once its broker's word on each name came, within
+its adapter's bound (section 15.24), or once its participant heard the link that asked it lost; its
+participant's link is kept. One that stops as it starts no longer waits for that link, which its
+participant goes on starting. Two stops letting a name go ask its broker once, and each awaits that
+answer. A link its participant heard lost, whether linked, linking or stopping, answers nothing more
+on any link: its session ends with it, and nothing of it is sent again ([MQTT 5.0 §3.1.2.11.2, §4.1,
+§4.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html); [AMQP 1.0
+§2.5.2](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-transport-v1.0-os.html#section-sessions)).
 What its names' operations asked of it settles as its participant hears it lost, and nothing of it
 fails: a server's start, a rejoin or a relink's subscription settles as one that did not hold, the
-name kept wanted for the next link, and a stop or a let-go at `maximumConnections` settles then.
-A server's start made while its participant's link connects anew after a loss, before that link
-asks its names, settles the same way: that link asks its names, and one refused there is reported
-and left unheld. An answer from the lost link changes no names and is not reported, whenever it
-comes, and nothing of that link holds back the next. A name let go
-while its subscription awaits its answer is never held, and that subscription's refusal is not
-reported; until its let-go failed it is not among the names held, though its broker may hand it an
-OPEN before it reads the let-go
-([MQTT 5.0 §3.8.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), refused 503
-while a server's transport has the name, and off topic otherwise. A name its broker refuses to let
-go, or does not let go within that bound, is reported unless the link
-that asked it was lost, and stays held, as does a subscription its broker confirmed while that
-let-go failed. Its broker may still hand it some or every OPEN of the name, at its choice
-([MQTT 5.0 §4.8.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), beside whoever
-serves the name by then, and a client's connect takes the first answer (section 15.18). So where no
-server's transport of that participant has the name, or the one that has it never started or is
-closed, the participant drops each in silence, telling and reporting nothing, and its client's
-connect goes on with another's answer or ends in its own time. A transport open, starting or stopping
-judges it as section 15.18 says. An OPEN so dropped, or refused by a server at `maximumConnections`,
-asks that let-go again unless one is under way, a failure of it not reported again. A connection's end
-asks nothing of it. The next start over the name, its transport's or another's (section 15.16), asks
-its subscription again, a grant telling nothing, and the stop after that start lets it go, as do its
-participant's stop and its link's end. Over MQTT 5 a name alone and the same name in its group are two
-subscriptions ([MQTT 5.0 §3.8.4, §4.8.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)):
-a start that serves the name otherwise than its broker holds it asks the let-go again first,
-subscribes once the name is let go, and fails where it is not. Its participant's stop, then its start,
-frees a name its broker refuses to let go. Over AMQP 1.0 a name is one queue either way
-(section 15.32), and its let-go ends or its link is lost (section 15.34). A name let go at `maximumConnections` follows the same rules,
+name kept wanted for the next link, and a stop or a let-go at `maximumConnections` settles then. A
+server's start made while its participant's link connects anew after a loss, before that link asks
+its names, settles the same way: that link asks its names, and one refused there is reported and
+left unheld. An answer from the lost link changes no names and is not reported, whenever it comes,
+and nothing of that link holds back the next. A name let go while its subscription awaits its answer
+is never held, and that subscription's refusal is not reported; until its let-go failed it is not
+among the names held, though its broker may hand it an OPEN before it reads the let-go ([MQTT 5.0
+§3.8.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), refused 503 while a
+server's transport has the name, and off topic otherwise. A name its broker refuses to let go, or
+does not let go within that bound, is reported unless the link that asked it was lost, and stays
+held, as does a subscription its broker confirmed while that let-go failed. Its broker may still
+hand it some or every OPEN of the name, at its choice ([MQTT 5.0
+§4.8.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), beside whoever serves the
+name by then, and a client's connect takes the first answer (section 15.18). So where no server's
+transport of that participant has the name, or the one that has it never started or is closed, the
+participant drops each in silence, telling and reporting nothing, and its client's connect goes on
+with another's answer or ends in its own time. A transport open, starting or stopping judges it as
+section 15.18 says. An OPEN so dropped, or refused by a server at `maximumConnections`, asks that
+let-go again unless one is under way, a failure of it not reported again. A connection's end asks
+nothing of it. The next start over the name, its transport's or another's (section 15.16), asks its
+subscription again, a grant telling nothing, and the stop after that start lets it go, as do its
+participant's stop and its link's end. Over MQTT 5 a name alone and the same name in its group are
+two subscriptions ([MQTT 5.0 §3.8.4,
+§4.8.2](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)): a start that serves the
+name otherwise than its broker holds it asks the let-go again first, subscribes once the name is let
+go, and fails where it is not. Its participant's stop, then its start, frees a name its broker
+refuses to let go. Over AMQP 1.0 a name is one queue either way (section 15.32), and its let-go ends
+or its link is lost (section 15.34). A name let go at `maximumConnections` follows the same rules,
 its group's return under that bound standing for the next start and its next fill for the stop after
 it (section 15.18).
 

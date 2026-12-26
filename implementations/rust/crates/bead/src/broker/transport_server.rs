@@ -1258,8 +1258,7 @@ impl Naming {
         }
     }
 
-    /// An OPEN to `name` refused 503: a name its broker holds though no server wants it asked to go
-    /// again, unless a let-go of it is under way (spec 15.21).
+    /// Whether its broker still holds `name` though no server wants it.
     pub(crate) fn is_left(&self, name: &str) -> bool {
         locked(&self.config.records)
             .records
@@ -1267,6 +1266,8 @@ impl Naming {
             .is_some_and(NameRecord::is_left)
     }
 
+    /// As an OPEN to `name` is refused 503 or dropped: a name left held asked to go again, unless a
+    /// let-go of it is under way (spec 15.18, 15.21).
     pub(crate) fn release(&self, name: &str) {
         if self.is_left(name) {
             drop(self.leave_one(name, AGAIN));
