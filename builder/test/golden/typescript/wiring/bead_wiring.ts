@@ -359,17 +359,14 @@ export interface IWiring<Data> extends AsyncDisposable {
       readonly station: StationClient;
     };
     readonly mqtt: {
-      readonly transport: BrokerTransportClient;
       readonly client: IClient<BrokerTransportClient>;
       readonly station: StationClient;
     };
     readonly mqttReport: {
-      readonly transport: BrokerTransportClient;
       readonly client: IClient<BrokerTransportClient>;
       readonly station: StationClient;
     };
     readonly amqp: {
-      readonly transport: BrokerTransportClient;
       readonly client: IClient<BrokerTransportClient>;
       readonly station: StationClient;
     };
@@ -539,9 +536,9 @@ export const createWiring = <Data = unknown>(options: IWiringOptions<Data>): IWi
     clients: {
       webSocket: { client: webSocketClient, station: webSocketStation },
       http: { client: httpClient, station: httpStation },
-      mqtt: { transport: mqttClient.transport, client: mqttClient, station: mqttStation },
-      mqttReport: { transport: mqttReportClient.transport, client: mqttReportClient, station: mqttReportStation },
-      amqp: { transport: amqpClient.transport, client: amqpClient, station: amqpStation },
+      mqtt: { client: mqttClient, station: mqttStation },
+      mqttReport: { client: mqttReportClient, station: mqttReportStation },
+      amqp: { client: amqpClient, station: amqpStation },
     },
     start,
     stop,

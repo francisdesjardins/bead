@@ -535,5 +535,5 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion12;
 }

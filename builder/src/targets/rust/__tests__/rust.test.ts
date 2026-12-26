@@ -404,11 +404,11 @@ test("writes the wired output of the wiring's blueprint as its goldens byte for 
 
   // * the wiring and the service's file name the runtime's contract 11
   expect(contentOf(written, 'bead_wiring.rs')).toContain(
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;'
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;'
   );
   expect(contentOf(written, 'mod.rs')).toContain('pub mod bead_wiring {');
   expect(contentOf(written, 'services/__buffa.rs')).toContain(
-    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_11;'
+    'const _: bool = ::bead::GENERATED_CODE_SUPPORTS_VERSION_12;'
   );
 });
 
@@ -725,7 +725,7 @@ test('writes two services of one .proto in one file, the contract with the runti
 
   expect(content).toContain('pub struct CommentsServer {\n');
   expect(content).toContain('pub struct OldCommentsServer {\n');
-  expect(content.match(/GENERATED_CODE_SUPPORTS_VERSION_11;/gu)).toHaveLength(1);
+  expect(content.match(/GENERATED_CODE_SUPPORTS_VERSION_12;/gu)).toHaveLength(1);
   expect(content.match(/^\/\/ @generated/gmu)).toHaveLength(1);
 });
 

@@ -352,9 +352,6 @@ public sealed class BeadWiringHttpServices
 /// <summary>The client <c>mqtt</c>, and each service over it.</summary>
 public sealed class BeadWiringMqttServices
 {
-    /// <summary>Its transport, over its kind's client participant.</summary>
-    public required global::Bead.BrokerTransportClient Transport { get; init; }
-
     /// <summary>The client.</summary>
     public required global::Bead.Client<global::Bead.BrokerTransportClient> Client { get; init; }
 
@@ -365,9 +362,6 @@ public sealed class BeadWiringMqttServices
 /// <summary>The client <c>mqttReport</c>, and each service over it.</summary>
 public sealed class BeadWiringMqttReportServices
 {
-    /// <summary>Its transport, over its kind's client participant.</summary>
-    public required global::Bead.BrokerTransportClient Transport { get; init; }
-
     /// <summary>The client.</summary>
     public required global::Bead.Client<global::Bead.BrokerTransportClient> Client { get; init; }
 
@@ -378,9 +372,6 @@ public sealed class BeadWiringMqttReportServices
 /// <summary>The client <c>amqp</c>, and each service over it.</summary>
 public sealed class BeadWiringAmqpServices
 {
-    /// <summary>Its transport, over its kind's client participant.</summary>
-    public required global::Bead.BrokerTransportClient Transport { get; init; }
-
     /// <summary>The client.</summary>
     public required global::Bead.Client<global::Bead.BrokerTransportClient> Client { get; init; }
 
@@ -522,19 +513,16 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
             },
             Mqtt = new BeadWiringMqttServices
             {
-                Transport = mqttClient.Transport,
                 Client = mqttClient,
                 Station = mqttStationService,
             },
             MqttReport = new BeadWiringMqttReportServices
             {
-                Transport = mqttReportClient.Transport,
                 Client = mqttReportClient,
                 Station = mqttReportStationService,
             },
             Amqp = new BeadWiringAmqpServices
             {
-                Transport = amqpClient.Transport,
                 Client = amqpClient,
                 Station = amqpStationService,
             },
@@ -567,9 +555,9 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
         var gatewayAddress = await Gateway.Start(_options.Transports.Gateway.Start);
         await Clients.WebSocket.Client.Connect(_options.Transports.Client.WebSocket.Connect);
         await Clients.Http.Client.Connect(_options.Transports.Client.Http.Connect);
-        await Clients.Mqtt.Transport.Connect(_options.Transports.Client.Mqtt.Connect);
-        await Clients.MqttReport.Transport.Connect(_options.Transports.Client.MqttReport.Connect);
-        await Clients.Amqp.Transport.Connect(_options.Transports.Client.Amqp.Connect);
+        await global::Bead.ClientExtensions.Connect(Clients.Mqtt.Client, _options.Transports.Client.Mqtt.Connect);
+        await global::Bead.ClientExtensions.Connect(Clients.MqttReport.Client, _options.Transports.Client.MqttReport.Connect);
+        await global::Bead.ClientExtensions.Connect(Clients.Amqp.Client, _options.Transports.Client.Amqp.Connect);
 
         return new BeadWiringAddresses
         {
@@ -623,5 +611,5 @@ public sealed class BeadWiring<TData> : global::System.IAsyncDisposable
 // the contract with the runtime this file needs: an older runtime lacks the constant, and fails here
 file static class GeneratedCodeContract
 {
-    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion11;
+    private const bool Supported = global::Bead.GeneratedCode.SupportsVersion12;
 }

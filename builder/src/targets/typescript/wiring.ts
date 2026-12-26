@@ -616,7 +616,6 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
           typeOnly: true,
         });
 
-        f.print('      readonly transport: ', client, ';');
         f.print(
           '      readonly client: ',
           fromPackage('IClient', 'client', { typeOnly: true }),
@@ -998,7 +997,6 @@ export const printWiring = (f: GeneratedFile, options: IWiringTemplateOptions): 
 
     for (const transport of clients) {
       const members = [
-        ...(isBrokerKind(transport.kind) ? [`transport: ${transport.key}Client.transport`] : []),
         `client: ${transport.key}Client`,
         ...wired
           .filter(({ client }) => {
